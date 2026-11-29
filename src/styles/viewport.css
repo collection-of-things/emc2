@@ -1,15 +1,22 @@
-/* The window frame and the working viewport. The sidebar and the toolbar sit
-   directly on the frame with no hairline between them; everything beneath the
-   toolbar is one rounded viewport inset from the window edge. The viewport
-   clips its panes, so nothing here needs a blur or per-pane clipping. */
+/* The window frame, the translucent sidebar and the floating working
+   viewport. The sidebar is a lighter tint over the frame mat; the toolbar and
+   the strips around the viewport are one continuous mat, so the viewport reads
+   as a document floating in the window rather than a pane pinned to its edges.
+   The viewport clips its panes, so nothing here needs a blur or per-pane
+   clipping. */
 :root {
   --radius-pane: 12px;
   --frame-gap: 8px;
-  --frame: var(--rebuild-rail);
   --viewport-edge: var(--line);
   --viewport-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --sidebar-tint: color-mix(in srgb, var(--surface) 26%, transparent);
+}
+:root[data-scheme="dark"] {
+  --frame: color-mix(in srgb, var(--bg) 88%, black);
 }
 :root[data-scheme="light"] {
+  --frame: color-mix(in srgb, var(--surface) 68%, var(--bg));
+  --sidebar-tint: color-mix(in srgb, var(--surface) 52%, transparent);
   --viewport-edge: var(--line-2);
   --viewport-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
@@ -21,22 +28,33 @@
   min-height: 0;
 }
 @media (width >= 760px) {
+  /* The mat: one continuous surface behind the toolbar and around the
+     viewport. The sidebar floats its tint over it. */
   :root:not([data-glass]) .app { background: var(--frame); }
   :root:not([data-glass]) :is(.app-main, .app-toolbar) { background: transparent; }
   .sidebar { border-right: 0; }
   .app-toolbar { border-bottom: 0; }
+  :root:not([data-glass]) .sidebar { background: var(--sidebar-tint); }
   .app-viewport {
     position: relative;
-    margin: 0 var(--frame-gap) var(--frame-gap) 0;
+    margin: var(--frame-gap);
     overflow: hidden;
     border: 1px solid var(--viewport-edge);
     border-radius: var(--radius-pane);
     background: var(--rebuild-canvas);
     box-shadow: var(--viewport-shadow);
-    transition: margin-left 450ms var(--spring);
+    transition: margin 450ms var(--spring), border-radius 450ms var(--spring);
   }
-  /* Without the sidebar the viewport keeps the same gap on its left. */
-  .app:has(.sidebar.closed) .app-viewport { margin-left: var(--frame-gap); }
+  /* The user's choice: the viewport may sit flush against the right and
+     bottom window edges, keeping its separation from the header and sidebar. */
+  .app.frame-flush .app-viewport {
+    margin-right: 0;
+    margin-bottom: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-radius: var(--radius-pane) 0 0 0;
+    box-shadow: none;
+  }
 
   /* Under an OS material the frame keeps the single window tint and the
      viewport adds one more layer, so mail reads on a steadier surface. */
@@ -50,6 +68,10 @@
   :root .app .dialog-backdrop:has(> .compose-dialog) {
     right: calc(16px + var(--frame-gap));
     bottom: calc(var(--frame-gap) + 1px);
+  }
+  :root .app.frame-flush .dialog-backdrop:has(> .compose-dialog) {
+    right: 16px;
+    bottom: 1px;
   }
   :root .app .dialog-backdrop:has(.compose-expanded) {
     inset: 0;

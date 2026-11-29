@@ -20,9 +20,11 @@ type ThemeDialog =
 const noPreview = () => {};
 
 /** Mode, theme, accent, transparency and reading layout, grouped as System Settings groups them. */
-export function AppearanceSettings({ value, scheme, onChange, onPreview = noPreview, onModalChange, density = "comfortable", onDensity }: {
+export function AppearanceSettings({ value, scheme, onChange, onPreview = noPreview, onModalChange, density = "comfortable", onDensity, frameInset = "inset", onFrameInset }: {
   density?: "comfortable" | "compact";
   onDensity?: (value: "comfortable" | "compact") => void;
+  frameInset?: "inset" | "flush";
+  onFrameInset?: (value: "inset" | "flush") => void;
   value: Appearance;
   scheme: Scheme;
   onChange: (value: Appearance) => boolean;
@@ -189,6 +191,11 @@ export function AppearanceSettings({ value, scheme, onChange, onPreview = noPrev
             onChange={(readerToolbar) => onChange({ ...value, readerToolbar })} />
 
         </div>
+        {onFrameInset && <div className="settings-row stacked">
+          <span id="frame-inset-label">Viewport edges</span>
+          <Segmented labelledBy="frame-inset-label" value={frameInset} choices={[{ id: "inset", label: "Inset" }, { id: "flush", label: "Flush" }]} onChange={onFrameInset} />
+
+        </div>}
         {onDensity && <div className="settings-row stacked">
           <span id="density-label">Density</span>
           <Segmented labelledBy="density-label" value={density} choices={[{ id: "comfortable", label: "Comfortable" }, { id: "compact", label: "Compact" }]} onChange={onDensity} />

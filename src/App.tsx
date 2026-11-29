@@ -360,6 +360,10 @@ export function App() {
     () => { try { return localStorage.getItem("emc2.density") === "compact" ? "compact" : "comfortable"; } catch { return "comfortable"; } },
   );
   const storedDensity = useRef(density);
+  const [frameInset, setFrameInset] = useState<"inset" | "flush">(
+    () => { try { return localStorage.getItem("emc2.frame-inset") === "flush" ? "flush" : "inset"; } catch { return "inset"; } },
+  );
+  const storedFrameInset = useRef(frameInset);
   // Only draft/send admission owns this flag; background requests use resource scopes.
   const [composeBusy, setComposeBusy] = useState(false);
   const backgroundActions = useBackgroundActions();
@@ -382,6 +386,12 @@ export function App() {
     try { localStorage.setItem("emc2.density", density); }
     catch { setNotice("Density could not be saved on this device."); }
   }, [density, setNotice]);
+  useEffect(() => {
+    if (storedFrameInset.current === frameInset) return;
+    storedFrameInset.current = frameInset;
+    try { localStorage.setItem("emc2.frame-inset", frameInset); }
+    catch { setNotice("The window frame choice could not be saved on this device."); }
+  }, [frameInset, setNotice]);
   const arrivals = useRef<number | undefined>(undefined);
   const [notificationTargets, setNotificationTargets] = useState<string[]>([]);
   useEffect(() => {
@@ -1496,7 +1506,7 @@ export function App() {
       value={privacyContext}
     >
       <div
-        className={`app${window.desktop ? " desktop" : ""}${privacy ? " private" : ""}`}
+        className={`app${window.desktop ? " desktop" : ""}${privacy ? " private" : ""}${frameInset === "flush" ? " frame-flush" : ""}`}
         data-platform={window.desktop?.platform}
         data-view={settings ? "settings" : view}
         style={{ "--text-scale": textScale } as React.CSSProperties}
@@ -1803,6 +1813,8 @@ export function App() {
                 onOpen={jumpTo} onMailChanged={reload} onNotice={setNotice} onModalChange={setWorkModal} renderHead={(tools) => <div className="settings-group-label"><h2>Your assistants</h2>{tools}</div>} />}
               density={density}
               onDensity={setDensity}
+              frameInset={frameInset}
+              onFrameInset={setFrameInset}
               appearance={appearance}
               scheme={themePreview?.scheme ?? scheme}
               onAppearance={updateAppearance}

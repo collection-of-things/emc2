@@ -55,6 +55,8 @@ export function SettingsPage({
   accountTarget,
   density,
   onDensity,
+  frameInset,
+  onFrameInset,
   appearance,
   scheme,
   onAppearance,
@@ -93,6 +95,8 @@ export function SettingsPage({
   accountTarget?: string;
   density?: "comfortable" | "compact";
   onDensity?: (value: "comfortable" | "compact") => void;
+  frameInset?: "inset" | "flush";
+  onFrameInset?: (value: "inset" | "flush") => void;
   appearance: Appearance;
   scheme: Scheme;
   onAppearance: (value: Appearance) => boolean;
@@ -331,7 +335,7 @@ export function SettingsPage({
           </details>
         </section>}
         {section === "appearance" && <section>
-          <AppearanceSettings density={density} onDensity={onDensity} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />
+          <AppearanceSettings density={density} onDensity={onDensity} frameInset={frameInset} onFrameInset={onFrameInset} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />
           {window.desktop && window.desktop.platform !== "darwin" ? (
             <>
               <h2>Window controls</h2>
