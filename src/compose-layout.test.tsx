@@ -83,6 +83,8 @@ test("reply retains original context and file drops reuse attachment validation 
   const drop=async(files:File[])=>{const event=new dom.window.Event("drop",{bubbles:true,cancelable:true});Object.defineProperty(event,"dataTransfer",{value:{files,types:["Files"]}});await act(async()=>{document.querySelector('form')!.dispatchEvent(event);await task;});assert.equal(event.defaultPrevented,true);};
   try{
     await render(); assert.match(document.querySelector('[aria-label="Original email"]')!.textContent!,/Please confirm the delivery date/);
+    assert.equal(document.querySelectorAll(".compose-resize-handle").length, 8, "the docked composer exposes eight resize edges and corners");
+    assert.equal(document.querySelector(".compose-resize-handle")?.tagName, "SPAN", "resize affordances are not hidden tab stops");
     assert.equal(document.querySelector('[aria-label="Original email"]')?.getAttribute('tabindex'), '0', 'original email supports keyboard scrolling');
     assert.match(document.querySelector('.compose-from-row [role="combobox"]')!.textContent!,/me@example.test/);
     draft.accountId="b";await render();

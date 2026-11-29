@@ -393,8 +393,8 @@ export function ComposePanel({
         </div>
       </form>
       </div>
-      {resizable && (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const).map(direction => <button
-        type="button" tabIndex={-1} aria-hidden="true" key={direction}
+      {resizable && (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const).map(direction => <span
+        aria-hidden="true" key={direction}
         className={`compose-resize-handle compose-resize-${direction}`}
         onPointerDown={(event) => beginResize(event, direction)}
         onPointerMove={moveResize}
