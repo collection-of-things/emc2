@@ -1514,7 +1514,7 @@ export function App() {
         className={`app${window.desktop ? " desktop" : ""}${privacy ? " private" : ""}${frameInset === "flush" ? " frame-flush" : ""}`}
         data-platform={window.desktop?.platform}
         data-view={settings ? "settings" : view}
-        style={{ "--text-scale": textScale } as React.CSSProperties}
+        style={{ "--text-scale": textScale, "--radius-window": window.desktop?.windowRadius === undefined ? undefined : `${window.desktop.windowRadius}px` } as React.CSSProperties}
       >
         <ToastStack outbox={<OutboxNotices api={api} refreshKey={outboxRefresh} enabled={loaded} onScheduled={() => setScheduledOpen(true)} onMissed={notifyMissedSchedules} blocked={composeBusy || updateInstalling || scheduledOpen || !!compose || settingsModal || workModal} onEdit={openOutboxDraft} onNotice={outboxNotice} onChanged={() => { void reload().catch(() => {}); }} />} toasts={toasts} onDismiss={dismissToast} position={notifications.position} preferences={notifications} onOpen={requestNotificationMail} onUndo={receipt => void undoLocalAction(receipt)} undoDisabled={composeBusy || syncing || toolbarBlocked} undoPending={mailBusy} />
         {scheduledOpen && <Dialog title="Scheduled" onClose={() => setScheduledOpen(false)}>

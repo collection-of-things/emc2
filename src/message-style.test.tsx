@@ -336,7 +336,7 @@ test("the working viewport is one clipped rounded surface inset from the window 
     "viewport rules load after the rebuild layout and before the phone overrides");
   const css = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
   const desktop = css.slice(css.indexOf("@media (width >= 760px)"));
-  assert.match(desktop, /\.app-viewport\s*\{[^}]*margin:\s*var\(--frame-gap\);[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-pane\)/s,
+  assert.match(desktop, /\.app-viewport\s*\{[^}]*margin:\s*var\(--frame-gap\);[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-window\)/s,
     "the viewport clips its panes inside a uniform gap that separates it from the header and sidebar");
   assert.match(desktop, /\.app\.frame-flush \.app-viewport\s*\{[^}]*margin-right:\s*0;[^}]*margin-bottom:\s*0;/s,
     "the flush choice drops only the right and bottom window-edge gaps");
@@ -346,4 +346,5 @@ test("the working viewport is one clipped rounded surface inset from the window 
     "the sidebar and toolbar share the frame without hairlines");
   assert.doesNotMatch(css, /backdrop-filter|mask|filter:/, "the frame adds no blur or mask");
   assert.ok(css.indexOf(".app-viewport {") < css.indexOf("@media (width >= 760px)"), "phone widths keep a flush column");
+  assert.match(css, /--radius-window:\s*8px/);
 });

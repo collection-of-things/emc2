@@ -99,7 +99,10 @@ uses the leading edge of the workspace. Commands uses a keyboard icon and
 drops its text label when space is tight. History stays at the right.
 See [ADR 0111](docs/adr/0111-compact-toolbar-placement.md) for the revised placement.
 The sidebar and toolbar sit directly on the window frame with no hairline
-between them. Everything below the toolbar is one viewport with a 12px radius,
+between them. Everything below the toolbar is one viewport using the host
+platform's window corner radius — the macOS default for the running release
+(10px before macOS 26, 26px on macOS 26, 20px on macOS 27), 8px on Windows 11,
+square on older Windows and a neutral 8px fallback on Linux and the browser — with
 a 1px edge and an 8px gap to the right and bottom window edges; it keeps the
 same gap on its left while the sidebar is collapsed. Panes inside the viewport
 keep their hairlines. Under an OS material the viewport adds one surface layer
@@ -304,7 +307,7 @@ region; wheel, trackpad and keyboard scrolling remain available.
 
 ## Direction
 
-A macOS-style working interface across all desktop platforms, in light and dark. A full-height sidebar and the toolbar sit on the themed window frame beside one rounded, inset viewport that holds the near-neutral working panes, divided by hairlines. Primary text is white in dark mode and near-black in light mode, with restrained secondary text. A persistent search toolbar spans the working area above each pane’s own title. Grouped Settings controls and consistent curved menus and dialogs. The accent color (blue by default) belongs to current selection, links and switches. Use bordered groups only to distinguish assistant setup, individual proposals and tracked work. Every color comes from the tokens in `src/styles/tokens.css`; the frontmatter lists the dark Graphite palette.
+A macOS-style working interface across all desktop platforms, in light and dark. A full-height sidebar and the toolbar sit on the themed window frame beside one rounded, inset viewport whose corner radius follows the host platform window corner radius and holds the near-neutral working panes, divided by hairlines. Primary text is white in dark mode and near-black in light mode, with restrained secondary text. A persistent search toolbar spans the working area above each pane’s own title. Grouped Settings controls and consistent curved menus and dialogs. The accent color (blue by default) belongs to current selection, links and switches. Use bordered groups only to distinguish assistant setup, individual proposals and tracked work. Every color comes from the tokens in `src/styles/tokens.css`; the frontmatter lists the dark Graphite palette.
 
 The confirmed-work experiment opens on Today, with separate Needs
 reply, Needs work and Waiting lists. Each row shows its task, account and scheduled

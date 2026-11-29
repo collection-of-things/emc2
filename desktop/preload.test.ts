@@ -85,6 +85,25 @@ test("preload OpenCode copy forwards only the grant credential and no generic cl
   assert.equal("clipboard" in bridge, false);
 });
 
+test("preload exposes the platform window corner radius for the inset viewport", () => {
+  const source = transformSync(readFileSync(new URL("./preload.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code;
+  for (const [platform, version, expected] of [
+    ["darwin", "15.5.0", 10],
+    ["darwin", "26.6.2", 26],
+    ["darwin", "27.0.0", 20],
+    ["linux", "6.0.0", 8],
+    ["win32", "10.0.19045", 0],
+    ["win32", "10.0.22631", 8],
+  ] as const) {
+    let bridge!: NonNullable<Window["desktop"]>;
+    runInNewContext(source, { exports: {}, module: { exports: {} },
+      process: { platform, getSystemVersion: () => version },
+      require: () => ({ ipcRenderer: new EventEmitter(), contextBridge: { exposeInMainWorld: (_name: string, value: typeof bridge) => { bridge = value; } } }),
+    });
+    assert.equal(bridge.windowRadius, expected);
+  }
+});
+
 test("isolated startup checks omit the updater bridge and perform no updater IPC", () => {
   let bridge!: NonNullable<Window["desktop"]>;
   const code = transformSync(readFileSync(new URL("./preload.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code;

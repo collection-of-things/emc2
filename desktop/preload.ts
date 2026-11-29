@@ -1,8 +1,18 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { NotificationBridge } from "../shared/notifications.js";
 import type { UpdateCommand, UpdateState } from "../shared/updates.js";
+const systemVersion = typeof process.getSystemVersion === "function" ? process.getSystemVersion().split(".").map(part => Number(part)) : [];
+const systemMajor = systemVersion[0] || 0;
+const windowsBuild = process.platform === "win32" ? systemVersion[2] || 0 : 0;
+
 contextBridge.exposeInMainWorld("desktop", {
   platform: process.platform,
+  // Electron does not expose the compositor's exact corner radius. These values
+  // follow the operating system's default radius closely enough for the inset
+  // viewport; the native frame still performs the outer clipping. Linux has no
+  // single desktop default, so it uses the neutral 8px fallback.
+  windowRadius: process.platform === "darwin" ? (systemMajor >= 27 ? 20 : systemMajor >= 26 ? 26 : 10) :
+    process.platform === "win32" ? (windowsBuild >= 22000 ? 8 : 0) : 8,
   workspaceBackup: {
     save: (encrypted: string) => ipcRenderer.invoke("workspace-backup-save", encrypted),
     open: () => ipcRenderer.invoke("workspace-backup-open"),
@@ -27,7 +37,7 @@ contextBridge.exposeInMainWorld("desktop", {
   // The window has an OS material behind it: macOS vibrancy, or Mica and
   // Acrylic on Windows 11 22H2 (build 22621) and later.
   materials: process.platform === "darwin" ||
-    (process.platform === "win32" && Number(process.getSystemVersion().split(".")[2]) >= 22621),
+    (process.platform === "win32" && windowsBuild >= 22621),
   setMaterial: (material: "none" | "mica" | "acrylic") => ipcRenderer.send("window-material", material),
   setScheme: (mode: "system" | "light" | "dark") => ipcRenderer.send("window-scheme", mode),
   // Outside macOS: the app's drawn traffic lights or the system caption buttons.

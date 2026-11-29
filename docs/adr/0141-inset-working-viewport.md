@@ -15,10 +15,15 @@ separated from both, on macOS and Windows, without a rendering cost.
 
 - The app paints the frame color once. The sidebar and the 52px toolbar sit
   on it with no hairline between them or beneath the toolbar.
-- Everything below the toolbar is wrapped in `.app-viewport`: a 12px-radius
-  surface with a 1px edge and a uniform 8px gap on every side, so it floats
-  separated from both the toolbar and the sidebar. The toolbar and the strips
-  around the viewport are one continuous frame mat.
+- Everything below the toolbar is wrapped in `.app-viewport`: a surface with
+  a 1px edge and a uniform 8px gap on every side, so it floats separated from
+  both the toolbar and the sidebar. Its radius follows the host platform's
+  window corner radius: the running macOS release's default (10px before
+  macOS 26, 26px on macOS 26, 20px on macOS 27), 8px on Windows 11, square on
+  older Windows, and a neutral 8px fallback on Linux and the browser because
+  Linux has no single desktop radius. Electron does not expose the compositor's
+  exact radius; the native frame still owns the actual outer clipping. The toolbar
+  and the strips around the viewport are one continuous frame mat.
 - The sidebar, header and mat are one continuous surface in opaque and
   material windows alike; the floating viewport is the only distinct
   surface.
@@ -42,8 +47,9 @@ and the one-tint rule for the working column under glass.
 
 The working area loses 8px on each side and its corners are
 rounded, so pane content must not rely on the square window corner. Under
-glass the viewport reads more solid than the frame. `--radius-pane` is now
-12px and `--frame-gap` holds the gap.
+glass the viewport reads more solid than the frame. `--radius-window` carries
+the platform-adaptive viewport radius, `--radius-pane` remains the inner pane
+token, and `--frame-gap` holds the gap.
 
 ## Verification
 
