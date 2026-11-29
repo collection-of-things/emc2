@@ -14,6 +14,12 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+### Changed
+
+- Handled stays visible before first use and explains its empty state; workspace, contacts, assistant and settings empty states now share one clearer treatment.
+- Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks.
+- Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail.
+
 ### Fixed
 
 - The Workspace, Mail and Accounts section headings no longer sit on a raised bar; their scroll cover matches the window frame in opaque windows and stays transparent under macOS materials. ([#297](https://github.com/collection-of-things/emc2/pull/297))

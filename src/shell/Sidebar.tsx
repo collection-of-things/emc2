@@ -110,7 +110,7 @@ export function Sidebar({
             <Heading id={group} folded={folded.has(group)} onFold={fold}>{group === "workspace" ? "Workspace" : "Mail"}</Heading>
             {!folded.has(group) && sidebarViews.filter(({ view }) => ["actions", "calendar", "projects", "agents", "contacts"].includes(view) === (group === "workspace")).map(({ view, Icon }) => {
               const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : null;
-              if ((view === "snoozed" || view === "handled") && total === 0 && mail.view !== view) return null;
+              if (view === "snoozed" && total === 0 && mail.view !== view) return null;
               return (
                 <Fragment key={view}><button
                   aria-label={view === "actions" ? mail.dueCount === undefined ? "Today, due follow-ups unavailable" : `Today, ${mail.dueCount} due follow-ups` : undefined}

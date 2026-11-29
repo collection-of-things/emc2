@@ -171,7 +171,7 @@ offset pagination (25 by default, maximum 100).
 `mark_handled` takes an email out of the Inbox immediately with a reason the
 user sees, for example a CI failure the assistant already fixed. It is local to
 Emc²: the provider mailbox is unchanged, no review proposal is created, and the
-user can return it from the Handled view or with Undo. `set_inbox_rule` routes a
+user can return it from the always-visible Handled view or with Undo. `set_inbox_rule` routes a
 sender, optionally only when a subject, body or recipient condition matches, to
 an Inbox tab and re-sorts cached mail at once. It is refused for senders the
 user has written to (unless the tab is Primary) and for the user's own Teach

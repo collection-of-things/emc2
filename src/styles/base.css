@@ -165,6 +165,62 @@ input[type="checkbox"][role="switch"]:disabled {
   font-size: calc(14px * var(--text-scale, 1));
   font-weight: 500;
 }
+.empty-copy {
+  max-width: 44ch;
+  margin: 0;
+  color: var(--text-3);
+  font-size: calc(13px * var(--text-scale, 1));
+  line-height: 1.5;
+}
+.empty-state {
+  width: min(100%, 440px);
+  margin: 28px auto;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pane);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text-3);
+  text-align: center;
+}
+.empty-state.compact {
+  width: 100%;
+  margin: 10px 0;
+  padding: 18px 16px;
+  border-radius: var(--radius-control);
+}
+.empty-state-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+  border-radius: var(--radius-mark-sm);
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+}
+.empty-state-title {
+  margin: 0;
+  color: var(--text);
+  font-size: calc(14px * var(--text-scale, 1));
+  font-weight: 500;
+}
+.empty-state-body {
+  max-width: 42ch;
+  margin: 0;
+  font-size: calc(13px * var(--text-scale, 1));
+  line-height: 1.5;
+}
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
 /* Geist Mono small caps: section labels, date groups, counts, timestamps and
    key hints share one label voice. */
 .label {

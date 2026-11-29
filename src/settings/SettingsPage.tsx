@@ -22,7 +22,8 @@ import { aboutStorageSentence } from "../shell/CredentialFallbackNotice";
 import { PrivacyContext, Redact } from "../ui/Privacy";
 import { Segmented } from "../ui/Segmented";
 import { drawsWindowControls } from "../ui/TrafficLights";
-import { ArrowRight } from "../ui/icons";
+import { ArrowRight, AtSign, Sort } from "../ui/icons";
+import { EmptyState } from "../ui/EmptyState";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { BrandingSection } from "./BrandingSection";
 import { PrivacySettings } from "./PrivacySettings";
@@ -131,6 +132,10 @@ export function SettingsPage({
   const inSection = (section: Extract<ActionScope, { kind: "settings" }>["section"]): Perform =>
     (task, success) => perform(settingsScope(section), task, success);
   const current = settingsSections.find((item) => item.id === section)!;
+  const [sectionQuery, setSectionQuery] = useState("");
+  const query = sectionQuery.trim().toLowerCase();
+  const matchesSection = ({ label, description }: (typeof settingsSections)[number]) =>
+    !query || `${label} ${description}`.toLowerCase().includes(query);
   return (
     <main className="settings">
       {onSection && <label className="settings-mobile-navigation">
@@ -140,16 +145,25 @@ export function SettingsPage({
         </select>
       </label>}
       {onSection && <nav className="settings-navigation" aria-label="Settings sections">
-        {settingsGroupNames.map((group) => <div className="settings-navigation-group" key={group} role="group" aria-label={group}>
-          <span className="settings-rail-label" aria-hidden="true">{group}</span>
-          {settingsSections.filter(({ id }) => settingsGroup(id) === group).map(({ id, label, Icon }) => <button key={id} type="button"
-            aria-current={section === id ? "page" : undefined} onClick={() => onSection(id)}>
-            <Icon color="currentColor" size={15} />{label}
-          </button>)}
-        </div>)}
+        <label className="settings-filter">
+          <span className="visually-hidden">Filter settings</span>
+          <input type="search" placeholder="Filter settings" value={sectionQuery} onChange={(event) => setSectionQuery(event.target.value)} />
+        </label>
+        {settingsGroupNames.map((group) => {
+          const items = settingsSections.filter(({ id }) => settingsGroup(id) === group).filter(matchesSection);
+          if (!items.length) return null;
+          return <div className="settings-navigation-group" key={group} role="group" aria-label={group}>
+            <span className="settings-rail-label" aria-hidden="true">{group}</span>
+            {items.map(({ id, label, description, Icon }) => <button key={id} type="button" title={description}
+              aria-current={section === id ? "page" : undefined} onClick={() => onSection(id)}>
+              <Icon color="currentColor" size={15} />{label}
+            </button>)}
+          </div>;
+        })}
+        {query && !settingsSections.some(matchesSection) && <p className="settings-navigation-empty">No matching settings.</p>}
       </nav>}
       <div className="settings-column" ref={scrollPane}>
-        <header className="settings-section-heading"><h1>{current.label}</h1></header>
+        <header className="settings-section-heading"><h1>{current.label}</h1><p>{current.description}</p></header>
         {section === "phone-access" && <PhoneAccessSettings api={api} onCopied={onCopied} />}
         {section === "interaction" && <section>
           <InteractionSettings value={interaction} onChange={onInteraction} />
@@ -217,7 +231,7 @@ export function SettingsPage({
               </Fragment>
             ))}</div>
           ) : (
-            <p className="muted">No accounts connected.</p>
+            <EmptyState compact icon={<AtSign size={17} />} title="No accounts connected." body="Connect an account below to sync mail into Emc²." />
           )}
           <h2>Connect account</h2>
           <div className="settings-group">
@@ -264,9 +278,7 @@ export function SettingsPage({
               </div>
             ))}</div>
           ) : (
-            <p className="muted">
-              No sender rules yet. Press <kbd>m</kbd> on any email to add one.
-            </p>
+            <EmptyState compact icon={<Sort size={17} />} title="No sender rules yet." body={<>Press <kbd>m</kbd> on any email to teach Emc² how to sort that sender.</>} />
           )}
         </section>}
         {section === "connection" && <section>

@@ -17,10 +17,11 @@ export const settingsSections = [
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number]["id"];
 
-export const settingsGroupNames = ["Connections", "Mail", "Preferences", "Advanced"] as const;
+export const settingsGroupNames = ["Connections", "Mail", "Assistants", "Preferences", "System"] as const;
 export function settingsGroup(id: SettingsSection) {
   if (["sorting", "compose", "branding"].includes(id)) return "Mail";
   if (["appearance", "notifications", "interaction", "privacy"].includes(id)) return "Preferences";
-  if (["mcp", "about"].includes(id)) return "Advanced";
+  if (id === "mcp") return "Assistants";
+  if (id === "about") return "System";
   return "Connections";
 }

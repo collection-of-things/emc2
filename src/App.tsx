@@ -1711,7 +1711,8 @@ export function App() {
                     onRetry={() => { void reload().catch(error => setNotice(error.message)); }}
                     hasAccounts={state.accounts.length > 0}
                     filtered={hasListControls}
-                    title={view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No handled mail" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
+                    title={view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No emails handled yet" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
+                    body={view === "handled" ? "Mark an email handled when it no longer needs you. It leaves the Inbox only in Emc² and can return anytime." : undefined}
                     clearName={view === "inbox" ? tabName(tab) : undefined}
                     viewName={viewNames[view]}
                     syncing={syncing}

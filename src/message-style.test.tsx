@@ -28,6 +28,13 @@ test("opaque sticky date captions cover the rows scrolling beneath them", () => 
   } finally { dom.window.close(); }
 });
 
+test("the interface bundles Inter before platform fallbacks", () => {
+  assert.match(readFileSync(new URL("./main.tsx", import.meta.url), "utf8"), /@fontsource-variable\/inter/);
+  assert.match(stylesheet(), /--font-ui:\s*"Inter Variable",\s*Inter,/);
+  const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { dependencies: Record<string, string> };
+  assert.equal(packageJson.dependencies["@fontsource-variable/inter"], "5.3.0");
+});
+
 test("the list width re-evaluates the text scale where the preference lives", () => {
   // --text-scale is written inline on .app, so --list-width must be declared
   // there; the :root expression would always resolve with the fallback.

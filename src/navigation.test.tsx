@@ -1036,7 +1036,7 @@ test("Unread reader navigation keeps the opened message as an ordering anchor", 
 test("sidebar destinations have distinct decorative navigation glyphs", async () => {
   const app = await mount(false, (state) => { state.messages[0].snoozedUntil = Date.now() + 86400000; });
   try {
-    const labels = ["Today", "Calendar", "Projects", "Agent review", "Contacts", "Inbox", "Snoozed", "Archive", "Sent", "All cached", "Drafts"];
+    const labels = ["Today", "Calendar", "Projects", "Agent review", "Contacts", "Inbox", "Snoozed", "Handled", "Archive", "Sent", "All cached", "Drafts"];
     const glyphs = labels.map((label) => {
       const button = app.button(label);
       assert.ok(button.closest("#sidebar"), `${label} belongs in the sidebar`);
@@ -1058,6 +1058,19 @@ test("sidebar destinations have distinct decorative navigation glyphs", async ()
       return svg.innerHTML;
     });
     assert.equal(new Set(glyphs).size, labels.length, "each sidebar destination has a distinct rendered glyph");
+  } finally { await app.close(); }
+});
+
+test("Handled stays visible with an explanatory empty state", async () => {
+  const app = await mount();
+  try {
+    const handled = app.button("Handled");
+    assert.ok(handled.closest("#sidebar"), "Handled remains visible before its first use");
+    await app.click(handled);
+    assert.equal(handled.getAttribute("aria-current"), "page");
+    const empty = app.container.querySelector(".empty")!;
+    assert.match(empty.textContent!, /No emails handled yet/);
+    assert.match(empty.textContent!, /leaves the Inbox only in Emc²/);
   } finally { await app.close(); }
 });
 
@@ -1236,9 +1249,17 @@ test("Settings keeps mail navigation, uses a section rail and shows one section 
     assert.equal(app.container.querySelectorAll(".settings-navigation button").length, 12);
     const rail = app.container.querySelector('.settings-navigation')!;
     assert.deepEqual([...rail.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')),
-      ["Connections", "Mail", "Preferences", "Advanced"]);
+      ["Connections", "Mail", "Assistants", "Preferences", "System"]);
     assert.equal(new Set([...rail.querySelectorAll('button')].map(button => button.textContent)).size, 12,
       "each existing section remains reachable once");
+    assert.match(app.container.querySelector(".settings-section-heading")!.textContent!, /Choose how mail opens/);
+    const filter = rail.querySelector<HTMLInputElement>('.settings-filter input')!;
+    await app.input(filter, "appearance");
+    assert.deepEqual([...rail.querySelectorAll("button")].map(button => button.textContent), ["Appearance"]);
+    await app.input(filter, "nothing matches this");
+    assert.equal(rail.querySelector("button"), null);
+    assert.match(rail.textContent!, /No matching settings/);
+    await app.input(filter, "");
     assert.equal(app.container.querySelector(".settings-column select"), null);
     assert.ok(app.container.querySelector("[data-interaction-settings]"));
     await app.click(app.button("Appearance"));

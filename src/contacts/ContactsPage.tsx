@@ -8,6 +8,8 @@ import { Dropdown } from "../ui/Dropdown";
 import { Address, PrivacyContext } from "../ui/Privacy";
 import { PrivateField } from "../settings/ComposeSettings";
 import { ContactImportPanel } from "./ContactImportPanel";
+import { EmptyState } from "../ui/EmptyState";
+import { Users, Search, Clock } from "../ui/icons";
 
 type Editing = { kind: "new"; accountId: string; name: string; email: string } | { kind: "edit"; id: string; name: string; email: string };
 
@@ -75,7 +77,7 @@ function ContactsContent({ api, accounts, accountFilter, busy }: { api: Api; acc
       <button type="button" className="button" disabled={disabled} onClick={() => { setEditing(null); setError(""); }}>Cancel</button>
     </div>
   </form>;
-  if (!accounts.length) return <p className="muted">Connect an account to save contacts.</p>;
+  if (!accounts.length) return <EmptyState icon={<Users size={18} />} title="Connect an account to save contacts." body="Saved contacts and recent recipients belong to an account. Connect mail first, then return here." />;
   if (!contacts) return <div className="compose-settings-save">
     {loadError ? <><Notice text={loadError} /><button type="button" className="button" onClick={() => void load()}>Try again</button></> : <p role="status">Loading contacts</p>}
   </div>;
@@ -113,15 +115,15 @@ function ContactsContent({ api, accounts, accountFilter, busy }: { api: Api; acc
         </div>
         {editing?.kind === "edit" && editing.id === contact.id && form(editing)}
       </Fragment>)}
+      {!contacts.saved.length && !editing && <EmptyState compact icon={<Users size={17} />} title="No saved contacts." body="Save people you write to often so their names and addresses are easy to reuse." />}
       {editing?.kind === "new" ? form(editing) : <div className="settings-row compose-settings-actions">
-        {!contacts.saved.length && <span className="note">No saved contacts.</span>}
         <button type="button" className="button" disabled={disabled} onClick={() => {
           setError("");
           setEditing({ kind: "new", accountId: accounts.some(account => account.id === accountFilter) ? accountFilter : accounts[0].id, name: "", email: "" });
         }}>Add contact</button>
       </div>}
     </div>
-    {contacts.saved.length > 0 && !contacts.saved.filter(inAccount).filter(matches).length && <p className="note">No contacts match this view.</p>}
+    {contacts.saved.length > 0 && !contacts.saved.filter(inAccount).filter(matches).length && <EmptyState compact icon={<Search size={17} />} title="No contacts match this view." body="Try a different search or account scope." />}
     </section>}
     {section === "recent" && <section>
 
@@ -132,9 +134,9 @@ function ContactsContent({ api, accounts, accountFilter, busy }: { api: Api; acc
         <button type="button" className="link" disabled={disabled} aria-label={`Remove recent recipient ${index + 1}`}
           onClick={() => void run(() => api(`/contacts/recent/${encodeURIComponent(recipient.id)}`, "DELETE"), "Recent recipient removed.")}>Remove</button>
       </div>)}
-      {!contacts.recent.length && <div className="settings-row"><span className="note">No recent recipients.</span></div>}
+      {!contacts.recent.length && <EmptyState compact icon={<Clock size={17} />} title="No recent recipients." body="People you write to will appear here for quick access." />}
     </div>
-    {contacts.recent.length > 0 && !contacts.recent.filter(inAccount).filter(matches).length && <p className="note">No recent recipients match this view.</p>}
+    {contacts.recent.length > 0 && !contacts.recent.filter(inAccount).filter(matches).length && <EmptyState compact icon={<Search size={17} />} title="No recent recipients match this view." body="Try a different search or account scope." />}
     </section>}
     <div className="compose-settings-save">
       {loadError && <><Notice text={loadError} /><button type="button" className="link" onClick={() => void load()}>Try again</button></>}

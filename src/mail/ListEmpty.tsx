@@ -3,13 +3,14 @@ import { ArrowRight } from "../ui/icons";
 const skeletonRows = Array.from({ length: 8 }, (_, index) => index);
 
 /** What an empty mail list says: loading, no accounts, no matches or nothing in this view. */
-export function ListEmpty({ loaded, hasAccounts, filtered, title, viewName, syncing, searchPending = false, includesDrafts = false, loadError, clearName, onRetry, onConnect, onReset, onSync, onWiden, widenLabel }: {
+export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName, syncing, searchPending = false, includesDrafts = false, loadError, clearName, onRetry, onConnect, onReset, onSync, onWiden, widenLabel }: {
   onWiden?: () => void;
   widenLabel?: string;
   loaded: boolean;
   hasAccounts: boolean;
   filtered: boolean;
   title: string;
+  body?: string;
   viewName: string;
   syncing: boolean;
   searchPending?: boolean;
@@ -64,6 +65,7 @@ export function ListEmpty({ loaded, hasAccounts, filtered, title, viewName, sync
       <p className="empty-title">
         {!hasAccounts ? "No accounts connected" : searchPending ? "Searching cached mail" : filtered ? includesDrafts ? "No matching mail or saved drafts" : "No matching mail" : title}
       </p>
+      {hasAccounts && !searchPending && !filtered && body && <p className="empty-copy">{body}</p>}
       {hasAccounts ? null : (
         <button className="link" onClick={onConnect}>
           Connect an account <ArrowRight color="currentColor" size={11} />

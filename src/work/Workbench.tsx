@@ -12,7 +12,8 @@ import { applyPrivacyWords, workOwnerNames } from "../privacy";
 import { useMailSearch } from "../use-mail-search";
 import { Segmented } from "../ui/Segmented";
 import { Dialog } from "../ui/Dialog";
-import { ArrowLeft } from "../ui/icons";
+import { ArrowLeft, Check, Cpu, Folder } from "../ui/icons";
+import { EmptyState } from "../ui/EmptyState";
 import { GoogleCalendar } from "./GoogleCalendar";
 import { Calendar } from "./Calendar";
 import { rangeMonths, visibleRange } from "./calendar-layout";
@@ -483,7 +484,7 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
                 { label: "No deadline", items: sorted.filter((item) => openCommitment(item) && item.status !== "waiting" && !deadlineDate(item)) },
                 { label: "Waiting for a reply", items: sorted.filter((item) => item.status === "waiting") },
               ]).filter(({ items }) => items.length > 0).map(({ label, items }) => <section className="work-group" key={label}><h2>{label}<span>{items.length}</span></h2>{items.map(itemRow)}{!items.length && <p className="work-empty">No work in this group.</p>}</section>)}
-            {!sorted.some((item) => workFilter === "completed" ? !openCommitment(item) : workFilter === "waiting" ? item.status === "waiting" : openCommitment(item)) && <p className="work-empty">No work in this view.</p>}
+            {!sorted.some((item) => workFilter === "completed" ? !openCommitment(item) : workFilter === "waiting" ? item.status === "waiting" : openCommitment(item)) && <EmptyState compact icon={<Check size={17} />} title="No work in this view." body="Track work from an email when it needs a reply or follow-up." />}
             {workFilter !== "completed" && <details><summary>Completed and cancelled ({sorted.filter((item) => !openCommitment(item)).length})</summary>{sorted.filter((item) => !openCommitment(item)).map(itemRow)}</details>}
           </>}
         </div>{mode === "actions" ? <aside className="today-reader" aria-label="Today reading pane">
@@ -531,7 +532,7 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
               {readerOpened ? reader || <p role="status">Opened source unavailable in cache. <button type="button" onClick={onCloseReader}>Back to project</button></p> : selected && detailOpen ? <p role="status">Source unavailable in cache. Task details remain available.</p> : <p className="work-reader-empty">Select an email or task to read it here.</p>}
             </aside>
           </div>
-        </> : <p className="work-empty">{projects.length ? "Choose a project." : "No projects yet. Create one to link emails and tasks."}</p>}
+        </> : <EmptyState compact icon={<Folder size={17} />} title={projects.length ? "Choose a project." : "No projects yet."} body={projects.length ? "Select a project to see its tasks, emails and decisions." : "Create one to link emails and tasks."} />}
       </>}
       {(mode === "agents" || mode === "assistants") && <>
         {mode === "assistants" && <div className="agent-assistants">
@@ -582,7 +583,7 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
         </div>}
         {mode === "agents" && <div className="agent-review-layout"><div className="agent-proposals">
 
-        {!workspace.proposals.some((proposal) => (proposal.status === "pending") === (agentTab === "review")) && <p className="agent-empty">{agentTab === "review" ? "Nothing waiting for review. Proposed changes will appear here." : "No completed actions yet."}</p>}
+        {!workspace.proposals.some((proposal) => (proposal.status === "pending") === (agentTab === "review")) && <EmptyState compact icon={<Cpu size={17} />} title={agentTab === "review" ? "Nothing waiting for review." : "No completed actions yet."} body={agentTab === "review" ? "Proposed changes will appear here." : "Approved and rejected assistant actions will appear here."} />}
         {workspace.proposals.map((proposal)=><div hidden={(proposal.status === "pending") !== (agentTab === "review")} key={proposal.id}><Proposal mcpEnabled={mcpEnabled} permissionAvailable={!agentStale && grants.some((grant) => grant.id === proposal.agentId)} key={proposal.id+proposal.digest} proposal={proposal} state={state} pending={pending} onOpen={onOpen} onReview={async(approve)=>{
           const out: { result?: AgentProposal } = {};
           if(!await mutate(async()=>{ out.result = await api<AgentProposal>(`/agent/proposals/${encodeURIComponent(proposal.id)}/${approve?"approve":"reject"}`,"POST",{digest:proposal.digest}); })) return;
