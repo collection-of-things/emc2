@@ -29,7 +29,9 @@ test("opaque sticky date captions cover the rows scrolling beneath them", () => 
 });
 
 test("the interface bundles Inter before platform fallbacks", () => {
-  assert.match(readFileSync(new URL("./main.tsx", import.meta.url), "utf8"), /@fontsource-variable\/inter/);
+  const entry = readFileSync(new URL("./main.tsx", import.meta.url), "utf8");
+  assert.match(entry, /@fontsource-variable\/inter/);
+  assert.match(entry, /@fontsource-variable\/inter\/wght-italic\.css/);
   assert.match(stylesheet(), /--font-ui:\s*"Inter Variable",\s*Inter,/);
   const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { dependencies: Record<string, string> };
   assert.equal(packageJson.dependencies["@fontsource-variable/inter"], "5.3.0");
