@@ -3185,6 +3185,11 @@ test("section headings pin under the sidebar head and account status sits on the
     "with Reduce transparency the covers turn opaque so rows cannot show through");
   assert.match(tokens, /prefers-reduced-transparency:\s*reduce\)\s*\{[^@]*:root\[data-glass\] \.sidebar-heading\s*\{[^}]*position:\s*sticky;[^}]*background:\s*var\(--glass-cover\)/s,
     "with Reduce transparency the headings pin again on the opaque cover");
+  const viewport = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
+  assert.match(viewport, /:root:not\(\[data-glass\]\)\s*\.app\s*\.sidebar-heading\s*\{[^}]*background:\s*var\(--frame\)/s,
+    "in opaque windows the pinned heading cover matches the frame instead of the removed rail");
+  assert.doesNotMatch(viewport, /\[data-glass\][^{]*\.sidebar-heading\s*\{[^}]*position:\s*sticky/s,
+    "no later stylesheet may pin the headings again under glass, or the tokens cascade loses and rows show through");
   const rebuild = readFileSync(new URL("./styles/frontend-rebuild.css", import.meta.url), "utf8");
   assert.match(rebuild, /\.sidebar-group > button:disabled:not\(\.active\)\s*\{[^}]*opacity:\s*1;[^}]*color:\s*var\(--disabled-ink/s,
     "disabled rows use the disabled ink without the global opacity on top");
