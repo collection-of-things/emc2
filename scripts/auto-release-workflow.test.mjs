@@ -9,8 +9,8 @@ import vm from "node:vm";
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
-test("only the budgeted CI and release workflows remain", () => {
-  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "release.yml"]);
+test("only the budgeted CI, nightly and release workflows remain", () => {
+  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "nightly.yml", "release.yml"]);
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.deepEqual(ci.match(/runs-on: \S+/g), ["runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: windows-latest"]);
   const windows = ci.split("\n  windows:\n")[1];
@@ -189,4 +189,19 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.ok(publish.indexOf("actions/checkout@") < notes);
   assert.ok(notes < publish.indexOf("name: Create the release tag"));
   assert.ok(notes < publish.indexOf("gh release create"));
+});
+
+test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {
+  const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.match(nightly, /\non:\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/);
+  assert.doesNotMatch(nightly, /\n  (push|pull_request|pull_request_target|workflow_call):/);
+  assert.match(nightly, /\npermissions:\n  contents: read\n/);
+  assert.equal(nightly.match(/contents: write/g)?.length, 1, "only publishing may write");
+  assert.match(nightly, /refs\/heads\/nightly[\s\S]*refs\/tags\/nightly[\s\S]*"\$head" != "\$published"/);
+  assert.match(nightly, /needs: source\n    if: needs\.source\.outputs\.sha != ''/);
+  assert.deepEqual(nightly.match(/runner: \S+/g), ["runner: ubuntu-latest", "runner: windows-2025", "runner: macos-15"]);
+  assert.equal(nightly.match(/ref: \$\{\{ needs\.source\.outputs\.sha \}\}/g)?.length, 1);
+  assert.doesNotMatch(nightly, /EMC2_RELEASE_VERSION|latest(-linux)?\.yml|--verify-tag|refs\/tags\/v/);
+  assert.match(nightly, /gh release create nightly [^\n]*SHA256SUMS\.txt \\\n[^\n]*--target "\$SHA" \\\n\s+--prerelease --latest=false/);
+  for (const use of nightly.match(/uses: \S+/g)) assert.ok(workflow.includes(use), `${use} is pinned as in release.yml`);
 });

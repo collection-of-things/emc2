@@ -183,6 +183,11 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
 
 ## CI and releases
 
+- [Nightly build](.github/workflows/nightly.yml) runs daily and on manual
+  dispatch. It builds the `nightly` branch only when that branch has moved
+  since the last nightly, then replaces the rolling `nightly` prerelease.
+  Pushing to `nightly` therefore publishes an unreviewed installer within a
+  day. See [ADR 0142](docs/adr/0142-nightly-prerelease-from-nightly-branch.md).
 - [Build installers and release](.github/workflows/release.yml) runs on eligible
   pushes to `main` and manual dispatch on an existing stable version tag.
   A main push can publish automatically. Include `[skip release]` in the PR

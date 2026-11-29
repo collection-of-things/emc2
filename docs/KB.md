@@ -3887,3 +3887,13 @@ children. At 760px and wider it is a clipped 12px-radius surface with an 8px
 the viewport's bottom edge. See
 [ADR 0141](adr/0141-inset-working-viewport.md). Rendered appearance and native
 materials are not verified by the synthetic tests.
+
+## Nightly prerelease
+
+`.github/workflows/nightly.yml` builds the `nightly` branch daily when its head
+differs from the `nightly` tag, for Linux x64, Windows x64 and macOS arm64, and
+replaces the rolling `nightly` prerelease without updater manifests. The
+updater and web deploy accept only stable releases. Nightly shares the stable
+app identity and data folder. See
+[ADR 0142](adr/0142-nightly-prerelease-from-nightly-branch.md). The workflow's
+first hosted run is unverified.

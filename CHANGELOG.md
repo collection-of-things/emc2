@@ -14,6 +14,10 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+### Added
+
+- Nightly builds: a daily prerelease named `nightly` with Windows, macOS (Apple silicon) and Linux installers built from the `nightly` branch. Stable installs never update to it.
+
 ### Changed
 
 - The mail list and reading pane follow Gmail more closely. At full width each email is one line, with the sender avatar and name, any tags, the subject and snippet, the date and a checkbox at the far right. Rows no longer repeat the account address, and unread mail sits on a lighter row in bold. Pointing at a row lifts it above the dividers with the actions in its own wash instead of a floating box, date headings are a single hairline, and the reader uses a regular-weight subject, a larger sender avatar, a body aligned with the sender name, star, reply and more icons beside the date, and outlined Reply, Reply all (when there are other recipients) and Forward buttons under the message. The empty attachments block is gone when an email has no known attachments.
