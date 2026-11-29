@@ -16,7 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
-- The Workspace, Mail and Accounts section headings no longer sit on a raised bar; their scroll cover matches the window frame in opaque windows and stays transparent under macOS materials.
+- The Workspace, Mail and Accounts section headings no longer sit on a raised bar; their scroll cover matches the window frame in opaque windows and stays transparent under macOS materials. ([#297](https://github.com/collection-of-things/emc2/pull/297))
 
 ## 0.2.44 - 2026-11-28
 
