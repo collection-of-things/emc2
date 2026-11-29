@@ -43,17 +43,16 @@
    inheriting the global :disabled opacity. */
 .sidebar-group > button:disabled:not(.active) { opacity: 1; color: var(--disabled-ink, var(--text-4)); }
 .sidebar-group > button:disabled:not(.active) > :is(svg, .drafts-mark, .sidebar-count) { color: inherit; }
-/* Selection is a raised pill of the working surface with a hairline edge,
-   never an outline; ink and icons stay neutral, the accent keeps to Compose
-   and the count pills. */
-.sidebar-group:not(.sidebar-accounts) > button.active { color: var(--text); font-weight: 600; }
+/* Selection is a quiet accent wash in the mark shape: visible enough to
+   orient navigation without competing with Compose. */
+.sidebar-group:not(.sidebar-accounts) > button.active { color: var(--accent-soft-ink); font-weight: 600; }
 /* The drafts mark paints with currentColor, so it takes the icons' muted ink. */
 .sidebar-group > button > .drafts-mark { color: var(--text-3); }
-.sidebar-group:not(.sidebar-accounts) > button.active > :is(svg, .drafts-mark) { color: var(--text); }
+.sidebar-group:not(.sidebar-accounts) > button.active > :is(svg, .drafts-mark) { color: var(--accent-soft-ink); }
 .sidebar-group .sliding-wash {
   border-radius: var(--radius-mark-sm);
-  background: var(--rebuild-canvas);
-  box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.06);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line));
 }
 /* The account scope's 2px accent tick is a rounded bar inset from the row's
    top and bottom, so it reads as a marker rather than a border. */
@@ -86,23 +85,22 @@
 .sidebar-footer .sidebar-settings { order: 0; width: 24px; height: 24px; }
 .sidebar-footer .sync { margin-left: 0; margin-right: auto; padding-inline: 0; font-size: calc(11px * var(--text-scale, 1)); }
 
-/* Keep search central and give the primary navigation toggle a stable slot. */
-.app-toolbar { padding-inline: var(--select-gutter) 16px; gap: 10px; }
-.app-context { flex: 0 1 calc(120px * var(--text-scale, 1)); margin-right: 0; font-size: calc(17px * var(--text-scale, 1)); }
-.app-context strong { font-weight: 650; letter-spacing: -0.02em; }
-.app-search-toolbar { margin-left: 0; gap: 6px; min-width: 0; }
-.app-search-toolbar .search { height: 34px; max-width: none; min-width: 0; border-color: var(--line); background: var(--hover); }
+/* Keep search central, with compact search actions and evenly spaced tool groups. */
+.app-toolbar { padding-inline: var(--select-gutter) 16px; gap: 8px; }
+.app-context { flex: 0 0 auto; min-width: calc(68px * var(--text-scale, 1)); margin-right: 0; font-size: calc(15px * var(--text-scale, 1)); }
+.app-context strong { font-weight: 600; letter-spacing: -0.015em; }
+.app-search-toolbar { justify-content: center; margin-left: 0; gap: 4px; min-width: 0; }
+.app-search-toolbar .search { flex: 0 1 560px; height: 34px; max-width: 560px; min-width: 180px; border-color: var(--line); background: var(--hover); }
 .app-search-toolbar .search > svg { width: calc(15px * var(--text-scale, 1)); height: calc(15px * var(--text-scale, 1)); }
 .app-search-toolbar .search:focus-within { box-shadow: 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent); }
-.app-toolbar .mail-navigation { margin-left: auto; }
-.app-toolbar :is(.icon, .commands-button) { min-height: 32px; border-radius: var(--radius-control); }
-.app-toolbar .icon { width: 32px; }
+.search-shortcuts { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }
+.search-shortcuts kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: color-mix(in srgb, var(--surface) 72%, transparent); color: var(--text-3); font-size: calc(10px * var(--text-scale, 1)); line-height: 1.4; }
+.app-toolbar .mail-navigation { margin-left: 2px; gap: 2px; }
+.app-toolbar :is(.icon, .commands-button) { width: 32px; height: 32px; min-height: 32px; padding: 0; justify-content: center; border-radius: var(--radius-control); }
 .app-toolbar .icon.on { background: var(--accent-soft); color: var(--accent-soft-ink); }
-.commands-button { flex-shrink: 0; padding-inline: 8px; gap: 6px; font-size: calc(12px * var(--text-scale, 1)); }
-@container (max-width: 640px) {
-  .commands-button { justify-content: center; width: 34px; padding-inline: 0; }
-  .commands-button > span { display: none; }
-}
+.app-toolbar .pane-tools { gap: 4px; }
+.app-toolbar .mail-navigation button { width: 32px; height: 32px; }
+.commands-button { flex-shrink: 0; color: var(--text-2); }
 :is(.mail-category-bar, .draft-account-tabs, .work-view-tabs) {
   height: 44px; border-bottom: 1px solid var(--line);
 }

@@ -46,13 +46,13 @@ export function SearchToolbar({ inputRef, query, label, invalid, disabled, comma
         }} />
       {text ? <button data-compose-access type="button" aria-label="Clear search" disabled={disabled} onClick={() => { clear(); inputRef.current?.focus(); }}>
         <Close color="currentColor" size={13} />
-      </button> : <kbd aria-hidden="true">{shortcut}</kbd>}
+      </button> : <span className="search-shortcuts" aria-hidden="true"><kbd>{shortcut}</kbd><kbd>{commandsChord()}</kbd></span>}
     </div>
     {onOptions && <button type="button" className="icon" aria-label="Search options" title="Search options" aria-expanded={optionsOpen} aria-controls={optionsOpen ? "search-options" : undefined} disabled={disabled} onClick={onOptions}><Info size={15} /></button>}
     {onSaveView && <button data-compose-access type="button" className="save-view-button" disabled={disabled || text !== query} onClick={onSaveView}>Save view</button>}
     <button data-compose-access type="button" className="commands-button" disabled={commandsDisabled} onClick={onCommands}
       aria-label="Commands" aria-haspopup="dialog" title={`Commands (${commandsChord()})`}>
-      <Keyboard size={16} /><span>Commands</span><kbd aria-hidden="true">{commandsChord()}</kbd>
+      <Keyboard size={15} />
     </button>
   </div>;
 }

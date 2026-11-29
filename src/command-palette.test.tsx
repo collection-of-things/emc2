@@ -119,8 +119,9 @@ test("Commands button shows the platform modifier", async () => {
         invalid={false} disabled={false} shortcut="/" onFocus={() => undefined} onChange={() => undefined}
         onClear={() => undefined} onCommands={() => undefined} />));
       const button = document.querySelector<HTMLButtonElement>(".commands-button")!;
-      assert.equal(button.querySelector("kbd")?.textContent, chord);
+      assert.equal(button.querySelector("kbd"), null);
       assert.equal(button.title, `Commands (${chord})`);
+      assert.deepEqual([...document.querySelectorAll(".search-shortcuts kbd")].map(key => key.textContent), ["/", chord]);
     } finally {
       await act(async () => root.unmount()); dom.window.close();
       for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

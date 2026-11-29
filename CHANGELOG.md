@@ -20,6 +20,7 @@ unversioned history without treating it as a release record.
 - Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks.
 - Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail.
 - Settings uses a larger floating window, ordinary interface controls use neutral symmetric corners while the brand mark shape stays scoped to Compose, Send and sidebar selection; the desktop composer is a larger floating panel resizable from every edge and corner. The inset working viewport now follows platform window-corner conventions with a restrained application-panel cap instead of one fixed radius.
+- The main toolbar centers a bounded search field with search and Commands shortcuts inside it, uses compact evenly spaced controls, and gives sidebar selection a quiet accent tint.
 
 ### Fixed
 

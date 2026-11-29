@@ -94,9 +94,10 @@ flush document-preview lists. In dark themes the sidebar takes the darkest
 background, below the working panes. Sidebar icons use muted ink and take the
 accent only on the selected item. See
 [ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md).
-The 52px toolbar starts with the sidebar toggle and current view. Search
-uses the leading edge of the workspace. Commands uses a keyboard icon and
-drops its text label when space is tight. History stays at the right.
+The 52px toolbar starts with the sidebar toggle and current view. Search is
+centered in the available workspace and carries the direct-search and
+Commands shortcuts in its empty trailing edge. Commands is a compact
+icon-only control beside search. History stays at the right.
 See [ADR 0111](docs/adr/0111-compact-toolbar-placement.md) for the revised placement.
 The sidebar and toolbar sit directly on the window frame with no hairline
 between them. Everything below the toolbar is one viewport using the host
