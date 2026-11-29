@@ -246,7 +246,7 @@ article.message {
   font-family: var(--font-mono);
   font-size: calc(12px * var(--text-scale, 1));
   background: var(--veil);
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   padding: 10px 12px;
   color: var(--code-ink);
   overflow-x: auto;

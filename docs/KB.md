@@ -382,8 +382,8 @@ Fastmail, Yahoo and ten more mail hosts come as bundled SVGs in
 neutral. Custom IMAP branding is read from the account's email domain only;
 the IMAP host is not sent to the renderer, so a custom domain hosted at a
 known provider keeps the generic envelope. Signature controls, tabs and
-avatars use the mark's asymmetric corner radius (`--radius-mark-sm`,
-`--radius-avatar`). Each Inbox category tints its tab icon with a fixed
+avatars use the mark's asymmetric corner radius (`--radius-avatar`), while
+ordinary controls use symmetric radii. Each Inbox category tints its tab icon with a fixed
 `--tab-*` hue; Primary uses the accent. Sidebar rows retain the 30px height,
 28px heading tracks, 16px group gaps and 10px horizontal padding from the
 sidebar/glass changes; the mark radius changes their corners only.

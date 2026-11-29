@@ -34,7 +34,7 @@
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line);
-  border-radius: var(--radius-mark);
+  border-radius: 12px;
   box-shadow: 0 8px 28px #0008;
 }
 

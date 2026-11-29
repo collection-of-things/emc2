@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Close } from "./icons";
 import { NotificationHostContext } from "./Toasts";
 
@@ -11,6 +11,7 @@ export function Dialog({
   actions,
   closeLabel = "Close dialog",
   initialFocus,
+  style,
 }: {
   title: string;
   onClose: () => void;
@@ -20,6 +21,7 @@ export function Dialog({
   actions?: ReactNode;
   closeLabel?: string;
   initialFocus?: "close";
+  style?: CSSProperties;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const registerNotifications = useContext(NotificationHostContext);
@@ -80,6 +82,7 @@ export function Dialog({
       role="dialog" aria-modal={toolbarAccess ? undefined : true} aria-label={title} data-dialog-panel={className} ref={ref}>
       <div
         className={className ? `dialog ${className}` : "dialog"}
+        style={style}
       >
         <div className="dialog-title">
           <h2>{title}</h2>

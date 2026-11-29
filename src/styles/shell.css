@@ -299,7 +299,7 @@
 .reader-empty kbd {
   font-family: var(--font-mono);
   border: 1px solid var(--line);
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   padding: 0 5px;
   color: var(--text-2);
 }
@@ -408,7 +408,7 @@
 .main-head .inbox-tabs { flex: 1; min-width: 0; align-self: stretch; margin-left: 12px; }
 .head-tools { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin-left: 12px; overflow: hidden; }
 .head-note { flex: 1; min-width: 0; margin-left: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
-.head-note button { flex-shrink: 0; height: 26px; padding: 0 8px; border: 0; border-radius: var(--radius-mark-sm); background: var(--veil); color: var(--text); font-size: inherit; }
+.head-note button { flex-shrink: 0; height: 26px; padding: 0 8px; border: 0; border-radius: var(--radius-control); background: var(--veil); color: var(--text); font-size: inherit; }
 .head-note button:hover:not(:disabled) { background: var(--veil-hover); }
 .head-note small { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex-shrink: 10; }
 .drafts-pane { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--surface); }

@@ -24,7 +24,7 @@
 .toast-slot { display: grid; flex-shrink: 0; grid-template-rows: 1fr; animation: toast-slot-in 200ms var(--ease-out); transition: grid-template-rows 200ms var(--ease-out); max-width: 100%; }
 .toast-slot > div { min-height: 0; }
 .toast-slot.leaving { grid-template-rows: 0fr; }
-.toast { display: flex; align-items: flex-start; gap: 8px; margin-block: 4px; padding: 8px; border: 0; border-radius: var(--radius-mark); color: var(--text); background: var(--raised); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 200ms var(--ease-out); }
+.toast { display: flex; align-items: flex-start; gap: 8px; margin-block: 4px; padding: 8px; border: 0; border-radius: 12px; color: var(--text); background: var(--raised); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 200ms var(--ease-out); }
 .toast-slot.leaving .toast { pointer-events: none; animation: toast-out 160ms var(--ease-out) forwards; }
 .toast-body { flex: 1; min-width: 0; align-self: center; }
 .toast-success .toast-body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }

@@ -274,7 +274,7 @@
   text-overflow: ellipsis;
   vertical-align: baseline;
   padding: 1px 6px;
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   background: var(--hover);
   font-size: calc(12px * var(--text-scale, 1));
   color: var(--text-2);
@@ -284,7 +284,7 @@
 .row-label-attention {
   overflow: visible;
   padding: 1px 6px;
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   background: var(--accent-soft);
   color: var(--accent-soft-ink);
   font-size: calc(12px * var(--text-scale, 1));
@@ -406,7 +406,7 @@
   right: 0;
   padding: 14px;
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-mark);
+  border-radius: 12px;
   background: color-mix(in srgb, var(--raised) 86%, transparent);
   backdrop-filter: blur(12px) saturate(1.2);
   box-shadow: var(--edge), var(--shadow);

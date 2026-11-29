@@ -87,6 +87,23 @@ export async function sendCompose(
     setBusy(false);
   }
 }
+export type ComposerBox = { x: number; y: number; width: number; height: number };
+type ComposerResizeDirection = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+export function resizeComposerBox(start: ComposerBox, direction: ComposerResizeDirection, dx: number, dy: number, viewport: { width: number; height: number }): ComposerBox {
+  const margin = 12, minimumWidth = 380, minimumHeight = 300;
+  const right = start.x + start.width, bottom = start.y + start.height;
+  const west = direction.includes("w"), east = direction.includes("e");
+  const north = direction.includes("n"), south = direction.includes("s");
+  const maximumWidth = Math.max(minimumWidth, Math.min(viewport.width - margin * 2, west ? right - margin : viewport.width - start.x - margin));
+  const maximumHeight = Math.max(minimumHeight, Math.min(viewport.height - margin * 2, north ? bottom - margin : viewport.height - start.y - margin));
+  const width = Math.min(maximumWidth, Math.max(minimumWidth, start.width + (east ? dx : 0) - (west ? dx : 0)));
+  const height = Math.min(maximumHeight, Math.max(minimumHeight, start.height + (south ? dy : 0) - (north ? dy : 0)));
+  const x = Math.min(Math.max(west ? right - width : start.x, margin), Math.max(margin, viewport.width - width - margin));
+  const y = Math.min(Math.max(north ? bottom - height : start.y, margin), Math.max(margin, viewport.height - height - margin));
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
 function WindowGlyph({ kind }: { kind: "minimize" | "expand" | "collapse" | "pop-out" }) {
   const path = {
     minimize: "M4 12h8",
@@ -140,6 +157,8 @@ export function ComposePanel({
   const { on: privacy } = useContext(PrivacyContext);
   const [scheduleAt, setScheduleAt] = useState<number | undefined>(initialScheduleAt);
   const [windowSize, setWindowSize] = useState<"docked" | "minimized" | "expanded">("docked");
+  const [composerBox, setComposerBox] = useState<ComposerBox | null>(null);
+  const resizing = useRef<{ direction: ComposerResizeDirection; pointerId: number; startX: number; startY: number; start: ComposerBox } | null>(null);
   const sourceKey = useMemo(() => mailBodyKey(source), [source]);
   const footerActions = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -199,6 +218,29 @@ export function ComposePanel({
     finally { filesBusy.current = false; setLoadingFiles(false); } })();
     onAttachmentTask?.(task); await task.catch(() => {});
   };
+  const resizable = !inline && windowSize === "docked";
+  const beginResize = (event: React.PointerEvent<HTMLElement>, direction: ComposerResizeDirection) => {
+    if (!resizable) return;
+    event.preventDefault(); event.stopPropagation();
+    const panel = event.currentTarget.closest<HTMLElement>(".compose-dialog");
+    const rect = panel?.getBoundingClientRect();
+    if (!rect) return;
+    const start = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    resizing.current = { direction, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, start };
+    setComposerBox(start);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const moveResize = (event: React.PointerEvent<HTMLElement>) => {
+    const active = resizing.current;
+    if (!active || event.pointerId !== active.pointerId) return;
+    event.preventDefault();
+    setComposerBox(resizeComposerBox(active.start, active.direction, event.clientX - active.startX, event.clientY - active.startY,
+      { width: window.innerWidth || active.start.x + active.start.width, height: window.innerHeight || active.start.y + active.start.height }));
+  };
+  const endResize = (event: React.PointerEvent<HTMLElement>) => {
+    if (resizing.current?.pointerId === event.pointerId) resizing.current = null;
+  };
+
   return (
     <Dialog
       toolbarAccess
@@ -208,10 +250,11 @@ export function ComposePanel({
           <button type="button" className="icon compose-window-action" title={windowSize === "minimized" ? "Restore" : "Minimize"} aria-label={windowSize === "minimized" ? "Restore message window" : "Minimize message window"}
             onClick={() => setWindowSize(windowSize === "minimized" ? "docked" : "minimized")}><WindowGlyph kind="minimize" /></button>
           <button type="button" className="icon compose-window-action" title={windowSize === "expanded" ? "Exit full screen" : "Full screen"} aria-label={windowSize === "expanded" ? "Exit full screen" : "Full screen"}
-            onClick={() => setWindowSize(windowSize === "expanded" ? "docked" : "expanded")}><WindowGlyph kind={windowSize === "expanded" ? "collapse" : "expand"} /></button>
+            onClick={() => { setComposerBox(null); setWindowSize(windowSize === "expanded" ? "docked" : "expanded"); }}><WindowGlyph kind={windowSize === "expanded" ? "collapse" : "expand"} /></button>
         </>}
       title={source || draft.inReplyTo ? "Reply" : "New message"}
-      className={["compose-dialog", inline ? "compose-inline" : source ? "compose-with-context" : "", !inline && windowSize !== "docked" ? `compose-${windowSize}` : ""].filter(Boolean).join(" ")}
+      className={["compose-dialog", inline ? "compose-inline" : source ? "compose-with-context" : "", !inline && windowSize !== "docked" ? `compose-${windowSize}` : "", composerBox && resizable ? "compose-resized" : ""].filter(Boolean).join(" ")}
+      style={composerBox && resizable ? { position: "fixed", left: composerBox.x, top: composerBox.y, width: composerBox.width, height: composerBox.height, maxHeight: "none" } : undefined}
       onClose={() => { if (!busy && !loadingFiles) onClose(); }}
     >
       <div className={source ? "compose-layout compose-reply-layout" : "compose-layout"}>
@@ -341,6 +384,14 @@ export function ComposePanel({
         </div>
       </form>
       </div>
+      {resizable && (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const).map(direction => <button
+        type="button" tabIndex={-1} aria-hidden="true" key={direction}
+        className={`compose-resize-handle compose-resize-${direction}`}
+        onPointerDown={(event) => beginResize(event, direction)}
+        onPointerMove={moveResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+      />)}
     </Dialog>
   );
 }

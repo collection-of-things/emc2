@@ -38,7 +38,7 @@
   overflow: auto;
   padding: 24px 28px 28px;
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-mark-lg);
+  border-radius: 14px;
   background: color-mix(in srgb, var(--surface) 82%, transparent);
   backdrop-filter: blur(16px) saturate(1.2);
   box-shadow: var(--edge), var(--shadow-dialog);
@@ -77,7 +77,7 @@
 /* The envelope is one filled band; fields inside are separated by a hairline
    only. */
 .compose-envelope {
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   background: var(--hover);
 }
 /* Envelope rows share one 36px line; the labels take a 12px inset from the

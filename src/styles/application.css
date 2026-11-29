@@ -7,7 +7,7 @@
   min-height: 34px;
   padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   color: var(--primary-ink);
   background: var(--primary-fill);
   font-weight: 500;
@@ -143,7 +143,7 @@
 .compose-scroll { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: 0 24px; overflow-y: auto; }
 .compose-dialog .compose-envelope { border-top: 0; }
 .compose-dialog .compose-form :is(input, select) { padding: 14px 0; }
-.compose-dialog .compose-form textarea { flex: 1 0 180px; min-height: 180px; margin: 12px 0; padding: 12px 14px 12px 12px; border: 0; border-radius: var(--radius-mark-sm); resize: vertical; font-size: calc(13px * var(--text-scale, 1)); }
+.compose-dialog .compose-form textarea { flex: 1 0 180px; min-height: 180px; margin: 12px 0; padding: 12px 14px 12px 12px; border: 0; border-radius: var(--radius-control); resize: none; font-size: calc(13px * var(--text-scale, 1)); }
 .compose-dialog .compose-form textarea:focus-visible { box-shadow: inset 2px 0 0 0 var(--accent); }
 .compose-dialog .compose-extras { gap: 6px; padding-bottom: 12px; padding-left: 12px; }
 .compose-dialog .compose-extras:empty { display: none; }
@@ -503,7 +503,7 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 .compose-dialog .compose-footer { padding: 8px 18px; }
 .compose-dialog .compose-format { margin-top: 3px; }
 .compose-format-tools { display: flex; align-items: center; flex-wrap: wrap; flex-shrink: 0; gap: 2px; min-height: 30px; padding-block: 3px; border-block: 1px solid var(--line); }
-.compose-format-tools button { min-width: 28px; height: 28px; padding: 0 8px; color: var(--text-2); font-size: calc(13px * var(--text-scale, 1)); border-radius: var(--radius-mark-sm); }
+.compose-format-tools button { min-width: 28px; height: 28px; padding: 0 8px; color: var(--text-2); font-size: calc(13px * var(--text-scale, 1)); border-radius: var(--radius-control); }
 .compose-format-tools button:hover:not(:disabled) { background: var(--hover); }
 .compose-format-divider { align-self: center; flex-shrink: 0; width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
 .compose-format-tools button[aria-label="Bold"] { font-weight: 500; }

@@ -576,12 +576,12 @@
 .app .dialog.settings-dialog {
   display: flex;
   flex-direction: column;
-  width: 960px;
-  height: min(720px, calc(100dvh - 48px));
+  width: min(1180px, calc(100vw - 64px));
+  height: min(880px, calc(100dvh - 48px));
   max-height: calc(100dvh - 48px);
   padding: 0;
   overflow: hidden;
-  border-radius: var(--radius-mark-lg);
+  border-radius: 14px;
 }
 .settings-dialog > .dialog-title {
   flex-shrink: 0;
@@ -611,14 +611,15 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 24px 32px;
+  padding: 24px 32px 40px;
+  max-width: 860px;
   /* The last 16px fade into the surface so cut-off content reads as more below. */
   mask-image: linear-gradient(180deg, #000 calc(100% - 16px), transparent);
 }
 .settings-dialog .settings-row:not(.stacked) { flex-wrap: wrap; }
 .settings-dialog .settings-row > :is(input, select) { max-width: 100%; }
 .desktop .dialog-backdrop:has(> .settings-dialog) { padding-top: 64px; padding-bottom: 16px; }
-.desktop .dialog.settings-dialog { height: min(720px, calc(100dvh - 80px)); max-height: calc(100dvh - 80px); }
+.desktop .dialog.settings-dialog { height: min(880px, calc(100dvh - 80px)); max-height: calc(100dvh - 80px); }
 @container (max-width: 680px) {
   .settings-dialog .settings { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .settings-dialog .settings-navigation { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 28dvh; padding: 10px; border-right: 0; border-bottom: 1px solid var(--line); }

@@ -198,7 +198,7 @@ input[type="checkbox"][role="switch"]:disabled {
   display: grid;
   place-items: center;
   margin-bottom: 2px;
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   background: var(--accent-soft);
   color: var(--accent-soft-ink);
 }
@@ -245,7 +245,7 @@ input[type="checkbox"][role="switch"]:disabled {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-mark);
+  border-radius: 12px;
   background: var(--avatar-0);
   color: var(--avatar-0-ink);
 }
@@ -406,7 +406,7 @@ input[type="checkbox"][role="switch"]:disabled {
   gap: 6px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--radius-mark-sm);
+  border-radius: var(--radius-control);
   background: var(--veil);
   color: var(--text);
   font-size: calc(13px * var(--text-scale, 1));

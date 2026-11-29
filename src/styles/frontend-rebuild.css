@@ -29,7 +29,7 @@
 .sidebar-content { padding: 6px 12px 16px; }
 .sidebar-primary > .primary-button.new-message:first-of-type {
   min-height: 38px; height: auto; justify-content: flex-start;
-  gap: 10px; padding: 8px 12px; text-transform: none; border-radius: var(--radius-mark-sm);
+  gap: 10px; padding: 8px 12px; text-transform: none; border-radius: var(--radius-control);
 }
 .sidebar-primary > .new-message svg { color: inherit; }
 .drafts-mark { width: 16px; height: 16px; flex-shrink: 0; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
@@ -38,7 +38,7 @@
    chevron shows on hover, on focus and while folded. */
 .sidebar-heading button { min-height: calc(28px * var(--text-scale, 1)); padding: 0 10px; color: var(--text-3); }
 .sidebar-heading button:hover { color: var(--text-2); }
-.sidebar-group > button { min-height: calc(30px * var(--text-scale, 1)); padding-inline: 10px; gap: 10px; border-radius: var(--radius-mark-sm); font-size: calc(13px * var(--text-scale, 1)); }
+.sidebar-group > button { min-height: calc(30px * var(--text-scale, 1)); padding-inline: 10px; gap: 10px; border-radius: var(--radius-control); font-size: calc(13px * var(--text-scale, 1)); }
 /* Disabled rows take --disabled-ink alone, like Settings, instead of also
    inheriting the global :disabled opacity. */
 .sidebar-group > button:disabled:not(.active) { opacity: 1; color: var(--disabled-ink, var(--text-4)); }
@@ -72,9 +72,9 @@
 .sidebar-account-footer { flex-shrink: 0; width: var(--sidebar); padding: 8px 12px 4px; border-top: 1px solid var(--line); }
 /* The account card's icon aligns to the first text line so a wrapped second
    line doesn't drop it mid-cell. */
-.sidebar-account-card { display: flex; align-items: flex-start; width: 100%; min-height: 44px; gap: 10px; padding: 4px; border-radius: var(--radius-mark-sm); }
+.sidebar-account-card { display: flex; align-items: flex-start; width: 100%; min-height: 44px; gap: 10px; padding: 4px; border-radius: var(--radius-control); }
 .sidebar-account-card:hover { background: var(--hover); }
-.sidebar-account-avatar { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; margin-top: 1px; border: 1px solid var(--line); border-radius: var(--radius-mark-sm); background: var(--surface); color: var(--text-3); }
+.sidebar-account-avatar { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; margin-top: 1px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--text-3); }
 .sidebar-account-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sidebar-account-text > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The connected-accounts line may wrap to two lines; the card grows to fit. */
@@ -110,7 +110,7 @@
 .mail-category-bar { padding-inline: var(--select-gutter) 24px; column-gap: 12px; container-type: inline-size; container-name: category-bar; }
 .mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs { gap: 6px; }
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) button {
-  min-height: 32px; height: auto; align-self: center; padding-inline: 9px; border-radius: var(--radius-mark-sm); font-size: calc(12px * var(--text-scale, 1)); font-weight: 500;
+  min-height: 32px; height: auto; align-self: center; padding-inline: 9px; border-radius: var(--radius-control); font-size: calc(12px * var(--text-scale, 1)); font-weight: 500;
 }
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) button:hover:not(:disabled) { background: var(--hover); }
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) :is(button.active, button[aria-pressed="true"]) {
@@ -521,20 +521,19 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
    composer. */
 @media (min-width: 761px) {
   .app .dialog-backdrop:has(> .compose-dialog), .app[data-view] .dialog-backdrop:has(> .compose-dialog) {
-    inset: auto 16px 0 auto;
+    inset: auto 20px 20px auto;
     display: block;
     padding: 0;
   }
   .app .dialog.compose-dialog, .app:has(.sidebar.closed) .compose-dialog {
-    width: min(540px, calc(100vw - 32px));
-    height: min(520px, calc(100dvh - 96px));
+    width: min(640px, calc(100vw - 40px));
+    height: min(620px, calc(100dvh - 96px));
     overflow: hidden;
     border: 1px solid var(--line-2);
-    border-bottom: 0;
-    border-radius: 8px 8px 0 0;
+    border-radius: 14px;
     box-shadow: 0 8px 10px 1px rgb(0 0 0 / 0.14), 0 3px 14px 2px rgb(0 0 0 / 0.12), 0 5px 5px -3px rgb(0 0 0 / 0.2);
   }
-  .app .compose-dialog.compose-minimized { width: 280px; height: auto; }
+  .app .compose-dialog.compose-minimized { width: 320px; height: auto; }
   .compose-dialog.compose-minimized > .compose-layout { display: none; }
   .app .dialog-backdrop:has(> .compose-expanded) { inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.4); }
   .app .compose-dialog.compose-expanded { width: min(1000px, calc(100vw - 96px)); height: calc(100dvh - 96px); border-bottom: 1px solid var(--line-2); border-radius: 8px; }
@@ -565,6 +564,23 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
   .compose-dialog .compose-actions { display: flex; align-items: center; gap: 4px; }
   .compose-dialog .compose-send { border-radius: 18px 0 0 18px; padding-inline: 22px; }
   .compose-dialog .compose-actions > .compose-schedule { height: 34px; padding: 0 12px; border-radius: 0 18px 18px 0; background: var(--accent); color: var(--primary-ink); border: 0; border-left: 1px solid rgb(0 0 0 / 0.2); font-weight: 500; }
+  .app .compose-dialog { position: relative; }
+  .app .compose-dialog.compose-resized { position: fixed; z-index: 12; margin: 0; border: 1px solid var(--line-2); border-radius: 14px; }
+  .compose-resize-handle { position: absolute; z-index: 6; width: auto; height: auto; min-width: 0; min-height: 0; padding: 0; border: 0; background: transparent; touch-action: none; }
+  .compose-resize-handle:focus { outline: none; }
+  .compose-resize-n, .compose-resize-s { left: 14px; right: 14px; height: 12px; cursor: ns-resize; }
+  .compose-resize-n { top: 0; }
+  .compose-resize-s { bottom: 0; }
+  .compose-resize-e, .compose-resize-w { top: 14px; bottom: 14px; width: 12px; cursor: ew-resize; }
+  .compose-resize-e { right: 0; }
+  .compose-resize-w { left: 0; }
+  .compose-resize-ne, .compose-resize-nw, .compose-resize-se, .compose-resize-sw { width: 18px; height: 18px; }
+  .compose-resize-ne { top: 0; right: 0; cursor: nesw-resize; }
+  .compose-resize-nw { top: 0; left: 0; cursor: nwse-resize; }
+  .compose-resize-se { right: 0; bottom: 0; cursor: nwse-resize; }
+  .compose-resize-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+  .compose-dialog.compose-minimized .compose-resize-handle { display: none; }
+
   .compose-dialog .compose-save-status { margin: 0 auto 0 12px; }
   .compose-dialog .compose-keep { display: none; }
   .compose-dialog .compose-discard { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-2); }
