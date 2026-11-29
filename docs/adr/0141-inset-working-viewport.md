@@ -16,9 +16,13 @@ separated from both, on macOS and Windows, without a rendering cost.
 - The app paints the frame color once. The sidebar and the 52px toolbar sit
   on it with no hairline between them or beneath the toolbar.
 - Everything below the toolbar is wrapped in `.app-viewport`: a 12px-radius
-  surface with a 1px edge and an 8px gap to the right and bottom window
-  edges. It meets the sidebar directly and takes the same 8px gap on its left
-  while the sidebar is collapsed.
+  surface with a 1px edge and a uniform 8px gap on every side, so it floats
+  separated from both the toolbar and the sidebar. The toolbar and the strips
+  around the viewport are one continuous frame mat.
+- The sidebar is a lighter translucent tint over the mat, in opaque and
+  material windows alike.
+- Appearance offers Inset (the default above) and Flush, which drops only the
+  right and bottom window-edge gaps. The choice is stored on the device.
 - The viewport clips its panes with `overflow: hidden`. It adds no backdrop
   filter, mask or animated shadow; the only new transition is the left margin
   that follows the existing sidebar spring.
@@ -35,7 +39,7 @@ and the one-tint rule for the working column under glass.
 
 ## Consequences
 
-The working area loses 8px on the right and bottom and its corners are
+The working area loses 8px on each side and its corners are
 rounded, so pane content must not rely on the square window corner. Under
 glass the viewport reads more solid than the frame. `--radius-pane` is now
 12px and `--frame-gap` holds the gap.
