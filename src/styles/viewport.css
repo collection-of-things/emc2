@@ -56,10 +56,15 @@
     box-shadow: none;
   }
 
-  /* Under an OS material the frame keeps the single window tint and the
-     viewport adds one more layer, so mail reads on a steadier surface. */
+  /* Under an OS material the chrome — sidebar, header and the mat around the
+     viewport — is the transparent part. The viewport stays a solid surface,
+     so mail never composits over the desktop. The sidebar tint weakens so the
+     material reads through it. */
+  :root[data-glass] {
+    --sidebar-tint: color-mix(in srgb, var(--surface) 34%, transparent);
+  }
   :root[data-glass] .app-viewport {
-    background: color-mix(in srgb, var(--surface) 45%, transparent);
+    background: var(--rebuild-canvas);
     box-shadow: none;
   }
 }

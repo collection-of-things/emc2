@@ -26,9 +26,9 @@ separated from both, on macOS and Windows, without a rendering cost.
 - The viewport clips its panes with `overflow: hidden`. It adds no backdrop
   filter, mask or animated shadow; the only new transition is the left margin
   that follows the existing sidebar spring.
-- With an OS material, the frame keeps the single window tint and the
-  viewport adds one further surface layer. With Reduce transparency the frame
-  and viewport use their opaque colors.
+- With an OS material the chrome — sidebar, header and the mat — is the
+  transparent part and the viewport stays a solid surface. With Reduce
+  transparency everything uses opaque colors.
 - The docked composer window rests on the viewport's bottom edge, 16px in
   from its right edge. The expanded composer keeps its centered full-screen backdrop.
 - Windows below 760px keep the flush phone layout.
