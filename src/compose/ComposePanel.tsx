@@ -3,7 +3,7 @@ import { ScheduleTime } from "./ScheduleTime";
 import { followUpPreset } from "../../shared/follow-up-presets";
 import { ATTACHMENT_BYTES, ATTACHMENT_COUNT, attachmentSize } from "../../shared/attachments";
 import { RichBody } from "./RichBody";
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { Account, Mail, DraftAttachment } from "../../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../../shared/mail-features";
 import { MailPrivacy, PrivacyContext, Redact } from "../ui/Privacy";
@@ -159,6 +159,15 @@ export function ComposePanel({
   const [windowSize, setWindowSize] = useState<"docked" | "minimized" | "expanded">("docked");
   const [composerBox, setComposerBox] = useState<ComposerBox | null>(null);
   const resizing = useRef<{ direction: ComposerResizeDirection; pointerId: number; startX: number; startY: number; start: ComposerBox } | null>(null);
+  useEffect(() => {
+    const clampToWindow = () => setComposerBox(box => {
+      if (!box) return box;
+      if (window.innerWidth < 761) return null;
+      return resizeComposerBox(box, "se", 0, 0, { width: window.innerWidth, height: window.innerHeight });
+    });
+    window.addEventListener("resize", clampToWindow);
+    return () => window.removeEventListener("resize", clampToWindow);
+  }, []);
   const sourceKey = useMemo(() => mailBodyKey(source), [source]);
   const footerActions = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

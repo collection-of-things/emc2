@@ -199,4 +199,6 @@ test("composer resize geometry works from every edge and corner within viewport 
   assert.equal(resizeComposerBox(start, "w", 1000, 0, viewport).width, 380, "west resizing stops at the minimum width");
   const east = resizeComposerBox({ ...start, x: 600 }, "e", 500, 0, viewport);
   assert.equal(east.x + east.width, viewport.width - 12, "east resizing stops inside the viewport");
+  const narrowed = resizeComposerBox({ x: 900, y: 200, width: 640, height: 500 }, "se", 0, 0, { width: 1000, height: 900 });
+  assert.equal(narrowed.x + narrowed.width <= 988, true, "a resized composer is clamped back into a narrower window");
 });
