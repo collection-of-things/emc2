@@ -44,23 +44,13 @@
     background: color-mix(in srgb, var(--surface) 45%, transparent);
     box-shadow: none;
   }
-
-  /* The docked composer covers the reading side of the viewport, inside its
-     edge, and follows its outer corners. */
-  :root .app .dialog-backdrop.compose-backdrop {
-    top: calc(var(--app-header-height) + 1px);
-    right: calc(var(--frame-gap) + 1px);
+}
+/* The docked composer rests on the viewport's bottom edge, not the window's. */
+@media (min-width: 761px) {
+  :root .app .dialog-backdrop:has(> .compose-dialog:not(.compose-expanded)) {
+    right: calc(16px + var(--frame-gap));
     bottom: calc(var(--frame-gap) + 1px);
   }
-  :root .app:has(.sidebar.closed) .dialog-backdrop.compose-backdrop { left: calc(var(--frame-gap) + 1px); }
-  .dialog.compose-dialog,
-  .compose-dialog .compose-footer { border-bottom-right-radius: calc(var(--radius-pane) - 1px); }
-  .dialog.compose-dialog { border-top-right-radius: calc(var(--radius-pane) - 1px); }
-  .dialog.compose-with-context { border-left: 0; border-radius: calc(var(--radius-pane) - 1px); }
-  .compose-with-context .compose-footer { border-bottom-left-radius: calc(var(--radius-pane) - 1px); }
-  /* A composer that starts beneath the draft tabs or the category bar has no
-     viewport corner above it. */
-  .app[data-view="drafts"] .dialog.compose-dialog { border-top-left-radius: 0; border-top-right-radius: 0; }
 }
 @media (width >= 760px) and (prefers-reduced-transparency: reduce) {
   :root[data-glass] .app { background: var(--frame); }
@@ -68,7 +58,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .app-viewport { transition: none; }
-}
-@media (width >= 1200px) {
-  .app:has(.mail-category-bar .inbox-tabs) .dialog.compose-dialog:not(.compose-with-context) { border-top-right-radius: 0; }
 }

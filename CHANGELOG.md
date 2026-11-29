@@ -20,7 +20,7 @@ unversioned history without treating it as a release record.
 
 - New messages open in a compact Gmail-style window docked to the bottom-right corner, with minimize, expand and close in its title bar and Send, Send later and the formatting tools along the bottom. Replies open inline under the email they answer, without repeating it, and can pop out to the corner window. Notices raised while composing sit at the bottom left, clear of Send later. Phones keep the full-screen composer.
 
-- The sidebar and toolbar now sit on the window frame, and mail, work views and the composer share one rounded viewport inset from the window edge. Sidebar sections keep their order.
+- The sidebar and toolbar now sit on the window frame, and mail and work views share one rounded viewport inset from the window edge; the docked composer rests on its bottom edge. Sidebar sections keep their order.
 
 ### Fixed
 

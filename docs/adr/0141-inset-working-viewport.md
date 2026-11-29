@@ -25,8 +25,8 @@ separated from both, on macOS and Windows, without a rendering cost.
 - With an OS material, the frame keeps the single window tint and the
   viewport adds one further surface layer. With Reduce transparency the frame
   and viewport use their opaque colors.
-- The docked composer sits inside the viewport edge and takes its outer
-  corners.
+- The docked composer window rests on the viewport's bottom edge, 16px in
+  from its right edge. The expanded composer stays centered on the window.
 - Windows below 760px keep the flush phone layout.
 - Sidebar content and group order (Workspace, Mail, Accounts) are unchanged.
 
