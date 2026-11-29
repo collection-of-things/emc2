@@ -556,7 +556,7 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
   /* Gmail's bottom bar: Send and Send later, formatting and files above it,
      the save state, then Delete draft at the far end. Close keeps the draft. */
   .compose-dialog .compose-scroll { display: flex; flex-direction: column; }
-  .compose-dialog .compose-body-scope { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+  .compose-dialog .compose-body-scope { display: flex; flex: 1 0 auto; flex-direction: column; min-height: 0; }
   .compose-dialog .compose-body-scope > :is(.compose-format-tools, .compose-link-controls) { order: 1; }
   .compose-dialog .compose-scroll > .compose-extras { order: 2; }
   .compose-dialog .compose-scroll > .compose-toolbar { order: 3; min-height: 32px; }
