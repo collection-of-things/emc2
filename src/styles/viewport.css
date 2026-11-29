@@ -41,6 +41,12 @@
      the material, so the heading stays transparent instead. */
   :root:not([data-glass]) .app .sidebar-heading { background: var(--frame); }
   :root[data-glass] .app .sidebar-heading { background: transparent; }
+  /* Reduce transparency turns the window material solid while data-glass
+     stays set, so the transparent cover would let scrolled rows show through
+     the pinned headings; the frame color is the closest solid stand-in. */
+  @media (prefers-reduced-transparency: reduce) {
+    :root[data-glass] .app .sidebar-heading { background: var(--frame); }
+  }
   .app-viewport {
     position: relative;
     margin: var(--frame-gap);
