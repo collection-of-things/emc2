@@ -37,16 +37,11 @@
   :root:not([data-glass]) .app .sidebar { background: transparent; }
   /* The sticky section-heading cover still needs to hide scrolled rows, but
      the old rail color reads as a bar now that the rail is gone: match the
-     mat in opaque windows. Under materials no solid color can stand in for
-     the material, so the heading stays transparent instead. */
+     mat in opaque windows. */
   :root:not([data-glass]) .app .sidebar-heading { background: var(--frame); }
-  :root[data-glass] .app .sidebar-heading { background: transparent; }
-  /* Reduce transparency turns the window material solid while data-glass
-     stays set, so the transparent cover would let scrolled rows show through
-     the pinned headings; the frame color is the closest solid stand-in. */
-  @media (prefers-reduced-transparency: reduce) {
-    :root[data-glass] .app .sidebar-heading { background: var(--frame); }
-  }
+  /* Glass needs no rule here: tokens.css already unpins the headings so they
+     scroll with their rows, and pins them on an opaque cover only when Reduce
+     transparency makes the material solid. */
   .app-viewport {
     position: relative;
     margin: var(--frame-gap);
