@@ -14,6 +14,10 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+### Fixed
+
+- The Workspace, Mail and Accounts section headings no longer sit on a raised bar; their scroll cover matches the window frame in opaque windows and stays transparent under macOS materials.
+
 ## 0.2.44 - 2026-11-28
 
 ### Added
