@@ -684,6 +684,8 @@ export function App() {
   };
   const hasListControls = accountFilter !== "all" || labelFilter !== "all" || !!query ||
     readFilter !== "all" || relevanceFilter !== "all" || sort !== "newest";
+  const controlsHideMail = labelFilter !== "all" || !!query.trim() ||
+    readFilter !== "all" || relevanceFilter !== "all";
   const resetListControls = () => {
     if (navigate({ accountFilter: "all", labelFilter: "all", query: "", readFilter: "all",
       relevanceFilter: "all", sort: "newest", selectedId: null, opened: false })) setSearching(false);
@@ -1713,7 +1715,7 @@ export function App() {
                     loadError={mailLoadError}
                     onRetry={() => { void reload().catch(error => setNotice(error.message)); }}
                     hasAccounts={state.accounts.length > 0}
-                    filtered={hasListControls && !emptyBeforeListControls}
+                    filtered={hasListControls && (controlsHideMail || !emptyBeforeListControls)}
                     title={view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No emails handled yet" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
                     body={view === "handled" ? "Mark an email handled when it no longer needs you. It leaves the Inbox only in Emc² and can return anytime." : undefined}
                     clearName={view === "inbox" ? tabName(tab) : undefined}

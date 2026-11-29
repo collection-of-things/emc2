@@ -1075,6 +1075,12 @@ test("Handled stays visible with an explanatory empty state", async () => {
     const scoped = app.container.querySelector(".empty")!;
     assert.match(scoped.textContent!, /No emails handled yet/);
     assert.match(scoped.textContent!, /leaves the Inbox only in Emc²/);
+    await app.input(app.container.querySelector<HTMLInputElement>(".search input")!, "ALPHA");
+    await app.click(app.button("Handled"));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 145)); });
+    const searched = app.container.querySelector(".empty")!;
+    assert.match(searched.textContent!, /No matching mail/);
+    assert.match(searched.textContent!, /Search all cached mail/);
   } finally { await app.close(); }
 });
 
