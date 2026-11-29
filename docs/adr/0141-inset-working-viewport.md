@@ -18,11 +18,13 @@ separated from both, on macOS and Windows, without a rendering cost.
 - Everything below the toolbar is wrapped in `.app-viewport`: a surface with
   a 1px edge and a uniform 8px gap on every side, so it floats separated from
   both the toolbar and the sidebar. Its radius follows the host platform's
-  window corner radius: the running macOS release's default (10px before
-  macOS 26, 26px on macOS 26, 20px on macOS 27), 8px on Windows 11, square on
-  older Windows, and a neutral 8px fallback on Linux and the browser because
-  Linux has no single desktop radius. Electron does not expose the compositor's
-  exact radius; the native frame still owns the actual outer clipping. The toolbar
+  window-corner language within an application-panel cap: 10px on macOS before
+  macOS 26, 14px on newer macOS, 8px on Windows 11, square on older Windows,
+  and a neutral 8px fallback on Linux and the browser because Linux has no
+  single desktop radius. The larger macOS 26/27 system radii are intentionally
+  capped because they are outer-window values and read too strongly on the
+  inset working surface. Electron does not expose the compositor's exact radius;
+  the native frame still owns the actual outer clipping. The toolbar
   and the strips around the viewport are one continuous frame mat.
 - The sidebar, header and mat are one continuous surface in opaque and
   material windows alike; the floating viewport is the only distinct

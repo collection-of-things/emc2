@@ -8,10 +8,11 @@ const windowsBuild = process.platform === "win32" ? systemVersion[2] || 0 : 0;
 contextBridge.exposeInMainWorld("desktop", {
   platform: process.platform,
   // Electron does not expose the compositor's exact corner radius. These values
-  // follow the operating system's default radius closely enough for the inset
-  // viewport; the native frame still performs the outer clipping. Linux has no
-  // single desktop default, so it uses the neutral 8px fallback.
-  windowRadius: process.platform === "darwin" ? (systemMajor >= 27 ? 20 : systemMajor >= 26 ? 26 : 10) :
+  // follow the operating system's radius, but cap the larger Liquid Glass
+  // values so the inset viewport keeps a quieter application-panel curve. The
+  // native frame still performs the outer clipping. Linux has no single desktop
+  // default, so it uses the neutral 8px fallback.
+  windowRadius: process.platform === "darwin" ? Math.min(systemMajor >= 27 ? 20 : systemMajor >= 26 ? 26 : 10, 14) :
     process.platform === "win32" ? (windowsBuild >= 22000 ? 8 : 0) : 8,
   workspaceBackup: {
     save: (encrypted: string) => ipcRenderer.invoke("workspace-backup-save", encrypted),

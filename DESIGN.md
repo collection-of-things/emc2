@@ -100,9 +100,9 @@ drops its text label when space is tight. History stays at the right.
 See [ADR 0111](docs/adr/0111-compact-toolbar-placement.md) for the revised placement.
 The sidebar and toolbar sit directly on the window frame with no hairline
 between them. Everything below the toolbar is one viewport using the host
-platform's window corner radius — the macOS default for the running release
-(10px before macOS 26, 26px on macOS 26, 20px on macOS 27), 8px on Windows 11,
-square on older Windows and a neutral 8px fallback on Linux and the browser — with
+platform's window-corner language within an application-panel cap — 10px on
+macOS before macOS 26, 14px on newer macOS, 8px on Windows 11, square on older
+Windows and a neutral 8px fallback on Linux and the browser — with
 a 1px edge and an 8px gap to the right and bottom window edges; it keeps the
 same gap on its left while the sidebar is collapsed. Panes inside the viewport
 keep their hairlines. Under an OS material the viewport adds one surface layer

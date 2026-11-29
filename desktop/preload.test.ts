@@ -89,8 +89,8 @@ test("preload exposes the platform window corner radius for the inset viewport",
   const source = transformSync(readFileSync(new URL("./preload.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code;
   for (const [platform, version, expected] of [
     ["darwin", "15.5.0", 10],
-    ["darwin", "26.6.2", 26],
-    ["darwin", "27.0.0", 20],
+    ["darwin", "26.6.2", 14],
+    ["darwin", "27.0.0", 14],
     ["linux", "6.0.0", 8],
     ["win32", "10.0.19045", 0],
     ["win32", "10.0.22631", 8],
