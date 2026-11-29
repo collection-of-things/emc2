@@ -53,6 +53,7 @@
   }
   :root .app .dialog-backdrop:has(.compose-expanded) {
     inset: 0;
+    display: grid;
   }
 }
 @media (width >= 760px) and (prefers-reduced-transparency: reduce) {
