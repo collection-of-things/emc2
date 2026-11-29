@@ -320,8 +320,8 @@ test("the working viewport is one clipped rounded surface inset from the window 
     "the viewport clips its panes inside a uniform gap that separates it from the header and sidebar");
   assert.match(desktop, /\.app\.frame-flush \.app-viewport\s*\{[^}]*margin-right:\s*0;[^}]*margin-bottom:\s*0;/s,
     "the flush choice drops only the right and bottom window-edge gaps");
-  assert.match(desktop, /:root \.app \.sidebar\s*\{\s*background:\s*var\(--sidebar-tint\)/,
-    "the sidebar tint outranks the opaque rail and glass rules, so it floats over the frame in every window");
+  assert.match(desktop, /:root:not\(\[data-glass\]\) \.app \.sidebar\s*\{\s*background:\s*var\(--sidebar-tint\)/,
+    "the sidebar tint outranks the opaque rail while glass keeps the chrome one continuous transparent surface");
   assert.match(desktop, /\.sidebar\s*\{\s*border-right:\s*0;?\s*\}[^}]*\.app-toolbar\s*\{\s*border-bottom:\s*0/s,
     "the sidebar and toolbar share the frame without hairlines");
   assert.doesNotMatch(css, /backdrop-filter|mask|filter:/, "the frame adds no blur or mask");

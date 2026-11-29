@@ -19,8 +19,9 @@ separated from both, on macOS and Windows, without a rendering cost.
   surface with a 1px edge and a uniform 8px gap on every side, so it floats
   separated from both the toolbar and the sidebar. The toolbar and the strips
   around the viewport are one continuous frame mat.
-- The sidebar is a lighter translucent tint over the mat, in opaque and
-  material windows alike.
+- The sidebar is a lighter translucent tint over the mat in opaque windows.
+  In material windows the sidebar, header and mat are one continuous
+  transparent surface.
 - Appearance offers Inset (the default above) and Flush, which drops only the
   right and bottom window-edge gaps. The choice is stored on the device.
 - The viewport clips its panes with `overflow: hidden`. It adds no backdrop
