@@ -735,6 +735,9 @@ export function App() {
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
   const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
     [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, tabs, search.matches, expiredSnooze]);
+  const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
+    view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
+  }, undefined, now, undefined, tabOf).length;
   const selected = opened
     ? state.messages.find((m) => m.id === selectedId &&
         state.accounts.some((account) => account.id === m.accountId))
@@ -1710,7 +1713,7 @@ export function App() {
                     loadError={mailLoadError}
                     onRetry={() => { void reload().catch(error => setNotice(error.message)); }}
                     hasAccounts={state.accounts.length > 0}
-                    filtered={hasListControls}
+                    filtered={hasListControls && !emptyBeforeListControls}
                     title={view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No emails handled yet" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
                     body={view === "handled" ? "Mark an email handled when it no longer needs you. It leaves the Inbox only in Emc² and can return anytime." : undefined}
                     clearName={view === "inbox" ? tabName(tab) : undefined}

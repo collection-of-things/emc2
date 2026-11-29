@@ -1071,6 +1071,10 @@ test("Handled stays visible with an explanatory empty state", async () => {
     const empty = app.container.querySelector(".empty")!;
     assert.match(empty.textContent!, /No emails handled yet/);
     assert.match(empty.textContent!, /leaves the Inbox only in Emc²/);
+    await app.click(app.account("first@example.com"));
+    const scoped = app.container.querySelector(".empty")!;
+    assert.match(scoped.textContent!, /No emails handled yet/);
+    assert.match(scoped.textContent!, /leaves the Inbox only in Emc²/);
   } finally { await app.close(); }
 });
 
