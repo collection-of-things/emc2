@@ -34,7 +34,7 @@
   :root:not([data-glass]) :is(.app-main, .app-toolbar) { background: transparent; }
   .sidebar { border-right: 0; }
   .app-toolbar { border-bottom: 0; }
-  .sidebar { background: var(--sidebar-tint); }
+  :root .app .sidebar { background: var(--sidebar-tint); }
   .app-viewport {
     position: relative;
     margin: var(--frame-gap);
