@@ -1,0 +1,47 @@
+# ADR 0141 — Inset working viewport on the window frame
+
+Date 2026-11-29
+
+Status Proposed, pending maintainer review.
+
+## Context
+
+The sidebar, toolbar and working panes sat flush and were divided by
+hairlines. A maintainer asked for the shell used by Zen and Arc: navigation
+and the toolbar on the window frame, and the content in one rounded viewport
+separated from both, on macOS and Windows, without a rendering cost.
+
+## Decision
+
+- The app paints the frame color once. The sidebar and the 52px toolbar sit
+  on it with no hairline between them or beneath the toolbar.
+- Everything below the toolbar is wrapped in `.app-viewport`: a 12px-radius
+  surface with a 1px edge and an 8px gap to the right and bottom window
+  edges. It meets the sidebar directly and takes the same 8px gap on its left
+  while the sidebar is collapsed.
+- The viewport clips its panes with `overflow: hidden`. It adds no backdrop
+  filter, mask or animated shadow; the only new transition is the left margin
+  that follows the existing sidebar spring.
+- With an OS material, the frame keeps the single window tint and the
+  viewport adds one further surface layer. With Reduce transparency the frame
+  and viewport use their opaque colors.
+- The docked composer sits inside the viewport edge and takes its outer
+  corners.
+- Windows below 760px keep the flush phone layout.
+- Sidebar content and group order (Workspace, Mail, Accounts) are unchanged.
+
+This amends the flush, hairline-divided pane treatment in ADRs 0127 and 0136
+and the one-tint rule for the working column under glass.
+
+## Consequences
+
+The working area loses 8px on the right and bottom and its corners are
+rounded, so pane content must not rely on the square window corner. Under
+glass the viewport reads more solid than the frame. `--radius-pane` is now
+12px and `--frame-gap` holds the gap.
+
+## Verification
+
+`src/message-style.test.tsx` checks the viewport rules and import order. The
+synthetic suite and strict build must pass. Rendered appearance on macOS and
+Windows, native materials and installed builds are unverified.

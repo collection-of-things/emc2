@@ -1590,6 +1590,7 @@ export function App() {
               {!settings && historyControls}
               <div className="update-spacer" aria-hidden="true" />
             </PaneHeader>
+            <div className="app-viewport">
             {(mailWorkPending || backgroundActions.pending) && <div className="bulk-progress" role="status">{bulkBatch.pending ? "Applying message actions…" : mailMutations.pending ? "Updating email…" : "Finishing action…"} You can keep using the app.</div>}
             <div hidden={!searching || settings || nonMailView}>
               <Notice text={!settings && !nonMailView ? search.error || "" : ""} />
@@ -1732,6 +1733,7 @@ export function App() {
           </main>
           </div>
         )}
+            </div>
           </div>
         </div>
         {settings && <Dialog title="Settings" className="settings-dialog" closeLabel="Close settings" initialFocus="close" onClose={() => setSettings(false)} actions={historyControls}>

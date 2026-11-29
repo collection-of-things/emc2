@@ -239,11 +239,11 @@
 .window-opacity input[type="range"]:disabled { opacity: 1; }
 .window-opacity input[type="range"]:disabled::-webkit-slider-runnable-track { background: var(--disabled-ink); }
 .window-opacity input[type="range"]:disabled::-moz-range-track { background: var(--disabled-ink); }
-:root[data-glass] .app:has(.compose-dialog) .app-main > :is(.mail-view, .work-pane, .settings-pane, .search-help) {
+:root[data-glass] .app:has(.compose-dialog) .app-viewport > :is(.mail-view, .work-pane, .settings-pane, .search-help) {
   clip-path: inset(0 calc(100% - var(--list-width)) 0 0);
 }
 @media (max-width: 1000px) {
-  :root[data-glass] .app:has(.compose-dialog) .app-main > :is(.mail-view, .work-pane, .settings-pane, .search-help) { visibility: hidden; }
+  :root[data-glass] .app:has(.compose-dialog) .app-viewport > :is(.mail-view, .work-pane, .settings-pane, .search-help) { visibility: hidden; }
   :root[data-glass] .app:has(.compose-dialog) .draft-list { visibility: hidden; }
 }
 
@@ -469,7 +469,7 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 .compose-dialog > .compose-reply-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .compose-reply-layout > .compose-context { height: auto; min-height: 0; max-height: none; min-width: 0; margin: 0; padding: 20px 24px; border-bottom: 0; border-right: 1px solid var(--line); resize: none; }
 .compose-reply-layout > .compose-form { min-width: 0; }
-.app:has(.compose-with-context) .app-main > :is(.mail-view, .work-pane, .settings-pane, .search-help) { visibility: hidden; }
+.app:has(.compose-with-context) .app-viewport > :is(.mail-view, .work-pane, .settings-pane, .search-help) { visibility: hidden; }
 .app:has(.compose-with-context) .draft-list { visibility: hidden; }
 .compose-invitation-note { padding: 12px 32px 4px 0; margin: 0; font-size: calc(12px * var(--text-scale, 1)); }
 .head-tools .work-view-tabs { height: 32px; padding: 0; gap: 20px; border: 0; }

@@ -1,0 +1,74 @@
+/* The window frame and the working viewport. The sidebar and the toolbar sit
+   directly on the frame with no hairline between them; everything beneath the
+   toolbar is one rounded viewport inset from the window edge. The viewport
+   clips its panes, so nothing here needs a blur or per-pane clipping. */
+:root {
+  --radius-pane: 12px;
+  --frame-gap: 8px;
+  --frame: var(--rebuild-rail);
+  --viewport-edge: var(--line);
+  --viewport-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+:root[data-scheme="light"] {
+  --viewport-edge: var(--line-2);
+  --viewport-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.app-viewport {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+@media (width >= 760px) {
+  :root:not([data-glass]) .app { background: var(--frame); }
+  :root:not([data-glass]) :is(.app-main, .app-toolbar) { background: transparent; }
+  .sidebar { border-right: 0; }
+  .app-toolbar { border-bottom: 0; }
+  .app-viewport {
+    position: relative;
+    margin: 0 var(--frame-gap) var(--frame-gap) 0;
+    overflow: hidden;
+    border: 1px solid var(--viewport-edge);
+    border-radius: var(--radius-pane);
+    background: var(--rebuild-canvas);
+    box-shadow: var(--viewport-shadow);
+    transition: margin-left 450ms var(--spring);
+  }
+  /* Without the sidebar the viewport keeps the same gap on its left. */
+  .app:has(.sidebar.closed) .app-viewport { margin-left: var(--frame-gap); }
+
+  /* Under an OS material the frame keeps the single window tint and the
+     viewport adds one more layer, so mail reads on a steadier surface. */
+  :root[data-glass] .app-viewport {
+    background: color-mix(in srgb, var(--surface) 45%, transparent);
+    box-shadow: none;
+  }
+
+  /* The docked composer covers the reading side of the viewport, inside its
+     edge, and follows its outer corners. */
+  :root .app .dialog-backdrop.compose-backdrop {
+    top: calc(var(--app-header-height) + 1px);
+    right: calc(var(--frame-gap) + 1px);
+    bottom: calc(var(--frame-gap) + 1px);
+  }
+  :root .app:has(.sidebar.closed) .dialog-backdrop.compose-backdrop { left: calc(var(--frame-gap) + 1px); }
+  .dialog.compose-dialog,
+  .compose-dialog .compose-footer { border-bottom-right-radius: calc(var(--radius-pane) - 1px); }
+  .dialog.compose-dialog { border-top-right-radius: calc(var(--radius-pane) - 1px); }
+  .dialog.compose-with-context { border-left: 0; border-radius: calc(var(--radius-pane) - 1px); }
+  .compose-with-context .compose-footer { border-bottom-left-radius: calc(var(--radius-pane) - 1px); }
+  /* A composer that starts beneath the draft tabs or the category bar has no
+     viewport corner above it. */
+  .app[data-view="drafts"] .dialog.compose-dialog { border-top-left-radius: 0; border-top-right-radius: 0; }
+}
+@media (width >= 760px) and (prefers-reduced-transparency: reduce) {
+  :root[data-glass] .app { background: var(--frame); }
+  :root[data-glass] .app-viewport { background: var(--rebuild-canvas); box-shadow: var(--viewport-shadow); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-viewport { transition: none; }
+}
+@media (width >= 1200px) {
+  .app:has(.mail-category-bar .inbox-tabs) .dialog.compose-dialog:not(.compose-with-context) { border-top-right-radius: 0; }
+}

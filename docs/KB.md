@@ -3876,3 +3876,14 @@ from native rendering and total app RAM. See [ADR 0131](adr/0131-responsive-bulk
 Pending automatic reads block mutations for that same message until completion;
 unrelated messages remain usable. Readable-ink caching stops at the message
 root and includes its direct text, preserving the scoped reader behavior.
+
+## Window frame and working viewport
+
+`src/styles/viewport.css` loads after `frontend-rebuild.css` and before
+`responsive.css`. `.app-viewport` in `src/App.tsx` wraps everything below the
+toolbar inside `.app-main`; rules that hide or clip covered panes target its
+children. At 760px and wider it is a clipped 12px-radius surface with an 8px
+`--frame-gap`; narrower windows stay flush. The composer backdrop is inset to
+the viewport's inner edge. See
+[ADR 0141](adr/0141-inset-working-viewport.md). Rendered appearance and native
+materials are not verified by the synthetic tests.

@@ -1,5 +1,6 @@
 /* A macOS-style working interface in light and dark: a full-height sidebar,
-   flush working panes divided by hairlines and brief, springy transitions.
+   one rounded working viewport inset from the window frame and brief, springy
+   transitions.
    Later files can rely on earlier ones; responsive rules come last. */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
@@ -18,4 +19,5 @@
 @import "./styles/work.css";
 @import "./styles/application.css";
 @import "./styles/frontend-rebuild.css";
+@import "./styles/viewport.css";
 @import "./styles/responsive.css";

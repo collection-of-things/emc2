@@ -309,3 +309,19 @@ test("provider marks keep brand colors and Inbox tab buttons carry their categor
       `tab ${id} tints its icon`);
   }
 });
+
+test("the working viewport is one clipped rounded surface inset from the window frame", () => {
+  const entry = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+  assert.match(entry, /frontend-rebuild\.css";\s*@import "\.\/styles\/viewport\.css";\s*@import "\.\/styles\/responsive\.css"/,
+    "viewport rules load after the rebuild layout and before the phone overrides");
+  const css = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
+  const desktop = css.slice(css.indexOf("@media (width >= 760px)"));
+  assert.match(desktop, /\.app-viewport\s*\{[^}]*margin:\s*0 var\(--frame-gap\) var\(--frame-gap\) 0;[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-pane\)/s,
+    "the viewport clips its panes inside a gap on the right and bottom");
+  assert.match(desktop, /\.app:has\(\.sidebar\.closed\) \.app-viewport\s*\{\s*margin-left:\s*var\(--frame-gap\)/,
+    "a collapsed sidebar leaves the same gap on the left");
+  assert.match(desktop, /\.sidebar\s*\{\s*border-right:\s*0;?\s*\}[^}]*\.app-toolbar\s*\{\s*border-bottom:\s*0/s,
+    "the sidebar and toolbar share the frame without hairlines");
+  assert.doesNotMatch(css, /backdrop-filter|mask|filter:/, "the frame adds no blur or mask");
+  assert.ok(css.indexOf(".app-viewport {") < css.indexOf("@media (width >= 760px)"), "phone widths keep a flush column");
+});
