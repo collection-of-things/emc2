@@ -54,16 +54,6 @@
   background: var(--rebuild-canvas);
   box-shadow: inset 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.06);
 }
-.sidebar-count {
-  min-width: 18px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-soft-ink);
-  font-size: calc(11px * var(--text-scale, 1));
-  font-weight: 600;
-  text-align: center;
-}
 /* The account scope's 2px accent tick is a rounded bar inset from the row's
    top and bottom, so it reads as a marker rather than a border. */
 .sidebar-accounts button.active { box-shadow: none; }
@@ -475,6 +465,18 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 /* A zero badge recedes to the quietest ink; a real count keeps ink. */
 :is(.sidebar-count, .tab-count)[data-zero] { color: var(--text-4); }
 .inbox-tabs button:not(.active) .tab-count:not([data-zero]) { color: var(--text-3); }
+/* Pill counts sit after the shared tabular-numeral rule so the accent-soft
+   treatment is not overridden. */
+.sidebar-count {
+  min-width: 18px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  font-size: calc(11px * var(--text-scale, 1));
+  font-weight: 600;
+  text-align: center;
+}
 .row time {
   font-family: inherit;
   font-size: calc(12px * var(--text-scale, 1));
