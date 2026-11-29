@@ -47,9 +47,12 @@
 }
 /* The docked composer rests on the viewport's bottom edge, not the window's. */
 @media (min-width: 761px) {
-  :root .app .dialog-backdrop:has(> .compose-dialog:not(.compose-expanded)) {
+  :root .app .dialog-backdrop:has(> .compose-dialog) {
     right: calc(16px + var(--frame-gap));
     bottom: calc(var(--frame-gap) + 1px);
+  }
+  :root .app .dialog-backdrop:has(.compose-expanded) {
+    inset: 0;
   }
 }
 @media (width >= 760px) and (prefers-reduced-transparency: reduce) {

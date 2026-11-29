@@ -26,7 +26,7 @@ separated from both, on macOS and Windows, without a rendering cost.
   viewport adds one further surface layer. With Reduce transparency the frame
   and viewport use their opaque colors.
 - The docked composer window rests on the viewport's bottom edge, 16px in
-  from its right edge. The expanded composer stays centered on the window.
+  from its right edge. The expanded composer keeps its centered full-screen backdrop.
 - Windows below 760px keep the flush phone layout.
 - Sidebar content and group order (Workspace, Mail, Accounts) are unchanged.
 
