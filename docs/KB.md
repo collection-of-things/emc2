@@ -383,7 +383,7 @@ neutral. Custom IMAP branding is read from the account's email domain only;
 the IMAP host is not sent to the renderer, so a custom domain hosted at a
 known provider keeps the generic envelope. Signature controls, tabs and
 avatars use the mark's asymmetric corner radius (`--radius-avatar`), while
-ordinary controls use symmetric radii. Each Inbox category tints its tab icon with a fixed
+ordinary controls use symmetric radii; the mark shape is scoped to Compose/Send and sidebar selection. Each Inbox category tints its tab icon with a fixed
 `--tab-*` hue; Primary uses the accent. Sidebar rows retain the 30px height,
 28px heading tracks, 16px group gaps and 10px horizontal padding from the
 sidebar/glass changes; the mark radius changes their corners only.
@@ -448,7 +448,7 @@ accent to those controls. Existing light/dark, custom-theme and transparency
 settings remain in their original layers.
 
 Compose uses the existing `Dialog` component with `compose-dialog` and
-`compose-layout` classes to present a flush right pane. Its dialog role,
+`compose-layout` classes to present the floating desktop composer. Its dialog role,
 keyboard trap and save/send handlers are unchanged. Save status now shares
 `.compose-actions` with Send; error recovery stays in the footer. The global
 scrollbar rules in `src/styles/base.css` hide indicators without removing

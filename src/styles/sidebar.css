@@ -64,33 +64,6 @@
 .sidebar-accounts button.active > svg {
   color: var(--accent);
 }
-/* The hover wash glides between items under the pointer and fades when it leaves. */
-.sliding-hover {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  border-radius: var(--radius-control);
-  background: var(--hover);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 180ms var(--ease-out);
-}
-.sliding-nav.horizontal :is(.sliding-hover, .sliding-wash) {
-  top: 7px;
-  bottom: 7px;
-  right: auto;
-}
-.sliding-hover.visible {
-  opacity: 1;
-}
-.sliding-hover.animate {
-  transition:
-    opacity 180ms var(--ease-out),
-    transform 320ms var(--spring),
-    width 320ms var(--spring),
-    height 320ms var(--spring);
-}
 /* Inbox categories in the manner of Apple Mail: quiet secondary text, the
    active category strong in primary text, and a 2px accent underline that
    slides to it along the header hairline instead of a wash. Beside the
@@ -123,9 +96,6 @@
 }
 /* The selection marker is the underline itself: it sits on the header's
    bottom hairline and is exactly as wide as the tab's content. */
-.inbox-tabs .sliding-hover {
-  display: none;
-}
 .sliding-nav.horizontal.inbox-tabs .sliding-wash {
   top: auto;
   bottom: -1px;
@@ -230,8 +200,11 @@
   width: calc(15px * var(--text-scale, 1));
   height: calc(15px * var(--text-scale, 1));
 }
-/* Sliding lists draw a gliding hover wash instead of a per-row background. */
-.sidebar-group:not(.sliding-nav) button:hover:not(.active, :disabled) {
+/* Row hover is direct and short; only the selection marker slides. */
+.sidebar-group button {
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
+}
+.sidebar-group button:hover:not(.active, :disabled) {
   background: var(--hover);
 }
 

@@ -319,6 +319,17 @@ test("provider marks keep brand colors and Inbox tab buttons carry their categor
   }
 });
 
+test("the brand shape is scoped to composer and sidebar selection while Send later stays secondary", () => {
+  const css = stylesheet();
+  assert.match(css, /\.sidebar-primary > \.primary-button\.new-message:first-of-type\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
+  assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
+  assert.match(css, /\.compose-dialog \.compose-actions > \.compose-send\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
+  assert.match(css, /\.compose-dialog \.compose-actions > \.compose-schedule\s*\{(?=[^}]*border:\s*1px solid var\(--line-2\))(?=[^}]*background:\s*transparent)/s);
+  assert.match(css, /width:\s*min\(720px, calc\(100vw - 40px\)\);\s*height:\s*min\(700px, calc\(100dvh - 96px\)\);/s);
+  assert.match(css, /\.compose-dialog \.compose-body-scope\s*\{[^}]*flex:\s*1 1 auto[^}]*min-height:\s*0/s);
+  assert.doesNotMatch(css, /\.sliding-hover/);
+});
+
 test("the working viewport is one clipped rounded surface inset from the window frame", () => {
   const entry = readFileSync(new URL("./style.css", import.meta.url), "utf8");
   assert.match(entry, /frontend-rebuild\.css";\s*@import "\.\/styles\/viewport\.css";\s*@import "\.\/styles\/responsive\.css"/,
