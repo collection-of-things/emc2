@@ -174,6 +174,8 @@ test("Today empty work uses one empty state without repeated empty groups", asyn
     assert.equal(groups.length, 0);
     assert.ok(ui.container.textContent?.includes("No work in this view."));
     assert.equal(ui.container.querySelectorAll('.work-view-tabs [aria-pressed="true"]').length, 1);
+    assert.equal(ui.container.querySelectorAll(".work-view-tabs .work-tab-label").length, 3);
+    assert.equal(ui.container.querySelectorAll(".work-view-tabs .work-tab-count").length, 3);
     assert.equal(ui.requests.some((call) => call.method !== "GET" && call.url !== "/sync"), false);
   } finally { await ui.close(); }
 });

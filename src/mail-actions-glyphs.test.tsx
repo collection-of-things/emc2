@@ -15,6 +15,9 @@ test("reader toolbar actions each draw a distinct glyph", () => {
   const { document } = new JSDOM(html).window;
   const glyphs = [...document.querySelectorAll(".tool-group button.tool")].map(button => [button.getAttribute("aria-label"), button.querySelector("svg")?.innerHTML]);
   assert.ok(glyphs.some(([label]) => label === "Mark handled"));
+  const back = document.querySelector(".reader-back")!;
+  assert.equal(back.getAttribute("aria-label"), "Back to mail list");
+  assert.ok(back.querySelector("svg"), "Back draws a leading glyph");
   const seen = new Map<string, string>();
   for (const [label, glyph] of glyphs) {
     assert.ok(glyph, `${label} draws a glyph`);

@@ -1,22 +1,23 @@
 import { useEffect, useId, useRef, useState, type ComponentType, type MouseEvent } from "react";
 import type { RendererMail as Mail } from "../../shared/types";
-import { Archive, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sun, TaskSquare, Trash } from "../ui/icons";
+import { Archive, ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sun, TaskSquare, Trash } from "../ui/icons";
 
 type Icon = ComponentType<{ color?: string; size?: number }>;
 
 // Keep the accessible name when compact layouts hide the visible label.
-export function Tool({ label, text = label, title, Icon, disabled, busy, pressed, onClick }: {
+export function Tool({ label, text = label, title, Icon, className, disabled, busy, pressed, onClick }: {
   label: string;
   text?: string;
   title?: string;
   Icon: Icon;
+  className?: string;
   disabled?: boolean;
   busy?: boolean;
   pressed?: boolean;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
-    <button type="button" className="tool" aria-label={label} title={title ?? label}
+    <button type="button" className={className ? `tool ${className}` : "tool"} aria-label={label} title={title ?? label}
       disabled={disabled} aria-busy={busy} aria-pressed={pressed} onClick={onClick}>
       {/* The glyphs are drawn on a 24-unit grid, so size 20 renders the
           strokes at about 16px inside the 32px cells. */}
@@ -88,6 +89,7 @@ export function MailActions({
   useEffect(() => setMoreOpen(false), [mail.id]);
   return (
     <div className="mail-actions" role="group" aria-label={opened ? "Opened email actions" : "Selected email actions"}>
+      {opened && <Tool label="Back to mail list" text="Back" title="Back to mail list (Esc)" Icon={ArrowLeft} className="reader-back" onClick={onClose} />}
       <div className="tool-group">
         <Tool label="Archive" title={`Archive in your provider (${shortcut("done")})`} Icon={Archive}
           disabled={mutationBusy || syncing || mail.archived || mail.direction === "sent"} onClick={onArchive} />

@@ -443,7 +443,7 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
   return <PrivacyContext.Provider value={{ ...privacyContext, names: privateNames }}>
     {renderHead(<>
       <div className="work-toolbar">
-        {mode === "actions" && <nav className="work-view-tabs" aria-label="Work status">{([['open', 'Open'], ['waiting', 'Waiting'], ['completed', 'Completed']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={workFilter === value} onClick={() => setWorkFilter(value)}>{label}<span className="work-tab-count">{value === "open" ? openCount : commitments.filter(item => value === "waiting" ? item.status === "waiting" : !openCommitment(item)).length}</span></button>)}</nav>}
+        {mode === "actions" && <nav className="work-view-tabs" aria-label="Work status">{([['open', 'Open'], ['waiting', 'Waiting'], ['completed', 'Completed']] as const).map(([value, label]) => <button type="button" key={value} aria-pressed={workFilter === value} onClick={() => setWorkFilter(value)}><span className="work-tab-label">{label}</span><span className="work-tab-count">{value === "open" ? openCount : commitments.filter(item => value === "waiting" ? item.status === "waiting" : !openCommitment(item)).length}</span></button>)}</nav>}
         {mode === "projects" ? <div className="project-filters" role="group" aria-label="Choose a project">{projects.map((project, index) =>
           <button type="button" key={project.id} disabled={blocked} aria-pressed={projectId === project.id} onClick={() => { setProjectId(project.id); closeProjectReader(); setDecision(""); setDecisionSources([]); }}><Redact text={privacy ? `Project ${index + 1}` : project.name} /></button>
         )}</div> : null}

@@ -45,6 +45,10 @@ article.message {
   gap: 6px;
   padding: 0 8px;
 }
+.mail-actions .reader-back {
+  flex-shrink: 0;
+  margin-right: 6px;
+}
 .mail-actions > span {
   margin-left: 6px;
   color: var(--text-2);

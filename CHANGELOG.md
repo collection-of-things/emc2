@@ -17,6 +17,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
+- Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip.
 
 ## 0.2.45 - 2026-11-30
 

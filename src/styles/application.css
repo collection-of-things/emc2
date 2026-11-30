@@ -277,7 +277,7 @@
 .rail-actions { display: flex; align-items: center; min-width: 0; margin-left: auto; }
 .rail-actions:has(> [data-selection="true"]) { flex: 1; margin-left: 0; }
 .mail-category-bar:has(.rail-actions [data-selection="true"]) { height: auto; min-height: 44px; padding-block: 6px; overflow: visible; }
-.mail-category-bar:has(.rail-actions [data-selection="true"]) .rail-select { align-self: flex-start; height: calc(16.675px * var(--text-scale, 1)); }
+.mail-category-bar:has(.rail-actions [data-selection="true"]) .rail-select { align-self: center; height: auto; }
 .mail-category-bar:has(.rail-actions [data-selection="true"]) .inbox-tabs { display: none; }
 /* Views whose select-all moved into the summary head leave the rail holding an
    empty triage mount: it collapses until a selection fills it. */
@@ -339,12 +339,12 @@
 .work-view-tabs { display: flex; gap: 24px; height: 42px; flex-shrink: 0; align-items: stretch; padding: 0 26px; border-bottom: 1px solid var(--line); }
 .work-view-tabs button { position: relative; color: var(--text-2); font-size: calc(11px * var(--text-scale, 1)); }
 .work-content.today-content { padding: 0; }
-.today-layout, .today-layout:not(.has-selection) { grid-template-columns: minmax(0, 1fr) 290px; }
-.today-layout:not(.has-selection) > .today-reader { display: block; }
+.today-layout { grid-template-columns: minmax(0, 1fr) 290px; }
+.today-layout:not(.has-selection) { grid-template-columns: minmax(0, 1fr); }
 .today-layout.has-reader:not(.full-reading) { grid-template-columns: minmax(240px, 35%) minmax(0, 1fr); }
 .today-layout > .work-main { padding: 24px 26px; }
 .today-reader { padding: 24px 22px; }
-:root:not([data-glass]) .today-reader { background: var(--chrome); }
+.today-reader { background: var(--surface); }
 .context-label { display: block; margin-bottom: 14px; color: var(--text-3); font-size: calc(10px * var(--text-scale, 1)); }
 .work-context h2, .project-context h2 { margin: 0 0 14px; font-size: calc(16px * var(--text-scale, 1)); font-weight: 500; letter-spacing: -.02em; }
 .work-context p { font-size: calc(11px * var(--text-scale, 1)); line-height: 1.7; }
@@ -424,7 +424,8 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 @media (max-width: 1100px) {
   section.work-calendar[data-layout="month"] { grid-template-columns: minmax(0, 1fr) 185px; column-gap: 18px; }
   .settings-column { padding: 26px; }
-  .today-layout, .today-layout:not(.has-selection) { grid-template-columns: minmax(0, 1fr) 240px; }
+  .today-layout { grid-template-columns: minmax(0, 1fr) 240px; }
+  .today-layout:not(.has-selection) { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 979px) {
   .today-layout:not(.has-selection) { display: grid; }
@@ -474,6 +475,8 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 .compose-invitation-note { padding: 12px 32px 4px 0; margin: 0; font-size: calc(12px * var(--text-scale, 1)); }
 .head-tools .work-view-tabs { height: 32px; padding: 0; gap: 20px; border: 0; }
 .work-view-tabs button { display: inline-flex; align-items: center; gap: 6px; }
+.head-tools .work-view-tabs button { height: 32px; min-height: 32px; line-height: 1; }
+.work-tab-label, .work-tab-count { line-height: 1; }
 .work-tab-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .sidebar-footer { height: 30px; min-height: 30px; padding: 0 12px; }
 .sidebar-footer .sidebar-settings { width: 24px; height: 24px; }

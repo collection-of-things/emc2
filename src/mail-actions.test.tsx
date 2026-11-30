@@ -246,6 +246,17 @@ async function mount(preferences?: NotificationPreferences, revisionContract = f
   };
 }
 
+test("the reader's leading Back control closes the opened email", async () => {
+  const app = await mount();
+  try {
+    await app.open();
+    assert.equal(app.toolbar().getAttribute("aria-label"), "Opened email actions");
+    await app.click(app.button("Back to mail list", app.toolbar()));
+    assert.equal(app.container.querySelector(".mail-actions"), null);
+    assert.equal(app.container.querySelector(".reader-pane .mail-actions"), null);
+  } finally { await app.close(); }
+});
+
 test("selected and reader toolbars confirm reads immediately, coalesce opens and reject stale snapshots", async () => {
   const app = await mount();
   try {

@@ -256,8 +256,8 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   };
   const activeAccount = () => accountButtons().find((item) => item.getAttribute("aria-pressed") === "true")
     ?.querySelector(".sidebar-name")?.textContent;
-  const back = () => button("Back");
-  const forward = () => button("Forward");
+  const back = () => container.querySelector<HTMLButtonElement>('.mail-navigation [aria-label="Back"]')!;
+  const forward = () => container.querySelector<HTMLButtonElement>('.mail-navigation [aria-label="Forward"]')!;
   const open = async (id: string) => {
     const row = container.querySelector<HTMLElement>(`[id='mail-${id}']`)!;
     assert.ok(row);

@@ -278,16 +278,25 @@ test("sender colors, backgrounds, borders and links use the app theme", () => {
 
 
 test("selected mail rail grows around wrapping counts and actions without a scroll-only toolbar", () => {
-  const dom = new JSDOM('<div class="mail-category-bar"><div class="rail-actions"><div class="rail-triage" data-selection="true"><span class="rail-count">200 messages selected; selection limited to 200</span><span class="rail-tools"><button class="tool">Move to Trash</button></span></div></div></div>');
+  const dom = new JSDOM('<div class="mail-category-bar"><div class="rail-select"></div><div class="rail-actions"><div class="rail-triage" data-selection="true"><span class="rail-count">200 messages selected; selection limited to 200</span><span class="rail-tools"><button class="tool">Move to Trash</button></span></div></div></div>');
   try {
     dom.window.document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
     const style = (selector: string) => dom.window.getComputedStyle(dom.window.document.querySelector(selector)!);
     assert.equal(style(".mail-category-bar").height, "auto");
+    assert.equal(style(".rail-select").alignSelf, "center");
     assert.equal(style(".rail-triage").flexWrap, "wrap");
     assert.equal(style(".rail-tools").flexWrap, "wrap");
     assert.notEqual(style(".rail-triage").overflowX, "auto");
     assert.notEqual(style(".rail-count").whiteSpace, "nowrap");
   } finally { dom.window.close(); }
+});
+
+test("Today keeps an empty reader closed and a selected reader on the working surface", () => {
+  const css = stylesheet();
+  assert.match(css, /\.today-layout:not\(\.has-selection\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
+  assert.match(css, /\.today-layout:not\(\.has-selection\) > \.today-reader\s*\{[^}]*display:\s*none/s);
+  assert.match(css, /\.today-reader\s*\{\s*background:\s*var\(--surface\);?\s*\}/s);
+  assert.doesNotMatch(css, /\.today-reader\s*\{[^}]*var\(--chrome\)/s);
 });
 
 test("provider marks keep brand colors and Inbox tab buttons carry their category ids", () => {
