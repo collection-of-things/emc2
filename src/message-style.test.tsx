@@ -325,7 +325,8 @@ test("the brand shape is scoped to composer and sidebar selection while Send lat
   assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
   assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*background:\s*var\(--accent-soft\)/s);
   assert.match(css, /\.app-search-toolbar \.search\s*\{[^}]*flex:\s*0 1 560px[^}]*max-width:\s*560px/s);
-  assert.match(css, /\.app-toolbar :is\(\.icon, \.commands-button\)\s*\{[^}]*width:\s*32px[^}]*height:\s*32px/s);
+  assert.match(css, /\.app-toolbar :is\(\.icon, \.commands-button\)\s*\{[^}]*flex-shrink:\s*0[^}]*width:\s*32px[^}]*height:\s*32px/s);
+  assert.match(css, /@container \(max-width: 900px\)\s*\{\s*\.app-search-toolbar \.search\s*\{\s*min-width:\s*120px/s);
   assert.match(css, /\.compose-dialog \.compose-actions > \.compose-send\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
   assert.match(css, /\.compose-dialog \.compose-actions > \.compose-schedule\s*\{(?=[^}]*border:\s*1px solid var\(--line-2\))(?=[^}]*background:\s*transparent)/s);
   assert.match(css, /width:\s*min\(720px, calc\(100vw - 40px\)\);\s*height:\s*min\(700px, calc\(100dvh - 96px\)\);/s);

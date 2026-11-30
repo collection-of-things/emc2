@@ -96,11 +96,15 @@
 .search-shortcuts { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; }
 .search-shortcuts kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: color-mix(in srgb, var(--surface) 72%, transparent); color: var(--text-3); font-size: calc(10px * var(--text-scale, 1)); line-height: 1.4; }
 .app-toolbar .mail-navigation { margin-left: 2px; gap: 2px; }
-.app-toolbar :is(.icon, .commands-button) { width: 32px; height: 32px; min-height: 32px; padding: 0; justify-content: center; border-radius: var(--radius-control); }
+.app-toolbar :is(.icon, .commands-button) { flex-shrink: 0; width: 32px; height: 32px; min-height: 32px; padding: 0; justify-content: center; border-radius: var(--radius-control); }
 .app-toolbar .icon.on { background: var(--accent-soft); color: var(--accent-soft-ink); }
 .app-toolbar .pane-tools { gap: 4px; }
 .app-toolbar .mail-navigation button { width: 32px; height: 32px; }
 .commands-button { flex-shrink: 0; color: var(--text-2); }
+
+@container (max-width: 900px) {
+  .app-search-toolbar .search { min-width: 120px; }
+}
 :is(.mail-category-bar, .draft-account-tabs, .work-view-tabs) {
   height: 44px; border-bottom: 1px solid var(--line);
 }
