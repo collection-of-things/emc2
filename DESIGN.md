@@ -133,15 +133,13 @@ and date; read messages are regular weight on the canvas. The checkbox shows on 
 row. Rows do not print the account address; a multi-account list keeps only
 the account's colour dot, and the account name stays in the row's accessible
 label. Tags lead the subject in every layout.
-Side by side and below 1200px, comfortable mail uses content-sized cards. The sender and subject
-use a 54px base. A nonempty comfortable preview adds 20px and leads with the
-account — its color dot centered before the name — and status inline in
-secondary text, an 8px space ahead of the quieter
-preview ink; without a preview, visible metadata
-keeps its own 18px line. Compact cards are
-two lines and 48px: the sender line, then the subject with the account and
-status trailing inline in secondary text at a 6px gap, each capped at 40% of
-the line. Compact cards omit previews and the separate metadata line. Switching
+Side by side and below 1200px, comfortable mail uses two-line 54px cards
+(ADR 0147). The first line holds the sender, then the account's color dot and
+status chip beside the date at the trailing edge. The second line holds the
+subject with a nonempty preview trailing it in quieter ink; a long subject
+truncates the preview, and no card adds a metadata or preview line. Compact cards are
+two lines and 48px with the same sender line and the subject alone on the
+second line; they omit previews. Switching
 density keeps the subject in place, so a focused reveal control inside it keeps
 focus; at full width, where rows change layout, focus moves to the message row. List
 windowing assigns the same calculated height to the rendered
@@ -168,7 +166,7 @@ fill with a 1px accent outline. Sticky date headings cover the cards beneath the
 when glass is off, close with one `--line-2` hairline and take the pointer, so
 pointing at a pinned heading never hovers or opens the row hidden beneath it.
 Reader subjects use 20px weight-600 text over a 36px sender avatar; subject,
-sender and body share one centered column capped at a 720px measure, and
+sender and body share one centered column capped at a 620px text measure, and
 everything under the sender line is indented to the sender name (no indent
 below 720px); the supported mail body uses
 15px text at 1.5 line height.
@@ -562,7 +560,7 @@ apply to gesture navigation too.
 
 An app-update icon follows the toolbar's pane tools, right before the window controls, and opens a small panel with the current check result, download progress or a fixed recovery message. Its accessible label and tooltip include the current state. Opening the panel does not start a check, download or installation. Escape, outside pointer input and Close dismiss it. A compatible release offers Download, install and restart. The app checks once at startup; users can check again explicitly. Download starts only after the command click. Installation waits for mail work, renderer sending and draft saves, then honors the native close prompt. Keep editing cancels installation and resumes mail. No ordinary quit installs an update. Unsupported builds explain the limit without an install button, including the current macOS source-build route. Progress uses the native progress element and status text; it adds no animation. During installation, mail controls stay blocked while the update icon remains available.
 
-Selected mail uses the icon actions on its row. Opened mail has an action group in the reader header (or above the opened email in Full width). Its groups are divided by a hairline: Archive, Move to Trash and Snooze, then Reply, Read and Pin, then Track work and Schedule meeting, each with a distinct glyph. Reader-toolbar icons render at 16px inside consistent 32px cells. Text labels appear when space permits; narrow layouts keep the icons, accessible labels and tooltips. Snoozed mail shows Return to inbox in place of Snooze. Move to Trash opens the same confirmation as the row icon. Archive uses the existing archive operation and shortcut. The group wraps at narrow widths and uses the shared focus styles. Read requests show a pending label, coalesce duplicate actions and apply confirmed state immediately; a later refresh failure does not turn a successful read into a failed action. Selection alone still leaves unread state unchanged.
+Selected mail uses the icon actions on its row. Opened mail has an action group in the reader header (or above the opened email in Full width). Archive, Mark handled, Move to Trash, Snooze and Reply stay visible. Read, Unread, Pin, Track work, Schedule meeting and Light background form one "More email actions" group, each with a distinct glyph: the reader header and the compact Full width toolbar show it as a menu behind a toggle that reports `aria-expanded`, and labelled toolbars show it inline. The buttons stay mounted with the same accessible names, and shortcuts are unchanged. Escape closes the menu before it closes the email. Previous, Next and Close sit together at the trailing edge (ADR 0147). Reader-toolbar icons render at 16px inside consistent 32px cells. Text labels appear when space permits; narrow layouts keep the icons, accessible labels and tooltips. Snoozed mail shows Return to inbox in place of Snooze. Move to Trash opens the same confirmation as the row icon. Archive uses the existing archive operation and shortcut. The group wraps at narrow widths and uses the shared focus styles. Read requests show a pending label, coalesce duplicate actions and apply confirmed state immediately; a later refresh failure does not turn a successful read into a failed action. Selection alone still leaves unread state unchanged.
 
 Each mail row exposes flat Read, Pin, Reply, Archive, Snooze and Trash icon buttons only while a fine pointer hovers over that row. Selection and keyboard focus do not keep the strip visible. Narrow and touch layouts reserve no action strip. The row context menu, its keyboard invocation and the reader toolbar retain the existing operations. Snoozed mail replaces Snooze with Return to inbox. Controls remain flat and use the current theme. See [ADR 0067](docs/adr/0067-hover-only-mail-row-actions.md).
 

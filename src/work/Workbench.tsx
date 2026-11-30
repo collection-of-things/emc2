@@ -448,7 +448,7 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
           <button type="button" key={project.id} disabled={blocked} aria-pressed={projectId === project.id} onClick={() => { setProjectId(project.id); closeProjectReader(); setDecision(""); setDecisionSources([]); }}><Redact text={privacy ? `Project ${index + 1}` : project.name} /></button>
         )}</div> : null}
         <div className="work-controls"><button type="button" disabled={pending || work.refreshing} aria-label="Refresh workspace" onClick={() => void load()}>Refresh</button>{(mode === "actions" || mode === "calendar") && <button className="button" type="button" disabled={blocked} onClick={() => setEditor("new")}>Add task</button>}{mode === "projects" && <>
-          <button type="button" disabled={blocked} onClick={() => setProjectEditor("new")}>New project</button>
+          <button type="button" className={selectedProject ? undefined : "button"} disabled={blocked} onClick={() => setProjectEditor("new")}>New project</button>
           {selectedProject && <><button type="button" disabled={blocked} onClick={() => setProjectEditor(selectedProject)}>Edit project / add emails</button><button className="button" type="button" disabled={blocked} onClick={() => { setDraft({ projectId: selectedProject.id }); setEditor("new"); }}>Add task</button></>}
         </>}{mode === "agents" && <button type="button" className="button" disabled={pending || starting || agentStale} onClick={() => void startAll()}>{starting ? "Starting…" : "Start agent"}</button>}{mode === "agents" && onManageAssistants && <button type="button" onClick={onManageAssistants}>Manage assistants</button>}</div>
       </div>

@@ -21,4 +21,13 @@ test("reader toolbar actions each draw a distinct glyph", () => {
     assert.equal(seen.get(glyph), undefined, `${label} and ${seen.get(glyph)} share a glyph`);
     seen.set(glyph, label!);
   }
+  // Triage and Reply stay in the toolbar; the rest stay mounted in one named group behind a closed toggle.
+  const primary = [...document.querySelectorAll(".mail-actions > .tool-group:not(.reader-navigation) button.tool")].map(button => button.getAttribute("aria-label"));
+  assert.deepEqual(primary, ["Archive", "Mark handled", "Move to Trash", "Snooze", "Reply"]);
+  const toggle = document.querySelector(".mail-actions-more-toggle")!;
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  const overflow = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+  assert.equal(overflow.getAttribute("aria-label"), "More email actions");
+  assert.deepEqual([...overflow.querySelectorAll("button.tool")].map(button => button.getAttribute("aria-label")),
+    ["Mark as read", "Mark as unread", "Pin email", "Track work", "Schedule meeting"]);
 });

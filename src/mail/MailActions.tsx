@@ -1,6 +1,6 @@
-import type { ComponentType, MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType, type MouseEvent } from "react";
 import type { RendererMail as Mail } from "../../shared/types";
-import { Archive, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, Pin, Reply, Sun, TaskSquare, Trash } from "../ui/icons";
+import { Archive, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sun, TaskSquare, Trash } from "../ui/icons";
 
 type Icon = ComponentType<{ color?: string; size?: number }>;
 
@@ -30,6 +30,11 @@ export function Tool({ label, text = label, title, Icon, disabled, busy, pressed
  * The toolbar for the selected or opened email, grouped as Mail groups it:
  * Archive, Trash and Snooze (Return to inbox for snoozed mail), then Reply and
  * Mark as read. Opened mail adds a close control at the right.
+ *
+ * Reply stays with the primary actions; the remaining secondary actions sit in
+ * one "More email actions" group. Compact reader toolbars present that group
+ * as a menu behind its toggle, and labelled toolbars show it inline. The
+ * buttons stay mounted either way, so names and shortcuts do not change.
  */
 export function MailActions({
   mail, opened, reading, busy, mutationBusy = busy, syncing, snoozed, trashUnavailable, shortcut, paper,
@@ -69,6 +74,18 @@ export function MailActions({
   onTogglePaper?: () => void;
 }) {
   const readLabel = reading ? "Marking as read…" : mail.unread ? "Mark as read" : "Read";
+  const [moreOpen, setMoreOpen] = useState(false);
+  const more = useRef<HTMLDivElement>(null);
+  const moreId = useId();
+  useEffect(() => {
+    if (!moreOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !more.current?.contains(event.target)) setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [moreOpen]);
+  useEffect(() => setMoreOpen(false), [mail.id]);
   return (
     <div className="mail-actions" role="group" aria-label={opened ? "Opened email actions" : "Selected email actions"}>
       <div className="tool-group">
@@ -89,6 +106,23 @@ export function MailActions({
       </div>
       <div className="tool-group">
         <Tool label="Reply" title={`Reply (${shortcut("reply")})`} Icon={Reply} disabled={busy} onClick={onReply} />
+      </div>
+      <div className="mail-actions-more" ref={more} data-open={moreOpen || undefined}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !moreOpen) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMoreOpen(false);
+          more.current?.querySelector<HTMLButtonElement>(".mail-actions-more-toggle")?.focus();
+        }}
+        onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false); }}>
+      <button type="button" className="tool mail-actions-more-toggle" aria-label="More email actions" title="More email actions"
+        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(open => !open)}>
+        <More color="currentColor" size={20} />
+      </button>
+      <div className="mail-actions-overflow" id={moreId} role="group" aria-label="More email actions"
+        onClick={(event) => { if (event.target instanceof Element && event.target.closest(".tool")) setMoreOpen(false); }}>
+      <div className="tool-group">
         <Tool label={readLabel} text="Read" title={`${readLabel} (${shortcut("read")})`} Icon={Check} disabled={mutationBusy || mail.direction === "sent" || !mail.unread || reading} busy={reading} onClick={onRead} />
         {onUnread && <Tool label="Mark as unread" text="Unread" Icon={MailUnread} disabled={mutationBusy || syncing || mail.direction === "sent" || mail.unread || reading} onClick={onUnread} />}
         {onPin && <Tool label={mail.pinned ? "Unpin email" : "Pin email"} text={mail.pinned ? "Unpin" : "Pin"} title={`${mail.pinned ? "Unpin email" : "Pin email for reference"} (local to this app, ${shortcut("pin")})`} Icon={Pin}
@@ -101,6 +135,8 @@ export function MailActions({
       {opened && onTogglePaper && <div className="tool-group">
         <Tool label="Light background" title="Read this message on a light background" Icon={Sun} pressed={paper} onClick={onTogglePaper} />
       </div>}
+      </div>
+      </div>
       <span role="status">{reading ? "Read update pending." : mutationBusy ? "Updating email…" : ""}</span>
       {trashUnavailable && <span id="trash-unavailable">{trashUnavailable}</span>}
       {opened && <div className="tool-group reader-navigation" role="group" aria-label="Reader navigation">

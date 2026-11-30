@@ -642,7 +642,7 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 /* Quiet premium pass (ADR 0147). One layer over the rules above: fewer marks
    in the mail list, a measured reading column, and one row grammar in
    Settings. Row heights still come from the --mail-* tokens. */
-:root { --pin: #f4b400; --reader-measure: 720px; --settings-measure: 780px; }
+:root { --pin: #f4b400; --reader-measure: 620px; --settings-measure: 780px; }
 :root[data-scheme="light"] { --pin: #b77900; }
 
 /* Mail list: weight and ink carry unread, not a bed, a hairline or bold dates. */
@@ -680,7 +680,7 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
    the pane is wider than the measure. */
 .reader-scroll :is(.message, .conversation-subject, .conversation-notes, .conversation-message),
 .full-reading .list :is(.message, .conversation-subject, .conversation-notes, .conversation-message) {
-  box-sizing: border-box; max-width: calc(var(--reader-measure) + 52px + 2 * var(--reader-gutter, 24px)); margin-inline: auto;
+  box-sizing: border-box; max-width: calc(var(--reader-measure) + 48px + 2 * var(--reader-gutter, 24px)); margin-inline: auto;
 }
 :is(.message h1, .conversation-subject) { font-size: calc(20px * var(--text-scale, 1)); font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
 .message-from .avatar { width: 36px; height: 36px; }
@@ -741,3 +741,59 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 .empty-state-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--selected); color: var(--text-2); }
 .empty-state-title { font-weight: 600; }
 .draft-list .draft-row { border-bottom-color: transparent; }
+
+/* Reader toolbar hierarchy (ADR 0147): triage and Reply stay visible; the
+   remaining actions sit in one "More email actions" group. Labelled toolbars
+   show the group inline; compact reader toolbars present it as a menu. */
+.mail-actions-more, .mail-actions-overflow { display: contents; }
+.mail-actions-more-toggle { display: none; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-more { position: relative; display: flex; align-items: center; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-more-toggle { display: inline-flex; align-items: center; width: 32px; padding-inline: 0; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-more-toggle[aria-expanded="true"] { background: var(--selected); color: var(--text); }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-overflow {
+  position: absolute; z-index: 30; top: calc(100% + 6px); left: 0;
+  display: flex; flex-direction: column; min-width: 208px; padding: 4px;
+  border: 1px solid var(--line-2); border-radius: 10px;
+  background: var(--raised, var(--surface)); box-shadow: 0 12px 32px rgba(0, 0, 0, .32);
+  visibility: hidden; opacity: 0; transform: translateY(-2px);
+  transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out), visibility 0s linear 120ms;
+}
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-more[data-open] .mail-actions-overflow { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-overflow .tool-group { display: flex; flex-direction: column; align-items: stretch; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-overflow .tool-group + .tool-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions .mail-actions-overflow .tool {
+  width: 100%; height: 32px; justify-content: flex-start; gap: 10px; padding-inline: 8px;
+  font-size: calc(13px * var(--text-scale, 1)); color: var(--text);
+}
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions .mail-actions-overflow .tool:disabled { color: var(--text-4); }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions .mail-actions-overflow .tool-label { display: inline; }
+:is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions .mail-actions-overflow .tool[aria-pressed="true"] { color: var(--accent-soft-ink, var(--accent)); }
+.reader-head, .reader-head .mail-actions { overflow: visible; }
+@media (prefers-reduced-motion: reduce) { .mail-actions-overflow { transition: none !important; } }
+
+/* Split cards are two lines (ADR 0147): sender, account and date; then the
+   subject with a quiet trailing preview. Height is --mail-card-base alone. */
+.list .row.card .row-subject-slot { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.list .row.card .row-subject-slot .row-subject { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.list .row.card .row-subject-slot .row-preview { display: block; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(13px * var(--text-scale, 1)); }
+.list .row.card .row-subject-slot .row-preview-text { margin: 0; }
+.list .row.card .row-line .row-meta { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 6px; margin: 0 0 0 auto; }
+.list .row.card .row-line .row-meta + time { margin-left: 8px; }
+.list .row.card .row-line .row-meta .row-status:empty { display: none; }
+.list .row.card .row-line .row-account::after { content: none; }
+.list .row.card .row-line .row-account .account-dot { margin: 0; vertical-align: middle; }
+.list .row.card .row-line strong { flex: 0 1 auto; min-width: 0; }
+/* Reader navigation sits with Close at the trailing edge. */
+.reader-head .mail-actions .reader-navigation { margin-left: auto; padding-left: 0; border-left: 0; }
+.reader-head .mail-actions .reader-navigation + .reader-close-hint { margin-left: 0; }
+.list .row.card .row-line time { min-width: calc(28px * var(--text-scale, 1)); text-align: right; }
+.list .row.card .row-subject-slot .row-subject { max-width: 72%; }
+
+/* Pane headers share one action grammar: quiet text actions, then at most one
+   outlined primary at the trailing edge. */
+.work-controls { gap: 4px; }
+.work-controls > button { min-height: 30px; height: 30px; padding: 0 10px; font-size: calc(12px * var(--text-scale, 1)); }
+.work-controls > button:not(.button) { color: var(--text-2); }
+.work-controls > button:not(.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.head-tools .work-controls > .button { order: 1; margin-left: 4px; }
+.draft-list .draft-row:hover { background: var(--hover); }

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type RefObject, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type RefObject, type ReactNode } from "react";
 import type { Account, RendererMail as Mail } from "../../shared/types";
 import { previewText } from "../../shared/mail-content";
 import type { InteractionPreferences } from "../interaction";
@@ -41,6 +41,10 @@ function MailGestureRow({ mail, enabled, onSwipe, children }: {
  * column. Direct actions share the message menu's handlers and guards; More
  * actions, right-click and the menu key retain the full menu.
  */
+// Cards are two lines at both densities: sender, account and date, then the
+// subject (with a trailing preview when comfortable). No card adds a line.
+const twoLineCard = () => ({ metadata: false, preview: false });
+
 export function MailList<T extends Mail>({
   messages, selectedId, density, narrow, sort, opening, accounts, listRef, focusSelection,
   onOpen, onSelect, onMenu, onMenuKey, actions, showAccount = accounts.length > 1,
@@ -65,15 +69,6 @@ export function MailList<T extends Mail>({
   onSwipe?: (mail: T, direction: "left" | "right") => void;
 }) {
   const cardLayout = narrow;
-  const cardContent = useCallback((mail: T) => {
-    const preview = density === "comfortable" && !!previewText(mail.preview).trim();
-    // Compact cards are two lines: metadata trails the subject. Comfortable
-    // metadata keeps its own line only without a preview; otherwise it leads it.
-    return {
-      metadata: density === "comfortable" && !preview && (showAccount || !!(mail.relevance === 3 && mail.reason)),
-      preview,
-    };
-  }, [showAccount, density]);
   const bulk = useContext(BulkSelectionContext);
   const privacyContext = useContext(PrivacyContext);
   const privacy = privacyContext.on;
@@ -90,7 +85,7 @@ export function MailList<T extends Mail>({
   }, [density, cardLayout]);
   return <>
     <MailListWindow messages={messages} selectedId={selectedId} focusSelection={focusSelection}
-    density={density} sort={sort} listRef={listRef} narrow={cardLayout} cardContent={cardContent}>{(m, index) => {
+    density={density} sort={sort} listRef={listRef} narrow={cardLayout} cardContent={twoLineCard}>{(m, index) => {
     const relevance = m.relevance;
     const layout: RowLayout = cardLayout ? "card" : "inline";
     const current = m.id === selectedId;
@@ -143,18 +138,17 @@ export function MailList<T extends Mail>({
                   <strong><Redact text={m.sender} /></strong>
                   {relevance === 3 && <span className="row-important" aria-hidden="true"><Important size={12} /></span>}
                   {m.pinned && <span className="row-pin" aria-hidden="true"><Pin size={12} /></span>}
+                  {metadata}
                   {time}
                 </span>
                 {/* The subject keeps one position across densities so a
                     focused reveal control inside it survives the switch. */}
-                {density === "comfortable" && !cardContent(m).preview && metadata}
                 <span className={density === "compact" ? "row-subject-line" : "row-subject-slot"}>
-                  {density === "compact" && metadata}
                   <span className="row-subject"><Redact text={m.subject || "(no subject)"} /></span>
+                  {density === "comfortable" && !!previewText(m.preview).trim() && (
+                    <span className="row-preview"><span className="row-preview-text"><Redact text={previewText(m.preview)} /></span></span>
+                  )}
                 </span>
-                {density === "comfortable" && cardContent(m).preview && (
-                  <span className="row-preview">{metadata}<span className="row-preview-text"><Redact text={previewText(m.preview)} /></span></span>
-                )}
               </span>
             ) : (
               <>

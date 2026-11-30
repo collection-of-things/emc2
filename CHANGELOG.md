@@ -16,7 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
-- Mail rows are quieter: unread mail is marked by weight and ink instead of a tinted bed, row hairlines are gone, dates are never bold and subjects share one left edge in full-width rows. The reader keeps subject, sender and body in one centered 720px column with compact reply buttons, and Settings uses one heading, card and row grammar with a neutral section rail and a carded shortcut editor.
+- Mail rows are quieter: unread mail is marked by weight and ink instead of a tinted bed, row hairlines are gone, dates are never bold and subjects share one left edge in full-width rows. Beside an open message, list rows are two lines: sender, account and date, then subject with a trailing preview. The reader toolbar keeps Archive, Handled, Trash, Snooze and Reply visible and moves the other actions into a More email actions menu, with Previous, Next and Close at the right; shortcuts are unchanged. The reader keeps subject, sender and body in one centered 620px column with compact reply buttons, and Settings uses one heading, card and row grammar with a neutral section rail and a carded shortcut editor.
 - Handled stays visible before first use and explains its empty state; workspace, contacts, assistant and settings empty states now share one clearer treatment.
 - Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks.
 - Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail.

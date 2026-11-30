@@ -72,17 +72,19 @@ test("privacy-safe duplicate labels, address-only names and unavailable accounts
   assert.equal(missing.querySelector(".row-account")?.textContent, "Account unavailable");
 });
 
-test("compact split cards fold account and status into the subject line", () => {
+test("split cards are two lines: account and status sit on the sender line at both densities", () => {
   const compact = render({ narrow: true, density: "compact" }).querySelector("button.row")!;
   const line = compact.querySelector(".row-subject-line")!;
-  assert.ok(line, "compact cards draw the subject and metadata on one line");
-  assert.ok(line.querySelector(".row-subject"));
-  assert.equal(line.querySelector(".row-meta")?.nextElementSibling, line.querySelector(".row-subject"), "tags lead the subject, as in Gmail");
-  assert.equal(compact.querySelector(".row-preview"), null, "compact cards never show a preview line");
+  assert.ok(line, "compact cards keep the subject line");
+  assert.deepEqual([...line.children].map(child => child.className), ["row-subject"], "compact cards show the subject alone");
+  assert.ok(compact.querySelector(".row-line > .row-meta"), "account and status sit beside the date");
+  assert.equal(compact.querySelector(".row-preview"), null, "compact cards never show a preview");
   assert.equal(compact.querySelector(".row-text > .row-meta"), null, "no separate metadata line in compact");
   const comfortable = render({ narrow: true, density: "comfortable" }).querySelector("button.row")!;
-  assert.equal(comfortable.querySelector(".row-subject-line"), null, "comfortable keeps the stacked lines");
-  assert.ok(comfortable.querySelector(".row-preview"), "comfortable keeps the preview line");
+  assert.equal(comfortable.querySelector(".row-subject-line"), null);
+  assert.ok(comfortable.querySelector(".row-line > .row-meta"), "account and status sit beside the date");
+  assert.equal(comfortable.querySelector(".row-text > .row-meta"), null, "no separate metadata line in comfortable");
+  assert.ok(comfortable.querySelector(".row-subject-slot > .row-subject + .row-preview"), "the preview trails the subject");
 });
 
 test("uniform row sizing keeps status meaning and never invents missing labels", () => {

@@ -197,20 +197,22 @@ for (const archived of [false, true]) test(`row shows only applicable actions in
 });
 
 
-test('card geometry follows enabled metadata, preview, density and text size', async () => {
+test('cards stay two lines across metadata, preview, density and text size', async () => {
  const ui = await mountRows([mail, {...mail, id: 'b:1', preview: 'A preview'}, {...mail, id: 'c:1', relevance: 3, reason: 'Needs reply'}], {narrow: true});
  const heights = () => ui.rows().map(row => parseFloat(row.style.height));
  try {
-  assert.deepEqual(heights(), [54, 74, 72]);
-  assert.equal(ui.rows()[0].querySelector('.row-preview'), null, 'empty previews reserve no line');
+  assert.deepEqual(heights(), [54, 54, 54]);
+  assert.equal(ui.rows()[0].querySelector('.row-preview'), null, 'empty previews render no trailing preview');
+  assert.ok(ui.rows()[1].querySelector('.row-subject-slot > .row-preview'), 'the preview trails the subject on the second line');
   await ui.render({showAccount: true});
-  assert.deepEqual(heights(), [72, 74, 72]);
+  assert.deepEqual(heights(), [54, 54, 54]);
+  assert.ok(ui.rows()[0].querySelector('.row-line > .row-meta'), 'account context sits on the sender line beside the date');
   await ui.render({density: 'compact', narrow: true, showAccount: false});
   assert.deepEqual(heights(), [48, 48, 48]);
   ui.ref.current!.style.setProperty('--text-scale', '1.5');
   await ui.render({showAccount: false});
-  assert.deepEqual(heights(), [81, 111, 108]);
-  assert.deepEqual(ui.rows().map(row => parseFloat(row.style.top)), [0, 81, 192]);
+  assert.deepEqual(heights(), [81, 81, 81]);
+  assert.deepEqual(ui.rows().map(row => parseFloat(row.style.top)), [0, 81, 162]);
  } finally { await ui.close(); }
 });
 
