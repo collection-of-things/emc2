@@ -171,7 +171,7 @@ export function BulkMailSelection({ messages, accounts, scope, completion = "don
     {!!items.length && <>
       <span className="rail-accounts">{[...new Set(items.map(item => item.accountId))].map(label).join(", ")}</span>
       <button className="tool" disabled={blocked} onClick={clear}>Clear selection</button>
-      <span className="rail-tools">{visibleActions.map(([action, text, Icon], index) => <Tool key={index} label={text} Icon={Icon} disabled={actionsBlocked} onClick={() => {
+      <span className="rail-tools">{visibleActions.map(([action, text, Icon]) => <Tool key={`${action}:${text}`} label={text} Icon={Icon} disabled={actionsBlocked} onClick={() => {
         if (action === "trash") setConfirmation(items.map(item => ({ ...item })));
         else if (action === "snooze") setSnoozing(true);
         else void execute(action);
