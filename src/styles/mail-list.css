@@ -467,6 +467,9 @@
 
 .list-pane { container-type: inline-size; }
 
+/* Selection keeps its stateful DOM wrappers out of layout, so empty mail
+   states can use the pane's full height instead of pinning to the top. */
+.pane > .bulk-mail, .bulk-content { display: contents; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); }
 .bulk-result { padding: 8px; border-bottom: 1px solid var(--line); }
 .mail-select.rail-master { position: static; transform: none; opacity: 1; flex-shrink: 0; cursor: pointer; }

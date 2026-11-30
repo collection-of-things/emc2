@@ -5,7 +5,7 @@ import { Archive, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Cloc
 type Icon = ComponentType<{ color?: string; size?: number }>;
 
 // Keep the accessible name when compact layouts hide the visible label.
-function Tool({ label, text = label, title, Icon, disabled, busy, pressed, onClick }: {
+export function Tool({ label, text = label, title, Icon, disabled, busy, pressed, onClick }: {
   label: string;
   text?: string;
   title?: string;

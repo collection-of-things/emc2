@@ -233,8 +233,9 @@ input[type="checkbox"][role="switch"]:disabled {
 }
 /* The designed empty inbox: brand mark on the grain gradient, one serif word. */
 .empty-clear {
-  justify-content: flex-start;
-  padding-top: min(32dvh, 320px);
+  justify-content: center;
+  padding-top: 40px;
+  padding-bottom: min(12dvh, 120px);
   gap: 16px;
 }
 /* One mark tile: 48px, the mark radius, a flat fill and a 28px glyph. The

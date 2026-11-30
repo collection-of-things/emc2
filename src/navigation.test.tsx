@@ -1285,7 +1285,7 @@ test("Settings keeps mail navigation, uses a section rail and shows one section 
 test("side by side keeps the list beside the opened email; full width opens it in place", async () => {
   const split = await mount();
   try {
-    assert.ok(split.container.querySelector(".workspace.split .reader-pane"), "side by side reserves the reader before opening mail");
+    assert.equal(split.container.querySelector(".reader-pane"), null, "side by side gives the full width to the list before opening mail");
     const rowCheckbox = () => split.container.querySelector("[id='mail-a:2']")?.closest(".mail-row")?.querySelector<HTMLButtonElement>('.mail-select[role="checkbox"]');
     await split.click(rowCheckbox()!);
     assert.equal(rowCheckbox()?.getAttribute("aria-checked"), "true");
@@ -1306,7 +1306,7 @@ test("side by side keeps the list beside the opened email; full width opens it i
     assert.equal(split.container.querySelector(".reader-pane .mail-actions")?.getAttribute("aria-label"), "Opened email actions");
     await split.click(split.button("Close email"));
     assert.equal(split.title(), undefined);
-    assert.ok(split.container.querySelector(".workspace.split .reader-pane"), "closing keeps the saved side-by-side layout");
+    assert.equal(split.container.querySelector(".reader-pane"), null, "closing returns the list to the full width");
   } finally { await split.close(); }
   const full = await mount(false, (_state, storage) =>
     storage.setItem("emc2.appearance.v1", JSON.stringify({ reading: "full" })));
@@ -3620,7 +3620,7 @@ test("a slow bulk action keeps reading and navigation available across pane remo
   try {
     app.holdBatch();
     await app.click(app.button("Select all visible (up to 200)"));
-    await app.click(app.button("Mark as unread"));
+    await app.click(app.button("Mark as read"));
     assert.equal(app.batches(), 1);
     assert.ok(!app.button("Archive").closest("[inert]"), "sidebar navigation stays interactive");
     await app.open("a:1");
@@ -3633,7 +3633,7 @@ test("a slow bulk action keeps reading and navigation available across pane remo
     await app.click(app.button("Inbox"));
     assert.equal(app.button("Select all visible (up to 200)").disabled, false, "local selection remains available");
     await app.click(app.button("Select all visible (up to 200)"));
-    assert.equal(app.button("Mark as unread").disabled, true, "remounting cannot admit a second batch");
+    assert.equal(app.button("Mark as read").disabled, true, "remounting cannot admit a second batch");
     assert.match(app.container.textContent!, /Applying message actions/);
     await app.finishBatch();
     assert.equal(app.batches(), 1);
@@ -3647,7 +3647,7 @@ test("a bulk job does not block Drafts, composing and saving, Contacts, or Setti
   try {
     app.holdBatch();
     await app.click(app.button("Select all visible (up to 200)"));
-    await app.click(app.button("Mark as unread"));
+    await app.click(app.button("Mark as read"));
     assert.equal(app.button("Drafts").disabled, false, "bulk work must not disable Drafts");
     await app.click(app.button("Drafts"));
     assert.ok(app.container.querySelector('.draft-list'));
@@ -3684,7 +3684,7 @@ test("bulk mutation locks apply to their exact messages and leave unrelated mail
   try {
     app.holdBatch();
     await app.click(app.button("Select message 1"));
-    await app.click(app.button("Mark as unread"));
+    await app.click(app.button("Mark as read"));
     await app.open("a:1");
     assert.equal(app.container.querySelector<HTMLButtonElement>('.mail-actions [aria-label="Archive"]')?.disabled, true);
     assert.equal(app.container.querySelector<HTMLButtonElement>('.mail-actions [aria-label="Reply"]')?.disabled, false);

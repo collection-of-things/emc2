@@ -66,17 +66,17 @@ test("rendered mail rows keep their gutter across checkbox states after the comp
         const checkbox = dom.window.document.querySelector(".mail-select");
         assert.ok(row, context);
         assert.equal(checkbox?.getAttribute("aria-checked"), state === "absent" ? undefined : String(state === "checked"), context);
-        // Rows start one inset from the pane edge whether or not a checkbox
-        // exists; the checkbox sits at the far right of the row, as the
-        // owner asked, so the sender avatar and text never move.
-        assert.equal(dom.window.getComputedStyle(row).paddingLeft, "var(--row-gutter, 16px)", context);
+        // Rows without selection use the plain inset. When selection is
+        // available, content moves behind a persistent left rail whose
+        // checkbox aligns with Select all.
+        assert.equal(dom.window.getComputedStyle(row).paddingLeft, state === "absent" ? "var(--row-gutter, 16px)" : "calc(var(--row-gutter, 16px) + var(--row-select-room))", context);
         assert.equal(dom.window.getComputedStyle(dom.window.document.querySelector(".list")!)
           .getPropertyValue("--row-gutter"), "var(--row-inset)", context);
         if (checkbox) {
           const style = dom.window.getComputedStyle(checkbox);
           assert.equal(style.position, "absolute", context);
-          assert.equal(style.left, "auto", context);
-          assert.equal(style.right, "12px", context);
+          assert.equal(style.left, "calc(var(--row-inset, var(--select-gutter)) + 7px * var(--text-scale, 1))", context);
+          assert.equal(style.right, "auto", context);
           assert.equal(style.top, "50%", context);
           assert.equal(style.transform, "translateY(-50%)", context);
         }
@@ -140,7 +140,7 @@ test("unread dots badge the avatar corner in every layout and the account dot st
   } finally { dom.window.close(); }
 });
 
-test("Inbox categories show the active name full width and every name on one row beside the reader", () => {
+test("Inbox categories keep every readable name on one row while the bar has room", () => {
   const dom = new JSDOM("<!doctype html>");
   try {
     dom.window.document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
@@ -163,15 +163,7 @@ test("Inbox categories show the active name full width and every name on one row
         const style = dom.window.getComputedStyle(label);
         const selected = button.getAttribute("aria-current") === "page";
         assert.equal(button.title, label.textContent);
-        if (reading === "split") {
-          assert.equal(style.position, "static", `split: ${button.title} keeps its name on the row`);
-        } else {
-          assert.equal(style.position === "absolute", !selected, `full: ${button.title}`);
-          if (!selected) {
-            assert.equal(style.clipPath, "inset(50%)");
-            assert.notEqual(style.display, "none", "the category name remains accessible");
-          }
-        }
+        assert.equal(style.position, "static", `${reading}: ${button.title} keeps its name on the row`);
         assert.ok(button.querySelector("svg"));
         assert.notEqual(dom.window.getComputedStyle(button.querySelector(".tab-count")!).display, "none");
       }
@@ -184,9 +176,9 @@ test("the split category strip never wraps or caps to the list column, and falls
   assert.doesNotMatch(css, /\.inbox-tabs[^{]*\{[^}]*repeat\(3/, "the three-column grid is gone");
   assert.doesNotMatch(css, /max-width:\s*calc\(var\(--list-width\)/, "the list-column cap is gone");
   assert.doesNotMatch(css, /\.mail-view:has\(\.workspace\.split\)\s+\.mail-category-bar\s+\.rail-select/, "no select-all midline offset remains");
-  assert.match(css, /\.mail-view:has\(\.workspace\.split\)\s+\.inbox-tabs\s*\{[^}]*flex-wrap:\s*nowrap/, "the strip stays on one row");
+  assert.match(css, /\.mail-view\s+\.inbox-tabs\s*\{[^}]*flex-wrap:\s*nowrap/, "the strip stays on one row");
   assert.match(css, /\.mail-category-bar\s*\{[^}]*container-type:\s*inline-size[^}]*container-name:\s*category-bar/, "the bar is a named size container");
-  assert.match(css, /@container\s+category-bar\s*\(max-width:\s*60em\)\s*\{\s*\.mail-view:has\(\.workspace\.split\)\s+\.inbox-tabs\s+button:not\(\.active\)\s+\.tab-label\s*\{[^}]*clip-path:\s*inset\(50%\)/,
+  assert.match(css, /@container\s+category-bar\s*\(max-width:\s*60em\)\s*\{\s*\.mail-view\s+\.inbox-tabs\s+button:not\(\.active\)\s+\.tab-label\s*\{[^}]*clip-path:\s*inset\(50%\)/,
     "only inactive names hide when one row cannot fit");
 });
 

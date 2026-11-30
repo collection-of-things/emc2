@@ -8,17 +8,21 @@ import { Dialog } from "../ui/Dialog";
 import { MailPrivacy, Redact, PrivacyContext } from "../ui/Privacy";
 import { accountLabel } from "../mail-ui";
 import { BulkSelectionContext, isSelectAllShortcut, ownsKeyboard, selectionKey, selectRange } from "./bulk-selection";
+import { Tool } from "./MailActions";
+import { Archive, Check, CircleCheck, Clock, Inbox, Mail, Pin, Trash } from "../ui/icons";
 
 import type { useBulkMailAction } from "./use-bulk-mail-action";
 
-const actions: [BulkMailAction, string][] = [["read", "Mark as read"], ["unread", "Mark as unread"],
-  ["archive", "Archive"], ["inbox", "Move to Inbox"], ["archive", "Done"],
-  ["snooze", "Snooze"], ["pin", "Pin"], ["unpin", "Unpin"], ["trash", "Move to Trash"]];
+type CompletionMode = "done" | "archive";
+const actions = (completion: CompletionMode) => [["read", "Mark as read", Check], ["unread", "Mark as unread", Mail],
+  completion === "done" ? ["archive", "Done", CircleCheck] : ["archive", "Archive", Archive],
+  ["inbox", "Move to Inbox", Inbox], ["snooze", "Snooze", Clock], ["pin", "Pin", Pin], ["unpin", "Unpin", Pin],
+  ["trash", "Move to Trash", Trash]] as const satisfies readonly (readonly [BulkMailAction, string, typeof Check])[];
 // Matches the server: Sent mail permits only local pins and Trash.
 const sentActions = new Set<BulkMailAction>(["pin", "unpin", "trash"]);
 
-export function BulkMailSelection({ messages, accounts, scope, selectedId, onSelect, api, reload, disabled, syncing = false, onBlockingChange, batch, unavailable, selectionShortcut, toggleLabel = "X", active = true, railSelect = null, railActions = null, children }: {
-  messages: RendererMail[]; accounts: Account[]; scope: string; selectedId?: string;
+export function BulkMailSelection({ messages, accounts, scope, completion = "done", selectedId, onSelect, api, reload, disabled, syncing = false, onBlockingChange, batch, unavailable, selectionShortcut, toggleLabel = "X", active = true, railSelect = null, railActions = null, children }: {
+  messages: RendererMail[]; accounts: Account[]; scope: string; completion?: CompletionMode; selectedId?: string;
   onSelect: (id: string) => void; api: Api; reload: () => Promise<unknown>;
   batch: ReturnType<typeof useBulkMailAction>;
   unavailable?: (mail: RendererMail) => boolean;
@@ -126,6 +130,18 @@ export function BulkMailSelection({ messages, accounts, scope, selectedId, onSel
     });
   };
   const sentOnly = items.length > 0 && items.every(item => available.get(selectionKey(item))?.direction === "sent");
+  const selectedMail = items.map(item => available.get(selectionKey(item))).filter((mail): mail is RendererMail => !!mail);
+  const actionSpecs = actions(completion);
+  const visibleActions = actionSpecs.filter(([action]) => {
+    if (sentOnly && !sentActions.has(action)) return false;
+    if (action === "read") return selectedMail.some(mail => mail.unread);
+    if (action === "unread") return selectedMail.some(mail => !mail.unread);
+    if (action === "inbox") return selectedMail.some(mail => mail.archived);
+    if (action === "archive") return selectedMail.some(mail => !mail.archived);
+    if (action === "pin") return selectedMail.some(mail => !mail.pinned);
+    if (action === "unpin") return selectedMail.some(mail => mail.pinned);
+    return true;
+  });
   const label = (id: string) => {
     const index = accounts.findIndex(account => account.id === id);
     return index < 0 ? "Unavailable account" : accountLabel(accounts[index], index, privacy, accounts);
@@ -155,11 +171,11 @@ export function BulkMailSelection({ messages, accounts, scope, selectedId, onSel
     {!!items.length && <>
       <span className="rail-accounts">{[...new Set(items.map(item => item.accountId))].map(label).join(", ")}</span>
       <button className="tool" disabled={blocked} onClick={clear}>Clear selection</button>
-      <span className="rail-tools">{actions.filter(([action]) => !sentOnly || sentActions.has(action)).map(([action, text], index) => <button key={index} className="tool" disabled={actionsBlocked} onClick={() => {
+      <span className="rail-tools">{visibleActions.map(([action, text, Icon], index) => <Tool key={index} label={text} Icon={Icon} disabled={actionsBlocked} onClick={() => {
         if (action === "trash") setConfirmation(items.map(item => ({ ...item })));
         else if (action === "snooze") setSnoozing(true);
         else void execute(action);
-      }}>{text}</button>)}</span>
+      }} />)}</span>
     </>}
     {pending && <span role="status">Applying message actions…</span>}
   </div>;
@@ -184,7 +200,7 @@ export function BulkMailSelection({ messages, accounts, scope, selectedId, onSel
         {outcome.refreshFailed && <p>Refreshing mail failed. Refresh separately to check the cache.</p>}
         <button className="button" onClick={dismissOutcome}>Dismiss results</button>
       </details></>)}
-      <div inert={!!confirmation || snoozing}>{children}</div>
+      <div className="bulk-content" inert={!!confirmation || snoozing}>{children}</div>
       {confirmation && createPortal(<Dialog title="Move messages to Trash" onClose={() => setConfirmation(null)}>
         <p>Move exactly {confirmation.length} messages to Trash? Recovery depends on your provider.</p>
         <div className="dialog-actions"><button className="button" onClick={() => setConfirmation(null)}>Cancel</button>

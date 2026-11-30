@@ -119,6 +119,27 @@
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) :is(button.active, button[aria-pressed="true"]) {
   color: var(--accent-soft-ink); background: var(--accent-soft);
 }
+.mail-view-head { padding-inline-start: var(--select-gutter); }
+.mail-view-head .rail-actions { flex: 1; margin-left: 0; min-width: 0; }
+.mail-view-head .rail-actions + .head-note { flex: 0 0 auto; margin-left: 8px; }
+.mail-view-head:has(.rail-actions [data-selection="true"]) { height: auto; min-height: 44px; padding-block: 6px; }
+.mail-view-head:has(.rail-actions [data-selection="true"]) .view-summary { display: none; }
+.mail-view-head .rail-triage { width: auto; flex: 1 1 auto; gap: 4px 10px; }
+.mail-view-head .rail-accounts { display: none; }
+.rail-count { color: var(--text-2); font-weight: 600; }
+.rail-tools { gap: 4px; }
+.rail-triage .tool { border: 1px solid transparent; }
+.rail-triage .tool:hover:not(:disabled) { border-color: var(--line-2); }
+/* Selection actions are labelled on wide desktop rails. Near the 900px
+   minimum window they become compact icon buttons, keeping compact organized rows
+   without hiding the operations behind horizontal scrolling. */
+.rail-tools .tool > svg { display: none; }
+@media (max-width: 1100px) {
+  .rail-tools .tool { width: 30px; padding: 0; }
+  .rail-tools .tool > svg { display: block; }
+  .rail-tools .tool-label { display: none; }
+}
+
 .mail-category-bar .inbox-tabs .sliding-wash { display: none; }
 .mail-category-bar .tab-icon { display: inline-flex; }
 /* Each Inbox category keeps one hue on its icon in every theme; Primary
@@ -488,17 +509,17 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
   color: var(--text-3);
 }
 
-/* Gmail list with the sender avatar kept and the checkbox at the far right.
+/* Gmail list with a persistent left selection rail aligned to Select all.
    Unread rows sit on a faintly lighter bed in bold, read rows on the canvas.
    Full-width rows are one line: sender, tags, subject - snippet, date.
    Side-by-side rows keep sender and date, tags and subject, snippet. The
    account shows as its colour dot only. */
-.list .mail-row { --avatar-gap: 12px; --row-select-room: calc(16px * var(--text-scale, 1) + 16px); }
+.list .mail-row { --avatar-gap: 12px; --row-select-room: calc(30px * var(--text-scale, 1) + 2px); }
 .list .mail-row:not(:has(> .row.card)) { --avatar-size: calc(24px * var(--text-scale, 1)); }
 .list .mail-select { opacity: 1; }
-.list .mail-row > .mail-select, .list .mail-row:has(> .row.card) > .mail-select { left: auto; right: 12px; }
-.list .mail-row:has(> .mail-select) > .row { padding-right: calc(var(--row-gutter, 16px) + var(--row-select-room)); }
-.list .mail-row:has(> .mail-select) > .row-actions { right: var(--row-select-room); }
+.list .mail-row > .mail-select, .list .mail-row:has(> .row.card) > .mail-select { left: calc(var(--row-inset, var(--select-gutter)) + 7px * var(--text-scale, 1)); right: auto; }
+.list .mail-row:has(> .mail-select) > .row { padding-left: calc(var(--row-gutter, 16px) + var(--row-select-room)); }
+.list .mail-row:has(> .mail-select) > .row-actions { right: 0; }
 .list .row .row-account { display: inline-flex; align-items: center; }
 .list .row .row-account::after { content: none; }
 .list .row:not(.card) .row-line .row-meta { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; margin: 0 8px 0 0; }

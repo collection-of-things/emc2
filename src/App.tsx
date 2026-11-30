@@ -1399,6 +1399,7 @@ export function App() {
       onMenuKey={(event, mail) => mailMenuKey(event, mail, false)}
     />
   );
+  const readerSplit = split && !!reader;
   const historyControls = (
     <nav className="mail-navigation" aria-label="Mail history">
       <button data-compose-access type="button" aria-label="Back" title="Back" disabled={toolbarBlocked || !!contextMenu || (!!compose && composeBusy) || !(navigation.canBack || compose)} onClick={() => travel(-1)}>
@@ -1637,6 +1638,7 @@ export function App() {
               {(view === "sent" || view === "all") && <PaneHeader className="main-head mail-view-head" corner={null} maximized={maximized}>
                 {fullReader ? null : <div className="rail-select" ref={setRailSelect} />}
                 <span className="view-summary">{loaded ? `${filtered.length} cached ${filtered.length === 1 ? "message" : "messages"}${query.trim() && search.typos ? " · No exact match, showing close spellings" : ""}` : "Loading cached mail"}</span>
+                {!fullReader && <div className="rail-actions" ref={setRailActions} />}
                 {(view === "sent" || view === "all") && <div className="head-note"><button type="button" title={accountFilter === "all" ? "Fetch up to 50 Sent messages per account" : "Fetch up to 50 Sent messages"} disabled={composeBusy || !state.accounts.length || scopeBusy(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter })} onClick={() => {
                   const ids = accountFilter === "all" ? state.accounts.map(account => account.id) : [accountFilter];
                   void perform(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter }, async () => {
@@ -1653,14 +1655,14 @@ export function App() {
                   }, "Sent cache refreshed.");
                 }}>Fetch Sent</button></div>}
               </PaneHeader>}
-              {(!fullReader || showInboxCategories || combinedReaderToolbar) && <div className="mail-category-bar">
+              {((!fullReader && view !== "sent" && view !== "all") || showInboxCategories || combinedReaderToolbar) && <div className="mail-category-bar">
                 {fullReader || view === "sent" || view === "all" ? null : <div className="rail-select" ref={setRailSelect} />}
                 {showInboxCategories &&
                   <InboxTabs tab={tab} unread={tabUnread} onTab={switchTab} compact={!splitRoom} />}
-                {!fullReader && <div className="rail-actions" ref={setRailActions} />}
+                {!fullReader && view !== "sent" && view !== "all" && <div className="rail-actions" ref={setRailActions} />}
                 {combinedReaderToolbar && actions}
               </div>}
-          <main className={split ? "workspace split" : "workspace"} data-reader-open={split && reader ? "" : undefined}>
+          <main className={readerSplit ? "workspace split" : "workspace"} data-reader-open={readerSplit && reader ? "" : undefined}>
             <section className="list-pane" inert={inlineReply && !fullReader}>
               {!settings && <CredentialFallbackNotice mode={window.desktop?.credentialFallback} />}
               {fullReader && !combinedReaderToolbar && <div className="reader-actions-guard" inert={inlineReply}>{actions}</div>}
@@ -1674,6 +1676,7 @@ export function App() {
                 <BulkMailSelection batch={bulkBatch} active={!fullReader} messages={fullReader ? [] : filtered} accounts={state.accounts}
                   railSelect={railSelect} railActions={railActions}
                   scope={JSON.stringify([page, view, tab, accountFilter, labelFilter, query, readFilter, relevanceFilter, sort, fullReader])}
+                  completion={view === "inbox" ? "done" : "archive"}
                   selectedId={selected?.id} onSelect={setSelectedId} api={api} reload={reload}
                   toggleLabel={shortcut("selectMail")}
                   selectionShortcut={event => matches(event, "selectMail", interaction, interactionPlatform()) ? "toggle" :
@@ -1688,7 +1691,7 @@ export function App() {
                     focusSelection={!navigationBlocked && !contextMenu}
                     selectedId={selected?.id}
                     density={density}
-                    narrow={split || !splitRoom}
+                    narrow={readerSplit || !splitRoom}
                     sort={sort}
                     opening={interaction.opening}
                     mailGestures={ready && !window.desktop && !roomy && interaction.mailGestures}
@@ -1734,7 +1737,7 @@ export function App() {
               </div>
               </div>
             </section>
-            {split && (
+            {readerSplit && (
               <section className="reader-pane" aria-label="Reading pane" inert={bulkBlocking}>
                 <PaneHeader className="reader-head" corner={null} maximized={maximized}>
                   {opened && <div className="reader-actions-guard" inert={inlineReply}>{actions}</div>}
