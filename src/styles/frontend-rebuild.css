@@ -797,3 +797,7 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 .work-controls > button:not(.button):hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .head-tools .work-controls > .button { order: 1; margin-left: 4px; }
 .draft-list .draft-row:hover { background: var(--hover); }
+/* On phones the toggle sits past mid-screen, so the menu opens toward the leading edge. */
+@media (max-width: 760px) {
+  :is(.reader-head, .full-reading[data-reader-toolbar="compact"]) .mail-actions-overflow { left: auto; right: 0; max-width: calc(100vw - 16px); }
+}
