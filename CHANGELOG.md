@@ -14,6 +14,10 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+### Fixed
+
+- With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
+
 ## 0.2.45 - 2026-11-30
 
 ### Changed

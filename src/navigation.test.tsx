@@ -3219,6 +3219,8 @@ test("section headings pin under the sidebar head and account status sits on the
   const viewport = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
   assert.match(viewport, /:root:not\(\[data-glass\]\)\s*\.app\s*\.sidebar-heading\s*\{[^}]*background:\s*var\(--frame\)/s,
     "in opaque windows the pinned heading cover matches the frame instead of the removed rail");
+  assert.match(viewport, /@media\s*\(width\s*>=\s*760px\)\s*and\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{[^@]*:root\[data-glass\]\s*\.app\s*\.sidebar-heading\s*\{[^}]*background:\s*var\(--frame\)/s,
+    "when Windows or the OS makes a material opaque, the pinned heading cover matches the frame rather than the white viewport");
   assert.doesNotMatch(viewport, /\[data-glass\][^{]*\.sidebar-heading\s*\{[^}]*position:\s*sticky/s,
     "no later stylesheet may pin the headings again under glass, or the tokens cascade loses and rows show through");
   const rebuild = readFileSync(new URL("./styles/frontend-rebuild.css", import.meta.url), "utf8");

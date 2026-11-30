@@ -290,7 +290,7 @@ without changing its layout, so text cannot show behind the editor. Controls and
 their own fills. Sticky date captions, agent review tabs and Today
 actions add no second tint: they stay clear and only blur what scrolls beneath
 them. Sidebar section labels do not pin under glass, because any backdrop blur
-over the translucent tint shows as a band. With Reduce transparency on, the tint becomes the opaque surface.
+over the translucent tint shows as a band. With Reduce transparency on, material windows use the opaque frame-and-viewport separation; pinned sidebar label covers match the frame.
 Off and unsupported platforms remain opaque.
 
 Compose retains its dialog role, Escape handling and save/send guards below

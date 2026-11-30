@@ -40,9 +40,9 @@
      the old rail color reads as a bar now that the rail is gone: match the
      mat in opaque windows. */
   :root:not([data-glass]) .app .sidebar-heading { background: var(--frame); }
-  /* Glass needs no rule here: tokens.css already unpins the headings so they
-     scroll with their rows, and pins them on an opaque cover only when Reduce
-     transparency makes the material solid. */
+  /* Glass needs no rule here while the material is translucent: tokens.css
+     unpins the headings so they scroll with their rows. The reduced-
+     transparency override below matches their opaque covers to this frame. */
   .app-viewport {
     position: relative;
     margin: var(--frame-gap);
@@ -90,6 +90,7 @@
 }
 @media (width >= 760px) and (prefers-reduced-transparency: reduce) {
   :root[data-glass] .app { background: var(--frame); }
+  :root[data-glass] .app .sidebar-heading { background: var(--frame); }
   :root[data-glass] .app-viewport { background: var(--rebuild-canvas); box-shadow: var(--viewport-shadow); }
 }
 @media (prefers-reduced-motion: reduce) {
