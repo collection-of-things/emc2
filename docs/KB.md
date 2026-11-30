@@ -229,13 +229,13 @@ The architecture is recorded in [ADR 0079](adr/0079-standalone-android-client.md
 
 ## Source release version
 
-The source package and both lockfile version fields are 0.2.43, matching
-published v0.2.43. This release change touches no dependencies or release
+The source package and both lockfile version fields are 0.2.44, matching
+published v0.2.44. This release change touches no dependencies or release
 workflows. Because the automatic main-push lane chooses the next unused patch
 above both source and stable tags, merging without `[skip release]` builds,
-tags and publishes v0.2.44 directly using the `0.2.44` section in CHANGELOG.md
-and stamps 0.2.44 into all four installers. The 0.2.44 changelog covers changes
-merged since published v0.2.43. Source version metadata does not establish
+tags and publishes v0.2.45 directly using the `0.2.45` section in CHANGELOG.md
+and stamps 0.2.45 into all four installers. The 0.2.45 changelog covers changes
+merged since published v0.2.44. Source version metadata does not establish
 installer acceptance.
 
 ## Responsiveness and composition

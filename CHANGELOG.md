@@ -14,15 +14,17 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+## 0.2.45 - 2026-11-30
+
 ### Changed
 
-- Mail rows are quieter: unread mail is marked by weight and ink instead of a tinted bed, row hairlines are gone, dates are never bold and subjects share one left edge in full-width rows. Beside an open message, list rows are two lines: sender, account and date, then subject with a trailing preview. The reader toolbar keeps Archive, Handled, Trash, Snooze and Reply visible and moves the other actions into a More email actions menu, with Previous, Next and Close at the right; shortcuts are unchanged. The reader keeps subject, sender and body in one centered 620px column with compact reply buttons, and Settings uses one heading, card and row grammar with a neutral section rail and a carded shortcut editor.
-- Handled stays visible before first use and explains its empty state; workspace, contacts, assistant and settings empty states now share one clearer treatment.
-- Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks.
-- Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail.
-- Settings uses a larger floating window, ordinary interface controls use neutral symmetric corners while the brand mark shape stays scoped to Compose, Send and sidebar selection; the desktop composer is a larger floating panel resizable from every edge and corner. The inset working viewport now follows platform window-corner conventions with a restrained application-panel cap instead of one fixed radius.
-- The main toolbar centers a bounded search field with search and Commands shortcuts inside it, uses compact evenly spaced controls, and gives sidebar selection a quiet accent tint.
-- Mail browsing uses the full viewport until a message opens; empty mail states center in the pane, row selection aligns with Select all, selection actions stay in the existing summary rail, and Inbox category names remain readable whenever the rail has room.
+- Mail rows are quieter: unread mail is marked by weight and ink instead of a tinted bed, row hairlines are gone, dates are never bold and subjects share one left edge in full-width rows. Beside an open message, list rows are two lines: sender, account and date, then subject with a trailing preview. The reader toolbar keeps Archive, Handled, Trash, Snooze and Reply visible and moves the other actions into a More email actions menu, with Previous, Next and Close at the right; shortcuts are unchanged. The reader keeps subject, sender and body in one centered 620px column with compact reply buttons, and Settings uses one heading, card and row grammar with a neutral section rail and a carded shortcut editor. ([#299](https://github.com/collection-of-things/emc2/pull/299))
+- Handled stays visible before first use and explains its empty state; workspace, contacts, assistant and settings empty states now share one clearer treatment. ([#298](https://github.com/collection-of-things/emc2/pull/298))
+- Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks. ([#298](https://github.com/collection-of-things/emc2/pull/298))
+- Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail. ([#298](https://github.com/collection-of-things/emc2/pull/298))
+- Settings uses a larger floating window, ordinary interface controls use neutral symmetric corners while the brand mark shape stays scoped to Compose, Send and sidebar selection; the desktop composer is a larger floating panel resizable from every edge and corner. The inset working viewport now follows platform window-corner conventions with a restrained application-panel cap instead of one fixed radius. ([#298](https://github.com/collection-of-things/emc2/pull/298))
+- The main toolbar centers a bounded search field with search and Commands shortcuts inside it, uses compact evenly spaced controls, and gives sidebar selection a quiet accent tint. ([#298](https://github.com/collection-of-things/emc2/pull/298))
+- Mail browsing uses the full viewport until a message opens; empty mail states center in the pane, row selection aligns with Select all, selection actions stay in the existing summary rail, and Inbox category names remain readable whenever the rail has room. ([#298](https://github.com/collection-of-things/emc2/pull/298))
 
 ### Fixed
 
