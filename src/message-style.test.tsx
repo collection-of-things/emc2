@@ -189,7 +189,7 @@ test("dark selection is distinct and rebuild headers and footers retain shared g
     document.documentElement.dataset.scheme = "dark";
     document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
     const style = (selector: string) => dom.window.getComputedStyle(document.querySelector(selector)!);
-    assert.equal(style(".row").backgroundColor, "var(--hover)", "the list cursor uses a neutral fill");
+    assert.equal(style(".row").backgroundColor, "var(--selected)", "the list cursor uses a neutral fill");
     document.querySelector(".mail-row")!.classList.add("bulk-selected");
     assert.equal(style(".row").backgroundColor, "var(--accent-soft)", "bulk selection is distinct from the list cursor");
     document.querySelector(".workspace")!.setAttribute("data-reader-open", "");

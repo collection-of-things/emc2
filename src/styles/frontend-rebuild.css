@@ -638,3 +638,106 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 .app .reader-reply-host .compose-dialog .dialog-title h2 { font-size: calc(13px * var(--text-scale, 1)); font-weight: 500; color: var(--text-2); }
 .app .reader-reply-host .compose-dialog .compose-form { overflow: visible; }
 .reader-actions-guard { display: contents; }
+
+/* Quiet premium pass (ADR 0147). One layer over the rules above: fewer marks
+   in the mail list, a measured reading column, and one row grammar in
+   Settings. Row heights still come from the --mail-* tokens. */
+:root { --pin: #f4b400; --reader-measure: 720px; --settings-measure: 780px; }
+:root[data-scheme="light"] { --pin: #b77900; }
+
+/* Mail list: weight and ink carry unread, not a bed, a hairline or bold dates. */
+.list { --row-unread-bed: transparent; --row-hover-lift: none; }
+.list .row::after { content: none; }
+.list .row:is(.card, :not(.card)) :is(.row-line strong, .row-subject) { color: var(--row-read-ink, var(--text-2)); font-weight: 400; }
+.list .row.unread:is(.card, :not(.card)) :is(.row-line strong, .row-subject, time) { color: var(--text); font-weight: 600; }
+.list .row.unread:is(.card, :not(.card)) :is(.row-line .row-subject, .row-subject-slot .row-subject, .row-subject-line .row-subject) { font-weight: 500; }
+.list .row:is(.card, :not(.card)) :is(.row-line time, time) { color: var(--text-3); font-weight: 400; }
+.list .row.unread:is(.card, :not(.card)) :is(.row-line time, time) { color: var(--text-2); font-weight: 400; }
+.list .row.card .row-preview .row-account::after { content: none; }
+.list .row.card .row-preview .row-status:empty { display: none; }
+.list .row:not(.card) .row-line .row-preview, .list .row.card .row-preview { color: var(--row-read-preview, var(--text-3)); }
+.list .row:not(.card) .row-line .row-preview:not(:empty)::before { content: "\00a0\00a0"; }
+/* Subjects share one left edge in full-width rows: the account dot and the
+   status chip trail the snippet, beside the date. */
+.list .row:not(.card) .row-line .row-meta { order: 3; margin: 0 0 0 12px; }
+.list .row:not(.card) .row-line .row-preview { flex: 1 1 0; }
+.list .row .row-label { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: calc(11px * var(--text-scale, 1)); }
+/* Date headings are captions, not rules. */
+.mail-window-date .group { border-bottom-color: transparent; color: var(--text-4); }
+/* The list cursor is a neutral fill; the open message adds the accent edge. */
+.list .row.selected { background-color: var(--selected); box-shadow: none; --unread-ring: var(--selected); }
+.workspace[data-reader-open] .list .row.selected { box-shadow: inset 2px 0 var(--accent); }
+/* The selection rail stays, at rest in hairline ink. */
+.list .mail-select:not([aria-checked="true"]) { border-color: var(--line-3); background: transparent; transition: border-color 140ms var(--ease-out); }
+.list .mail-row:is(:hover, :focus-within) .mail-select:not([aria-checked="true"]) { border-color: var(--control-edge, var(--text-3)); }
+
+/* Category, draft and work tabs: a neutral active pill; the hue stays on the icon. */
+:is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) button { color: var(--text-2); }
+:is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) :is(button.active, button[aria-pressed="true"]) { color: var(--text); background: var(--selected); }
+.inbox-tabs button:not(.active):not(:hover) > svg { opacity: .72; }
+
+/* Reader: subject, sender and body share one measured column, centered once
+   the pane is wider than the measure. */
+.reader-scroll :is(.message, .conversation-subject, .conversation-notes, .conversation-message),
+.full-reading .list :is(.message, .conversation-subject, .conversation-notes, .conversation-message) {
+  box-sizing: border-box; max-width: calc(var(--reader-measure) + 52px + 2 * var(--reader-gutter, 24px)); margin-inline: auto;
+}
+:is(.message h1, .conversation-subject) { font-size: calc(20px * var(--text-scale, 1)); font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.message-from .avatar { width: 36px; height: 36px; }
+.message { --reader-indent: calc(36px + 12px); }
+.message-body { font-size: calc(15px * var(--text-scale, 1)); line-height: 1.6; }
+.message-from .reader-head-actions .icon { width: 30px; height: 30px; border-radius: var(--radius-control); }
+.message-from .reader-head-actions .icon[aria-pressed="true"] { color: var(--pin); }
+.reader-reply-actions { gap: 8px; }
+.reader-reply-actions button { min-height: 32px; padding: 0 12px 0 10px; border-color: var(--line-2); border-radius: var(--radius-control); font-size: calc(13px * var(--text-scale, 1)); color: var(--text-2); }
+.reader-reply-actions button:hover:not(:disabled) { color: var(--text); border-color: var(--line-3); }
+.reader-head .mail-actions .tool { color: var(--text-2); border-radius: var(--radius-control); }
+.reader-head .mail-actions .tool:hover:not(:disabled) { color: var(--text); }
+.reader-secondary-tools { border-top-color: var(--line); }
+
+/* Settings: 20px section title, sentence-case group headings, one card and
+   row grammar, a neutral rail and a centered measured column. */
+.settings h1 { font-size: calc(20px * var(--text-scale, 1)); font-weight: 600; line-height: 1.3; letter-spacing: -.015em; }
+.settings-section-heading { margin-bottom: 20px; }
+.settings-section-heading p { margin-top: 4px; font-size: calc(13px * var(--text-scale, 1)); line-height: 1.5; color: var(--text-3); }
+.settings h2 { margin: 24px 0 8px; font-family: inherit; font-size: calc(12px * var(--text-scale, 1)); font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.settings .settings-group { border-radius: 10px; border-color: var(--line); }
+.settings .settings-group > :not(:last-child) { border-bottom-color: var(--line); }
+.settings .settings-row { min-height: 44px; padding-block: 8px; }
+.settings .settings-row.stacked { padding-block: 12px; gap: 8px; }
+.settings-navigation button { min-height: 30px; padding: 5px 10px; font-size: calc(13px * var(--text-scale, 1)); color: var(--text-2); }
+.settings-navigation button svg { color: var(--text-3); }
+.settings-navigation button[aria-current="page"] { background: var(--selected); color: var(--text); font-weight: 500; }
+.settings-navigation button[aria-current="page"] svg { color: var(--text); }
+.settings-dialog .settings { grid-template-columns: 216px minmax(0, 1fr); }
+.settings-dialog .settings-column { max-width: none; padding: 28px max(32px, calc((100% - var(--settings-measure)) / 2)) 40px; }
+.app .dialog.settings-dialog { width: min(1120px, calc(100vw - 64px)); }
+.settings-dialog > .dialog-title { padding-block: 10px; }
+.settings-dialog > .dialog-title h2 { font-size: calc(13px * var(--text-scale, 1)); font-weight: 600; color: var(--text-2); }
+.settings .segmented { border-radius: var(--radius-control); }
+.settings .segmented button.active { color: var(--text); background: var(--selected); }
+/* Only the destructive account action warns on hover. */
+.account-row .link:hover:not(:disabled) { color: var(--text); }
+.account-row .link:last-of-type:hover:not(:disabled) { color: var(--danger); }
+/* Shortcut editor: each group is a card; a row shows one key cap, and the
+   sequence control appears on hover or keyboard focus. */
+.settings [data-interaction-settings] .interaction-opening { padding-bottom: 16px; margin-bottom: 8px; }
+.interaction-shortcuts-heading { margin-top: 28px; }
+.interaction-shortcut-groups { margin-top: 12px; gap: 16px; }
+.interaction-shortcut-group { padding: 4px 16px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--text) 3%, transparent); }
+.interaction-shortcut-group h3 { margin: 0; padding: 10px 0 4px; font-weight: 600; }
+.settings .interaction-shortcut-group .settings-row { min-height: 38px; padding: 4px 0; }
+.interaction-shortcut-group input { height: 24px; border-radius: 6px; background: var(--hover); border-color: var(--line-2); }
+.shortcut-capture .button { min-height: 24px; padding: 2px 6px; border-color: transparent; background: transparent; color: var(--text-3); }
+@media (hover: hover) and (pointer: fine) {
+  .interaction-shortcut-group .settings-row:not(:hover):not(:focus-within) .shortcut-capture .button { opacity: 0; }
+}
+
+/* Section panes: one centered, borderless empty state; Settings cards keep theirs. */
+.empty-state { border-color: transparent; background: transparent; }
+:is(.work-pane, .draft-list, .contacts-pane, .list) .empty-state:not(.settings-group .empty-state) { margin-top: clamp(32px, 14vh, 120px); }
+/* Settings already titles the assistants list in its group label. */
+.settings .agent-section-heading:not(:has(p)) { display: none; }
+.empty-state-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--selected); color: var(--text-2); }
+.empty-state-title { font-weight: 600; }
+.draft-list .draft-row { border-bottom-color: transparent; }

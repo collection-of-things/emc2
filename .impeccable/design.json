@@ -28,14 +28,17 @@
     "lowRow": "11px",
     "meta": "11px",
     "senderName": "13px/600",
-    "settingsHeading": "20px/600"
+    "settingsHeading": "20px/600",
+    "settingsGroupHeading": "12px/600",
+    "readerSubject": "20px/600"
   },
   "layout": {
     "topbar": 40,
     "captionControls": 146,
     "footer": 42,
     "contextPanel": 226,
-    "settingsColumn": 600,
+    "settingsColumn": 780,
+    "readerMeasure": 720,
     "rows": {
       "cardBase": 54,
       "cardMetadata": 18,

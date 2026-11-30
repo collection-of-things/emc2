@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
+- Mail rows are quieter: unread mail is marked by weight and ink instead of a tinted bed, row hairlines are gone, dates are never bold and subjects share one left edge in full-width rows. The reader keeps subject, sender and body in one centered 720px column with compact reply buttons, and Settings uses one heading, card and row grammar with a neutral section rail and a carded shortcut editor.
 - Handled stays visible before first use and explains its empty state; workspace, contacts, assistant and settings empty states now share one clearer treatment.
 - Inter Variable is bundled as the interface typeface across macOS, Windows and Linux, with platform UI fonts as fallbacks.
 - Settings sections are grouped more clearly, include visible descriptions and can be filtered from the section rail.
