@@ -121,7 +121,12 @@ export function MailActions({
         <More color="currentColor" size={20} />
       </button>
       <div className="mail-actions-overflow" id={moreId} role="group" aria-label="More email actions"
-        onClick={(event) => { if (event.target instanceof Element && event.target.closest(".tool")) setMoreOpen(false); }}>
+        onClick={(event) => {
+          if (!moreOpen || !(event.target instanceof Element) || !event.target.closest(".tool")) return;
+          // The menu hides its buttons when it closes, so focus returns to the toggle.
+          more.current?.querySelector<HTMLButtonElement>(".mail-actions-more-toggle")?.focus();
+          setMoreOpen(false);
+        }}>
       <div className="tool-group">
         <Tool label={readLabel} text="Read" title={`${readLabel} (${shortcut("read")})`} Icon={Check} disabled={mutationBusy || mail.direction === "sent" || !mail.unread || reading} busy={reading} onClick={onRead} />
         {onUnread && <Tool label="Mark as unread" text="Unread" Icon={MailUnread} disabled={mutationBusy || syncing || mail.direction === "sent" || mail.unread || reading} onClick={onUnread} />}
