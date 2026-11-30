@@ -295,6 +295,8 @@ test("Today keeps an empty reader closed and a selected reader on the working su
   const css = stylesheet();
   assert.match(css, /\.today-layout:not\(\.has-selection\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
   assert.match(css, /\.today-layout:not\(\.has-selection\) > \.today-reader\s*\{[^}]*display:\s*none/s);
+  assert.match(css, /\.project-layout:not\(\.has-selection\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 290px/s);
+  assert.match(css, /\.project-layout:not\(\.has-selection\) > \.today-reader\s*\{[^}]*display:\s*block/s);
   assert.match(css, /\.today-reader\s*\{\s*background:\s*var\(--surface\);?\s*\}/s);
   assert.doesNotMatch(css, /\.today-reader\s*\{[^}]*var\(--chrome\)/s);
 });
