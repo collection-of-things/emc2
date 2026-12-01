@@ -1,4 +1,4 @@
-import { inboxTab, inboxTabs, protectCorrespondent, type InboxTab } from "./inbox-tabs.js";
+import { inboxTab, inboxTabs, primaryReasons, protectCorrespondent, type InboxTab } from "./inbox-tabs.js";
 import { type RuleMail, type RuleMatch } from "./rules.js";
 import type { Mail, Rule } from "./types.js";
 
@@ -34,7 +34,7 @@ export function inboxAutopilotAction(
   settings: InboxAutopilotSettings,
 ): { tab: InboxAutopilotTab; reason: string } | null {
   if (!settings.enabled || mail.direction === "sent" || mail.archived || !mail.unread || mail.pinned || mail.handled) return null;
-  if (mail.category !== "other" || mail.relevance !== 1) return null;
+  if (mail.category !== "other" || mail.relevance !== 1 || primaryReasons.has(mail.reason)) return null;
   if (rules.some((rule) => rule.sender.toLowerCase() === mail.address.toLowerCase() && (!rule.accountId || rule.accountId === mail.accountId))) return null;
   const tab = protectCorrespondent(inboxTab(mail, rules), mail, known, rules);
   if (!settings.tabs.includes(tab as InboxAutopilotTab)) return null;

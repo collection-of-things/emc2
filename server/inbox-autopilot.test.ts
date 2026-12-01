@@ -28,6 +28,7 @@ test("inbox autopilot never hides important, active, explicit-rule or correspond
   assert.equal(inboxAutopilotAction(mail({ pinned: true }), [], empty, settings), null);
   assert.equal(inboxAutopilotAction(mail({ archived: true }), [], empty, settings), null);
   assert.equal(inboxAutopilotAction(mail({ direction: "sent" }), [], empty, settings), null);
+  assert.equal(inboxAutopilotAction(mail({ reason: "Security alert", labelIds: ["CATEGORY_PROMOTIONS"] }), [], empty, settings), null, "an attention reason wins even when a provider category is enabled");
   assert.equal(inboxAutopilotAction(mail(), [{ id: "rule", sender: "news@example.test", instruction: "Keep visible", category: "other", relevance: 1 }], empty, settings), null);
   assert.equal(inboxAutopilotAction(mail(), [{ id: "conditional", sender: "news@example.test", accountId: "a", condition: { field: "subject", contains: "not present" }, instruction: "Sort conditionally", category: "other", relevance: 1 }], empty, settings), null, "any rule for the sender opts the sender out");
   const known = correspondents([{ accountId: "a", to: "news@example.test", direction: "sent" }]);
