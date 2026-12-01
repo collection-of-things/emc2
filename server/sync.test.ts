@@ -85,6 +85,7 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
     const clear = () => {
       for (const kind of ["account", "mail", "rule"] as const)
         for (const record of all(kind)) remove(kind, record.id);
+      remove("inboxAutopilot", "settings");
     };
     t.beforeEach(clear);
     try {
@@ -240,6 +241,30 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
         console.log("synthetic Gmail first sync: 1 visible during fetch, 18 visible during AI, 18 AI calls, peak 6");
         assert.ok((await state()).messages.every((m) => m.reason === "Newsletter"));
         assert.equal((await state()).messages.find(m => m.id === `${a.id}:one`)?.pinned, true, "AI sorting preserves a pin made while classification is pending");
+        clear();
+      });
+      await t.test("inbox autopilot handles eligible fresh mail only after AI sorting", async () => {
+        const a = { ...fixture("autopilot"), hasSynced: true }; put("account", a.id, a);
+        assert.equal((await request("/inbox-autopilot", { enabled: true, tabs: ["newsletters", "newsletters"] }, "PUT")).status, 400);
+        assert.equal((await request("/inbox-autopilot", { enabled: true, tabs: ["newsletters"] }, "PUT")).status, 200);
+        let modelCalls = 0;
+        process.env.TYPESAFE_API_KEY = "synthetic-key";
+        globalThis.fetch = async () => { modelCalls++; return aiAnswer(); };
+        providers.imap.list = async (account) => [mail(account)];
+        try { assert.deepEqual(await (await request("/sync")).json(), { errors: [] }); }
+        finally { globalThis.fetch = networkFetch; process.env.TYPESAFE_API_KEY = ""; }
+        assert.equal(modelCalls, 1);
+        const saved = all("mail").find((item) => item.id === `${a.id}:one`)!;
+        assert.equal(saved.category, "other");
+        assert.equal(saved.reason, "Newsletter");
+        assert.equal(saved.unread, true, "autopilot never changes provider read state");
+        assert.equal(saved.handled?.by, "autopilot");
+        assert.match(saved.handled?.reason || "", /Newsletter/);
+        assert.equal((await state()).inboxAutopilot?.enabled, true);
+        const first = fixture("first-import"); put("account", first.id, first);
+        providers.imap.list = async (account) => [{ ...mail(account), subject: "Weekly digest", preview: "Newsletter digest" }];
+        assert.deepEqual(await (await request("/sync")).json(), { errors: [] });
+        assert.equal(all("mail").find((item) => item.id === `${first.id}:one`)?.handled, undefined, "the first import is never bulk-handled");
         clear();
       });
       await t.test("provider failure keeps cached mail, exposes error, clears flags and allows retry", async () => {

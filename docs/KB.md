@@ -1386,7 +1386,16 @@ Mail batches skip deeply equal cached records and write changed records in one
 SQLite transaction using the existing encryption. A failed transaction rolls
 back the whole batch. Only committed fresh mail enters AI sorting, so sorting
 cannot restore a failed batch. Earlier committed batches still receive AI
-sorting after a later batch fails. The [renderer](../src/App.tsx) reloads state during sync,
+sorting after a later batch fails. Optional Inbox autopilot then applies only to
+fresh mail from a subsequent sync when the account already completed an import:
+encrypted settings in `inboxAutopilot` are off by default, and eligible mail must
+be received, unread, unarchived, unpinned, category `other`, relevance 1 and in a
+user-selected non-Primary tab. Any matching sender rule excludes the mail, and
+correspondent protection uses cached Sent evidence. Qualifying mail receives the
+local `handled` mark with `by: "autopilot"` and a category reason; provider read,
+archive and deletion state is unchanged, autopilot mail produces no arrival
+notification or automatic reply work, and the first import is never bulk-handled.
+The [renderer](../src/App.tsx) reloads state during sync,
 including once per second while pending. Reload notifications share one active
 read and one pending refresh. A failed active read still services a refresh
 requested during that read; failure alone does not schedule a retry.

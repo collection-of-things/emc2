@@ -1,7 +1,7 @@
 import { writeStateResponse } from "./state-response.js";
 import { needsEmbeddedContentRecovery } from "../shared/mail-content.js";
 import { browserGate, browserPort } from "./browser-preflight.js";
-import { LocalMailUndoConflict } from "./local-mail-undo.js";
+import { LocalMailUndoConflict, updateLocalMail } from "./local-mail-undo.js";
 import { phonePasskeys } from "./phone-passkeys.js";
 import { phoneAccess, mountPhoneAccess } from "./phone-access.js";
 import { Outbox, outboxStatuses } from "./outbox.js";
@@ -21,6 +21,8 @@ import { google } from "./google-api.js";
 import { z } from "zod";
 import { all, get, hasRecord, syncMailCache, mailSummaryChanges, mailSummary, searchMail, draftChangeToken, count, put, putBatch, remove, removeAccountAttachments, account, transaction, compactStore, storageStats, type StoredAccount, eraseUpload, sameMailSummary } from "./store.js";
 import { matchesRule } from "../shared/rules.js";
+import { correspondents } from "../shared/inbox-tabs.js";
+import { inboxAutopilotAction, inboxAutopilotDefaults, inboxAutopilotTabs, type InboxAutopilotSettings } from "../shared/inbox-autopilot.js";
 import { mountWorkspace } from "./workspace.js";
 import { mountAgentProvider, runAgentAutomations } from "./agent-provider.js";
 import { mountProviderSearch } from "./provider-search.js";
@@ -259,6 +261,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
     jevConfigured: !!process.env.TYPESAFE_API_KEY,
     jevProvider: jevProviderOf(process.env.TYPESAFE_PROVIDER),
+    inboxAutopilot: all("inboxAutopilot")[0] ?? inboxAutopilotDefaults,
     lastSync: all("meta")[0]?.lastSync || null,
     syncing,
   };
@@ -309,6 +312,19 @@ app.get("/api/messages/:id/body", (req, res) => {
   if (contentVersion !== input.contentVersion) return res.status(409).json({ error: "Email changed. Reload before opening its content." });
   // This endpoint reads only the local encrypted record, including legacy plain text.
   res.json({ mail, contentVersion });
+});
+const inboxAutopilotSchema = z.object({
+  enabled: z.boolean(),
+  tabs: z.array(z.enum(inboxAutopilotTabs)).max(inboxAutopilotTabs.length)
+    .refine((tabs) => new Set(tabs).size === tabs.length, "Choose each Inbox category once."),
+}).strict().refine((input) => !input.enabled || input.tabs.length > 0, "Choose at least one low-value Inbox category.");
+app.get("/api/inbox-autopilot", (_req, res) => {
+  res.json(all("inboxAutopilot")[0] ?? inboxAutopilotDefaults);
+});
+app.put("/api/inbox-autopilot", (req, res) => {
+  const input: InboxAutopilotSettings = inboxAutopilotSchema.parse(req.body);
+  put("inboxAutopilot", "settings", input);
+  res.json(input);
 });
 app.get("/api/compose-preferences", (_req, res) => {
   res.json(all("compose")[0] ?? emptyComposePreferences);
@@ -865,9 +881,28 @@ async function syncAccount(
       }
     }));
   }
+  // Autopilot runs only after optional AI classification has replaced the
+  // first-pass local sort. It is local and reversible; provider flags stay unchanged.
+  if (fresh.size && hasSynced && currentAccount()) {
+    const settings = all("inboxAutopilot")[0] ?? inboxAutopilotDefaults;
+    if (settings.enabled) {
+      const known = correspondents((await mailSummaryChanges()).messages);
+      for (const id of fresh) {
+        const current = get("mail", id);
+        if (!current || current.accountId !== a.id) continue;
+        const action = inboxAutopilotAction(current, rules, known, settings);
+        if (!action) continue;
+        try {
+          updateLocalMail(id, "handle", undefined, undefined, { by: "autopilot", reason: action.reason });
+        } catch (autopilotFailure) {
+          errors.push(autopilotFailure instanceof Error ? `Inbox autopilot could not handle one email: ${autopilotFailure.message}` : "Inbox autopilot could not handle one email.");
+        }
+      }
+    }
+  }
   // A first import fills an empty cache, so only a later sync reports arrivals.
   if (!error && currentAccount()) {
-    const arrived = [...fresh].flatMap((id) => { const mail = get("mail", id); return mail?.accountId === a.id && mail.unread ? [notificationMail(mail)] : []; });
+    const arrived = [...fresh].flatMap((id) => { const mail = get("mail", id); return mail?.accountId === a.id && mail.unread && !mail.handled ? [notificationMail(mail)] : []; });
     if (arrived.length && hasSynced) onNewUnread(arrived);
   }
   const current = currentAccount();

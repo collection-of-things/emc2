@@ -79,6 +79,19 @@ subject and up to 220 characters of preview text go to that provider, a few
 messages at a time so a first sync stays quick. A failed call names the
 provider, then falls back to local sorting for the rest of that account's sync.
 
+### Inbox autopilot
+
+Settings, Sorting can handle low-value mail automatically. It is off by
+default. When enabled, only mail arriving after the first mailbox import is
+eligible, and only when sorting marks it `other` at the lowest relevance in a
+category you selected. Newsletters and promotions are selected initially;
+social, transactions and updates are separate opt-ins. Primary, important,
+pinned and security mail, correspondents and senders with rules never change.
+
+Autopilot marks the message handled in Emc² only. It does not mark provider
+mail read, archive it or delete it. Open Handled to review the reason or use
+Return to inbox.
+
 ### Teach a sorting rule
 
 Teach previews an account-scoped sender rule and optional literal condition before
