@@ -83,7 +83,7 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
       provider: "imap", email, password: "synthetic-password", imapHost: "imap.example.com", smtpHost: "smtp.example.com",
     });
     const clear = () => {
-      for (const kind of ["account", "mail", "rule"] as const)
+      for (const kind of ["account", "mail", "rule", "workspaceMailState"] as const)
         for (const record of all(kind)) remove(kind, record.id);
       remove("inboxAutopilot", "settings");
     };
@@ -265,6 +265,20 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
         providers.imap.list = async (account) => [{ ...mail(account), subject: "Weekly digest", preview: "Newsletter digest" }];
         assert.deepEqual(await (await request("/sync")).json(), { errors: [] });
         assert.equal(all("mail").find((item) => item.id === `${first.id}:one`)?.handled, undefined, "the first import is never bulk-handled");
+        clear();
+      });
+      await t.test("inbox autopilot observes a sender rule saved while sync classifies mail", async () => {
+        const a = { ...fixture("autopilot-rule"), hasSynced: true }; put("account", a.id, a);
+        put("inboxAutopilot", "settings", { enabled: true, tabs: ["newsletters"] });
+        process.env.TYPESAFE_API_KEY = "synthetic-key";
+        globalThis.fetch = async () => {
+          put("rule", "late-rule", { id: "late-rule", accountId: a.id, sender: "sender@example.com", instruction: "Keep sender visible", category: "other", relevance: 1, createdAt: Date.now() });
+          return aiAnswer();
+        };
+        providers.imap.list = async (account) => [mail(account)];
+        try { assert.deepEqual(await (await request("/sync")).json(), { errors: [] }); }
+        finally { globalThis.fetch = networkFetch; process.env.TYPESAFE_API_KEY = ""; }
+        assert.equal(all("mail").find((item) => item.id === `${a.id}:one`)?.handled, undefined, "a newly saved sender rule opts the sender out");
         clear();
       });
       await t.test("provider failure keeps cached mail, exposes error, clears flags and allows retry", async () => {

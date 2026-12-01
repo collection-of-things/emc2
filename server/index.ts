@@ -887,13 +887,15 @@ async function syncAccount(
     const settings = all("inboxAutopilot")[0] ?? inboxAutopilotDefaults;
     if (settings.enabled) {
       const known = correspondents((await mailSummaryChanges()).messages);
+      const autopilotRules = all("rule");
       for (const id of fresh) {
         const current = get("mail", id);
         if (!current || current.accountId !== a.id) continue;
-        const action = inboxAutopilotAction(current, rules, known, settings);
+        const action = inboxAutopilotAction(current, autopilotRules, known, settings);
         if (!action) continue;
         try {
-          updateLocalMail(id, "handle", undefined, undefined, { by: "autopilot", reason: action.reason });
+          updateLocalMail(id, "handle", undefined, undefined, { by: "autopilot", reason: action.reason },
+            (currentMail) => !!inboxAutopilotAction(currentMail, all("rule"), known, settings));
         } catch (autopilotFailure) {
           errors.push(autopilotFailure instanceof Error ? `Inbox autopilot could not handle one email: ${autopilotFailure.message}` : "Inbox autopilot could not handle one email.");
         }
