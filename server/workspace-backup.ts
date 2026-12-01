@@ -47,7 +47,7 @@ const schemas = {
   template: z.object({ id, name: text, subject: text, body: text }),
   signature: z.object({ accountId: id, body: text }),
   workspaceMailState: z.object({ id, accountId: id, pinned: z.boolean().optional(), snoozedUntil: time.nullable(),
-    handled: z.object({ at: time, by: z.enum(["you", "agent"]), agentId: id.optional(), agentName: z.string().max(2000).optional(), reason: z.string().max(500).optional() }).strict().optional() }),
+    handled: z.object({ at: time, by: z.enum(["you", "agent", "autopilot"]), agentId: id.optional(), agentName: z.string().max(2000).optional(), reason: z.string().max(500).optional() }).strict().optional() }),
 };
 type Kind = keyof typeof schemas;
 type Entry = { kind: Kind; id: string; value: unknown };

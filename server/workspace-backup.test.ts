@@ -21,7 +21,7 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
   store.put("config", "config", { TYPESAFE_API_KEY: "EXCLUDED-API-KEY" });
   store.put("agent", "agent", { id: "agent", name: "Synthetic", token: "EXCLUDED-AGENT-TOKEN", createdAt: 1, accountIds: ["a"], tools: [] });
   store.put("mcp", "settings", { enabled: false, allowSending: false, token: "EXCLUDED-MCP-TOKEN" } as never);
-  const mail = { id: "a:1", accountId: "a", remoteId: "1", sender: "Synthetic", address: "sender@example.test", to: "synthetic@example.test", subject: "EXCLUDED-MAIL-SUBJECT", preview: "EXCLUDED-PREVIEW", body: "EXCLUDED-CACHED-BODY", date: 1, unread: true, pinned: true, category: "important" as const, relevance: 1 as const, reason: "Synthetic", archived: false, snoozedUntil: 1234567 };
+  const mail = { id: "a:1", accountId: "a", remoteId: "1", sender: "Synthetic", address: "sender@example.test", to: "synthetic@example.test", subject: "EXCLUDED-MAIL-SUBJECT", preview: "EXCLUDED-PREVIEW", body: "EXCLUDED-CACHED-BODY", date: 1, unread: true, pinned: true, category: "important" as const, relevance: 1 as const, reason: "Synthetic", archived: false, snoozedUntil: 1234567, handled: { at: 2, by: "autopilot" as const, reason: "Inbox autopilot: Newsletter mail" } };
   store.put("mail", mail.id, mail);
   store.put("commitment", "c", { id: "c", accountId: "a", sourceMailId: mail.id, text: "Synthetic work", reason: "Explicit", status: "needs-work", evidenceMailIds: [mail.id], revision: 1, updatedAt: 1, history: [] });
   store.put("project", "p", { id: "p", name: "Synthetic project", sourceMailIds: [mail.id], accountIds: ["a"], crossAccountConfirmed: false, revision: 1, updatedAt: 1 });
