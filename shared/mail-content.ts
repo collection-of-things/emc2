@@ -19,10 +19,16 @@ export function needsEmbeddedContentRecovery(mail: Pick<Mail, "html" | "attachme
 
 export const MAIL_HTML_LIMIT = 256_000;
 // Plain-text conversion leaves image sources as [url]; previews drop them,
-// including one cut off by the stored preview length. One left-to-right pass
-// drops markers; the expression rescanned runs of unmatched "[" once each.
+// including one cut off by the stored preview length. HTML comments and common
+// markdown heading/emphasis delimiters are noise in one-line previews. One
+// left-to-right pass drops markers; the expression rescanned runs of unmatched
+// "[" once each.
 export const previewText = (text: string) => {
-  const bounded = text.slice(0, 8192);
+  const bounded = text.slice(0, 8192)
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1");
   let result = "", at = 0;
   while (at < bounded.length) {
     const open = bounded.indexOf("[", at);

@@ -482,8 +482,7 @@ neutral. Custom IMAP branding is read from the account's email domain only;
 the IMAP host is not sent to the renderer, so a custom domain hosted at a
 known provider keeps the generic envelope. Signature controls, tabs and
 avatars use the mark's asymmetric corner radius (`--radius-avatar`), while
-ordinary controls use symmetric radii; the mark shape is scoped to Compose/Send and sidebar selection. Each Inbox category tints its tab icon with a fixed
-`--tab-*` hue; Primary uses the accent. Sidebar rows retain the 30px height,
+ordinary controls use symmetric radii; the mark shape is scoped to Compose/Send and sidebar selection. Inbox category icons are monochrome `currentColor`; only the active tab's soft accent pill carries color. Sidebar rows retain the 30px height,
 28px heading tracks, 16px group gaps and 10px horizontal padding from the
 sidebar/glass changes; the mark radius changes their corners only.
 
@@ -1050,7 +1049,7 @@ The sidebar lists Workspace above Mail, then Accounts; Mail places Drafts below 
 
 The mailbox list uses a neutral cursor, an accent edge and a selection fill for the message open in split view, and a separate accent fill for bulk-selected rows. Keyboard focus keeps its own outline. Inbox categories, draft account tabs, and workspace tabs use filled active states. Compose and Reply have a visible header above the envelope and formatting toolbar.
 
-Mail date headings stick at `top: 0`. Rows run edge to edge without pane gutters, row insets, corner radii or vertical margins; text has 18px horizontal padding and separators remain inset. Every comfortable row is 34px and every compact row 28px; high-relevance mail carries a small filled importance marker in the sorting-reason colour inside the 150px sender column, so subjects stay aligned. Side-by-side cards use the same full-width washes and 18px horizontal padding, at 100px or 72px in compact density, with a preview in comfortable density. All row heights scale with text size.
+Mail date headings stick at `top: 0`. Row hit targets run edge to edge without pane gutters, vertical margins or measured-height changes; desktop hover, cursor, open and bulk-selection states paint as 8px-rounded pseudo-element pills inset 8px horizontally. Text has 18px horizontal padding and separators remain inset. Every comfortable row is 40px and every compact row 32px; high-relevance mail carries a small filled importance marker in the sorting-reason colour inside the 150px sender column, so subjects stay aligned. Side-by-side cards use the same full-width washes and 18px horizontal padding, at 100px or 72px in compact density, with a preview in comfortable density. All row heights scale with text size.
 
 Right-click mail rows or opened messages to use Mark as read without opening the message. Already-read mail disables that item. Explicit read and read-on-open both use `markMailRead` in `src/mail-ui.ts`, coalesce pending requests and call the existing read endpoint independently of other UI busy state. Requests wait behind server sync; failures keep unread state and can be retried from the menu or by reopening mail. Other context-menu provider writes remain disabled during sync.
 

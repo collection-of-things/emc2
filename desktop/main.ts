@@ -167,7 +167,7 @@ else {
   ipcMain.on("window-overlay", (event, input: unknown) => {
     const colors = overlayColors(input);
     if (!window || !trustedWindowSender(event, window.webContents, rendererOrigin) || windowControls !== "windows" || !colors) return;
-    window.setTitleBarOverlay({ ...colors, height: 52 });
+    window.setTitleBarOverlay({ ...colors, height: 38 });
   });
   ipcMain.handle("copy-mcp-endpoint", (event) => {
     if (!window || window.isDestroyed() || !trustedWindowSender(event, window.webContents, rendererOrigin))
@@ -483,7 +483,7 @@ else {
           // caption buttons sit over the top-right corner. Windows still rounds
           // and shadows the frame, so the corners belong to the OS.
           titleBarStyle: isMac ? "hiddenInset" : "hidden",
-          titleBarOverlay: nativeControls ? { color: "#0c0c0e", symbolColor: "#ffffff", height: 52 } : undefined,
+          titleBarOverlay: nativeControls ? { color: "#0c0c0e", symbolColor: "#ffffff", height: 38 } : undefined,
           trafficLightPosition: isMac ? { x: 20, y: 20 } : undefined,
           webPreferences: {
             preload: path.join(__dirname, "preload.cjs"),

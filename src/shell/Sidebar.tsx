@@ -84,7 +84,7 @@ export function Sidebar({
   });
   const selectedAccount = mail.accounts.find(account => account.id === mail.accountFilter);
   const selectedIndex = selectedAccount ? mail.accounts.indexOf(selectedAccount) : -1;
-  const footerLabel = selectedAccount ? accountLabel(selectedAccount, selectedIndex, mail.privacy, mail.accounts) : "All accounts";
+  const footerLabel = selectedAccount ? accountLabel(selectedAccount, selectedIndex, mail.privacy, mail.accounts) : "Accounts";
   const attentionCount = accountsNeedingAttention(mail.accounts);
   return (
     <aside

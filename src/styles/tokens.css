@@ -38,13 +38,6 @@
   --avatar-2-ink: #f2a9ba;
   --avatar-3: #352430;
   --avatar-3-ink: #d7c2cb;
-  /* Each Inbox category keeps one hue on its icon in every theme; Primary
-     takes the accent. */
-  --tab-social: #6cb6ff;
-  --tab-promotions: #f0a45d;
-  --tab-newsletters: #b79cff;
-  --tab-transactions: #5fd08f;
-  --tab-updates: #f08fb0;
   --selected-card: color-mix(in oklab, var(--accent) 22%, var(--surface));
   --mail-group-height: 30px;
   --subhead-height: 48px;
@@ -247,11 +240,6 @@
   --avatar-3-ink: #5e4552;
   /* Each Inbox category keeps one hue on its icon in every theme; Primary
      takes the accent. */
-  --tab-social: #1f6fd0;
-  --tab-promotions: #b8610e;
-  --tab-newsletters: #6d43c9;
-  --tab-transactions: #1c8a4c;
-  --tab-updates: #c2376b;
   --lights-off: #ded2d5;
   --backdrop: rgba(21, 5, 16, 0.22);
   --edge: inset 0 1px 0 rgba(255, 255, 255, 0.7);
