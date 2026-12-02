@@ -1,8 +1,8 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useContext, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { Draft, GmailLabel, RendererMail as Mail, Provider, RendererState as State } from "../../shared/types";
 import type { Api } from "../api";
 import { customLabels } from "../mail-ui";
-import { Address, MailPrivacy, Redact } from "../ui/Privacy";
+import { Address, MailPrivacy, PrivacyContext, Redact } from "../ui/Privacy";
 import { Avatar } from "./Avatar";
 import { ConversationReader } from "./ConversationReader";
 import { OfferTimes } from "../work/OfferTimes";
@@ -59,6 +59,9 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
   paper?: boolean;
 }) {
   const mutationBusy = busy || !!isMutationPending?.(mail);
+  const { on: privacy } = useContext(PrivacyContext);
+  const autoLabels = (state?.autoLabels ?? []).flatMap((label, index) => mail.autoLabels?.some(match => match.id === label.id)
+    ? [{ id: label.id, name: privacy ? `Auto Label ${index + 1}` : label.name }] : []);
   const content = useMailBody(mail, api);
   const hydrated = content.mail;
   return (
@@ -103,6 +106,11 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
         <footer className="reader-secondary-tools">
         {hydrated && <UnsubscribeAction key={`unsubscribe:${mailBodyKey(mail)}`} mail={hydrated} api={api} busy={mutationBusy} onOpenDraft={onOpenDraft} onReviewing={onReviewingUnsubscribe} />}
         {state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
+        {autoLabels.length > 0 && <div className="message-labels">
+          <span className="reader-labels" aria-label="Auto Labels">
+            {autoLabels.map(label => <span className="reader-label" key={label.id}>{label.name}</span>)}
+          </span>
+        </div>}
         {provider === "gmail" && (
           <div className="message-labels">
             <span className="reader-labels">

@@ -12,7 +12,7 @@ export const inboxTabs = [
 ] as const;
 export type InboxTab = (typeof inboxTabs)[number]["id"];
 
-type Classified = RuleMail & Pick<Mail, "sender" | "reason" | "labelIds">;
+type Classified = RuleMail & Pick<Mail, "sender" | "reason" | "labelIds" | "inboxTabOverride" | "autoLabels">;
 
 // Codes, sign-in and security notices, support threads and replies always need the user.
 // The password-notice alternatives are matched by a bounded scan below, so a
@@ -110,14 +110,15 @@ export function isCorrespondent(known: Map<string, Set<string>>, mail: Pick<Mail
  * People you have written to stay in Primary whatever their category looks
  * like. Only your own Teach rule can move them; assistant rules cannot.
  */
-export function protectCorrespondent(tab: InboxTab, mail: RuleMail & Pick<Mail, "accountId"> & Partial<Pick<Mail, "direction">>,
+export function protectCorrespondent(tab: InboxTab, mail: RuleMail & Pick<Mail, "accountId"> & Partial<Pick<Mail, "direction" | "inboxTabOverride">>,
   known: Map<string, Set<string>>, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
-  if (tab === "primary" || mail.direction === "sent" || !isCorrespondent(known, { accountId: mail.accountId ?? "", address: mail.address })) return tab;
+  if (tab === "primary" || mail.inboxTabOverride || mail.direction === "sent" || !isCorrespondent(known, { accountId: mail.accountId ?? "", address: mail.address })) return tab;
   const rule = matchingRule(mail, rules);
   return rule && !rule.agentId ? tab : "primary";
 }
 
 export function inboxTab(mail: Classified, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
+  if (mail.inboxTabOverride) return mail.inboxTabOverride;
   const address = mail.address.toLowerCase();
   const rule = matchingRule(mail, rules);
   if (rule?.tab && inboxTabs.some(tab => tab.id === rule.tab)) return rule.tab;
@@ -125,6 +126,10 @@ export function inboxTab(mail: Classified, rules: (RuleMatch & Pick<Rule, "categ
   const subject = mail.subject.slice(0, classifyTextLimit);
   const text = `${subject} ${mail.preview}`.slice(0, classifyTextLimit);
   if (personal.test(subject) || personal.test(text) || passwordNotice(subject) || passwordNotice(text) || codeNearDigits(subject) || codeNearDigits(text)) return "primary";
+  if (!rule) {
+    const routed = mail.autoLabels?.find(label => label.tab)?.tab;
+    if (routed) return routed;
+  }
   for (const id of mail.labelIds || []) if (gmailCategories[id]) return gmailCategories[id];
   if (reasonTabs[mail.reason]) return reasonTabs[mail.reason];
   if (transactions.test(text)) return "transactions";

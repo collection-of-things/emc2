@@ -38,7 +38,8 @@ and [the macOS signature correction](docs/adr/0010-ad-hoc-macos-signatures.md).
 
 ## Evidence on Hand
 
-The local confirmed-work experiment opens on Today. Users confirm
+Emc² opens to Needs attention, which shows unread, important and pinned Primary mail.
+Today remains available for confirmed work. Users confirm
 commitments and link their evidence, then explicitly complete, cancel or reopen
 each deliverable. Projects group conversations and decisions with approval
 before combining accounts. Sent and All cached views expose the imported

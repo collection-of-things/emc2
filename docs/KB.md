@@ -787,6 +787,17 @@ must still match at save time. Future-only rules exclude the current cached
 message IDs, including after later sync. Scoped rules take precedence over
 legacy sender rules. The question condition checks punctuation, not intent.
 
+[Needs attention and Auto Labels](adr/0148-needs-attention-and-auto-labels.md)
+open and sort from the cached Inbox. A Move to tab override belongs to one
+encrypted message and survives sync. The optional sender rule excludes mail
+already cached and uses the existing Teach precedence. Auto Labels can use
+the local search matcher or Jev choice questions. Preview checks up to ten
+recent Inbox messages and uses a five-minute single-use receipt. New sync
+batches apply local filters and queue AI checks. An interrupted AI check
+retries on the next sync while that rule revision still exists. Label names,
+rules and assignments are stored on this device and excluded from workspace
+backup.
+
 MCP remains off by default. The legacy global token grants no account access.
 Each agent needs explicit account and tool grants. Mail-action tools prepare proposals; separately granted `create_project` and `track_commitment` save local single-account work immediately without per-item approval. Separately granted `mark_handled` (with `unmark_handled`) and `manage_inbox_rules` (`list_inbox_rules`, `set_inbox_rule`, `remove_inbox_rule`) also apply immediately: Handled is a local, undoable `handled` field on cached mail that removes it from the Inbox and MCP `view: "inbox"` without contacting the provider. Archived mail cannot be marked handled (the server rejects it, like the UI), the batch API does not accept handle/unhandle, snoozed handled mail shows only in Snoozed until it wakes, and `unmark_handled` is refused (`MCP_HANDLED_REFUSED`) unless the calling assistant set the mark (`handled.by: "agent"` with its `agentId`). Assistant rules carry `agentId`, may set an explicit `tab`, cannot change user Teach rules or another assistant's rules, `list_inbox_rules` omits `tab` for a Teach rule that leaves the tab to automatic sorting, and assistant rules are refused when they would move a sender the account wrote to (cached Sent `to`/`cc`) out of Primary. Correspondent protection also applies to automatic sorting in `shared/inbox-tabs.ts` (ADR 0137).
 Approval rechecks the digest, current conversation, current grant and the MCP

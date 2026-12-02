@@ -282,7 +282,14 @@ async function mount(mode: "actions"|"calendar"|"projects"|"agents"|"assistants"
     holdPreparation:(lost=false)=>{lostPreparation=lost;preparation=new Promise<void>(resolve=>{settlePreparation=resolve;});return ()=>settlePreparation();},button,click,field,fill,submit,render,dom,setMode:(value:typeof mode)=>{mode=value;},filter:async(value:string)=>{accountFilter=value;await render();},enable:()=>{enabled=true;},fail:()=>{failure=true;},failMcp:()=>{mcpPatchFails=true;},failRefresh:(value:boolean)=>{refreshFailure=value;},privacy:async()=>{privacy=true;await render();},async close(){await act(async()=>{releaseEventSave();});await act(async()=>root.unmount());await act(async()=>{heldReads.forEach(read=>read.release());});dom.window.close();globalThis.fetch=previousFetch;for(const[key,descriptor]of old){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);}}};
 }
 
-test("real App launches on the manual action screen without selecting or reading hidden Inbox mail",async()=>{const ui=await mount("actions",true);try{assert.equal(ui.container.querySelector("h1")?.textContent,"Today");assert.equal(ui.container.querySelector(".row"),null);assert.equal(ui.container.querySelectorAll(".main-head .work-view-tabs button").length,3);assert.equal(ui.requests.some(request=>request.method==="PATCH"),false);}finally{await ui.close();}});
+test("real App launches on Needs attention without marking any email read", async () => {
+  const ui = await mount("actions", true);
+  try {
+    assert.equal(ui.container.querySelector("h1")?.textContent, "Needs attention");
+    assert.equal(ui.container.querySelector(".message"), null);
+    assert.equal(ui.requests.some(request => request.method === "PATCH"), false);
+  } finally { await ui.close(); }
+});
 
 test("work controls and agent sections render inside the pane header",async()=>{const ui=await mount();try{
  assert.ok(ui.container.querySelector(".main-head .work-controls"),"work controls share the header");
@@ -718,6 +725,9 @@ test("source picker stays bounded while search reaches older cached messages", a
 
 test("commitment dialog blocks app navigation and Commands until explicitly closed",async()=>{
  const ui=await mount("actions",true);try {
+  const today = ui.container.querySelector<HTMLButtonElement>('.sidebar button[aria-label^="Today,"]');
+  assert.ok(today);
+  await ui.click(today);
   await ui.click(ui.button("Add task"));await ui.fill("What needs to happen","Keep my edit");
   const inbox=[...ui.container.querySelectorAll<HTMLButtonElement>(".sidebar button")].find(button=>button.textContent?.trim().startsWith("Inbox"))!;
   await ui.click(inbox);assert.equal(ui.container.querySelector("h1")?.textContent,"Today");
