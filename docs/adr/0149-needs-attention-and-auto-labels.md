@@ -27,8 +27,10 @@ named rules that can classify mail across senders.
 - Users preview a recent sample before saving. A single-use receipt binds
   the definition and exact sample. Users may apply the label to the
   displayed matches. Future incoming mail is checked at sync. A failed AI
-  check retries while the same rule revision is active. A filter or prompt
-  edit clears older matches, while a name or tab edit retains them.
+  check retries while the same rule revision is active. Inbox autopilot
+  waits for pending Auto Label routing instead of guessing whether to
+  handle the message. A filter or prompt edit clears older matches, while
+  a name or tab edit retains them.
 
 ## Consequences
 

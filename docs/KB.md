@@ -1402,7 +1402,8 @@ fresh mail from a subsequent sync when the account already completed an import:
 encrypted settings in `inboxAutopilot` are off by default, and eligible mail must
 be received, unread, unarchived, unpinned, category `other`, relevance 1 and in a
 user-selected non-Primary tab. Any matching sender rule excludes the mail, and
-correspondent protection uses cached Sent evidence. Qualifying mail receives the
+correspondent protection uses cached Sent evidence. Mail with unresolved AI Auto
+Label routing is left unhandled rather than guessed. Qualifying mail receives the
 local `handled` mark with `by: "autopilot"` and a category reason; provider read,
 archive and deletion state is unchanged, autopilot mail produces no arrival
 notification or automatic reply work, and the first import is never bulk-handled.
