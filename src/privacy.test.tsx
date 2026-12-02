@@ -190,6 +190,7 @@ test("previews drop plain-text image placeholders but keep ordinary brackets", a
   assert.equal(previewText("Transfer returned [https://www.example.test/content/da"), "Transfer returned");
   assert.equal(previewText("<!-- draft noise --> ### **Deploy** update"), "Deploy update");
   assert.equal(previewText("Launch for**Alice**now"), "Launch for Alice now");
+  assert.equal(previewText("Hello **Alice**!"), "Hello Alice!");
 });
 
 
