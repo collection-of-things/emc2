@@ -22,12 +22,18 @@ export const MAIL_HTML_LIMIT = 256_000;
 // markdown heading/emphasis delimiters are noise in one-line previews. One
 // left-to-right pass drops markers; the expression rescanned runs of unmatched
 // "[" once each.
+const emphasisWordEdge = /[\p{L}\p{M}\p{N}_]/u;
+const stripPairedEmphasis = (text: string, pattern: RegExp) =>
+  text.replace(pattern, (match, inner: string, offset: number, source: string) => {
+    const leading = emphasisWordEdge.test(source[offset - 1] || "") ? " " : "";
+    const trailing = emphasisWordEdge.test(source[offset + match.length] || "") ? " " : "";
+    return `${leading}${inner}${trailing}`;
+  });
+
 export const previewText = (text: string) => {
-  const bounded = text.slice(0, 8192)
+  const bounded = stripPairedEmphasis(stripPairedEmphasis(text.slice(0, 8192)
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, " $1 ")
-    .replace(/__([^_]+)__/g, " $1 ");
+    .replace(/(^|\s)#{1,6}(?=\s)/g, "$1"), /\*\*([^*]+)\*\*/g), /__([^_]+)__/g);
   let result = "", at = 0;
   while (at < bounded.length) {
     const open = bounded.indexOf("[", at);
