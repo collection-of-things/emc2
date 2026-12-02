@@ -3,7 +3,7 @@ import { inboxTabs, type InboxTab } from "../../shared/inbox-tabs";
 import { Archive, Bell, Clock, Inbox, Megaphone, Newspaper, Receipt, Users, Check, CircleCheck, Reply, Calendar, Folder, Cpu, MailStack } from "../ui/icons";
 
 export type View = MailLocation["view"];
-export const viewOrder: View[] = ["actions", "calendar", "projects", "agents", "contacts", "inbox", "snoozed", "handled", "archive", "sent", "all", "drafts"];
+export const viewOrder: View[] = ["actions", "calendar", "projects", "agents", "contacts", "attention", "inbox", "snoozed", "handled", "archive", "sent", "all", "drafts"];
 // Sidebar order matches the view order used for pane motion.
 export const sidebarViews = [
   { view: "actions", Icon: Check },
@@ -11,6 +11,7 @@ export const sidebarViews = [
   { view: "projects", Icon: Folder },
   { view: "agents", Icon: Cpu },
   { view: "contacts", Icon: Users },
+  { view: "attention", Icon: Bell },
   { view: "inbox", Icon: Inbox },
   { view: "snoozed", Icon: Clock },
   { view: "handled", Icon: CircleCheck },
@@ -28,6 +29,7 @@ export const viewNames: Record<View, string> = {
   drafts: "Drafts",
   sent: "Sent",
   all: "All cached",
+  attention: "Needs attention",
   inbox: "Inbox",
   snoozed: "Snoozed",
   handled: "Handled",

@@ -206,6 +206,14 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
       return { ok: true, json: async () => ({ id: "forwarded-draft", accountId: mail.accountId, revision: 1, updatedAt: 1,
         to: [], subject: `Fwd: ${mail.subject}`, body: "Synthetic forwarded text", sendUnknown: false }) } as Response;
     }
+    if (url.endsWith("/inbox-tab") && options?.method === "POST") {
+      const mail = state.messages.find(mail => url === `/api/messages/${encodeURIComponent(mail.id)}/inbox-tab`)!;
+      const { tab, accountId, future } = JSON.parse(String(options.body));
+      assert.equal(accountId, mail.accountId);
+      assert.equal(future, false);
+      mail.inboxTabOverride = tab;
+      return Response.json({ ok: true });
+    }
     if (url.includes("/drafts/") && (!options?.method || options.method === "GET")) return { ok: true, json: async () => fixtureDrafts.find(draft => url.endsWith(`/drafts/${draft.id}`)) } as Response;
     if (url.endsWith("/drafts") && (!options?.method || options.method === "GET")) return { ok: true, json: async () => fixtureDrafts.filter(draft => url.includes(`/accounts/${draft.accountId}/`)).map(({ body, attachments, ...draft }) => ({ ...draft, preview: body.slice(0, 200), attachmentCount: attachments?.length || 0 })) } as Response;
     if (url.includes("/drafts") && ["POST", "PUT"].includes(options?.method || "")) {
@@ -1121,6 +1129,82 @@ test("Handled stays visible with an explanatory empty state", async () => {
   } finally { await app.close(); }
 });
 
+test("Needs attention opens first and Move to tab takes one email out without archiving it", async () => {
+  const app = await mount(false, state => {
+    const beta = state.messages.find(mail => mail.id === "a:2")!;
+    beta.unread = false;
+    beta.relevance = 3;
+    const gamma = state.messages.find(mail => mail.id === "b:1")!;
+    gamma.handled = { at: 1, by: "you" };
+  }, {}, [], undefined, true);
+  try {
+    assert.equal(app.button("Needs attention").getAttribute("aria-current"), "page");
+    const rows = () => [...app.container.querySelectorAll(".row")].map(row => row.id);
+    assert.deepEqual(rows(), ["mail-a:1", "mail-a:2"]);
+    await app.menu("a:1");
+    const menu = app.container.querySelector('[role="menu"][aria-label="Message actions"]')!;
+    const move = [...menu.querySelectorAll("button")].find(button => button.textContent === "Move to tab")!;
+    await app.click(move);
+    const dialog = app.container.querySelector('[role="dialog"][aria-label="Move to tab"]')!;
+    const select = dialog.querySelector("select")!;
+    await act(async () => {
+      select.value = "updates";
+      select.dispatchEvent(new app.window.Event("change", { bubbles: true }));
+    });
+    await app.click(app.button("Move email"));
+    assert.deepEqual(rows(), ["mail-a:2"]);
+    assert.equal(app.state.messages.find(mail => mail.id === "a:1")?.archived, false);
+    await app.click(app.button("Inbox"));
+    await app.click(app.button("Updates"));
+    assert.deepEqual(rows(), ["mail-a:1"]);
+    await app.click(app.button("Handled"));
+    assert.deepEqual(rows(), ["mail-b:1"]);
+  } finally { await app.close(); }
+});
+
+test("Auto Labels require a fresh preview and open their matched mail from Settings", async () => {
+  const app = await mount();
+  const request = globalThis.fetch;
+  let previews = 0;
+  globalThis.fetch = async (input, options) => {
+    if (String(input) === "/api/auto-labels/preview") {
+      const { definition } = JSON.parse(String(options?.body));
+      assert.equal(definition.accountId, "a");
+      assert.deepEqual(definition.match, { kind: "filter", query: "subject:alpha" });
+      return Response.json({ token: `preview-${++previews}`, examined: 3, matches: [{ id: "a:1", subject: "Alpha" }] });
+    }
+    if (String(input) === "/api/auto-labels") {
+      assert.deepEqual(JSON.parse(String(options?.body)), { token: "preview-2", applyPreview: true });
+      const label = { id: "auto-alpha", revision: "revision", accountId: "a", name: "Alpha match",
+        match: { kind: "filter" as const, query: "subject:alpha" }, tab: null, createdAt: 1 };
+      app.state.autoLabels = [label];
+      app.state.messages[0].autoLabels = [{ id: label.id, tab: label.tab, createdAt: 1 }];
+      return Response.json(label);
+    }
+    return request(input, options);
+  };
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Sorting and Teach"));
+    await app.click(app.button("New Auto Label"));
+    const editor = app.container.querySelector('form[aria-label="Auto Label editor"]')!;
+    const input = (text: string) => [...editor.querySelectorAll("label")].find(label => label.textContent === text)!.querySelector("input")!;
+    await app.input(input("Label name"), "Alpha");
+    await app.input(input("Search filter"), "subject:alpha");
+    assert.equal(app.button("Save Auto Label").disabled, true);
+    await app.click(app.button("Preview matches"));
+    assert.equal(app.button("Save Auto Label").disabled, false);
+    await app.input(input("Label name"), "Alpha match");
+    assert.equal(app.button("Save Auto Label").disabled, true);
+    await app.click(app.button("Preview matches"));
+    await app.click(editor.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
+    await app.click(app.button("Save Auto Label"));
+    await app.click(app.button("View mail"));
+    assert.equal(app.container.querySelector(".settings"), null);
+    assert.deepEqual([...app.container.querySelectorAll(".row")].map(row => row.id), ["mail-a:1"]);
+  } finally { await app.close(); }
+});
+
 test("the rebuild account footer follows the filter, preserves privacy and opens existing settings", async () => {
   const app = await mount();
   try {
@@ -1511,8 +1595,8 @@ test("desktop mail rows use a native context menu and run the chosen action", as
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(app.container.querySelector('[role="menu"]'), null, "no drawn menu on the desktop");
     assert.deepEqual(menus[0].items.map((item) => item.label),
-      ["Open", "Mark as read", "Mark as unread", "Move to Inbox", "Pin email", "Reply", "Reply all", "Forward message", "Archive", "Mark handled", "Snooze", "Move to Trash", "Track work", "Schedule meeting", "Teach sorting"]);
-    assert.deepEqual(menus[0].items.filter((item) => item.separator).map((item) => item.id), ["reply", "archive", "teach"]);
+      ["Open", "Mark as read", "Mark as unread", "Move to Inbox", "Pin email", "Reply", "Reply all", "Forward message", "Archive", "Mark handled", "Snooze", "Move to Trash", "Track work", "Schedule meeting", "Move to tab", "Teach sorting"]);
+    assert.deepEqual(menus[0].items.filter((item) => item.separator).map((item) => item.id), ["reply", "archive", "move-tab"]);
     assert.ok(app.mutations.some((url) => url.endsWith(encodeURIComponent("a:1"))), "the chosen action ran");
   } finally { await app.close(); }
 });
@@ -1995,9 +2079,9 @@ test("mounted App guards modal dialogs and uses one native side-button source wi
     assert.ok(app.container.querySelector(".settings"));
     await app.native("back");
     assert.equal(app.title(), undefined);
-    assert.ok(!app.back().disabled, "Actions is still reachable from the initial Inbox visit");
+    assert.ok(!app.back().disabled, "Needs attention is still reachable from the initial Inbox visit");
     await app.native("back");
-    assert.ok(app.container.querySelector(".work-content"));
+    assert.equal(app.button("Needs attention").getAttribute("aria-current"), "page");
     assert.ok(app.back().disabled, "reader and dialog operations added no menu visits");
   } finally { await app.close(); }
 });
@@ -2332,7 +2416,9 @@ test("compose keyboard cycle reaches sidebar and toolbar without stealing editin
       assert.equal(doc.activeElement === app.button(name), true, `Workspace precedes Mail: ${name}`);
     }
     await app.key("Tab");
-    assert.equal(doc.activeElement === app.button("Inbox"), true, "Inbox is the first destination in Mail");
+    assert.equal(doc.activeElement === app.button("Needs attention"), true, "Needs attention is the first destination in Mail");
+    await app.key("Tab");
+    assert.equal(doc.activeElement === app.button("Inbox"), true, "Inbox follows Needs attention");
     await app.key("Tab");
     assert.equal(doc.activeElement === app.button("Drafts"), true, "Drafts follows Inbox in the focus order");
     await act(async () => app.button("Back").focus());

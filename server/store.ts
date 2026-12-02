@@ -77,6 +77,7 @@ export type Records = {
   mail: Mail;
   mailSummary: StoredMailSummary;
   label: GmailLabel;
+  autoLabel: import("../shared/auto-labels.js").AutoLabel;
   rule: Rule;
   meta: { lastSync: number };
   mcp: McpSettings;
@@ -109,6 +110,9 @@ export function mailSummary(mail: Mail, rules: Rule[] = all("rule")): MailSummar
     pinned: mail.pinned, labelIds: mail.labelIds && [...mail.labelIds], category: mail.category, relevance: mail.relevance,
     reason: mail.reason, archived: mail.archived, snoozedUntil: mail.snoozedUntil,
     ...(mail.handled ? { handled: { ...mail.handled } } : {}),
+    ...(mail.inboxTabOverride ? { inboxTabOverride: mail.inboxTabOverride } : {}),
+    ...(mail.autoLabels?.length ? { autoLabels: mail.autoLabels.map(label => ({ ...label })) } : {}),
+    ...(mail.autoLabelsPending?.length ? { autoLabelsPending: [...mail.autoLabelsPending] } : {}),
     messageId: mail.messageId, threadId: mail.threadId, references: mail.references && [...mail.references],
     direction: mail.direction, inReplyTo: mail.inReplyTo, mailbox: mail.mailbox && { ...mail.mailbox },
     attachments: mail.attachments?.map(summaryAttachment),
@@ -118,7 +122,7 @@ export function mailSummary(mail: Mail, rules: Rule[] = all("rule")): MailSummar
 }
 // Every field mailSummary projects, except the derived contentVersion and
 // inboxTab. Used to ask "would saving this row change the summary?"
-const summaryFields = ["id", "accountId", "remoteId", "sender", "address", "to", "cc", "replyTo", "subject", "preview", "date", "unread", "pinned", "labelIds", "category", "relevance", "reason", "archived", "snoozedUntil", "handled", "messageId", "threadId", "references", "direction", "inReplyTo", "mailbox", "attachments"] as const;
+const summaryFields = ["id", "accountId", "remoteId", "sender", "address", "to", "cc", "replyTo", "subject", "preview", "date", "unread", "pinned", "labelIds", "category", "relevance", "reason", "archived", "snoozedUntil", "handled", "messageId", "threadId", "references", "direction", "inReplyTo", "mailbox", "attachments", "autoLabels", "autoLabelsPending", "inboxTabOverride"] as const;
 // True when a would-be saved record is identical on every summary field. Sync
 // uses it to report presence without reopening the encrypted record.
 export function sameMailSummary(incoming: Partial<Mail>, summary: MailSummary): boolean {
@@ -322,6 +326,8 @@ export async function mailSummaryChanges(cursor?: string, captureStatus?: () => 
       // the general structured-clone traversal, keeping callers isolated.
       const summary = { ...row.summary };
       if (summary.labelIds) summary.labelIds = [...summary.labelIds];
+      if (summary.autoLabels) summary.autoLabels = summary.autoLabels.map(label => ({ ...label }));
+      if (summary.autoLabelsPending) summary.autoLabelsPending = [...summary.autoLabelsPending];
       if (summary.references) summary.references = [...summary.references];
       if (summary.mailbox) summary.mailbox = { ...summary.mailbox };
       if (summary.attachments) summary.attachments = summary.attachments.map(attachment => ({ ...attachment }));

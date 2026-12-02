@@ -21,9 +21,10 @@ import { google } from "./google-api.js";
 import { z } from "zod";
 import { all, get, hasRecord, syncMailCache, mailSummaryChanges, mailSummary, searchMail, draftChangeToken, count, put, putBatch, remove, removeAccountAttachments, account, transaction, compactStore, storageStats, type StoredAccount, eraseUpload, sameMailSummary } from "./store.js";
 import { matchesRule } from "../shared/rules.js";
-import { correspondents } from "../shared/inbox-tabs.js";
+import { correspondents, inboxTabs } from "../shared/inbox-tabs.js";
 import { inboxAutopilotAction, inboxAutopilotDefaults, inboxAutopilotTabs, type InboxAutopilotSettings } from "../shared/inbox-autopilot.js";
-import { mountWorkspace } from "./workspace.js";
+import { mountWorkspace, ruleSchema, saveRule } from "./workspace.js";
+import { autoLabelMatcher, mountAutoLabels, orderedAutoLabels } from "./auto-labels.js";
 import { mountAgentProvider, runAgentAutomations } from "./agent-provider.js";
 import { mountProviderSearch } from "./provider-search.js";
 import { mountDrafts } from "./drafts.js";
@@ -242,6 +243,7 @@ mountAgentProvider(app, { changed: () => desktopEvents.emit("mail-changed") });
 desktopEvents.on("new-mail", (_count: number, messages: NotificationMail[]) => { void runAgentAutomations(messages.map((mail) => mail.id)); });
 mountContacts(app);
 mountSavedViews(app);
+mountAutoLabels(app, () => desktopEvents.emit("mail-changed"));
 mountUnsubscribe(app);
 mountRemoteImage(app);
 mountProviderSearch(app, () => desktopEvents.emit("mail-changed"));
@@ -255,6 +257,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
     csrf,
     accounts: all("account").map(({ credentials: _credentials, ...a }) => ({ ...a, syncStatus: accountSyncStatus(a.id) })),
     labels: all("label"),
+    autoLabels: all("autoLabel"),
     rules: all("rule"),
     googleConfigured: !!(
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
@@ -704,6 +707,7 @@ app.delete("/api/accounts/:id", (req, res) => {
     for (const offer of all("calendarOffer")) if (offer.accountId === req.params.id) remove("calendarOffer", offer.id);
     for (const operation of all("calendarOperation")) if (operation.accountId === req.params.id) remove("calendarOperation", operation.id);
     for (const rule of all("rule").filter((rule) => rule.accountId === req.params.id)) remove("rule", rule.id);
+    for (const label of all("autoLabel").filter(label => label.accountId === req.params.id)) remove("autoLabel", label.id);
     for (const proposal of all("proposal").filter((proposal) => proposal.accountId === req.params.id)) remove("proposal", proposal.id);
     for (const grant of all("agent").filter((grant) => grant.accountIds.includes(req.params.id)))
       put("agent", grant.id, { ...grant, accountIds: grant.accountIds.filter((id) => id !== req.params.id) });
@@ -796,6 +800,7 @@ async function syncAccount(
   if (!currentAccount()) return;
   const hasSynced = a.hasSynced ?? existing.size > 0;
   const rules = all("rule");
+  const autoLabels = autoLabelMatcher(all("autoLabel").filter(label => label.accountId === a.id), [a]);
   const fresh = new Set<string>();
   const received = new Set<string>();
   const saveBatch: NonNullable<Parameters<typeof providers.gmail.list>[2]> = (batch) => {
@@ -816,6 +821,9 @@ async function syncAccount(
           archived: false, snoozedUntil: summary.snoozedUntil || null,
           ...(summary.handled ? { handled: summary.handled } : {}),
           ...(summary.pinned ? { pinned: true } : {}),
+          inboxTabOverride: summary.inboxTabOverride,
+          autoLabels: summary.autoLabels,
+          autoLabelsPending: summary.autoLabelsPending,
         };
         // The summary projection is what a save would leave visible; identical
         // rows need no decrypt, sort or write.
@@ -834,7 +842,11 @@ async function syncAccount(
         snoozedUntil: previous?.snoozedUntil || null,
         ...(previous?.pinned ? { pinned: true } : {}),
         ...(previous?.handled ? { handled: previous.handled } : {}),
+        inboxTabOverride: previous?.inboxTabOverride,
+        autoLabels: previous?.autoLabels,
+        autoLabelsPending: previous ? previous.autoLabelsPending : autoLabels.hasAI ? autoLabels.aiRevisions : undefined,
       };
+      if (!previous) saved.autoLabels = orderedAutoLabels(autoLabels.local(saved));
       // A provider batch may contain a pre-Unpin copy of the cached message.
       if (!previous?.pinned) delete saved.pinned;
       if (!previous?.handled) delete saved.handled;
@@ -902,8 +914,30 @@ async function syncAccount(
       }
     }));
   }
-  // Autopilot runs only after optional AI classification has replaced the
-  // first-pass local sort. It is local and reversible; provider flags stay unchanged.
+  if (autoLabels.hasAI && process.env.TYPESAFE_API_KEY) {
+    const pendingLabels = [...new Set([...fresh, ...[...existing.summaries.values()]
+      .filter(mail => mail.autoLabelsPending?.length).map(mail => mail.id)])];
+    let cursor = 0;
+    let failed = false;
+    await Promise.all(Array.from({ length: Math.min(6, pendingLabels.length) }, async () => {
+      while (cursor < pendingLabels.length && !failed && currentAccount()) {
+        const mail = get("mail", pendingLabels[cursor++]);
+        if (!mail?.autoLabelsPending || mail.archived || mail.accountId !== a.id) continue;
+        try {
+          const matches = await autoLabels.ai(mail, mail.autoLabelsPending);
+          const current = get("mail", mail.id);
+          if (currentAccount() && current?.accountId === a.id)
+            put("mail", mail.id, { ...current, autoLabels: orderedAutoLabels([...(current.autoLabels ?? []), ...matches]), autoLabelsPending: undefined });
+        } catch {
+          if (!failed) errors.push("AI Auto Labels could not finish and will retry on the next sync.");
+          failed = true;
+        }
+      }
+    }));
+  }
+  // Autopilot runs only after optional AI classification and Auto Label
+  // resolution have replaced the first-pass local sort. It is local and
+  // reversible; provider flags stay unchanged.
   if (fresh.size && hasSynced && currentAccount()) {
     const settings = all("inboxAutopilot")[0] ?? inboxAutopilotDefaults;
     if (settings.enabled) {
@@ -911,12 +945,12 @@ async function syncAccount(
       const autopilotRules = all("rule");
       for (const id of fresh) {
         const current = get("mail", id);
-        if (!current || current.accountId !== a.id) continue;
+        if (!current || current.accountId !== a.id || current.autoLabelsPending?.length) continue;
         const action = inboxAutopilotAction(current, autopilotRules, known, settings);
         if (!action) continue;
         try {
           updateLocalMail(id, "handle", undefined, undefined, { by: "autopilot", reason: action.reason },
-            (currentMail) => !!inboxAutopilotAction(currentMail, all("rule"), known, settings));
+            (currentMail) => !currentMail.autoLabelsPending?.length && !!inboxAutopilotAction(currentMail, all("rule"), known, settings));
         } catch (autopilotFailure) {
           errors.push(autopilotFailure instanceof Error ? `Inbox autopilot could not handle one email: ${autopilotFailure.message}` : "Inbox autopilot could not handle one email.");
         }
@@ -990,6 +1024,30 @@ app.patch("/api/messages/:id", async (req, res) => {
   await updateMessage(req.params.id, input, undefined, undefined, receipt => { undo = receipt; });
   res.json({ ok: true, ...(undo ? { undo } : {}) });
 });
+app.post("/api/messages/:id/inbox-tab", mailRequest(async (req, res) => {
+  const input = z.object({
+    accountId: z.string().min(1).max(500),
+    tab: z.enum(inboxTabs.map(tab => tab.id)).nullable(),
+    future: z.boolean(),
+  }).strict().refine(value => !value.future || value.tab !== null, "Choose a tab for future mail.").parse(req.body);
+  const id = z.string().parse(req.params.id);
+  transaction(() => {
+    const mail = findMail(id);
+    if (mail.accountId !== input.accountId || mail.archived || mail.handled || mail.direction === "sent")
+      throw new Error("This email is no longer in the Inbox.");
+    if (input.future && input.tab) {
+      saveRule(ruleSchema.parse({
+        accountId: mail.accountId, sender: mail.address, tab: input.tab,
+        instruction: `Move future mail to ${inboxTabs.find(tab => tab.id === input.tab)?.label}.`,
+        category: input.tab === "primary" ? "important" : "other",
+        relevance: input.tab === "primary" ? 3 : 1,
+      }), false);
+    }
+    put("mail", id, { ...mail, inboxTabOverride: input.tab ?? undefined });
+  });
+  desktopEvents.emit("mail-changed");
+  res.json({ ok: true });
+}));
 app.post("/api/send", (req, res) => {
   res.status(202).json({ queued: true, entry: outbox.enqueue(req.body) });
 });

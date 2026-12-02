@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type RefObject, type ReactNode } from "react";
 import type { Account, RendererMail as Mail } from "../../shared/types";
+import type { AutoLabel } from "../../shared/auto-labels";
 import { previewText } from "../../shared/mail-content";
 import type { InteractionPreferences } from "../interaction";
 import { MailListWindow } from "../MailListWindow";
@@ -48,7 +49,7 @@ const twoLineCard = () => ({ metadata: false, preview: false });
 export function MailList<T extends Mail>({
   messages, selectedId, density, narrow, sort, opening, accounts, listRef, focusSelection,
   onOpen, onSelect, onMenu, onMenuKey, actions, showAccount = accounts.length > 1,
-  mailGestures = false, onSwipe,
+  mailGestures = false, onSwipe, autoLabels = [],
 }: {
   messages: T[];
   listRef: RefObject<HTMLElement | null>;
@@ -59,6 +60,7 @@ export function MailList<T extends Mail>({
   sort: MailLocation["sort"];
   opening: InteractionPreferences["opening"];
   accounts: Account[];
+  autoLabels?: AutoLabel[];
   showAccount?: boolean;
   onOpen: (mail: T) => void;
   onSelect: (id: string) => void;
@@ -93,20 +95,22 @@ export function MailList<T extends Mail>({
     const accountName = accountIndex < 0 ? "Account unavailable" : accountLabel(accounts[accountIndex], accountIndex, privacy, accounts);
     const names = privacy ? scopedPrivateNames(privacyContext, m) : [];
     const reason = privacy ? redactPrivateText(m.reason, names) : m.reason;
+    const autoLabelIndex = autoLabels.findIndex(label => m.autoLabels?.some(match => match.id === label.id));
+    const autoLabel = autoLabelIndex === -1 ? "" : privacy ? `Auto Label ${autoLabelIndex + 1}` : autoLabels[autoLabelIndex].name;
     const label = `${m.pinned ? "Pinned: " : ""}${relevance === 3 ? "Important: " : ""}${m.unread ? "Unread: " : ""}${m.sender}, ${m.subject}`;
     const reasonLabel = m.relevance === 3 && reason && (
       <span className={`row-label${/^may need\b/i.test(reason) ? " row-label-attention" : ""}`} title={reason}>
         <Redact text={shortLabel(reason)} />
       </span>
     );
-    const metadata = (showAccount || reasonLabel) && <span className={`row-meta${showAccount ? "" : " row-meta-status"}`}>
+    const metadata = (showAccount || reasonLabel || autoLabel) && <span className={`row-meta${showAccount ? "" : " row-meta-status"}`}>
       {showAccount && <span className="row-account" title={accountName}>
         {accountIndex >= 0 && <i className="account-dot" data-tone={accountIndex % 4} aria-hidden="true" />}
         <span className="visually-hidden">{accountName}</span>
       </span>}
-      <span className="row-status">{reasonLabel}</span>
+      <span className="row-status">{reasonLabel || (autoLabel && <span className="row-label" title={autoLabel}>{autoLabel}</span>)}</span>
     </span>;
-    const accessibleLabel = `${privacy ? redactPrivateText(label, names) : label}, Account: ${accountName}${reasonLabel ? `, Status: ${reason}` : ""}`;
+    const accessibleLabel = `${privacy ? redactPrivateText(label, names) : label}, Account: ${accountName}${reasonLabel ? `, Status: ${reason}` : ""}${autoLabel ? `, Label: ${autoLabel}` : ""}`;
     const time = <time>{relative(m.date)}</time>;
     return (
       <MailPrivacy key={m.id} mail={m}>

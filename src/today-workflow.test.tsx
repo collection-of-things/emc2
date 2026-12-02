@@ -107,6 +107,7 @@ async function mount(items: Commitment[] = [], fullReading = false) {
     const node = [...container.querySelectorAll<HTMLButtonElement>(".sidebar button")].find((node) => (node.querySelector(".sidebar-name")?.textContent ?? node.textContent)?.trim().startsWith(name));
     assert.ok(node, `sidebar ${name}`); return node;
   };
+  await click(sidebar("Today"));
   const field = (name: string) => {
     const label = [...container.querySelectorAll("label")].find((node) => node.childNodes[0]?.textContent?.trim() === name);
     assert.ok(label, `field ${name}`); return label.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input,textarea,select")!;
