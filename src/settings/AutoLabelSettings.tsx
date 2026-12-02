@@ -138,7 +138,7 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
         {preview.matches.length > 0 && <ul>{preview.matches.map((mail, index) => <li key={mail.id}>
           {privacy ? `Match ${index + 1}` : <Redact text={mail.subject || "(no subject)"} />}
         </li>)}</ul>}
-        {preview.matches.length > 0 && <label>
+        {preview.matches.length > 0 && <label className="settings-checkbox">
           <input type="checkbox" checked={applyPreview} disabled={!!busy} onChange={event => setApplyPreview(event.target.checked)} />
           Also apply to these preview matches
         </label>}

@@ -32,7 +32,7 @@ export function MoveToTabDialog({ mail, current, busy, onClose, onMove }: {
           {mail.inboxTabOverride && <option value="automatic">Use sorting rules</option>}
         </select>
       </label>
-      {tab !== "automatic" && <label>
+      {tab !== "automatic" && <label className="settings-checkbox">
         <input type="checkbox" checked={future} onChange={event => setFuture(event.target.checked)} />
         Also move future mail from <Address value={mail.address} />
       </label>}
