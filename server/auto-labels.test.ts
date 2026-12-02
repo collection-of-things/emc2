@@ -110,9 +110,14 @@ test("Inbox moves and Auto Labels stay local, account scoped and correct across 
     assert.equal(url, "https://sorter.example.test");
     const { state, questions } = JSON.parse(String(init?.body)) as { state: string; questions: Record<string, unknown> };
     assert.ok(!state.includes("Synthetic body beyond the preview"));
-    if ("category" in questions) return Response.json({ model: "synthetic", answers: {
-      category: { type: "choice", choice: "important" }, reason: { type: "choice", choice: "Needs a reply" }, relevance: { type: "score", score: 2 },
-    } });
+    if ("category" in questions) {
+      const hireMail = state.includes("open position");
+      return Response.json({ model: "synthetic", answers: {
+        category: { type: "choice", choice: hireMail ? "other" : "important" },
+        reason: { type: "choice", choice: hireMail ? "Newsletter" : "Needs a reply" },
+        relevance: { type: "score", score: hireMail ? 1 : 2 },
+      } });
+    }
     if (failLabels) return new Response("", { status: 503 });
     return Response.json({ model: "synthetic", answers: Object.fromEntries(Object.keys(questions).map(id => [
       id, { type: "choice", choice: state.includes("open position") ? "yes" : "no" },
@@ -121,9 +126,11 @@ test("Inbox moves and Auto Labels stay local, account scoped and correct across 
   assert.equal((await save((await preview(ai)).token, false)).status, 200);
   const hire = mail("a", "hire", "I’d like to discuss the open position", "applicant@example.test");
   newMail.set("a", [hire]);
+  store.put("inboxAutopilot", "settings", { enabled: true, tabs: ["newsletters"] });
   failLabels = true;
   assert.match((await syncMail()).errors.join(" "), /Auto Labels.*retry/);
   assert.equal(store.get("mail", hire.id)?.autoLabelsPending?.length, 1);
+  assert.equal(store.get("mail", hire.id)?.handled, undefined, "autopilot waits for pending Auto Label routing");
   failLabels = false;
   assert.deepEqual(await syncMail(), { errors: [] });
   assert.ok(store.get("mail", hire.id)?.autoLabels?.length);
