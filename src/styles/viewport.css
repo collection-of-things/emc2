@@ -194,7 +194,7 @@
     transition: background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
   }
   .list .row > * { position: relative; z-index: 1; }
-  .list .row-actions { right: 8px; padding-right: 4px; border-radius: 0 8px 8px 0; }
+  .list .row-actions { z-index: 2; right: 8px; padding-right: 4px; border-radius: 0 8px 8px 0; }
   .list .mail-row.bulk-selected .row-actions { --row-actions-bed: var(--accent-soft); }
   .list .mail-row:hover .row:not(.selected) {
     background-color: transparent;
