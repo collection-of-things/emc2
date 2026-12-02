@@ -1,4 +1,4 @@
-# 0149: Individual notification cards and shared layout grammar
+# 0150: Individual notification cards and shared layout grammar
 
 Status: proposed, pending maintainer review
 Date: 2026-12-02

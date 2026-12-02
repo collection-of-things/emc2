@@ -2107,7 +2107,7 @@ circular `?` control. Empty working panes center their explanatory state in
 the available pane. Ordinary buttons use neutral surface fills; the accent
 fill is reserved for primary creation or send actions and selection. Contacts
 uses flush row dividers as a working list instead of a tinted settings card.
-See [ADR 0149](adr/0149-individual-notification-cards-and-layout-grammar.md).
+See [ADR 0150](adr/0150-individual-notification-cards-and-layout-grammar.md).
 
 ## V2 visual correction
 
