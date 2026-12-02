@@ -237,3 +237,9 @@
   .list .mail-row:is(:hover, :focus-within, .bulk-selected) .mail-select,
   .list:has(.mail-select[aria-checked="true"]) .mail-select { opacity: 1; }
 }
+
+/* Forced color mode suppresses the pill's replacement focus shadow, so keyboard
+   focus falls back to a real system-color outline there. */
+@media (forced-colors: active) {
+  .list .row:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
