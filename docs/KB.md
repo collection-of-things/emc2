@@ -865,7 +865,7 @@ must still match at save time. Future-only rules exclude the current cached
 message IDs, including after later sync. Scoped rules take precedence over
 legacy sender rules. The question condition checks punctuation, not intent.
 
-[Needs attention and Auto Labels](adr/0148-needs-attention-and-auto-labels.md)
+[Needs attention and Auto Labels](adr/0149-needs-attention-and-auto-labels.md)
 open and sort from the cached Inbox. A Move to tab override belongs to one
 encrypted message and survives sync. The optional sender rule excludes mail
 already cached and uses the existing Teach precedence. Auto Labels can use
