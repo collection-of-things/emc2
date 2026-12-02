@@ -13,10 +13,11 @@ export class LocalMailUndoConflict extends Error {
 }
 const changed = () => new LocalMailUndoConflict();
 
-export function updateLocalMail(id: string, action: LocalAction, until?: number, capture?: (receipt: LocalMailUndo) => void, handled?: Omit<MailHandled, "at">): Mail {
+export function updateLocalMail(id: string, action: LocalAction, until?: number, capture?: (receipt: LocalMailUndo) => void, handled?: Omit<MailHandled, "at">, validate?: (mail: Mail) => boolean): Mail {
   return transaction(() => {
     const mail = get("mail", id);
     if (!mail) throw new Error("Message not found.");
+    if (validate && !validate(mail)) return mail;
     if (action === "snooze" && (!until || until < Date.now() || until > Date.now() + 366 * 86400000))
       throw new Error("Choose a snooze time within the next year.");
     const updated = { ...mail };

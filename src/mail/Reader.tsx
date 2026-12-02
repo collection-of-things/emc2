@@ -86,7 +86,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
           </span>}
         </div>
         {mail.handled && <p className="message-return">
-          Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
+          Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : mail.handled.by === "autopilot" ? "by Inbox autopilot" : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
           {mail.handled.reason && <>: <Redact text={mail.handled.reason} /></>}
           {onUnhandle && <> · <button type="button" className="link" disabled={mutationBusy} onClick={onUnhandle}>Return to inbox</button></>}
         </p>}

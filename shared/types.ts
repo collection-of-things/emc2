@@ -140,7 +140,7 @@ export function logoDomain(value: string) {
 }
 export type MailImage = { src: string; alt: string };
 // Local-only: handled mail leaves the Inbox without changing the provider mailbox.
-export type MailHandled = { at: number; by: "you" | "agent"; agentId?: string; agentName?: string; reason?: string };
+export type MailHandled = { at: number; by: "you" | "agent" | "autopilot"; agentId?: string; agentName?: string; reason?: string };
 export type Mail = {
   unsubscribe?: import("./unsubscribe").Unsubscribe;
   bodyUnavailable?: boolean;
@@ -252,6 +252,7 @@ export type State<T = Mail> = {
   googleClientId: string | null;
   jevConfigured: boolean;
   jevProvider: JevProvider;
+  inboxAutopilot?: import("./inbox-autopilot").InboxAutopilotSettings;
   lastSync: number | null;
   syncing: boolean;
 };

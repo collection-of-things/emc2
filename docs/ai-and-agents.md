@@ -41,6 +41,20 @@ typed `questions` asking for a category, a relevance level and a row label.
 `server/sorting.ts` holds those questions, and a non-`http(s)` endpoint is refused
 before anything is sent.
 
+## Inbox autopilot
+
+Settings, Sorting can use the resulting local or Jev classification to handle
+low-value mail as it arrives. Autopilot is off by default, never touches the
+first mailbox import and only handles unread received mail classified `other`
+at relevance 1 in user-selected non-Primary tabs. Newsletters and promotions
+are the default categories. Primary, important, pinned, security, ruled and
+correspondent mail is excluded.
+
+The action is local and reversible: provider read, archive and deletion state
+is unchanged, the mail appears in Handled as `autopilot` with its category
+reason, and it creates no arrival notification or automatic reply work. See
+[ADR 0148](adr/0148-inbox-autopilot.md).
+
 ## MCP
 
 AI clients can read synced mail and prepare reply drafts through the running app at

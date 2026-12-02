@@ -75,6 +75,7 @@ const reasonTabs: Record<string, InboxTab> = {
   "Action needed": "primary",
   Scheduling: "primary",
 };
+export const primaryReasons = new Set(Object.entries(reasonTabs).flatMap(([reason, tab]) => tab === "primary" ? [reason] : []));
 const transactions = /receipt|invoice|your order|order (#|no\.|number|confirm|shipped|delivered)|shipp(ed|ing) (confirm|update)|payment|\bpaid\b|refund|billing|subscription|your plan|charged|transaction|statement is ready/i;
 const socialSenders = /@([a-z0-9-]+\.)*(linkedin\.com|facebookmail\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|reddit(mail)?\.com|discord\.com|skool\.com|tiktok\.com|pinterest\.com|quora\.com|threads\.net|bsky\.app)$/i;
 const social = /commented on|mentioned you|new follower|followed you|connection request|reacted to|liked your|replied to your (post|comment)|invited you to (join|connect)/i;

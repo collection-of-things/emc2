@@ -6,6 +6,7 @@ import { notificationDefaults, type NotificationPreferences } from "../notificat
 import { NotificationSettings } from "./NotificationSettings";
 import { Fragment, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { jevProviders, type Account, type RendererState as State } from "../../shared/types";
+import { inboxAutopilotDefaults } from "../../shared/inbox-autopilot";
 import { emptyComposePreferences, type ComposePreferences } from "../../shared/mail-features";
 import { ComposeSettings } from "./ComposeSettings";
 import type { Api, Perform } from "../api";
@@ -29,6 +30,7 @@ import { BrandingSection } from "./BrandingSection";
 import { PrivacySettings } from "./PrivacySettings";
 import { ConfigurationForm } from "./ConnectionForm";
 import { InteractionSettings } from "./InteractionSettings";
+import { InboxAutopilotSettings } from "./InboxAutopilotSettings";
 import { PhoneAccessSettings } from "./PhoneAccessSettings";
 import { McpSection } from "./McpSection";
 import { settingsGroup, settingsGroupNames, settingsSections, type SettingsSection } from "./sections";
@@ -249,6 +251,8 @@ export function SettingsPage({
               : "Local sorting is on. Optional AI sorting keys are under Google and connections."}{" "}
             Sender rules take priority. Use Teach on any email to correct it.
           </p></details>
+          <InboxAutopilotSettings value={state.inboxAutopilot ?? inboxAutopilotDefaults} busy={pending("sorting")}
+            onSave={(value) => void perform(settingsScope("sorting"), () => api("/inbox-autopilot", "PUT", value), "Inbox autopilot saved.")} />
           {state.rules.length ? (
             <div className="settings-group">{state.rules.map((rule) => (
               <div className="rule-row" key={rule.id}>

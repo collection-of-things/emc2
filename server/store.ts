@@ -65,6 +65,7 @@ export type Records = {
   agent: import("../shared/workspace.js").AgentGrant;
   agentProvider: import("./agent-provider.js").StoredAgentProvider;
   agentAutomation: import("../shared/agent-provider.js").AgentAutomationSettings;
+  inboxAutopilot: import("../shared/inbox-autopilot.js").InboxAutopilotSettings;
   maintenance: { lastInventoryAt: number };
   config: Partial<Record<"GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "TYPESAFE_API_KEY" | "TYPESAFE_PROVIDER", string>>;
   attachment: { accountId: string; content: string };
