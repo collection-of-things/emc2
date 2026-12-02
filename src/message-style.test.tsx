@@ -92,6 +92,8 @@ test("rendered mail rows keep their gutter across checkbox states after the comp
       "row state paints as an inset rounded pill");
     assert.match(stylesheet(), /\.list \.row-actions\s*\{[^}]*z-index:\s*2/s,
       "hover actions stay above row content inside the inset pill");
+    assert.match(stylesheet(), /@media \(forced-colors: active\) \{\s*\.list \.row:focus-visible \{ outline:\s*2px solid Highlight/s,
+      "forced colors keeps a real keyboard focus outline");
   } finally { dom.window.close(); }
 });
 
