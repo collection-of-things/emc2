@@ -82,20 +82,20 @@ export function useToasts(preferences: NotificationPreferences = notificationDef
 // Matches the slot collapse in mail-features.css so neighbours finish moving first.
 const exitMs = 200;
 
-function ToastItem({ toast, leaving, onDismiss, preferences, onOpen, onUndo, undoDisabled, undoPending }: { toast: Toast; leaving: boolean; onDismiss: (id: number) => void; preferences: NotificationPreferences; onOpen?: (id: string) => void; onUndo?: (receipt: LocalMailUndo) => void; undoPending?: (receipt: LocalMailUndo) => boolean; undoDisabled?: boolean }) {
+function ToastItem({ toast, leaving, elapsed, onDismiss, preferences, onOpen, onUndo, undoDisabled, undoPending }: { toast: Toast; leaving: boolean; elapsed: Map<number, number>; onDismiss: (id: number) => void; preferences: NotificationPreferences; onOpen?: (id: string) => void; onUndo?: (receipt: LocalMailUndo) => void; undoPending?: (receipt: LocalMailUndo) => boolean; undoDisabled?: boolean }) {
   const { on: privacy } = useContext(PrivacyContext);
   const swipe = useSwipe(() => onDismiss(toast.id), !leaving);
   const isMail = toast.kind === "info" && (Boolean(toast.mail) || toast.eventId?.startsWith("arrival:"));
   const Icon = toast.kind === "error" ? Info : toast.kind === "success" ? Check : isMail ? Mail : Bell;
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const remaining = useRef(toast.duration ?? 6000);
+  const remaining = useRef(elapsed.get(toast.id) ?? toast.duration ?? 6000);
   useEffect(() => {
     if (leaving || toast.kind === "error" || toast.duration === 0 || hovered || focused) return;
     const started = Date.now();
     const timer = setTimeout(() => onDismiss(toast.id), remaining.current);
-    return () => { clearTimeout(timer); remaining.current = Math.max(0, remaining.current - (Date.now() - started)); };
-  }, [toast.id, toast.kind, toast.duration, leaving, hovered, focused, onDismiss]);
+    return () => { clearTimeout(timer); remaining.current = Math.max(0, remaining.current - (Date.now() - started)); elapsed.set(toast.id, remaining.current); };
+  }, [toast.id, toast.kind, toast.duration, leaving, hovered, focused, onDismiss, elapsed]);
   const mail = toast.mail;
   const text = mail ? mailNotice(mail, preferences, privacy) : toast.text;
   const lines = text.split("\n").filter(Boolean);
@@ -143,6 +143,9 @@ export function ToastStack({ outbox, toasts, onDismiss, position = "bottom-right
       onDismiss(id);
     }, exitMs));
   }, [onDismiss]);
+  // Collapsing a notice into overflow keeps the display time it already used.
+  const [elapsed] = useState(() => new Map<number, number>());
+  useEffect(() => { for (const id of elapsed.keys()) if (!toasts.some((toast) => toast.id === id)) elapsed.delete(id); }, [toasts, elapsed]);
   const [expanded, setExpanded] = useState(false);
   // The newest three stay visible so an arrival is never hidden; older errors stay too.
   const recent = new Set(toasts.slice(-3));
@@ -152,7 +155,7 @@ export function ToastStack({ outbox, toasts, onDismiss, position = "bottom-right
   useEffect(() => { if (toasts.length <= 3) setExpanded(false); }, [toasts.length]);
   const stack = <section className={`toast-stack toast-stack-${position}`} aria-label="Notifications">
     {outbox}
-    {visible.map((toast) => <ToastItem key={toast.id} toast={toast} leaving={leaving.has(toast.id)} onDismiss={close} preferences={preferences} onOpen={onOpen} onUndo={onUndo} undoDisabled={undoDisabled} undoPending={undoPending} />)}
+    {visible.map((toast) => <ToastItem key={toast.id} toast={toast} leaving={leaving.has(toast.id)} elapsed={elapsed} onDismiss={close} preferences={preferences} onOpen={onOpen} onUndo={onUndo} undoDisabled={undoDisabled} undoPending={undoPending} />)}
     {overflow && <div className="toast-overflow" data-expanded={expanded || undefined}>
       <div className="toast-overflow-bar">
         <span role="status">{expanded ? `Showing all ${toasts.length} individual notifications` : `${hidden} more individual ${hidden === 1 ? "notification" : "notifications"}`}</span>
