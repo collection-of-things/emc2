@@ -25,6 +25,9 @@
 .toast-slot > div { min-height: 0; }
 .toast-slot.leaving { grid-template-rows: 0fr; }
 .toast { display: grid; grid-template-columns: 27px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; width: min(390px, calc(100vw - 40px)); min-height: 52px; margin-block: 4px; padding: 6px 7px 6px 9px; border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); background: var(--surface); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 200ms var(--ease-out); }
+/* Outbox and Scheduled notices have no type icon, so their text takes the full row. */
+.outbox-notices .toast { display: flex; align-items: flex-start; }
+.outbox-notices .toast-body { flex: 1; }
 .toast-slot.leaving .toast { pointer-events: none; animation: toast-out 160ms var(--ease-out) forwards; }
 .toast-body { min-width: 0; align-self: center; }
 .toast-text { overflow-wrap: anywhere; color: var(--text-2); font-size: calc(11px * var(--text-scale, 1)); line-height: 1.35; }
