@@ -84,6 +84,12 @@ test("rendered mail rows keep their gutter across checkbox states after the comp
     }
     // Touch keeps a visible checkbox column ahead of the avatar.
     assert.match(stylesheet(), /@media not \(\(hover: hover\) and \(pointer: fine\)\) \{\s*\.list \{ --row-gutter: calc\(var\(--row-inset\) \+ 16px/);
+    assert.match(stylesheet(), /@media \(width >= 760px\) and \(hover: hover\) and \(pointer: fine\) \{\s*\.list \.mail-select \{ opacity: 0;/,
+      "pointer rows hide resting checkboxes");
+    assert.match(stylesheet(), /\.list:has\(\.mail-select\[aria-checked="true"\]\) \.mail-select \{ opacity: 1;/,
+      "active bulk selection reveals every row checkbox");
+    assert.match(stylesheet(), /\.list \.row::before\s*\{[^}]*inset:\s*1px 8px[^}]*border-radius:\s*8px/s,
+      "row state paints as an inset rounded pill");
   } finally { dom.window.close(); }
 });
 
@@ -154,7 +160,7 @@ test("Inbox categories keep every readable name on one row while the bar has roo
         assert.equal(strip.display, "flex", "the strip stays a flex row, never a grid");
         assert.equal(strip.flexWrap, "nowrap", "categories keep one row beside the reader");
         const bar = dom.window.getComputedStyle(dom.window.document.querySelector(".mail-category-bar")!);
-        assert.equal(bar.height, "44px", "the rail keeps its single-row height");
+        assert.equal(bar.height, "44px", "the base rail keeps its single-row height before the desktop Zen compaction");
         assert.equal(bar.alignItems, "center", "the select-all stays centred on the row");
         assert.ok(["", "0", "0px"].includes(dom.window.getComputedStyle(dom.window.document.querySelector(".rail-select")!).marginTop), "the two-row midline offset is gone");
       }
@@ -180,6 +186,7 @@ test("the split category strip never wraps or caps to the list column, and falls
   assert.match(css, /\.mail-category-bar\s*\{[^}]*container-type:\s*inline-size[^}]*container-name:\s*category-bar/, "the bar is a named size container");
   assert.match(css, /@container\s+category-bar\s*\(max-width:\s*60em\)\s*\{\s*\.mail-view\s+\.inbox-tabs\s+button:not\(\.active\)\s+\.tab-label\s*\{[^}]*clip-path:\s*inset\(50%\)/,
     "only inactive names hide when one row cannot fit");
+  assert.match(css, /\.mail-category-bar\s*\{\s*height:\s*40px/s, "the desktop category rail compacts to 40px");
 });
 
 test("dark selection is distinct and rebuild headers and footers retain shared geometry", () => {
@@ -301,7 +308,7 @@ test("Today keeps an empty reader closed and a selected reader on the working su
   assert.doesNotMatch(css, /\.today-reader\s*\{[^}]*var\(--chrome\)/s);
 });
 
-test("provider marks keep brand colors and Inbox tab buttons carry their category ids", () => {
+test("provider marks keep brand colors and Inbox category icons stay monochrome", () => {
   const css = stylesheet();
   // No bare .provider-icon path fill: Gmail's SVG carries its own colors, so a
   // generic currentColor rule would flatten it back to grayscale.
@@ -315,11 +322,12 @@ test("provider marks keep brand colors and Inbox tab buttons carry their categor
   // Fastmail, Yahoo and recognized IMAP domains keep their own brand colors.
   assert.match(css, /\.provider-icon\[data-brand\]\s*\{[^}]*background:\s*transparent/s);
   assert.match(css, /\.provider-icon img\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/s);
-  for (const { id } of inboxTabs) {
-    const token = id === "primary" ? "var(--accent)" : `var(--tab-${id})`;
-    assert.match(css, new RegExp(`\\.inbox-tabs button\\[data-tab="${id}"\\] > svg\\s*\\{[^}]*color:\\s*${token.replace(/[()]/g, "\\$&")}`, "s"),
-      `tab ${id} tints its icon`);
-  }
+  assert.doesNotMatch(css, /\.inbox-tabs button\[data-tab=[^\]]+\] > svg\s*\{[^}]*color:\s*var\(/s,
+    "no category carries a fixed icon hue");
+  assert.match(css, /\.mail-category-bar \.inbox-tabs button > svg\s*\{[^}]*color:\s*currentColor/s,
+    "category icons stay monochrome");
+  assert.match(css, /\.mail-category-bar \.inbox-tabs button\.active\s*\{[^}]*background:\s*var\(--accent-soft\)/s,
+    "only the active category pill uses accent");
 });
 
 test("the brand shape is scoped to composer and sidebar selection while Send later stays secondary", () => {

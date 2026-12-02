@@ -15,7 +15,7 @@ export function captionDoubleClick(event: MouseEvent) {
 }
 
 /**
- * The 52px header that starts every pane. Together the headers form the
+ * The slim header that starts every pane. Together the headers form the
  * window's caption: they drag the window, and the one in each corner carries
  * the window controls.
  */

@@ -3,7 +3,7 @@
   --sidebar: 216px;
   --rebuild-rail: color-mix(in srgb, var(--surface) 44%, var(--bg));
   --rebuild-canvas: var(--surface);
-  --app-header-height: 52px;
+  --app-header-height: 38px;
 }
 :root[data-scheme="light"][data-theme="black"] {
   --rebuild-canvas: #fdf1f0;
@@ -142,15 +142,6 @@
 
 .mail-category-bar .inbox-tabs .sliding-wash { display: none; }
 .mail-category-bar .tab-icon { display: inline-flex; }
-/* Each Inbox category keeps one hue on its icon in every theme; Primary
-   takes the accent. Only the icon is tinted; the label, count and active
-   pill keep their ink. */
-.inbox-tabs button[data-tab="primary"] > svg { color: var(--accent); }
-.inbox-tabs button[data-tab="social"] > svg { color: var(--tab-social); }
-.inbox-tabs button[data-tab="promotions"] > svg { color: var(--tab-promotions); }
-.inbox-tabs button[data-tab="newsletters"] > svg { color: var(--tab-newsletters); }
-.inbox-tabs button[data-tab="transactions"] > svg { color: var(--tab-transactions); }
-.inbox-tabs button[data-tab="updates"] > svg { color: var(--tab-updates); }
 .tab-count { border-radius: 6px; }
 
 /* Rows stay flush with the edges of the list and retain their measured slots. */
@@ -242,8 +233,8 @@
    so the badge reads in light and dark themes and every row state. */
 .list { --mail-row-bed: var(--rebuild-canvas); }
 :root[data-glass] .list { --mail-row-bed: var(--pane-glass); }
-/* Gmail-style hover: an opaque wash plus a raised edge that sits over the
-   neighbouring hairlines, so the pointed row reads as one lifted strip. */
+/* Gmail-style hover starts as a neutral opaque wash. The desktop Zen pass
+   paints that state as an inset pill without changing the measured row box. */
 .list {
   --row-hover-bed: color-mix(in oklab, var(--text) 4%, var(--mail-row-bed));
   --row-hover-lift: inset 1px 0 var(--line-2), inset -1px 0 var(--line-2),
@@ -671,7 +662,7 @@ section.work-calendar[data-layout="month"] > .calendar-day-title { margin: 10px 
 .list .mail-select:not([aria-checked="true"]) { border-color: var(--line-3); background: transparent; transition: border-color 140ms var(--ease-out); }
 .list .mail-row:is(:hover, :focus-within) .mail-select:not([aria-checked="true"]) { border-color: var(--control-edge, var(--text-3)); }
 
-/* Category, draft and work tabs: a neutral active pill; the hue stays on the icon. */
+/* Category, draft and work tabs use a quiet active pill; category icons stay monochrome. */
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) button { color: var(--text-2); }
 :is(.mail-category-bar .inbox-tabs, .draft-account-tabs, .head-tools .work-view-tabs) :is(button.active, button[aria-pressed="true"]) { color: var(--text); background: var(--selected); }
 .inbox-tabs button:not(.active):not(:hover) > svg { opacity: .72; }
