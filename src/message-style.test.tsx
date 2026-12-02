@@ -89,6 +89,8 @@ test("rendered mail rows keep their gutter across checkbox states after the comp
       "active bulk selection reveals every row checkbox");
     assert.match(stylesheet(), /\.list \.row::before\s*\{[^}]*inset:\s*1px 8px[^}]*border-radius:\s*8px/s,
       "row state paints as an inset rounded pill");
+    assert.match(stylesheet(), /\.list \.row-actions\s*\{[^}]*z-index:\s*2/s,
+      "hover actions stay above row content inside the inset pill");
   } finally { dom.window.close(); }
 });
 
