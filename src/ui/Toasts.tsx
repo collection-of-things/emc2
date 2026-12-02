@@ -144,9 +144,9 @@ export function ToastStack({ outbox, toasts, onDismiss, position = "bottom-right
     }, exitMs));
   }, [onDismiss]);
   const [expanded, setExpanded] = useState(false);
-  const first = toasts.slice(0, 3);
-  const rest = toasts.slice(3);
-  const visible = expanded ? toasts : [...first, ...rest.filter((toast) => toast.kind === "error")];
+  // The newest three stay visible so an arrival is never hidden; older errors stay too.
+  const recent = new Set(toasts.slice(-3));
+  const visible = expanded ? toasts : toasts.filter((toast) => recent.has(toast) || toast.kind === "error");
   const hidden = expanded ? 0 : toasts.length - visible.length;
   const overflow = expanded ? toasts.length > 3 : hidden > 0;
   useEffect(() => { if (toasts.length <= 3) setExpanded(false); }, [toasts.length]);

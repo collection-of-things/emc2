@@ -223,7 +223,7 @@ Short confirmations keep Undo alongside their message. Mail arrival and action
 notifications are compact individual command cards: one email or outcome is one
 card, never a merged digest. A card carries its type icon, one strong primary
 line, at most one secondary line, a text action such as Open or Undo, and a
-separate close control. The first three notices remain individual; further
+separate close control. The newest three notices remain individual; further
 notices collect in a stacked overflow control that expands back into individual
 cards, while errors stay visible instead of hiding in overflow.
 Drafts use the same inset preview list and white editor. Today, Projects, Agent

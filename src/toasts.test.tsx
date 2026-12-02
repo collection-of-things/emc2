@@ -55,10 +55,11 @@ test("toasts queue without dropping errors, deduplicate, redact, pause expiry an
     assert.equal(notices.toasts.length, 5); assert.equal(document.querySelectorAll(".toast").length, 4);
     assert.equal(document.querySelectorAll('[role="alert"]').length, 2);
     assert.equal(document.querySelector(".toast-overflow-bar span")!.textContent, "1 more individual notification");
+    assert.deepEqual([...document.querySelectorAll(".toast-text")].map((node) => node.textContent), ["Could not save", "Synced", "Archived", "Uncertain delivery"], "the oldest notice collapses so the newest stay visible");
     assert.equal(document.body.innerHTML.includes("reader@example.com"), false);
     assert.equal(document.activeElement?.id, "opener");
     await tick(2000);
-    const first = document.querySelector(".toast")!;
+    const first = document.querySelector(".toast-success")!;
     await act(async () => first.dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true })));
     // Mock ticks jump the clock before running timers, so exit timers start at the end of each tick.
     await tick(5000); await tick(200);
@@ -90,17 +91,18 @@ test("toasts queue without dropping errors, deduplicate, redact, pause expiry an
       notices.push("1 new unread email.", "info", "arrival:2");
       notices.push("1 new unread email.", "info", "arrival:2");
       notices.push("1 new unread email.", "info", "arrival:3");
+      notices.push("1 new unread email.", "info", "arrival:4");
     });
-    assert.equal(notices.toasts.length, 4, "distinct arrivals survive text deduplication; repeated event stays silent");
+    assert.equal(notices.toasts.length, 5, "distinct arrivals survive text deduplication; repeated event stays silent");
     assert.equal(document.querySelector(".toast-info .toast-title")!.textContent, "1 new unread email");
     assert.equal(document.querySelector(".toast-info [role=status]")!.textContent, "1 new unread email", "the count is announced once without a generic Update heading");
     assert.equal(document.querySelector(".toast-overflow-bar span")!.textContent, "1 more individual notification");
-    assert.equal(document.querySelectorAll(".toast").length, 3, "the fourth notification starts collapsed");
+    assert.equal(document.querySelectorAll(".toast").length, 4, "the oldest arrival collapses while the error and newest three stay visible");
     await act(async () => (document.querySelector(".toast-overflow-bar button") as HTMLButtonElement).click());
-    assert.equal(document.querySelectorAll(".toast").length, 4, "expanding reveals each notification individually");
+    assert.equal(document.querySelectorAll(".toast").length, 5, "expanding reveals each notification individually");
     assert.equal((document.querySelector(".toast-overflow-bar button") as HTMLButtonElement).textContent, "Collapse");
     await act(async () => (document.querySelector(".toast-dismiss-all") as HTMLButtonElement).click());
-    assert.equal(document.querySelectorAll(".toast-slot.leaving").length, 4);
+    assert.equal(document.querySelectorAll(".toast-slot.leaving").length, 5);
     await tick(200);
     assert.equal(notices.toasts.length, 0, "Dismiss all clears only in-app notices");
   } finally {

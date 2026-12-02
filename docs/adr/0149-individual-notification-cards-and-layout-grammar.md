@@ -10,7 +10,7 @@ Arrival and action notices had become dense grouped blocks, while overflow hid i
 
 ## Decision
 
-A notification represents exactly one email or outcome. It is a compact command card with a type icon, one strong primary line, at most one secondary line, a short text action such as Open or Undo, and a separate close control. Cards are never merged into a digest. The first three remain visible; additional non-error notices collect in a stacked overflow control that expands back into individual cards and offers Dismiss all. Errors stay visible rather than hiding in collapsed overflow.
+A notification represents exactly one email or outcome. It is a compact command card with a type icon, one strong primary line, at most one secondary line, a short text action such as Open or Undo, and a separate close control. Cards are never merged into a digest. The newest three remain visible; additional non-error notices collect in a stacked overflow control that expands back into individual cards and offers Dismiss all. Errors stay visible rather than hiding in collapsed overflow.
 
 Coverage keeps a concise factual footer visible at all times. Longer account coverage and Agent review explanation opens from a circular `?` control, not a chevron disclosure row.
 
