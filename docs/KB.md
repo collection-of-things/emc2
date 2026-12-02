@@ -1568,7 +1568,7 @@ App owns the compose-preference save lock and pending state. Leaving or reopenin
 
 Find pinned mail is a cached `is:pinned` search, not a separate state. The Filters popover and Commands both call App's `findPinned`, which either keeps the current view or switches to All cached. Both keep the selected account, unlike typing a new search, which widens to all accounts. All cached is the only scope that reaches pins after Archive, Done or Snooze move them out of Inbox. A mounted synthetic test in `src/navigation.test.tsx` covers both scopes, account retention, the help text and the Commands entries.
 
-The service increments an in-memory `unreadArrivals` count only for arrivals already accepted by its existing sync notification rules. App suppresses its initial snapshot and reports newly accepted arrival sequences on later reloads. The service retains a bounded in-memory journal of exact IDs and sanitized details, pruning removed mail while preserving surviving sequence numbers and the cumulative count. Legacy count-only snapshots use generic notices. Repeated state reads do not repeat a notice; the service counter resets on restart. Each observed arrival batch gets a distinct event ID so equal-sized batches keep separate notices. `src/ui/Toasts.tsx` retains queued outcomes, renders four at a time, masks text with Redact and pauses informational expiry during hover/focus. Errors and delivery warnings remain until dismissed. This supplements native notifications; it does not introduce another sync loop.
+The service increments an in-memory `unreadArrivals` count only for arrivals already accepted by its existing sync notification rules. App suppresses its initial snapshot and reports newly accepted arrival sequences on later reloads. The service retains a bounded in-memory journal of exact IDs and sanitized details, pruning removed mail while preserving surviving sequence numbers and the cumulative count. Legacy count-only snapshots use generic notices. Repeated state reads do not repeat a notice; the service counter resets on restart. Each observed arrival batch gets a distinct event ID so equal-sized batches keep separate notices. `src/ui/Toasts.tsx` retains queued outcomes, renders the first three as individual compact cards, places later non-error notices behind a stacked overflow control that expands back into individual cards, masks text with Redact and pauses informational expiry during hover/focus. Errors and delivery warnings remain until dismissed. This supplements native notifications; it does not introduce another sync loop.
 
 Page feedback uses `Notice` and `NotificationProvider` in `src/ui/Toasts.tsx`.
 The provider reuses the existing queue and privacy redaction. `Dialog` registers
@@ -2098,6 +2098,17 @@ create grants, enable MCP or grant immediate creation. Existing grants are not
 expanded. See [ADR 0048](adr/0048-v2-persistent-navigation.md).
 
 
+### Individual notification cards and shared empty-state grammar
+
+Notification cards are individual rather than digest rows, use one compact
+primary/secondary text structure and stack only as overflow after three cards.
+Coverage metadata keeps a concise persistent footer with details behind a
+circular `?` control. Empty working panes center their explanatory state in
+the available pane. Ordinary buttons use neutral surface fills; the accent
+fill is reserved for primary creation or send actions and selection. Contacts
+uses flush row dividers as a working list instead of a tinted settings card.
+See [ADR 0149](adr/0149-individual-notification-cards-and-layout-grammar.md).
+
 ## V2 visual correction
 
 The V2 sidebar uses separate Workspace and Mail groups (Workspace first) at 200px, with Settings
@@ -2106,18 +2117,21 @@ collapsible add form. Permissions, BYOK and external connection setup stay in
 each card; hiding a section preserves its state and approval guards. Projects
 use direct selection buttons. Row and selected-email actions show text when
 space permits and retain accessible labels when the narrow layout uses icons.
-The existing notification queue now shows type icons and headings plus Dismiss
-all. Generic new-mail notices use the unread count as their single heading with
-a mail icon. Notices with enabled details keep a New email heading above the
-privacy-filtered text. Open email is an accent text action with a chevron;
-a separate top-right close button is labeled Dismiss notification. Notices use
-an opaque themed surface, compact spacing and visible keyboard focus outlines.
+The notification queue uses compact individual command cards. Generic new-mail
+notices use the unread count as their primary line with a mail icon. Notices
+with enabled details combine sender and subject on the primary line and keep
+the preview secondary. Open is an accent text action with a chevron; a separate
+close control is labeled Dismiss notification. One email or outcome is one
+card, never a merged digest. The first three notices stay visible, later
+non-error notices collect in a stacked overflow control with Expand and Dismiss
+all, and errors remain visible outside collapsed overflow. Notices use an
+opaque themed surface, compact spacing and visible keyboard focus outlines.
 Dismissing changes only local notice visibility. Error expiry, privacy,
-preference filtering and hover/focus pauses are unchanged. The stack scrolls within
-the viewport at bottom-right, bottom-center and top-right anchors, with internal
-padding for shadows. Notice slots and the count line retain their full height so
-multiline text and Dismiss controls remain reachable as text size grows.
-Arrival and dismissal slot animations remain enabled unless reduced motion is set.
+preference filtering and hover/focus pauses are unchanged. The stack scrolls
+within the viewport at bottom-right, bottom-center and top-right anchors, with
+internal padding for shadows. Notice slots retain their full height so controls
+remain reachable as text size grows. Arrival and dismissal slot animations
+remain enabled unless reduced motion is set.
 
 See [ADR 0049](adr/0049-v2-visual-completion.md) for the V2 visual correction.
 

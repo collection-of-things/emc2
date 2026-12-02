@@ -24,7 +24,7 @@ test("notice stacks scroll within both viewport anchors with room for shadows an
   assert.match(top, /flex-direction:\s*column-reverse/);
   assert.match(rule(".toast-stack-bottom-center"), /translateX\(-50%\)/);
   assert.match(rule(".toast-slot"), /flex-shrink:\s*0/, "multiline notices retain their full scrollable height");
-  assert.match(rule(".toast-heading"), /flex-shrink:\s*0/, "the count and Dismiss all remain scrollable");
+  assert.match(rule(".toast-overflow"), /flex-shrink:\s*0/, "the stacked overflow control remains scrollable");
   assert.match(css, /animation: toast-slot-in 200ms/);
   assert.match(css, /\.toast-slot\.leaving\s*\{\s*grid-template-rows: 0fr/);
 });
@@ -53,8 +53,8 @@ test("toasts queue without dropping errors, deduplicate, redact, pause expiry an
       notices.push("Could not save", "error"); notices.push("Synced"); notices.push("Archived", "success"); notices.push("Uncertain delivery", "error");
     });
     assert.equal(notices.toasts.length, 5); assert.equal(document.querySelectorAll(".toast").length, 4);
-    assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
-    assert.equal(document.querySelector(".toast-pending")!.textContent, "1 more notification");
+    assert.equal(document.querySelectorAll('[role="alert"]').length, 2);
+    assert.equal(document.querySelector(".toast-overflow-bar span")!.textContent, "1 more individual notification");
     assert.equal(document.body.innerHTML.includes("reader@example.com"), false);
     assert.equal(document.activeElement?.id, "opener");
     await tick(2000);
@@ -84,18 +84,23 @@ test("toasts queue without dropping errors, deduplicate, redact, pause expiry an
     assert.equal(notices.toasts.length, 2, "Dismiss waits for the exit animation");
     await tick(200);
     assert.equal(notices.toasts.length, 1, "a repeated click dismisses only once");
-    assert.equal(document.querySelector('[role="alert"]')!.textContent, "Uncertain delivery");
+    assert.equal(document.querySelector('[role="alert"] .toast-text')!.textContent, "Uncertain delivery");
     await act(async () => {
       notices.push("1 new unread email.", "info", "arrival:1");
       notices.push("1 new unread email.", "info", "arrival:2");
       notices.push("1 new unread email.", "info", "arrival:2");
+      notices.push("1 new unread email.", "info", "arrival:3");
     });
-    assert.equal(notices.toasts.length, 3, "distinct arrivals survive text deduplication; repeated event stays silent");
+    assert.equal(notices.toasts.length, 4, "distinct arrivals survive text deduplication; repeated event stays silent");
     assert.equal(document.querySelector(".toast-info .toast-title")!.textContent, "1 new unread email");
     assert.equal(document.querySelector(".toast-info [role=status]")!.textContent, "1 new unread email", "the count is announced once without a generic Update heading");
-    assert.equal(document.querySelector(".toast-heading span")!.textContent, "3 notifications");
-    await act(async () => (document.querySelector(".toast-heading button") as HTMLButtonElement).click());
-    assert.equal(document.querySelectorAll(".toast-slot.leaving").length, 3);
+    assert.equal(document.querySelector(".toast-overflow-bar span")!.textContent, "1 more individual notification");
+    assert.equal(document.querySelectorAll(".toast").length, 3, "the fourth notification starts collapsed");
+    await act(async () => (document.querySelector(".toast-overflow-bar button") as HTMLButtonElement).click());
+    assert.equal(document.querySelectorAll(".toast").length, 4, "expanding reveals each notification individually");
+    assert.equal((document.querySelector(".toast-overflow-bar button") as HTMLButtonElement).textContent, "Collapse");
+    await act(async () => (document.querySelector(".toast-dismiss-all") as HTMLButtonElement).click());
+    assert.equal(document.querySelectorAll(".toast-slot.leaving").length, 4);
     await tick(200);
     assert.equal(notices.toasts.length, 0, "Dismiss all clears only in-app notices");
   } finally {
@@ -144,7 +149,7 @@ test("configured durations, no expiry, permanent errors and filtering survive pr
     await act(async () => notices.push("Ordinary info"));
     await tick(3000); await tick(200);
     assert.deepEqual(notices.toasts.map((toast) => toast.text), ["Delivery uncertain"]);
-    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Delivery uncertain");
+    assert.equal(document.querySelector('[role="alert"] .toast-text')?.textContent, "Delivery uncertain");
   } finally {
     await act(async () => root.unmount()); context.mock.timers.reset(); dom.window.close();
     for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

@@ -206,10 +206,12 @@ Pins do not change the provider mailbox or mail sorting.
 
 ### Notifications and send warnings
 
-In-app toasts report new unread arrivals after the initial import, sending and
-action outcomes. Errors and delivery warnings remain until dismissed. A send
-warning can mean delivery succeeded but the Sent copy failed; check the stated
-outcome before sending again.
+In-app notifications report new unread arrivals after the initial import,
+sending and action outcomes. Each notice is an individual compact card; when
+more than three are waiting, the rest collect in a stacked overflow control and
+can be expanded back into individual cards. Errors and delivery warnings remain
+until dismissed. A send warning can mean delivery succeeded but the Sent copy
+failed; check the stated outcome before sending again.
 
 ## Contacts
 

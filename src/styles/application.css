@@ -378,7 +378,9 @@
 .work-task-details[open] dl { display: grid; grid-template-columns: 1fr auto; }
 .work-task-details[open] :is(dt, dd) { margin: 0; padding-block: 7px; }
 .agent-review-layout { min-height: 0; }
-.agent-review-help { margin-top: 16px; color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
+.agent-review-help { position: relative; display: flex; flex-direction: column; align-items: flex-end; margin-top: 16px; color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
+.agent-review-help > .coverage-help { margin-left: 0; }
+.agent-review-help > div { align-self: stretch; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .agent-proposal { padding: 18px; border-radius: 8px; background: transparent; }
 .agent-proposals > div:not([hidden]) { margin: 0 0 14px; }
 .agent-proposal h3 { font-size: calc(13px * var(--text-scale, 1)); font-weight: 500; }
@@ -484,8 +486,7 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 .sidebar-footer { height: 30px; min-height: 30px; padding: 0 12px; }
 .sidebar-footer .sidebar-settings { width: 24px; height: 24px; }
 .sidebar-footer .sync { height: 28px; padding-block: 0; font-size: calc(11px * var(--text-scale, 1)); }
-.work-content details.coverage { flex-shrink: 0; margin-top: auto; border-top: 0; }
-.work-content details.coverage > summary { height: 30px; min-height: 30px; padding: 0 12px; line-height: 29px; border-top: 1px solid var(--line); }
+.work-content .coverage { flex-shrink: 0; margin-top: auto; border-top: 0; }
 @media (max-width: 760px) {
   .dialog.compose-with-context { width: 100%; }
   .compose-reply-layout > .compose-context { padding: 16px 12px; }
@@ -564,8 +565,7 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
 /* The coverage footer spans the pane, independent of content padding. */
 .work-content { --coverage-inset: 28px; }
 .work-content.today-content { --coverage-inset: 0px; }
-.work-content details.coverage { margin-inline: calc(-1 * var(--coverage-inset)); }
-.work-content details.coverage > :not(summary) { padding-inline: 12px; }
+.work-content .coverage { margin-inline: calc(-1 * var(--coverage-inset)); }
 @media (max-width: 760px) {
   .work-content { --coverage-inset: 12px; }
 }
@@ -576,7 +576,7 @@ section.work-calendar[data-layout="month"] > .calendar-backlog { grid-column: 2;
    for wrapped status text; the measured action row does not depend on it. */
 :root { --app-footer-height: 42px; }
 .sidebar-footer { height: var(--app-footer-height); min-height: var(--app-footer-height); }
-.work-content details.coverage > summary { height: var(--app-footer-height); min-height: var(--app-footer-height); line-height: calc(var(--app-footer-height) - 1px); }
+.work-content .coverage-footer { height: var(--app-footer-height); min-height: var(--app-footer-height); }
 .compose-dialog .compose-footer { min-height: var(--app-footer-height); }
 .compose-reply-layout > .compose-context { margin-bottom: var(--app-footer-height); }
 /* The send bar keeps its divider inside the compose column (its own top

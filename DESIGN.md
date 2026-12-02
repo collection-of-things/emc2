@@ -219,11 +219,17 @@ scheduling on the shared footer track.
 
 Today rows, drafts and notifications grow with their visible content. Task
 rows use 6px vertical padding and 2px text gaps; groups use a 12px separation.
-Short confirmations keep Undo alongside their message, while notifications with
-enabled sender, subject, preview or Open email controls expand as needed.
+Short confirmations keep Undo alongside their message. Mail arrival and action
+notifications are compact individual command cards: one email or outcome is one
+card, never a merged digest. A card carries its type icon, one strong primary
+line, at most one secondary line, a text action such as Open or Undo, and a
+separate close control. The first three notices remain individual; further
+notices collect in a stacked overflow control that expands back into individual
+cards, while errors stay visible instead of hiding in overflow.
 Drafts use the same inset preview list and white editor. Today, Projects, Agent
 review, Calendar, Contacts and every Settings section share the page spacing,
-fields and document surfaces. The current components retain all operations,
+fields and document surfaces. Empty working panes center their explanation in
+the available pane instead of pinning it near the top. The current components retain all operations,
 recovery, search, rich composition, attachments, browser protection and update
 status. Saved themes and glass remain available. Responsive rules load last
 and retain touch targets, safe areas, focus, reduced motion and keyboard access.
@@ -645,7 +651,10 @@ transform and overlay opacity for 140ms; keep resting depth and geometry.
 Reduced motion removes movement and transitions. Disabled buttons do not glow.
 
 The 42px coverage footer and divider span the entire working pane, including
-Calendar. Its horizontal edges align with the pane and sidebar footer.
+Calendar. Its horizontal edges align with the pane and sidebar footer. The
+footer keeps the concise coverage fact visible at all times; the longer account
+coverage and review explanation sits behind a circular `?` control rather than
+a row-sized disclosure triangle.
 
 Saved drafts use compact recipient/account, subject/preview and time columns.
 Refresh shares the account-tabs row. Healthy saved-count text remains available

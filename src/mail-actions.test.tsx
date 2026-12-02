@@ -356,7 +356,7 @@ test("the snooze menu accepts a custom future time, rejects a past one and close
     input.value = localValue(past);
     await submit(input.closest("form")!);
     assert.equal(app.mutations.length, 0, "a past time sends no request");
-    assert.equal(app.container.querySelector('.toast-error [role="alert"]')!.textContent, "Choose a time in the future.");
+    assert.equal(app.container.querySelector('.toast-error [role="alert"] .toast-text')!.textContent, "Choose a time in the future.");
     const future = new Date(Date.now() + 48 * 3600000); future.setMinutes(0, 0, 0);
     input.value = localValue(future);
     await submit(input.closest("form")!);
@@ -400,7 +400,7 @@ test("the reader's Change time reschedules a snooze and restores focus on Escape
     }
     input.value = localValue(new Date(Date.now() - 3600000));
     await submit(input.closest("form")!);
-    assert.equal(app.container.querySelector('.toast-error [role="alert"]')!.textContent, "Choose a time in the future.");
+    assert.equal(app.container.querySelector('.toast-error [role="alert"] .toast-text')!.textContent, "Choose a time in the future.");
     await app.key("Escape", input);
     assert.equal(menu(), null);
     assert.equal(app.container.ownerDocument.activeElement, changeTime, "Escape returns focus to Change time");
@@ -563,13 +563,14 @@ test("commands pin cached mail, structured search finds it and arrival notices a
     assert.equal(app.container.querySelectorAll(".toast-success").length, 2, "pin and unpin are confirmed separately");
     app.state.unreadArrivals = 1;
     await app.refresh();
-    assert.equal(app.container.querySelectorAll(".toast-info .toast-text").length, 1);
-    assert.match(app.container.querySelector(".toast-info .toast-text")!.textContent!, /1 new unread email/);
+    assert.equal(app.container.querySelectorAll(".toast-info").length, 1);
+    assert.match(app.container.querySelector(".toast-info")!.textContent!, /1 new unread email/);
     app.state.unreadArrivals = 2;
     await app.refresh();
-    assert.equal(app.container.querySelectorAll(".toast-info .toast-text").length, 2, "equal-sized distinct batches are both reported");
+    await app.click(app.button("Expand"));
+    assert.equal(app.container.querySelectorAll(".toast-info").length, 2, "equal-sized distinct batches are both reported individually");
     await app.refresh();
-    assert.equal(app.container.querySelectorAll(".toast-info .toast-text").length, 2, "repeated snapshot is silent");
+    assert.equal(app.container.querySelectorAll(".toast-info").length, 2, "repeated snapshot is silent");
   } finally { await app.close(); }
 });
 
@@ -798,8 +799,8 @@ test("accepted arrival IDs drive private-safe toasts and exact reader navigation
     await app.refresh();
     assert.equal(app.container.querySelectorAll(".toast-info").length, 2);
     assert.equal(app.container.ownerDocument.activeElement, focused, "passive arrivals preserve focus");
-    assert.match(app.container.querySelector(".toast-text")!.textContent!, /Private Reader message 5/);
-    assert.match(app.container.querySelector(".toast-text")!.textContent!, /Preview/);
+    assert.match(app.container.querySelector(".toast-info")!.textContent!, /Private Reader message 5/);
+    assert.match(app.container.querySelector(".toast-info")!.textContent!, /Preview/);
     assert.equal(app.mutations.length, 0);
     await app.refresh(); assert.equal(app.container.querySelectorAll(".toast-info").length, 2);
     await app.click(app.button("Hide personal information"));
@@ -808,11 +809,11 @@ test("accepted arrival IDs drive private-safe toasts and exact reader navigation
       assert.match(toast.textContent!, /1 new unread email/);
     }
     assert.equal(app.configured.at(-1)?.privacy, true);
-    await app.click(app.button("Open email", app.container.querySelector(".toast-info")!));
+    await app.click(app.button("Open", app.container.querySelector(".toast-info")!));
     assert.ok(app.container.querySelector(".message"));
     assert.deepEqual(app.mutations, [{ id: target.id, action: "read" }]);
     await app.exit();
-    await app.click(app.button("Open email", app.container.querySelector(".toast-info")!));
+    await app.click(app.button("Open", app.container.querySelector(".toast-info")!));
     assert.match(app.container.querySelector(".toast-error")!.textContent!, /no longer available/);
     assert.equal(app.mutations.length, 1, "missing target never falls back to another email");
     await app.remount();
@@ -882,11 +883,11 @@ test("delayed pruned snapshots keep removed details out of toasts and preserve s
       const toasts = app.container.querySelectorAll<HTMLElement>(".toast-info");
       assert.equal(toasts.length, 2);
       assert.doesNotMatch([...toasts].map((toast) => toast.outerHTML).join(""), /Removed sender|Removed subject|Removed preview/);
-      const generic = [...toasts].find((toast) => toast.querySelector(".toast-text")?.textContent === "1 new unread email")!;
+      const generic = [...toasts].find((toast) => toast.querySelector(".toast-title")?.textContent === "1 new unread email")!;
       assert.ok(generic);
       assert.equal(generic.querySelector(".toast-open"), null, "count fallback has no stale target");
       const exact = [...toasts].find((toast) => toast.textContent?.includes("Surviving sender"))!;
-      await app.click(app.button("Open email", exact));
+      await app.click(app.button("Open", exact));
       await app.exit();
       assert.deepEqual(app.mutations, [{ id: survivor.id, action: "read" }]);
       await app.notificationClick(removed.id);
@@ -910,7 +911,7 @@ test("a previously delivered toast cannot open removed mail or its replacement",
     app.state.messages = app.state.messages.filter((mail) => mail.accountId !== removed.accountId);
     app.state.accounts = app.state.accounts.filter((account) => account.id !== removed.accountId);
     app.state.mailArrivals = [];
-    await app.click(app.button("Open email", toast));
+    await app.click(app.button("Open", toast));
     assert.match(app.container.querySelector(".toast-error")!.textContent!, /no longer available/);
     assert.equal(app.container.querySelector(".message"), null);
     assert.deepEqual(app.mutations, []);

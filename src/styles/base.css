@@ -406,16 +406,16 @@ input[type="checkbox"][role="switch"]:disabled {
   flex-shrink: 0;
   gap: 6px;
   padding: 0 14px;
-  border: 0;
+  border: 1px solid var(--line-2);
   border-radius: var(--radius-control);
-  background: var(--veil);
+  background: var(--surface);
   color: var(--text);
   font-size: calc(13px * var(--text-scale, 1));
   font-weight: 500;
   transition: background-color 140ms var(--ease-out);
 }
 .button:hover:not(:disabled) {
-  background: var(--veil-hover);
+  background: var(--hover);
 }
 .button:active:not(:disabled) {
   transform: translateY(1px);

@@ -264,6 +264,10 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
   const [projectId, setProjectId] = useState("");
   const [decision, setDecision] = useState("");
   const [decisionSources, setDecisionSources] = useState<string[]>([]);
+  const [coverageOpen, setCoverageOpen] = useState(false);
+  const [agentHelpOpen, setAgentHelpOpen] = useState(false);
+  const coverageDetails = useId();
+  const agentHelp = useId();
   const [agentStale, setAgentStale] = useState(true);
   const [agentError, setAgentError] = useState("");
   const [grants, setGrants] = useState<AgentGrant[]>([]);
@@ -595,9 +599,15 @@ export function Workbench({ mode, state, api, work, accountFilter, initialSource
             catch { onNotice("Saved to Drafts. Open it from Drafts to edit and send."); }
           }
         }} /></div>)}
-        </div><details className="agent-review-help"><summary>About review and permissions</summary><p>Review the account, target and exact action before approving a proposal.</p><p className="work-meta">Separate grants may allow local project or commitment creation without review. Manage those permissions in Settings.</p></details></div>}
+        </div><aside className="agent-review-help"><button type="button" className="coverage-help" aria-label="About review and permissions" aria-expanded={agentHelpOpen} aria-controls={agentHelp} onClick={() => setAgentHelpOpen((open) => !open)}>?</button><div id={agentHelp} hidden={!agentHelpOpen}><p>Review the account, target and exact action before approving a proposal.</p><p className="work-meta">Separate grants may allow local project or commitment creation without review. Manage those permissions in Settings.</p></div></aside></div>}
       </>}
-      {mode !== "agents" && mode !== "assistants" && <details className="coverage"><summary>Sent and thread coverage · cached evidence may be incomplete</summary><p>Cached conversations are evidence, not a complete mailbox. Fetches are explicit and bounded. Coverage timestamps can become stale.</p>{state.accounts.filter((account)=>accountFilter==="all"||account.id===accountFilter).map((account,index)=>{const coverage=workspace.coverage.find((item)=>item.accountId===account.id);return <div key={account.id}><p><Redact text={accountLabel(account,index,privacy)} />: {coverage?`${coverage.count} Sent messages · checked ${new Date(coverage.observedAt).toLocaleString()} · limit ${coverage.bound}${coverage.truncated?" · more messages omitted":""}${coverage.error?" · last attempt failed":""}`:"Sent has not been checked"}</p><button type="button" disabled={blocked} onClick={()=>void mutate(async()=>{await api(`/accounts/${encodeURIComponent(account.id)}/sent/sync`,"POST",{bound:50});await onMailChanged();})}>Fetch up to 50 Sent messages</button></div>;})}</details>}
+      {mode !== "agents" && mode !== "assistants" && <section className="coverage" aria-label="Sent and thread coverage">
+        <div className="coverage-details" id={coverageDetails} hidden={!coverageOpen}>
+          <p>Cached conversations are evidence, not a complete mailbox. Fetches are explicit and bounded. Coverage timestamps can become stale.</p>
+          {state.accounts.filter((account)=>accountFilter==="all"||account.id===accountFilter).map((account,index)=>{const coverage=workspace.coverage.find((item)=>item.accountId===account.id);return <div key={account.id}><p><Redact text={accountLabel(account,index,privacy)} />: {coverage?`${coverage.count} Sent messages · checked ${new Date(coverage.observedAt).toLocaleString()} · limit ${coverage.bound}${coverage.truncated?" · more messages omitted":""}${coverage.error?" · last attempt failed":""}`:"Sent has not been checked"}</p><button type="button" disabled={blocked} onClick={()=>void mutate(async()=>{await api(`/accounts/${encodeURIComponent(account.id)}/sent/sync`,"POST",{bound:50});await onMailChanged();})}>Fetch up to 50 Sent messages</button></div>;})}
+        </div>
+        <div className="coverage-footer"><span>Cached evidence may be incomplete.</span><button type="button" className="coverage-help" aria-label="About sent and thread coverage" aria-expanded={coverageOpen} aria-controls={coverageDetails} onClick={() => setCoverageOpen((open) => !open)}>?</button></div>
+      </section>}
     </fieldset>}
       {projectEditor && <Dialog title={projectEditor === "new" ? "New project" : "Edit project"} onClose={() => { if (!pending) setProjectEditor(null); }}>
         {error && <Notice text={error} />}

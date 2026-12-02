@@ -1033,12 +1033,14 @@ for(const [label,status,prefix,kind] of [
 test("coverage account labels redact known private names without losing coverage state",async()=>{
  const ui=await mount();try{
   const coverage=()=>ui.container.querySelector(".coverage")!;
+  assert.ok(coverage().textContent?.includes("Cached evidence may be incomplete"));
+  await ui.click(ui.button("About sent and thread coverage"));
   assert.ok(coverage().textContent?.includes("Private Reader: Sent has not been checked"));
   await ui.privacy();
   assert.ok(!coverage().innerHTML.includes("Private Reader"));
   assert.ok(!coverage().innerHTML.includes("reader@example.com"));
   assert.ok(coverage().textContent?.includes("Sent has not been checked"));
-  assert.equal(coverage().querySelectorAll("button").length,2);
+  assert.equal(coverage().querySelectorAll("button").length,3);
   assert.equal(ui.requests.some(request=>request.method!=="GET"),false);
  }finally{await ui.close();}
 });
@@ -1067,8 +1069,8 @@ for(const mode of ["actions", "calendar", "agents"] as const)test(`${mode} keeps
   if(mode==="actions")assert.equal(ui.container.querySelectorAll(".main-head .work-view-tabs button").length,3);
   if(mode==="calendar")assert.ok(ui.button("New event"));
   if(mode==="agents"){
-   const help=ui.container.querySelector<HTMLDetailsElement>(".agent-review-help")!;
-   assert.ok(help);assert.equal(help.open,false);
+   const help=ui.container.querySelector<HTMLElement>(".agent-review-help")!;
+   assert.ok(help);assert.equal(ui.button("About review and permissions").getAttribute("aria-expanded"),"false");
    assert.ok(help.textContent?.includes("Review the account, target and exact action"));
    assert.equal(ui.container.querySelector(".agent-review-context"),null);
   }

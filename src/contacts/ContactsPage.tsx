@@ -117,7 +117,7 @@ function ContactsContent({ api, accounts, accountFilter, busy }: { api: Api; acc
       </Fragment>)}
       {!contacts.saved.length && !editing && <EmptyState compact icon={<Users size={17} />} title="No saved contacts." body="Save people you write to often so their names and addresses are easy to reuse." />}
       {editing?.kind === "new" ? form(editing) : <div className="settings-row compose-settings-actions">
-        <button type="button" className="button" disabled={disabled} onClick={() => {
+        <button type="button" className="primary-button" disabled={disabled} onClick={() => {
           setError("");
           setEditing({ kind: "new", accountId: accounts.some(account => account.id === accountFilter) ? accountFilter : accounts[0].id, name: "", email: "" });
         }}>Add contact</button>

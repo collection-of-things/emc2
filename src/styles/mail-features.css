@@ -24,30 +24,36 @@
 .toast-slot { display: grid; flex-shrink: 0; grid-template-rows: 1fr; animation: toast-slot-in 200ms var(--ease-out); transition: grid-template-rows 200ms var(--ease-out); max-width: 100%; }
 .toast-slot > div { min-height: 0; }
 .toast-slot.leaving { grid-template-rows: 0fr; }
-.toast { display: flex; align-items: flex-start; gap: 8px; margin-block: 4px; padding: 8px; border: 0; border-radius: 12px; color: var(--text); background: var(--raised); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 200ms var(--ease-out); }
+.toast { display: grid; grid-template-columns: 27px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; width: min(390px, calc(100vw - 40px)); min-height: 52px; margin-block: 4px; padding: 6px 7px 6px 9px; border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); background: var(--surface); box-shadow: var(--shadow); pointer-events: auto; animation: toast-in 200ms var(--ease-out); }
 .toast-slot.leaving .toast { pointer-events: none; animation: toast-out 160ms var(--ease-out) forwards; }
-.toast-body { flex: 1; min-width: 0; align-self: center; }
-.toast-success .toast-body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.toast-success .toast-actions { margin-top: 0; }
-.toast-text { white-space: pre-line; overflow-wrap: anywhere; color: var(--text-2); font-size: calc(12px * var(--text-scale, 1)); line-height: 1.5; }
-.toast-title { display: block; margin: 0 0 2px; color: var(--text); font-size: calc(13px * var(--text-scale, 1)); line-height: 1.5; font-weight: 500; }
-.toast-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: color-mix(in srgb, var(--accent) 10%, var(--raised)); color: var(--link); flex-shrink: 0; }
-.toast-error .toast-icon { background: color-mix(in srgb, var(--danger) 12%, var(--raised)); color: var(--danger); }
-.toast-actions { display: flex; margin-top: 2px; }
-.toast-open { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 0; border: 0; background: transparent; color: var(--link); font-size: calc(12px * var(--text-scale, 1)); font-weight: 500; }
-.toast-dismiss { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-2); }
-.toast-open:focus-visible, .toast-dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.toast-body { min-width: 0; align-self: center; }
+.toast-text { overflow-wrap: anywhere; color: var(--text-2); font-size: calc(11px * var(--text-scale, 1)); line-height: 1.35; }
+.toast-title { display: block; overflow: hidden; margin: 0; color: var(--text); font-size: calc(11.5px * var(--text-scale, 1)); line-height: 1.35; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.toast:not(.toast-mail) .toast-text { white-space: pre-line; }
+.toast-mail .toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-icon { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 7px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--link); flex-shrink: 0; }
+.toast-error .toast-icon { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
+.toast-actions { display: flex; align-items: center; }
+.toast-open { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; padding: 3px 4px; border: 0; background: transparent; color: var(--link); font-size: calc(11px * var(--text-scale, 1)); font-weight: 650; }
+.toast-dismiss { display: grid; place-items: center; flex-shrink: 0; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); }
+.toast-open:focus-visible, .toast-dismiss:focus-visible, .toast-overflow-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) {
-  .toast-open:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .toast-open:hover, .toast-overflow-bar button:hover { text-decoration: underline; text-underline-offset: 3px; }
   .toast-dismiss:hover { background: var(--selected); color: var(--text); }
 }
-.toast-heading { display: flex; flex-shrink: 0; align-items: center; gap: 8px; margin-block: 4px; padding: 0 4px; font-size: calc(11px * var(--text-scale, 1)); color: var(--text-2); pointer-events: auto; }
-.toast-heading button { margin-left: auto; padding: 5px 7px; border-radius: 6px; background: var(--raised); color: var(--text); }
+.toast-overflow { position: relative; width: min(390px, calc(100vw - 40px)); flex-shrink: 0; margin: 7px 8px 0; padding-top: 8px; pointer-events: auto; }
+.toast-overflow::before, .toast-overflow::after { content: ""; position: absolute; top: 0; height: 7px; border: 1px solid var(--line-2); border-bottom: 0; border-radius: 9px 9px 0 0; background: var(--surface); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); }
+.toast-overflow::before { right: 9px; left: 9px; }
+.toast-overflow::after { top: 4px; right: 4px; left: 4px; }
+.toast-overflow[data-expanded]::before, .toast-overflow[data-expanded]::after { content: none; }
+.toast-overflow-bar { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); color: var(--text-3); font-size: calc(10.5px * var(--text-scale, 1)); box-shadow: var(--shadow); }
+.toast-overflow-bar button { padding: 3px 0; border: 0; background: transparent; color: var(--link); font-size: calc(10.5px * var(--text-scale, 1)); font-weight: 650; }
+.toast-overflow-bar button:first-of-type { margin-left: auto; }
+.toast-overflow-bar .toast-dismiss-all { color: var(--text-2); font-weight: 500; }
 @media (pointer: coarse) {
   .toast-dismiss { width: 44px; height: 44px; }
-  .toast-open { min-height: 44px; padding-inline: 8px; }
+  .toast-open, .toast-overflow-bar button { min-height: 44px; padding-inline: 8px; }
 }
-.toast-pending { color: var(--text-3); }
 @keyframes toast-slot-in { from { grid-template-rows: 0fr; } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(var(--toast-from)) scale(0.98); } }
 @keyframes toast-out { to { opacity: 0; transform: scale(0.96); } }
