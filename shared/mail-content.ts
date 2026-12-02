@@ -26,8 +26,8 @@ export const previewText = (text: string) => {
   const bounded = text.slice(0, 8192)
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1");
+    .replace(/\*\*([^*]+)\*\*/g, " $1 ")
+    .replace(/__([^_]+)__/g, " $1 ");
   let result = "", at = 0;
   while (at < bounded.length) {
     const open = bounded.indexOf("[", at);
