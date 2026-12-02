@@ -1036,6 +1036,7 @@ test("coverage account labels redact known private names without losing coverage
   assert.ok(coverage().textContent?.includes("Cached evidence may be incomplete"));
   await ui.click(ui.button("About sent and thread coverage"));
   assert.ok(coverage().textContent?.includes("Private Reader: Sent has not been checked"));
+  assert.ok(ui.button("About sent and thread coverage").compareDocumentPosition(coverage().querySelector(".coverage-details button")!) & 4, "revealed coverage actions follow their help control in Tab order");
   await ui.privacy();
   assert.ok(!coverage().innerHTML.includes("Private Reader"));
   assert.ok(!coverage().innerHTML.includes("reader@example.com"));
