@@ -21,7 +21,8 @@ unversioned history without treating it as a release record.
 ### Changed
 
 - New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar.
-- The desktop inbox chrome is calmer and more Zen-like: the sidebar and slim 38px toolbar sit on one continuous outer mat around a crisper embedded viewport, search is a quieter centered pill, sidebar selection and New message use restrained accent tints, Inbox category icons are monochrome with accent reserved for the active tab, mail-row checkboxes stay hidden until hover, focus or bulk selection, hover and selection paint as inset rounded row pills without changing virtual row heights, and previews strip raw HTML-comment and markdown noise. The bottom account summary no longer repeats the separate All accounts filter.
+- The desktop inbox chrome is calmer and more Zen-like: the sidebar and slim 38px toolbar sit on one continuous outer mat around a crisper embedded viewport, search is a quieter centered pill, sidebar selection uses a restrained accent tint, Inbox category icons are monochrome with accent reserved for the active tab, mail-row checkboxes stay hidden until hover, focus or bulk selection, hover and selection paint as inset rounded row pills without changing virtual row heights, and previews strip raw HTML-comment and markdown noise. The bottom account summary no longer repeats the separate All accounts filter.
+
 ### Fixed
 
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.

@@ -283,11 +283,10 @@ immediately below. Drafts use flush rows with inset text. Calendar marks the
 selected day with an accent fill and border. Existing theme, transparency and text-size choices stay
 available.
 
-Send keeps the primary control treatment. New message keeps the selective
-brand-motif shape but sits calmer in the sidebar as a soft accent-tinted pill
-with a thin edge rather than a glossy saturated strip. Other controls stay
-flat. Blue uses the primary action token for Send; other accents and custom
-themes derive action and soft fills from their selected accent.
+New Message and Send share one primary control: an 11px radius, narrow inner
+highlight, shallow vertical shading and a small drop shadow. Other controls
+stay flat. Blue uses the primary action token; other accents and custom themes
+derive the action fill from their selected accent.
 
 New message is at least 38px tall on desktop. The sidebar, collapsed coverage and compose action row share a 42px footer track, with 6px clearance around Send. Wrapped compose status expands the shared track. Recovery controls stay above it, and original-message content stops above the divider.
 

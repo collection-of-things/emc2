@@ -7,8 +7,8 @@ Status Proposed, pending maintainer review.
 ## Context
 
 The inset viewport landed in ADR 0141, but the shell still carried a tall 52px
-toolbar, saturated primary navigation, multicolored category glyphs and a
-permanent column of empty row checkboxes. Rows remained visually flush even
+toolbar, multicolored category glyphs and a permanent column of empty row
+checkboxes. Rows remained visually flush even
 though ADR 0147 had removed their hairlines and unread beds. Maintainer
 feedback asked for a calmer Zen/Arc-like inbox without turning the existing
 Workspace, Mail and Accounts sidebar into a browser tab tree.
@@ -22,12 +22,13 @@ Workspace, Mail and Accounts sidebar into a browser tab tree.
   embedded rather than flat gray-on-white. Glass and reduced-transparency
   behavior remain as in ADR 0141.
 - Centered search becomes a quieter 30px pill inside the slimmer toolbar. The
-  sidebar structure and order do not change. New message keeps the selective
-  brand-motif shape but uses a soft accent-tinted fill and thin edge instead
-  of a glossy saturated strip. Sidebar selection is a translucent pill in the
-  same motif shape with a soft accent edge; icons remain monochrome. The
-  bottom account summary says Accounts when unscoped instead of duplicating
-  the separate All accounts filter.
+  sidebar structure and order do not change. New message keeps the existing
+  selective brand-motif primary treatment; the calm chrome comes from the
+  frame, search and navigation around it rather than restyling the action.
+  Sidebar selection is a translucent pill in the same motif shape with a soft
+  accent edge; icons remain monochrome. The bottom account summary says
+  Accounts when unscoped instead of duplicating the separate All accounts
+  filter.
 - Inbox category icons are monochrome `currentColor`. Only the active tab's
   soft accent pill carries accent. The category rail compacts to 40px on
   desktop; narrow fallback and selection behavior are unchanged.

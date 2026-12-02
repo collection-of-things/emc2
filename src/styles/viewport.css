@@ -133,17 +133,6 @@
   .app-toolbar .mail-navigation button { width: 30px; height: 30px; }
   .app-toolbar .update-spacer { width: 30px; height: 30px; }
 
-  /* Compose is the one primary action, but it joins the chrome as a soft
-     accent pill rather than a glossy saturated strip. */
-  .sidebar-primary > .primary-button.new-message:first-of-type {
-    min-height: 38px;
-    background: color-mix(in oklab, var(--accent) 13%, var(--surface));
-    color: var(--accent-soft-ink);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
-  }
-  .sidebar-primary > .primary-button.new-message:first-of-type:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--accent) 18%, var(--surface));
-  }
 
   /* Sidebar selection stays translucent over the continuous mat. The shape
      keeps the brand motif; the fill and edge stay quiet. */

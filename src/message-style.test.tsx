@@ -336,6 +336,9 @@ test("provider marks keep brand colors and Inbox category icons stay monochrome"
 
 test("the brand shape is scoped to composer and sidebar selection while Send later stays secondary", () => {
   const css = stylesheet();
+  const viewportCss = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
+  assert.doesNotMatch(viewportCss, /\.sidebar-primary > \.primary-button\.new-message:first-of-type[^{]*\{[^}]*(?:background|color|box-shadow):/s,
+    "the Zen chrome pass does not restyle the primary New message treatment");
   assert.match(css, /\.sidebar-primary > \.primary-button\.new-message:first-of-type\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
   assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
   assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*background:\s*var\(--accent-soft\)/s);
