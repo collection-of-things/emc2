@@ -2915,6 +2915,23 @@ Rows reserve delete-button clearance at every width and pointer type so dates
 and attachment counts remain visible. Account labels and colour dots match the
 inbox; privacy-safe custom names remain visible while addresses stay hidden.
 
+## Windows GPUI inbox prototype
+
+The standalone read-only prototype and reproducible comparison are in
+[desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
+three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic
+messages, and a fresh instance of the same Node mail service for each launch.
+Median private working set, including the service, was 216.6 MiB in Electron
+and 109.6 MiB in GPUI at idle. With the same formatted message open it was
+222.4 MiB in Electron and 111.4 MiB in GPUI. Native keyboard smoke opened the
+message in both apps. The GPUI smoke also opened the next row and a Windows
+pointer check verified that the pane divider moved.
+
+The Electron baseline runs the production React renderer inside a test wrapper.
+The prototype renders a small native HTML subset. The figures describe this
+Windows inbox workload, without installed-app, live sync, or full reader
+parity evidence.
+
 ## Workspace proposal refresh memory
 
 Workspace and proposal reads select the union of source conversations using
