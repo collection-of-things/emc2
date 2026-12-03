@@ -45,6 +45,7 @@ struct Inbox {
     load_error: Option<String>,
     body_error: Option<String>,
     focus: FocusHandle,
+    reader_toggles: [FocusHandle; 2],
     scroll: UniformListScrollHandle,
     list_width: Pixels,
     drag_start: Option<(Pixels, Pixels)>,
@@ -119,6 +120,10 @@ impl Inbox {
             load_error: None,
             body_error: None,
             focus,
+            reader_toggles: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             scroll: UniformListScrollHandle::new(),
             list_width: px(550.),
             drag_start: None,
@@ -244,8 +249,44 @@ impl Inbox {
     }
 
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.automated || self.rows.is_empty() || event.keystroke.modifiers.modified() {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.automated {
+            return;
+        }
+        if event.keystroke.key == "tab" {
+            let [privacy, images] = &self.reader_toggles;
+            let reverse = event.keystroke.modifiers.shift;
+            let target = if privacy.is_focused(window) {
+                if reverse { &self.focus } else { images }
+            } else if images.is_focused(window) {
+                if reverse { privacy } else { &self.focus }
+            } else if reverse {
+                images
+            } else {
+                privacy
+            };
+            target.focus(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if event.keystroke.key == "p" {
+            return self.update_reader_settings(true, cx);
+        }
+        if let Some(index) = self
+            .reader_toggles
+            .iter()
+            .position(|handle| handle.is_focused(window))
+        {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                self.update_reader_settings(index == 0, cx);
+            }
+            return;
+        }
+        if self.rows.is_empty() {
             return;
         }
         let strategy = match event.keystroke.key.as_str() {
@@ -550,6 +591,7 @@ impl Render for Inbox {
                                 ),
                             ]
                             .map(|(privacy, label)| {
+                                let focus = &self.reader_toggles[usize::from(!privacy)];
                                 div()
                                     .id(if privacy {
                                         "privacy-toggle"
@@ -560,12 +602,18 @@ impl Render for Inbox {
                                     .py_1()
                                     .rounded_md()
                                     .border_1()
-                                    .border_color(rgb(RULE))
+                                    .track_focus(focus)
+                                    .border_color(rgb(if focus.is_focused(window) {
+                                        ACCENT
+                                    } else {
+                                        RULE
+                                    }))
                                     .hover(|control| control.bg(rgb(SELECTED)))
                                     .cursor_pointer()
                                     .child(label)
-                                    .on_click(cx.listener(move |inbox, _, _, cx| {
-                                        inbox.update_reader_settings(privacy, cx)
+                                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                                        inbox.reader_toggles[usize::from(!privacy)].focus(window);
+                                        inbox.update_reader_settings(privacy, cx);
                                     }))
                             }),
                         )
