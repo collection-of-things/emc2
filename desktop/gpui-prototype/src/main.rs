@@ -191,6 +191,13 @@ impl AccountForm {
 impl Inbox {
     /// Opens the window immediately and loads the real API snapshot off the UI thread.
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(windows)]
+        {
+            use raw_window_handle::HasWindowHandle;
+            if let Ok(handle) = window.window_handle() {
+                emc2_gpui_prototype::windows_ime::install_ime_on_key(handle);
+            }
+        }
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
         let mut compose_subscriptions = Vec::new();
