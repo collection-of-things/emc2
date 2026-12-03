@@ -1174,9 +1174,11 @@ name = "emc2-gpui-prototype"
 version = "0.1.0"
 dependencies = [
  "gpui",
- "roxmltree",
+ "image",
  "serde",
+ "serde_json",
  "ureq",
+ "url",
 ]
 
 [[package]]
