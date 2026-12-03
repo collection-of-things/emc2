@@ -34,6 +34,8 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- Commands in the GPUI preview lets typed text reach its search field, and the undo-delay dropdown includes 30 seconds.
+
 - The GPUI preview refreshes active searches when cached mail changes, quotes formatted mail, and no longer carries discard confirmation between drafts. Successive formatting preserves earlier styles, and synthetic scheduled sends dispatch when due. Undo send returns a queued message to Drafts before submission.
 - The GPUI composer keeps styles through text edits and draft reopen, and adjacent quotes save with a single line break.
 - The GPUI composer preserves blank lines around quotes and lists and updates link destinations when the URL text changes.
