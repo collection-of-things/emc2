@@ -25,6 +25,8 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
+
 - In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
 - Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.

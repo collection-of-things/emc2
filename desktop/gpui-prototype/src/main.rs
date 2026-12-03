@@ -440,7 +440,7 @@ impl Inbox {
         let Some(mail) = self.selected_mail() else {
             return;
         };
-        if mail.direction.as_deref() == Some("sent") && !matches!(action, MailAction::Trash) {
+        if !self.view.allows(mail, action, now_millis()) {
             return;
         }
         let id = mail.id.clone();
@@ -586,12 +586,7 @@ impl Inbox {
                     ),
                 ];
                 for (index, (id, label, action)) in actions.into_iter().enumerate() {
-                    if (id == "snooze"
-                        && (mail.archived
-                            || mail.snoozed_until.is_some_and(|until| until > now_millis())
-                                && self.view != MailView::Snoozed))
-                        || mail.direction.as_deref() == Some("sent")
-                    {
+                    if !self.view.allows(mail, action, now_millis()) {
                         continue;
                     }
                     let icon = match id {
@@ -1126,9 +1121,9 @@ impl Inbox {
                 }
                 return cx.notify();
             }
-            "e" if self.view != MailView::Done => return self.act(MailAction::Archive, cx),
-            "v" if self.view == MailView::Done => return self.act(MailAction::Inbox, cx),
-            "b" if self.view != MailView::Done => {
+            "e" => return self.act(MailAction::Archive, cx),
+            "v" => return self.act(MailAction::Inbox, cx),
+            "b" => {
                 return self.act(
                     if self.view == MailView::Snoozed {
                         MailAction::Unsnooze
