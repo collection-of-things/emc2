@@ -180,6 +180,20 @@ test("pending body searches retain confirmed header matches through result and v
     assert.match(document.body.textContent!, /same-id/);
     assert.doesNotMatch(document.body.textContent!, /other/);
     assert.match(document.body.textContent!, /Ready close spellings/);
+    // A server-confirmed body hit stays visible while a version refresh revalidates it.
+    await act(async () => root.render(<Probe query="local" />));
+    await act(async () => { await new Promise(r => setTimeout(r, 150)); });
+    assert.doesNotMatch(document.body.textContent!, /same-id/);
+    await act(async () => resolve!({ mailCursor: 'one:4', draftToken: 'd1', matches: [{ kind: 'mail', ...hit }] }));
+    assert.match(document.body.textContent!, /same-id/);
+    assert.match(document.body.textContent!, /Ready/);
+    await act(async () => root.render(<Probe query="local" version="v3" />));
+    assert.match(document.body.textContent!, /same-id/, 'confirmed body matches must not vanish while their new version is searched');
+    assert.match(document.body.textContent!, /Searching/);
+    await act(async () => { await new Promise(r => setTimeout(r, 150)); });
+    assert.match(document.body.textContent!, /same-id/, 'confirmed body matches remain while the refresh request is in flight');
+    await act(async () => resolve!({ mailCursor: 'one:5', draftToken: 'd1', matches: [] }));
+    assert.doesNotMatch(document.body.textContent!, /same-id/, 'the refreshed result decides once it arrives');
   } finally {
     await act(async () => root.unmount()); dom.window.close();
     for (const [key, descriptor] of previous) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);

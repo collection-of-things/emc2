@@ -18,7 +18,7 @@ export function useMailSearch(query: string, accounts: Account[], messages: Rend
     [mail.id, mail.accountId, "contentVersion" in mail ? mail.contentVersion : mail, mail.unread, mail.pinned])), [messages]);
   // Keep the large source identity out of per-keystroke serialization.
   const key = useMemo(() => ({ query, accountKey, identity, draftToken }), [query, accountKey, identity, draftToken]);
-  const [result, setResult] = useState<{ key: typeof key; matches: Set<string>; drafts: DraftSummary[]; error?: string; typos?: boolean }>();
+  const [result, setResult] = useState<{ key: typeof key; matches: Set<string>; stableMatches: Set<string>; drafts: DraftSummary[]; error?: string; typos?: boolean }>();
   const current = result?.key === key ? result : undefined;
   // The service falls back to close spellings only when no exact match exists.
   // Flag, version or draft changes refetch; keep the last decision for the same
@@ -27,6 +27,8 @@ export function useMailSearch(query: string, accounts: Account[], messages: Rend
   const compiled = typos ? typo : exact;
   const summaryMatches = useMemo(() => new Map(messages.flatMap(mail => "body" in mail || !query.trim() ? [] :
     [[JSON.stringify([mail.accountId, mail.id, mail.contentVersion]), compiled.matchesSummary(mail)] as const])), [identity, query, compiled]);
+  const versions = useMemo(() => new Map(messages.flatMap(mail => "body" in mail ? [] :
+    [[JSON.stringify([mail.accountId, mail.id]), mail.contentVersion] as const])), [identity]);
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt(value => value + 1), []);
   useEffect(() => {
@@ -36,20 +38,23 @@ export function useMailSearch(query: string, accounts: Account[], messages: Rend
       void api<MailSearchResult>(`/messages/search?query=${encodeURIComponent(query)}`, "GET", undefined, controller.signal).then(value => {
         if (controller.signal.aborted) return;
         if (draftToken !== undefined && value.draftToken !== draftToken) {
-          setResult({ key, matches: new Set(), drafts: noDrafts, error: "Saved drafts changed. Refresh the cache to search again." });
+          setResult({ key, matches: new Set(), stableMatches: new Set(), drafts: noDrafts, error: "Saved drafts changed. Refresh the cache to search again." });
           return;
         }
+        const mailHits = value.matches.filter(mail => mail.kind === "mail");
         setResult({ key, error: value.error, typos: value.typos === true,
-          matches: new Set(value.matches.filter(mail => mail.kind === "mail").map(mail => JSON.stringify([mail.accountId, mail.id, mail.contentVersion]))),
+          matches: new Set(mailHits.map(mail => JSON.stringify([mail.accountId, mail.id, mail.contentVersion]))),
+          stableMatches: new Set(mailHits.filter(mail => versions.get(JSON.stringify([mail.accountId, mail.id])) === mail.contentVersion)
+            .map(mail => JSON.stringify([mail.accountId, mail.id]))),
           drafts: value.matches.filter(draft => draft.kind === "draft").filter(draft => accounts.some(account => account.id === draft.accountId))
             .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)),
         });
       }).catch(() => {
-        if (!controller.signal.aborted) setResult({ key, error: "Cached mail and draft search is unavailable. Refresh or change the search to try again.", matches: new Set(), drafts: noDrafts });
+        if (!controller.signal.aborted) setResult({ key, error: "Cached mail and draft search is unavailable. Refresh or change the search to try again.", matches: new Set(), stableMatches: new Set(), drafts: noDrafts });
       });
     }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [key, remote, exact.error, api, attempt]);
+  }, [key, remote, exact.error, api, attempt, versions]);
   const matches = useCallback((mail: RendererMail) => {
     if (!query.trim()) return true;
     if (compiled.error) return false;
@@ -57,7 +62,9 @@ export function useMailSearch(query: string, accounts: Account[], messages: Rend
     const identity = JSON.stringify([mail.accountId, mail.id, mail.contentVersion]);
     const known = summaryMatches.get(identity);
     if (known !== undefined) return known;
-    return result?.key === key && result.matches.has(identity);
+    if (result?.key === key) return result.matches.has(identity);
+    return result?.key.query === query && result.key.accountKey === accountKey &&
+      result.stableMatches.has(JSON.stringify([mail.accountId, mail.id]));
   }, [query, compiled, result, key, summaryMatches]);
   const error = compiled.error || (remote ? current?.error : undefined);
   const pending = remote && !compiled.error && !current;
