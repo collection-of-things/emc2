@@ -70,6 +70,8 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     const delta = await (await request("state?mailCursor=" + encodeURIComponent(initial.mailCursor))).json();
     assert.equal(delta.mailMode, "delta");
     assert.ok(delta.messages.some(message => message.subject === "Synthetic sync"));
+    assert.equal(delta.messages.find(message => message.subject === "Synthetic sync").date,
+      Date.parse("2026-12-02T12:00:00Z"));
     assert.ok(delta.accounts.some(account => account.email === "fixture@example.test" && !account.credentials));
 
     const oauth = await (await post("oauth/google/start")).json();

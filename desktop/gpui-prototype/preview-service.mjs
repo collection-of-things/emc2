@@ -43,6 +43,7 @@ google.gmail = () => ({ users: {
 
 const accountId = randomUUID();
 const id = `${accountId}:inbox/1`;
+const fixtureDate = "Wed, 02 Dec 2026 12:00:00 +0000";
 const body = "This is cached synthetic mail. The preview has not opened or connected a real account.";
 const unavailable = async () => { throw new Error("Unavailable in the synthetic preview."); };
 for (const provider of Object.keys(providers)) {
@@ -52,7 +53,7 @@ for (const provider of Object.keys(providers)) {
       if (account.id === accountId) return cached ? [cached] : [];
       await new Promise(resolve => setTimeout(resolve, 400));
       return [await parse(account, "1", Buffer.from(
-        `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nSubject: Synthetic sync\r\n\r\n${body}`
+        `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nDate: ${fixtureDate}\r\nSubject: Synthetic sync\r\n\r\n${body}`
       ), true)];
     },
     sent: async () => ({ messages: [], truncated: false }),
@@ -64,7 +65,7 @@ transaction(() => {
   put("account", accountId, { id: accountId, email: "preview@example.test", provider: "imap", credentials: {} });
   put("mail", id, {
     id, accountId, remoteId: "1", sender: "Example Sender", address: "sender@example.test",
-    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.now(),
+    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.parse(fixtureDate),
     preview: body, body, html: `<h2>Welcome to the GPUI preview</h2><p>${body}</p>`,
     unread: true, archived: false, category: "important", relevance: 3, snoozedUntil: null, reason: "",
   });
