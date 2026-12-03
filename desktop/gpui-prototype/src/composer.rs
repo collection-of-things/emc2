@@ -415,7 +415,9 @@ impl Inbox {
                                         .gap_2()
                                         .child(
                                             div()
+                                                .flex_1()
                                                 .min_w_0()
+                                                .text_align(gpui::TextAlign::Left)
                                                 .text_ellipsis()
                                                 .child(sender.to_owned()),
                                         )
