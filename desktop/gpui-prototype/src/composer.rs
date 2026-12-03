@@ -1,5 +1,6 @@
 use super::*;
 use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox, draft_outbox_status};
+use emc2_gpui_prototype::compose_text::any_composing;
 
 #[derive(Default)]
 pub struct Composer {
@@ -31,8 +32,8 @@ impl Composer {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            subject: fields[1].read(cx).field.committed().into_owned(),
-            body: fields[2].read(cx).field.committed().into_owned(),
+            subject: fields[1].read(cx).field.committed().to_owned(),
+            body: fields[2].read(cx).field.committed().to_owned(),
         }
     }
 
@@ -46,6 +47,14 @@ impl Composer {
 }
 
 impl Inbox {
+    fn compose_is_composing(&self, cx: &App) -> bool {
+        any_composing(
+            self.compose_inputs
+                .iter()
+                .map(|input| &input.read(cx).field),
+        )
+    }
+
     fn set_compose_text(&self, values: [String; 3], cx: &mut Context<Self>) {
         for (field, value) in self.compose_inputs.iter().zip(values) {
             field.update(cx, |field, cx| field.set_text(value, cx));
@@ -160,6 +169,10 @@ impl Inbox {
     }
 
     fn save_composer(&mut self, queue: bool, cx: &mut Context<Self>) {
+        if self.compose_is_composing(cx) {
+            cx.notify();
+            return;
+        }
         let form = self.composer.as_mut().unwrap();
         if form.busy || form.blocked {
             return;
@@ -267,6 +280,7 @@ impl Inbox {
     pub fn compose_pane(&self, cx: &mut Context<Self>) -> Div {
         let form = self.composer.as_ref().unwrap();
         let privacy = self.settings.privacy;
+        let composing = self.compose_is_composing(cx);
         let mut panel = div()
             .id("compose-pane")
             .size_full()
@@ -332,7 +346,20 @@ impl Inbox {
                     .flex()
                     .flex_wrap()
                     .gap_2()
-                    .when(!form.busy && !form.blocked, |row| {
+                    .when(composing, |row| {
+                        row.children(["Save draft", "Queue send"].map(|label| {
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(RULE))
+                                .text_color(rgb(MUTED))
+                                .opacity(0.65)
+                                .child(label)
+                        }))
+                    })
+                    .when(!composing && !form.busy && !form.blocked, |row| {
                         row.child(
                             compose_button("save-draft", "Save draft").on_click(cx.listener(
                                 |inbox, _, window, cx| {
@@ -376,7 +403,9 @@ impl Inbox {
                         cx.listener(|inbox, _, window, cx| inbox.close_composer(window, cx)),
                     )),
             )
-            .child(div().mt_2().child(if form.busy {
+            .child(div().mt_2().child(if composing {
+                "Finish typing first".into()
+            } else if form.busy {
                 "Working…".into()
             } else {
                 form.status.clone()

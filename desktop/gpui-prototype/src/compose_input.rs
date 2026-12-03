@@ -229,7 +229,7 @@ impl EntityInputHandler for ComposeInput {
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.field.marked = None;
+        self.field.finish_composition();
         cx.notify();
     }
 
