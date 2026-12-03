@@ -14,6 +14,10 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+### Added
+
+- The Windows GPUI preview has a profile-access module for existing Electron-encrypted mail stores. It refuses to open a profile in use by Electron and never replaces a missing or unreadable key.
+
 ## 0.3.0 - 2026-12-07
 
 ### Before the Rust update

@@ -1623,6 +1623,11 @@ Require a `startup: passed` JSON result and process exit, then remove only the t
 
 The repository has no `scripts/documentation.py`; documentation checks currently require link and diff review.
 
+The Windows GPUI prototype's [profile-access module](../desktop/gpui-prototype/README.md#existing-electron-profile-access)
+can resolve the existing Electron install key while holding the Chromium
+singleton lock. This is not wired into the prototype UI or service launcher.
+See [ADR 0151](adr/0151-windows-preview-profile-access.md) for the format and lock contract.
+
 ## Send outcomes
 
 Compose retains the draft after an untyped queue failure, including transport loss, an unreadable response or HTTP 400. Review the Outbox to reconcile a possible committed queue entry before sending again. HTTP 400 alone does not establish rejection: the API uses that status for provider exceptions too. The draft shows "Send status unknown" and possible delivery. Editing fields does not clear this status. All form submissions share a duplicate-risk confirmation; canceling it makes no send request. Native form validation blocks invalid input before submission. The in-flight send lock prevents overlapping submissions before the busy state renders.
