@@ -28,6 +28,10 @@ uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
 Active search reruns when the mail cursor changes. During the undo delay,
 **Undo send** removes the pending Outbox entry and restores the draft.
 The synthetic service dispatches scheduled sends without network access.
+The native composer stores styles as text ranges, updates them through text
+edits and IME, and generates the paired HTML and plain body when saving.
+Reopening a draft rebuilds editable ranges; an unchanged body keeps its
+original saved representation.
 
 Use **New message** or `c` to write a synthetic message.
 The fields use GPUI's platform text input for typing and IME, with

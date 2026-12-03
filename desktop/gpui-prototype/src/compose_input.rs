@@ -343,10 +343,9 @@ impl Render for ComposeInput {
         if self.index == 2
             && !private
             && (!focused || selected.is_empty() && self.field.marked.is_none())
-            && let Some(owner) = self.owner.upgrade()
         {
-            use emc2_gpui_prototype::compose::Format;
-            for (range, formats) in owner.read(cx).format_marks(&self.field.text) {
+            use emc2_gpui_prototype::compose_format::Format;
+            for (range, formats) in self.field.styles.marks(0..self.field.text.len()) {
                 let mut mark = HighlightStyle::default();
                 for format in formats {
                     match format {
@@ -362,7 +361,7 @@ impl Render for ComposeInput {
                         _ => continue,
                     }
                 }
-                highlights.push((range.clone(), mark));
+                highlights.push((range, mark));
             }
         }
         if !private && focused {
