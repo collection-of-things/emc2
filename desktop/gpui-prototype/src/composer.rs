@@ -1024,6 +1024,7 @@ impl Inbox {
             .when(form.undo_menu && !form.busy, |column| column.child(
                 div().flex().flex_wrap().gap_1().children([
                     ("undo-off", "Off", 0), ("undo-five", "5 seconds", 5), ("undo-ten", "10 seconds", 10),
+                    ("undo-thirty", "30 seconds", 30),
                 ].map(|(id, label, seconds)| compose_button(id, label).on_click(cx.listener(
                     move |inbox, _, _, cx| inbox.change_undo_delay(seconds, cx),
                 ))))))

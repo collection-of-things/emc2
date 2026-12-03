@@ -1121,8 +1121,11 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        if self.preview && self.command_keys(event, window, cx) {
-            return;
+        if self.preview {
+            let handled = self.command_keys(event, window, cx);
+            if handled || self.commands.visible() {
+                return;
+            }
         }
         if event.keystroke.key == "tab" {
             if let Some(form) = &mut self.setup

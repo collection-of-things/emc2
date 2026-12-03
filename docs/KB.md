@@ -33,7 +33,7 @@ the pending entry and restores the draft without replacing unsaved edits.
 The synthetic service dispatches scheduled sends without network access.
 Send later offers tomorrow or Monday at 9 AM and a custom local date and
 time (YYYY-MM-DDTHH:MM). Undo delay defaults to 10 seconds and the dropdown
-can set Off, 5 seconds or 10 seconds. Replies start below the open message
+can set Off, 5 seconds, 10 seconds or 30 seconds. Replies start below the open message
 and can expand into a window; forwards and new messages float over the list.
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.

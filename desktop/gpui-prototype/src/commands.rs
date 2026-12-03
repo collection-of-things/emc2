@@ -75,6 +75,10 @@ fn matches(command: &Command, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
 }
 
+fn palette_navigation_key(key: &str, composing: bool) -> bool {
+    key == "escape" || !composing && matches!(key, "up" | "down" | "tab" | "enter")
+}
+
 impl Inbox {
     pub fn commands_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         icon_control(
@@ -263,6 +267,12 @@ impl Inbox {
         let key = &event.keystroke;
         let toggle =
             key.key == "k" && key.modifiers.control && !key.modifiers.alt && !key.modifiers.shift;
+        if self.commands.open
+            && !toggle
+            && !palette_navigation_key(&key.key, self.commands.input.read(cx).field.is_composing())
+        {
+            return false;
+        }
         if !self.commands.open {
             if !toggle || self.setup.is_some() || self.composer.is_some() {
                 return false;
@@ -270,9 +280,7 @@ impl Inbox {
             self.open_commands(window, cx);
         } else if key.key == "escape" || toggle {
             self.close_commands(window, cx);
-        } else if matches!(key.key.as_str(), "up" | "down" | "tab")
-            && !self.commands.input.read(cx).field.is_composing()
-        {
+        } else if matches!(key.key.as_str(), "up" | "down" | "tab") {
             let commands = self.available_commands(cx);
             let count = commands.len();
             if count > 0 {
@@ -287,7 +295,7 @@ impl Inbox {
                     .scroll_to_item(self.commands.active + 1 + group_offset);
                 cx.notify();
             }
-        } else if key.key == "enter" && !self.commands.input.read(cx).field.is_composing() {
+        } else if key.key == "enter" {
             self.run_command(self.commands.active, window, cx);
         }
         cx.stop_propagation();
@@ -372,6 +380,18 @@ impl Inbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_leaves_printable_keys_and_active_composition_to_the_text_input() {
+        for key in ["a", "space", "/", "left", "backspace"] {
+            assert!(!palette_navigation_key(key, false));
+        }
+        for key in ["up", "down", "tab", "enter"] {
+            assert!(palette_navigation_key(key, false));
+            assert!(!palette_navigation_key(key, true));
+        }
+        assert!(palette_navigation_key("escape", false));
+    }
 
     #[test]
     fn command_search_matches_multiple_words_and_shortcuts() {
