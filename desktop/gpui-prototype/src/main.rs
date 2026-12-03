@@ -1,4 +1,5 @@
 //! Native inbox window for the Windows preview and memory comparison.
+mod composer;
 mod reader;
 
 use std::{
@@ -65,6 +66,7 @@ struct Inbox {
     action_pending: bool,
     undo: Option<Undo>,
     confirm_trash: Option<String>,
+    composer: Option<composer::Composer>,
 }
 
 struct AccountForm {
@@ -194,6 +196,7 @@ impl Inbox {
             action_pending: false,
             undo: None,
             confirm_trash: None,
+            composer: None,
         }
     }
 
@@ -758,6 +761,9 @@ impl Inbox {
         if self.automated {
             return;
         }
+        if self.composer.is_some() {
+            return self.compose_key(event, cx);
+        }
         if self.setup.is_some() {
             let key = &event.keystroke;
             if key.key == "escape" {
@@ -823,6 +829,9 @@ impl Inbox {
             .any(|handle| handle.is_focused(window))
         {
             return;
+        }
+        if self.preview && event.keystroke.key == "c" {
+            return self.show_composer(cx);
         }
         if self.rows.is_empty() {
             return;
@@ -1100,9 +1109,15 @@ impl Render for Inbox {
                 let running =
                     self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
                 sidebar
+                    .child(control("compose", "Compose / Outbox").on_click(cx.listener(
+                        |inbox, _, window, cx| {
+                            inbox.focus.focus(window);
+                            inbox.show_composer(cx);
+                        },
+                    )))
                     .child(control("account-add", "Add account").on_click(cx.listener(
                         |inbox, _, window, cx| {
-                            if !inbox.setup_pending {
+                            if !inbox.setup_pending && inbox.composer.is_none() {
                                 inbox.setup = Some(AccountForm::new());
                                 inbox.status = None;
                             }
@@ -1154,9 +1169,10 @@ impl Render for Inbox {
                         )
                     }),
             )
-            .when(self.preview && self.setup.is_none(), |list| {
-                list.child(self.mail_controls(cx))
-            })
+            .when(
+                self.preview && self.setup.is_none() && self.composer.is_none(),
+                |list| list.child(self.mail_controls(cx)),
+            )
             .when(!self.automated, |list| {
                 list.child(
                     div()
@@ -1290,7 +1306,9 @@ impl Render for Inbox {
             .child(sidebar)
             .child(list)
             .child(splitter)
-            .child(if self.setup.is_some() {
+            .child(if self.composer.is_some() {
+                self.compose_pane(cx)
+            } else if self.setup.is_some() {
                 self.account_form(cx)
             } else {
                 self.reader(window)

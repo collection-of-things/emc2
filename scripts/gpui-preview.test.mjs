@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
 
-test("the preview uses an isolated encrypted profile and the desktop HTTP session", { timeout: 45_000 }, async () => {
+test("the preview uses an isolated encrypted profile and the desktop HTTP session", { timeout: 45_000 }, async t => {
   const service = await startPreviewService();
   const origin = `http://127.0.0.1:${service.port}`;
   const request = (route, options) => fetch(`${origin}/api/${route}`, {
@@ -98,6 +98,55 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     });
     assert.equal(completed.status, 200);
     assert.ok((await (await request("state")).json()).accounts.some(account => account.provider === "gmail"));
+
+    const drafts = `accounts/${accountId}/drafts`;
+    const content = { to: ["sent-copy-warning@example.test"], subject: "Draft fixture", body: "Synthetic text" };
+    const created = await post(drafts, content);
+    assert.equal(created.status, 201);
+    const draft = await created.json();
+    const draftPath = `${drafts}/${draft.id}`;
+    const edited = { ...content, subject: "Updated draft fixture" };
+    const save = () => request(draftPath, { method: "PUT", headers: write.headers,
+      body: JSON.stringify({ ...edited, revision: draft.revision }) });
+    assert.equal((await save()).status, 200);
+    assert.equal((await save()).status, 409);
+    const saved = await (await request(draftPath)).json();
+    assert.equal(saved.subject, edited.subject);
+    assert.equal(saved.revision, draft.revision + 1);
+    const queue = (saved, content) => post("send", {
+      sourceDraftId: saved.id, sourceRevision: saved.revision, payload: { ...content, accountId },
+    });
+    assert.notEqual((await queue(draft, content)).status, 202);
+    const enqueue = async (draft, payload) => {
+      const response = await queue(draft, payload);
+      assert.equal(response.status, 202);
+      const { entry, queued } = await response.json();
+      assert.equal(queued, true);
+      assert.equal(entry.state, "pending");
+      return entry.id;
+    };
+    const delivered = await enqueue(saved, edited);
+    const uncertain = { ...content, to: ["unknown@example.test"] };
+    const uncertainDraft = await (await post(drafts, uncertain)).json();
+    const unknown = await enqueue(uncertainDraft, uncertain);
+    await t.test("the synthetic Outbox preserves delivery outcomes", async () => {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const entries = await (await request("outbox")).json();
+        const sent = entries.find(item => item.id === delivered);
+        const interrupted = entries.find(item => item.id === unknown);
+        if (sent?.state === "sent" && interrupted?.state === "unknown") {
+          assert.match(sent.warning, /Sent copy failed.*Do not resend/);
+          assert.equal((await request(draftPath)).status, 404);
+          assert.equal((await (await request(`${drafts}/${uncertainDraft.id}`)).json()).sendUnknown, true);
+          const repeat = await queue(uncertainDraft, uncertain);
+          assert.equal((await repeat.json()).entry.state, "unknown");
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      assert.fail("Synthetic delivery outcomes did not settle.");
+    });
   } finally {
     await service.stop();
   }

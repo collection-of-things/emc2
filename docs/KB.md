@@ -1,5 +1,16 @@
 # Repository knowledge
 
+## GPUI preview compose and Outbox
+
+Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
+**Save draft** (Ctrl+S) stores the current revision through the encrypted
+draft API. **Queue send** submits that exact revision to the Node Outbox;
+**Refresh** shows queued, submitting, delivered, rejected, or unknown
+status. A delivered message can still have a Sent-copy warning. An
+unacknowledged save or queue freezes the editor for review rather than
+retrying. The preview never sends real mail. Use `unknown@example.test`
+or `sent-copy-warning@example.test` to exercise those synthetic outcomes.
+
 ## GPUI preview mail actions
 
 The synthetic preview's Done action archives without deleting. Snooze

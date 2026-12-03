@@ -20,7 +20,7 @@ const { closeStore, get, put, transaction } = await import("../../server/store.t
 delete process.env.MAIL_DATA_KEY;
 const { quiesceMail, setOutboxOnlineCheck, startServer } = await import("../../server/index.ts");
 const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
-const { providers, parse } = await import("../../server/providers.ts");
+const { providers, parse, SentCopyError } = await import("../../server/providers.ts");
 const { google } = await import("../../server/google-api.ts");
 const { ImapFlow } = await import("imapflow");
 const { default: nodemailer } = await import("nodemailer");
@@ -65,7 +65,11 @@ for (const provider of Object.keys(providers)) {
       if (action === "inbox") excluded.delete(mail.id);
     },
     updateFlags: async () => [],
-    send: unavailable,
+    async send(_account, input) {
+      if (input.to.includes("unknown@example.test")) throw new Error("Synthetic delivery interrupted.");
+      if (input.to.includes("sent-copy-warning@example.test"))
+        throw new SentCopyError("Email was sent, but saving a Sent copy failed. Do not resend.");
+    },
   };
 }
 transaction(() => {
@@ -86,9 +90,11 @@ server.on("request", (request, response) => {
   const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
   const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
   const api = route.startsWith("/api/") && route.slice(5);
-  if (api && (request.method === "GET" && read.test(api) || request.method === "POST" && (write.test(api) || api === "messages/batch" || /^messages\/[^/]+\/undo$/.test(api)) ||
+  const drafts = api && /^accounts\/[^/]+\/drafts(?:\/[^/]+)?$/.test(api);
+  if (api && (request.method === "GET" && (read.test(api) || drafts || api === "outbox") ||
+    request.method === "POST" && (write.test(api) || api === "send" || api === "messages/batch" || /^messages\/[^/]+\/undo$/.test(api) || (drafts && api.endsWith("/drafts"))) ||
     request.method === "PATCH" && /^messages\/[^/]+$/.test(api) ||
-    request.method === "PUT" && api === "inbox-autopilot")) return handle(request, response);
+    request.method === "PUT" && (api === "inbox-autopilot" || (drafts && !api.endsWith("/drafts"))))) return handle(request, response);
   response.writeHead(403, { "Content-Type": "application/json" });
   response.end('{"error":"Unavailable in the synthetic preview."}');
 });
