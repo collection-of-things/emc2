@@ -1,4 +1,4 @@
-use std::{borrow::Cow, ops::Range};
+use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -19,6 +19,7 @@ pub struct ComposeText {
     caret: usize,
     goal_column: Option<f32>,
     pub marked: Option<Range<usize>>,
+    original: Option<(String, usize, usize)>,
 }
 
 impl From<String> for ComposeText {
@@ -30,6 +31,7 @@ impl From<String> for ComposeText {
             caret: end,
             goal_column: None,
             marked: None,
+            original: None,
         }
     }
 }
@@ -45,13 +47,33 @@ pub fn byte_offset(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
+pub fn any_composing<'a>(fields: impl IntoIterator<Item = &'a ComposeText>) -> bool {
+    fields.into_iter().any(ComposeText::is_composing)
+}
+
 impl ComposeText {
-    pub fn committed(&self) -> Cow<'_, str> {
-        match &self.marked {
-            Some(range) => {
-                Cow::Owned([&self.text[..range.start], &self.text[range.end..]].concat())
-            }
-            None => Cow::Borrowed(&self.text),
+    pub fn committed(&self) -> &str {
+        self.original
+            .as_ref()
+            .map_or(&self.text, |(text, _, _)| text)
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.original.is_some()
+    }
+
+    pub fn finish_composition(&mut self) {
+        self.original = None;
+        self.marked = None;
+        self.place(self.caret, false);
+    }
+
+    fn cancel_composition(&mut self) {
+        if let Some((text, anchor, caret)) = self.original.take() {
+            self.text = text;
+            self.anchor = anchor;
+            self.caret = caret;
+            self.marked = None;
         }
     }
 
@@ -148,6 +170,13 @@ impl ComposeText {
         multiline: bool,
         composition: Option<Option<Range<usize>>>,
     ) {
+        if input.is_empty() && self.is_composing() {
+            self.cancel_composition();
+            return;
+        }
+        if input.is_empty() && composition.is_some() {
+            return;
+        }
         let range = range
             .map(|range| self.from_utf16(range))
             .or_else(|| self.marked.clone())
@@ -176,6 +205,11 @@ impl ComposeText {
         }
         let start = range.start;
         let end = start + new_text.len();
+        if composition.is_some() && !self.is_composing() {
+            self.original = Some((self.text.clone(), self.anchor, self.caret));
+        } else if composition.is_none() {
+            self.original = None;
+        }
         self.text.replace_range(range, &new_text);
         self.goal_column = None;
         self.marked = (composition.is_some() && start != end).then_some(start..end);
@@ -274,6 +308,40 @@ mod tests {
         assert!(field.marked.is_some());
         field.replace(None, "例", 32, false, None);
         assert_eq!(field.committed(), "to@例example.test");
+    }
+
+    #[test]
+    fn ime_preserves_the_replaced_selection_until_commit_or_cancellation() {
+        let mut field = ComposeText::from("to@example.test".to_owned());
+        field.place(3, false);
+        field.place(10, true);
+        field.replace(None, "候補", 32, false, Some(None));
+        assert!(field.is_composing());
+        assert_eq!(field.text, "to@候補.test");
+        assert_eq!(field.committed(), "to@example.test");
+        field.replace(None, "仮", 32, false, Some(None));
+        assert_eq!(field.committed(), "to@example.test");
+        field.replace(None, "", 32, false, None);
+        assert!(!field.is_composing());
+        assert_eq!(field.text, "to@example.test");
+        assert_eq!(field.selection(), 3..10);
+        field.replace(None, "候補", 32, false, Some(None));
+        field.replace(None, "例", 32, false, None);
+        assert!(!field.is_composing());
+        assert_eq!(field.committed(), "to@例.test");
+    }
+
+    #[test]
+    fn draft_writes_wait_for_composition_in_any_field() {
+        let mut fields: [ComposeText; 3] = Default::default();
+        assert!(!any_composing(&fields));
+        fields[1].replace(None, "候補", 32, false, Some(None));
+        assert!(any_composing(&fields));
+        fields[2].replace(None, "仮", 32, true, Some(None));
+        fields[1].finish_composition();
+        assert!(any_composing(&fields));
+        fields[2].replace(None, "", 32, true, None);
+        assert!(!any_composing(&fields));
     }
 
     #[test]
