@@ -22,6 +22,10 @@ unversioned history without treating it as a release record.
 - The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 
+### Fixed
+
+- Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+
 ## 0.3.0 - 2026-12-07
 
 ### Before the Rust update
