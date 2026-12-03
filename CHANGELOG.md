@@ -26,6 +26,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
+- GPUI Drafts now shows saved drafts and Outbox entries across all accounts, labelled by account.
 
 - In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
 - Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.

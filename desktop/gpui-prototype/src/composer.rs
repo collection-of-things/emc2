@@ -105,6 +105,7 @@ impl Inbox {
             form.drafts_open = true;
             form.from_open = false;
             self.compose_close_focus.focus(window);
+            self.refresh_composer(cx);
             cx.notify();
         }
     }
@@ -120,12 +121,17 @@ impl Inbox {
         if form.busy {
             return;
         }
-        let account = form.account.clone();
+        let accounts = self
+            .snapshot
+            .iter()
+            .flat_map(|state| &state.accounts)
+            .map(|account| account.id.clone())
+            .collect::<Vec<_>>();
         let api = self.api.clone();
         form.busy = true;
         let work = cx
             .background_executor()
-            .spawn(async move { (api.drafts(&account), api.outbox()) });
+            .spawn(async move { (api.drafts(&accounts), api.outbox()) });
         cx.spawn(async move |this, cx| {
             let (drafts, outbox) = work.await;
             this.update(cx, |inbox, cx| {
@@ -147,19 +153,24 @@ impl Inbox {
         cx.notify();
     }
 
-    fn recover_draft(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+    fn recover_draft(
+        &mut self,
+        account: String,
+        id: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let form = self.composer.as_mut().unwrap();
         if form.busy || form.dirty(&self.compose_inputs, cx) {
             return;
         }
-        let account = form.account.clone();
         let api = self.api.clone();
         let window = window.window_handle();
         form.busy = true;
         let work = cx.background_executor().spawn(async move {
             let draft = api.open_draft(&account, &id)?;
             let outbox = api.outbox()?;
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((draft, outbox))
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((account, draft, outbox))
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -167,7 +178,9 @@ impl Inbox {
                 let form = inbox.composer.as_mut().unwrap();
                 form.busy = false;
                 match result {
-                    Ok((draft, outbox)) if draft.is_plain() && draft.account_id == form.account => {
+                    Ok((account, draft, outbox))
+                        if draft.is_plain() && draft.account_id == account =>
+                    {
                         let fields = [
                             draft.content.to.join(", "),
                             draft.content.subject.clone(),
@@ -176,6 +189,7 @@ impl Inbox {
                         let status = draft_outbox_status(&draft, &outbox);
                         form.blocked = status.is_some();
                         form.status = status.unwrap_or("Saved draft opened").into();
+                        form.account = account;
                         form.outbox = outbox;
                         form.draft = Some(draft);
                         form.drafts_open = false;
@@ -588,6 +602,8 @@ impl Inbox {
         );
         for draft in &form.drafts {
             let id = draft.id.clone();
+            let account = draft.account_id.clone();
+            let account_label = self.compose_account_label(&account);
             let label = if privacy {
                 "Private draft"
             } else if draft.subject.is_empty() {
@@ -602,9 +618,9 @@ impl Inbox {
                     .tab_index(0)
                     .focus(|button| button.bg(rgb(SELECTED)))
                     .cursor_pointer()
-                    .child(label.to_owned())
+                    .child(format!("{label} · {account_label}"))
                     .on_click(cx.listener(move |inbox, _, window, cx| {
-                        inbox.recover_draft(id.clone(), window, cx)
+                        inbox.recover_draft(account.clone(), id.clone(), window, cx)
                     })),
             );
         }
@@ -619,15 +635,34 @@ impl Inbox {
                 div()
                     .py_1()
                     .child(format!(
-                        "{} · {}",
+                        "{} · {} · {}",
                         entry.state.label(),
-                        entry.id.chars().take(8).collect::<String>()
+                        entry.id.chars().take(8).collect::<String>(),
+                        self.compose_account_label(&entry.account_id)
                     ))
                     .when_some(entry.warning.as_ref(), |row, warning| {
                         row.child(div().text_color(rgb(MUTED)).child(warning.clone()))
                     })
             }));
         panel
+    }
+
+    fn compose_account_label(&self, account_id: &str) -> String {
+        self.snapshot
+            .iter()
+            .flat_map(|state| &state.accounts)
+            .enumerate()
+            .find(|(_, account)| account.id == account_id)
+            .map_or_else(
+                || "Unknown account".into(),
+                |(index, account)| {
+                    if self.settings.privacy {
+                        format!("Account {}", index + 1)
+                    } else {
+                        account.email.clone()
+                    }
+                },
+            )
     }
 }
 

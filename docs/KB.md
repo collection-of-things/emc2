@@ -6,8 +6,9 @@ The native preview ports the Electron renderer's dark Graphite tokens in
 `desktop/gpui-prototype/src/theme.rs`. The rail keeps Workspace, Mail and
 Accounts in that order; unavailable Workspace views are labels, not controls.
 Inbox categories and the Inbox and Drafts counts use the existing snapshot.
-New message floats above the list; Drafts opens saved drafts and Outbox in
-the same card. The Sync icon lives beside the account count and sync status.
+New message floats above the list; Drafts opens saved drafts and Outbox for
+all accounts in the same card. Rows show the account address or a numbered
+label in Privacy. The Sync icon lives beside the account count and sync status.
 Date groups and reader timestamps are hidden in Privacy, and the reader
 masks recipient addresses. Trash opens a separate confirmation; Tab stays
 inside it and Escape cancels.
