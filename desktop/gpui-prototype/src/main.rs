@@ -48,6 +48,7 @@ struct Inbox {
     body_error: Option<String>,
     focus: FocusHandle,
     reader_toggles: [FocusHandle; 2],
+    mail_control_focus: [FocusHandle; 7],
     scroll: UniformListScrollHandle,
     list_width: Pixels,
     drag_start: Option<(Pixels, Pixels)>,
@@ -92,6 +93,16 @@ fn now_millis() -> u64 {
         .as_millis() as u64
 }
 
+fn focused_control(
+    id: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+) -> gpui::Stateful<Div> {
+    control(id, label)
+        .track_focus(focus)
+        .focus(|button| button.border_color(rgb(ACCENT)))
+}
+
 impl AccountForm {
     fn new() -> Self {
         Self {
@@ -104,7 +115,7 @@ impl AccountForm {
 impl Inbox {
     /// Opens the window immediately and loads the real API snapshot off the UI thread.
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
@@ -177,6 +188,7 @@ impl Inbox {
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
+            mail_control_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             scroll: UniformListScrollHandle::new(),
             list_width: px(550.),
             drag_start: None,
@@ -415,59 +427,85 @@ impl Inbox {
                         },
                     ),
                 ];
-                for (id, label, action) in actions {
+                for (index, (id, label, action)) in actions.into_iter().enumerate() {
                     if id == "snooze" && mail.archived {
                         continue;
                     }
-                    bar = bar.child(control(id, label).on_click(cx.listener(
-                        move |inbox, _, _, cx| {
-                            let action =
-                                if id == "snooze" && matches!(action, MailAction::Snooze { .. }) {
+                    bar = bar.child(
+                        focused_control(id, label, &self.mail_control_focus[index]).on_click(
+                            cx.listener(move |inbox, _, window, cx| {
+                                inbox.focus.focus(window);
+                                let action = if id == "snooze"
+                                    && matches!(action, MailAction::Snooze { .. })
+                                {
                                     MailAction::Snooze {
                                         until: now_millis() + 3_600_000,
                                     }
                                 } else {
                                     action
                                 };
-                            inbox.act(action, cx);
-                        },
-                    )));
+                                inbox.act(action, cx);
+                            }),
+                        ),
+                    );
                 }
-                bar = bar.child(control("trash", "Move to Trash").on_click(cx.listener(
-                    |inbox, _, _, cx| {
-                        inbox.confirm_trash = inbox
-                            .selected_mail()
-                            .map(|mail| (mail.id.clone(), mail.account_id.clone()));
-                        cx.notify();
-                    },
-                )));
+                bar = bar.child(
+                    focused_control("trash", "Move to Trash", &self.mail_control_focus[3])
+                        .on_click(cx.listener(|inbox, _, window, cx| {
+                            inbox.mail_control_focus[3].focus(window);
+                            inbox.confirm_trash = inbox
+                                .selected_mail()
+                                .map(|mail| (mail.id.clone(), mail.account_id.clone()));
+                            cx.notify();
+                        })),
+                );
                 if self.trash_armed(mail) {
                     bar = bar.child(
                         div()
                             .w_full()
                             .flex()
                             .gap_2()
-                            .child(control("confirm-trash", "Confirm Move to Trash").on_click(
-                                cx.listener(|inbox, event: &ClickEvent, _, cx| {
-                                    if event.click_count() == 1 {
-                                        inbox.act(MailAction::Trash, cx);
-                                    }
-                                }),
-                            ))
-                            .child(control("cancel-trash", "Cancel").on_click(cx.listener(
-                                |inbox, _, _, cx| {
-                                    inbox.confirm_trash = None;
-                                    cx.notify();
-                                },
-                            ))),
+                            .child(
+                                focused_control(
+                                    "confirm-trash",
+                                    "Confirm Move to Trash",
+                                    &self.mail_control_focus[4],
+                                )
+                                .on_click(cx.listener(
+                                    |inbox, event: &ClickEvent, window, cx| {
+                                        if event.click_count() == 1 {
+                                            inbox.focus.focus(window);
+                                            inbox.act(MailAction::Trash, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                            .child(
+                                focused_control(
+                                    "cancel-trash",
+                                    "Cancel",
+                                    &self.mail_control_focus[5],
+                                )
+                                .on_click(cx.listener(
+                                    |inbox, _, window, cx| {
+                                        inbox.mail_control_focus[3].focus(window);
+                                        inbox.confirm_trash = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     );
                 }
             }
         }
         if self.undo.is_some() {
             bar = bar.child(
-                control("undo", "Undo")
-                    .on_click(cx.listener(|inbox, _, _, cx| inbox.undo_action(cx))),
+                focused_control("undo", "Undo", &self.mail_control_focus[6]).on_click(cx.listener(
+                    |inbox, _, window, cx| {
+                        inbox.focus.focus(window);
+                        inbox.undo_action(cx);
+                    },
+                )),
             );
         }
         bar
@@ -815,18 +853,11 @@ impl Inbox {
             return;
         }
         if event.keystroke.key == "tab" {
-            let [privacy, images] = &self.reader_toggles;
-            let reverse = event.keystroke.modifiers.shift;
-            let target = if privacy.is_focused(window) {
-                if reverse { &self.focus } else { images }
-            } else if images.is_focused(window) {
-                if reverse { privacy } else { &self.focus }
-            } else if reverse {
-                images
+            if event.keystroke.modifiers.shift {
+                window.focus_prev();
             } else {
-                privacy
-            };
-            target.focus(window);
+                window.focus_next();
+            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -837,11 +868,12 @@ impl Inbox {
         if event.keystroke.key == "p" {
             return self.update_reader_settings(true, cx);
         }
-        if self
-            .reader_toggles
-            .iter()
-            .any(|handle| handle.is_focused(window))
-        {
+        if !self.focus.is_focused(window) {
+            if event.keystroke.key == "escape" {
+                self.confirm_trash = None;
+                self.focus.focus(window);
+                cx.notify();
+            }
             return;
         }
         if self.rows.is_empty() {
