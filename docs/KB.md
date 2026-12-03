@@ -2917,6 +2917,12 @@ inbox; privacy-safe custom names remain visible while addresses stay hidden.
 
 ## Windows GPUI inbox prototype
 
+The opt-in `node desktop/gpui-prototype/preview.mjs` command runs the GPUI
+window and existing mail API as separate processes. It uses the normal desktop
+token and CSRF guards with a fresh encrypted synthetic profile; it does not
+open saved profiles or replace the default Electron launch. The benchmark
+harness remains separate.
+
 The standalone read-only prototype and reproducible comparison are in
 [desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
 three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic

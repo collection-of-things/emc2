@@ -1,7 +1,7 @@
 use gpui::{AnyElement, FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb};
 use roxmltree::{Document, Node};
 
-use crate::mail::Body;
+use emc2_gpui_prototype::mail::Body;
 
 const RULE: u32 = 0x2c2c30;
 
