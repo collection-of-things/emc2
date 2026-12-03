@@ -1,4 +1,4 @@
-# ADR 0151: Windows preview access to Electron profiles
+# ADR 0152: Windows preview access to Electron profiles
 
 ## Context
 
