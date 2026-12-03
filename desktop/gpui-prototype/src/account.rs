@@ -6,6 +6,7 @@ pub struct ImapSetup<'a> {
     provider: &'static str,
     email: &'a str,
     password: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
     username: Option<&'a str>,
     imap_host: &'a str,
     imap_port: u16,
@@ -65,6 +66,10 @@ mod tests {
         assert_eq!(input["password"], " pass ");
         assert_eq!(input["email"], "demo@example.test");
         assert_eq!(input["smtpPort"], 587);
+        assert!(input.get("username").is_none());
+        fields[2] = " demo ".into();
+        let input = serde_json::to_value(imap_setup(&fields).unwrap()).unwrap();
+        assert_eq!(input["username"], "demo");
         fields[6] = "25".into();
         assert!(imap_setup(&fields).is_err());
     }
