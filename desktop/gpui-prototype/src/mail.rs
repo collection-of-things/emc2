@@ -173,6 +173,22 @@ impl MailView {
             }
         }
     }
+
+    pub fn allows(self, mail: &Summary, action: MailAction, now: u64) -> bool {
+        if mail.direction.as_deref() == Some("sent") {
+            return matches!(action, MailAction::Trash);
+        }
+        let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
+        match action {
+            MailAction::Archive => !mail.archived,
+            MailAction::Inbox => mail.archived,
+            MailAction::Snooze { .. } => !mail.archived && !snoozed && self != Self::Snoozed,
+            MailAction::Unsnooze => !mail.archived && snoozed && self == Self::Snoozed,
+            MailAction::Read => mail.unread,
+            MailAction::Unread => !mail.unread,
+            MailAction::Trash => true,
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Copy)]
@@ -526,7 +542,30 @@ fn segment(id: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MailView, Summary, body_route};
+    use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn cached_and_specialized_views_gate_actions_by_message_state() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": true, "inboxTab": "primary"
+        }))
+        .unwrap();
+        let snooze = MailAction::Snooze { until: 200 };
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Archive, 100));
+        assert!(MailView::Cached.allows(&mail, MailAction::Inbox, 100));
+        mail.archived = false;
+        assert!(MailView::Cached.allows(&mail, snooze, 100));
+        mail.snoozed_until = Some(200);
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Unsnooze, 100));
+        assert!(MailView::Snoozed.allows(&mail, MailAction::Unsnooze, 100));
+        mail.direction = Some("sent".into());
+        assert!(!MailView::Sent.allows(&mail, MailAction::Read, 100));
+        assert!(MailView::Sent.allows(&mail, MailAction::Trash, 100));
+    }
 
     #[test]
     fn inbox_categories_use_disjoint_server_tabs_and_existing_visibility_rules() {
