@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -16,6 +16,17 @@ struct Span {
     range: Range<usize>,
     format: Format,
     href: Option<String>,
+}
+
+impl Span {
+    fn destination(&self, text: &str) -> Option<Cow<'_, str>> {
+        self.href.as_deref().map(Cow::Borrowed).or_else(|| {
+            (self.format == Format::Link)
+                .then(|| safe_link(&text[self.range.clone()]))
+                .flatten()
+                .map(Cow::Owned)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -75,14 +86,9 @@ impl Styles {
         let Some(selected) = text.get(range.clone()).filter(|text| !text.is_empty()) else {
             return false;
         };
-        let href = if format == Format::Link {
-            let Some(href) = safe_link(selected) else {
-                return false;
-            };
-            Some(href)
-        } else {
-            None
-        };
+        if format == Format::Link && safe_link(selected).is_none() {
+            return false;
+        }
         if format.block() {
             range.start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if !text[..range.end].ends_with('\n') {
@@ -116,7 +122,7 @@ impl Styles {
         spans.push(Span {
             range,
             format,
-            href,
+            href: None,
         });
         self.0 = spans;
         true
@@ -138,6 +144,9 @@ impl Styles {
             } else {
                 span.range.end - edit.len() + inserted
             };
+            if span.format == Format::Link {
+                span.href = None;
+            }
             !span.range.is_empty()
         });
     }
@@ -194,16 +203,24 @@ impl Styles {
         for (range, mut active) in self.runs(range) {
             // An outer link must stay open across changes to its inline styles.
             active.sort_by_key(|span| span.format != Format::Link);
+            active.retain(|span| span.format != Format::Link || span.destination(text).is_some());
             let common = open
                 .iter()
                 .zip(&active)
                 .take_while(|(a, b)| *a == *b)
                 .count();
-            close_inline(&mut open, common, &mut html, &mut plain, &mut link_text);
+            close_inline(
+                &mut open,
+                common,
+                text,
+                &mut html,
+                &mut plain,
+                &mut link_text,
+            );
             for span in &active[common..] {
                 let tag = span.format.tag();
-                if let Some(href) = &span.href {
-                    html.push_str(&format!("<a href=\"{}\">", escape(href)));
+                if let Some(href) = span.destination(text) {
+                    html.push_str(&format!("<a href=\"{}\">", escape(&href)));
                 } else {
                     html.push_str(&format!("<{tag}>"));
                 }
@@ -212,11 +229,11 @@ impl Styles {
             let value = &text[range];
             html.push_str(&escape(value));
             plain.push_str(value);
-            if open.first().is_some_and(|span| span.href.is_some()) {
+            if open.first().is_some_and(|span| span.format == Format::Link) {
                 link_text.push_str(value);
             }
         }
-        close_inline(&mut open, 0, &mut html, &mut plain, &mut link_text);
+        close_inline(&mut open, 0, text, &mut html, &mut plain, &mut link_text);
         (html, plain)
     }
 
@@ -380,14 +397,15 @@ impl Styles {
 fn close_inline(
     open: &mut Vec<&Span>,
     common: usize,
+    text: &str,
     html: &mut String,
     plain: &mut String,
     link_text: &mut String,
 ) {
     for span in open.drain(common..).rev() {
         html.push_str(&format!("</{}>", span.format.tag()));
-        if let Some(href) = &span.href {
-            if link_text != href {
+        if let Some(href) = span.destination(text) {
+            if link_text.as_str() != href.as_ref() {
                 plain.push_str(&format!(" ({href})"));
             }
             link_text.clear();
@@ -454,5 +472,18 @@ mod tests {
         let raw = "https://example.test";
         assert!(styles.apply(raw, 0..raw.len(), Format::Link));
         fixture("link", &styles, raw);
+    }
+
+    #[test]
+    fn edited_link_uses_the_current_url_or_falls_back_to_text() {
+        let (text, styles) =
+            Styles::reopen("<a href=\"https://old.test/path\">https://old.test/path</a>").unwrap();
+        let mut field = ComposeText::from(text);
+        field.styles = styles;
+        field.replace(Some(8..11), "new", 100, true, None);
+        fixture("editedLink", &field.styles, &field.text);
+        field.select_all();
+        field.replace(None, "not a URL", 100, true, None);
+        fixture("invalidatedLink", &field.styles, &field.text);
     }
 }
