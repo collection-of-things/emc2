@@ -244,8 +244,10 @@ struct BatchItemResult {
 }
 
 impl MailApi {
-    pub fn drafts(&self, account: &str) -> Result<Vec<crate::compose::DraftSummary>> {
-        self.get(&draft_route(account, None)?, &[])
+    pub fn drafts(&self, accounts: &[String]) -> Result<Vec<crate::compose::DraftSummary>> {
+        crate::compose::collect_drafts(accounts, |account| {
+            self.get(&draft_route(account, None)?, &[])
+        })
     }
 
     pub fn open_draft(&self, account: &str, id: &str) -> Result<crate::compose::Draft> {

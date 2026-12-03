@@ -42,7 +42,19 @@ impl Draft {
 #[serde(rename_all = "camelCase")]
 pub struct DraftSummary {
     pub id: String,
+    pub account_id: String,
     pub subject: String,
+}
+
+pub(crate) fn collect_drafts<E>(
+    accounts: &[String],
+    mut load: impl FnMut(&str) -> Result<Vec<DraftSummary>, E>,
+) -> Result<Vec<DraftSummary>, E> {
+    let mut drafts = Vec::new();
+    for account in accounts {
+        drafts.extend(load(account)?);
+    }
+    Ok(drafts)
 }
 
 #[derive(Deserialize)]
@@ -78,6 +90,24 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn draft_listing_loads_each_account_and_preserves_its_identity() {
+        let accounts = ["first".to_owned(), "second".to_owned()];
+        let drafts = collect_drafts(&accounts, |account| {
+            Ok::<_, serde_json::Error>(vec![serde_json::from_value(json!({
+                "id": account, "accountId": account, "subject": "Synthetic draft",
+            }))?])
+        })
+        .unwrap();
+        assert_eq!(
+            drafts
+                .iter()
+                .map(|draft| draft.account_id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+    }
 
     #[test]
     fn only_the_referenced_draft_is_locked_by_a_queued_send() {
