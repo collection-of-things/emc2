@@ -1408,7 +1408,7 @@ impl Render for Inbox {
             .child(list)
             .child(splitter)
             .child(if self.composer.is_some() {
-                self.compose_pane(cx)
+                self.compose_pane(window, cx)
             } else if self.setup.is_some() {
                 self.account_form(cx)
             } else {

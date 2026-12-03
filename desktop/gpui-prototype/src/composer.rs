@@ -1,6 +1,6 @@
 use super::*;
 use emc2_gpui_prototype::compose::{
-    Content, Draft, DraftSummary, Outbox, draft_outbox_status, insert_field_text,
+    Caret, CaretMove, Content, Draft, DraftSummary, Outbox, draft_outbox_status, insert_field_text,
 };
 
 #[derive(Default)]
@@ -15,6 +15,7 @@ pub struct Composer {
     status: String,
     selection: Option<usize>,
     last_field: usize,
+    carets: [Caret; 3],
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -126,6 +127,7 @@ impl Inbox {
                             draft.content.body.clone(),
                         ];
                         form.selection = None;
+                        form.carets = Default::default();
                         let status = draft_outbox_status(&draft, &outbox);
                         form.blocked = status.is_some();
                         form.status = status.unwrap_or("Saved draft opened").into();
@@ -196,6 +198,7 @@ impl Inbox {
                             Some(Ok(())) => {
                                 form.fields = Default::default();
                                 form.selection = None;
+                                form.carets = Default::default();
                                 form.draft = None;
                                 "Queued. Check Outbox for delivery.".into()
                             }
@@ -256,12 +259,20 @@ impl Inbox {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()))
                 }
                 "backspace" if !form.blocked => {
-                    if form.selection == Some(index) {
-                        value.clear();
-                        form.selection = None;
-                    } else {
-                        value.pop();
-                    }
+                    form.carets[index].backspace(value, form.selection.take() == Some(index));
+                }
+                "left" | "right" | "home" | "end" => {
+                    let movement = match key.key.as_str() {
+                        "left" => CaretMove::Left,
+                        "right" => CaretMove::Right,
+                        "home" => CaretMove::Home,
+                        _ => CaretMove::End,
+                    };
+                    form.carets[index].move_to(
+                        value,
+                        movement,
+                        form.selection.take() == Some(index),
+                    );
                 }
                 _ if !form.blocked => {
                     let text = match key.key.as_str() {
@@ -277,6 +288,7 @@ impl Inbox {
                         let limit: usize = [10_000, 998, 100_000][index];
                         if insert_field_text(
                             value,
+                            &mut form.carets[index],
                             &text,
                             limit,
                             index == 2,
@@ -306,7 +318,7 @@ impl Inbox {
         }
     }
 
-    pub fn compose_pane(&self, cx: &mut Context<Self>) -> Div {
+    pub fn compose_pane(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let form = self.composer.as_ref().unwrap();
         let privacy = self.settings.privacy;
         let mut panel = div()
@@ -358,11 +370,19 @@ impl Inbox {
                     .into_iter()
                     .enumerate()
                     .map(|(index, label)| {
-                        let text = if privacy && !form.fields[index].is_empty() {
+                        let mut text = if privacy && !form.fields[index].is_empty() {
                             "••••••••".to_owned()
                         } else {
                             form.fields[index].clone()
                         };
+                        if !privacy
+                            && !form.blocked
+                            && form.selection != Some(index)
+                            && self.compose_fields[index].is_focused(window)
+                        {
+                            let offset = form.carets[index].offset(&text);
+                            text.insert(offset, '│');
+                        }
                         div().mt_2().child(label).child(
                             div()
                                 .id(("compose-field", index))
@@ -427,6 +447,7 @@ impl Inbox {
                                     form.fields = Default::default();
                                     form.last_field = 0;
                                     form.selection = None;
+                                    form.carets = Default::default();
                                     form.draft = None;
                                     form.blocked = false;
                                     form.status.clear();
