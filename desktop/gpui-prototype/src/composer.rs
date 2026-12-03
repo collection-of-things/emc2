@@ -5,13 +5,18 @@ use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox};
 pub struct Composer {
     account: String,
     fields: [String; 3],
-    active: usize,
     draft: Option<Draft>,
     drafts: Vec<DraftSummary>,
     outbox: Vec<Outbox>,
     busy: bool,
     blocked: bool,
     status: String,
+}
+
+pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control(id, label)
+        .tab_index(0)
+        .focus(|button| button.border_color(rgb(ACCENT)))
 }
 
 impl Composer {
@@ -38,7 +43,7 @@ impl Composer {
 }
 
 impl Inbox {
-    pub fn show_composer(&mut self, cx: &mut Context<Self>) {
+    pub fn show_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.preview || self.setup.is_some() || self.composer.is_some() {
             return;
         }
@@ -53,6 +58,7 @@ impl Inbox {
             account: account.id.clone(),
             ..Default::default()
         });
+        self.compose_fields[0].focus(window);
         self.refresh_composer(cx);
     }
 
@@ -205,7 +211,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn close_composer(&mut self, cx: &mut Context<Self>) {
+    fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.composer.as_mut().unwrap();
         if form.busy {
             return;
@@ -214,22 +220,31 @@ impl Inbox {
             form.status = "Save your draft before closing.".into();
         } else {
             self.composer = None;
+            self.focus.focus(window);
         }
         cx.notify();
     }
 
-    pub fn compose_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub fn compose_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let form = self.composer.as_mut().unwrap();
         let key = &event.keystroke;
         if key.key == "escape" {
-            self.close_composer(cx);
+            self.close_composer(window, cx);
         } else if key.modifiers.control && key.key == "s" {
             self.save_composer(false, cx);
-        } else if !form.busy {
-            let index = form.active;
+        } else if !form.busy
+            && let Some(index) = self
+                .compose_fields
+                .iter()
+                .position(|field| field.is_focused(window))
+        {
             let value = &mut form.fields[index];
             match key.key.as_str() {
-                "tab" => form.active = (index + if key.modifiers.shift { 2 } else { 1 }) % 3,
                 "a" if key.modifiers.control => {}
                 "c" if key.modifiers.control => {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()))
@@ -294,6 +309,8 @@ impl Inbox {
                                 .py_1()
                                 .border_1()
                                 .border_color(rgb(if id == form.account { ACCENT } else { RULE }))
+                                .tab_index(0)
+                                .focus(|button| button.bg(rgb(SELECTED)).border_color(rgb(ACCENT)))
                                 .child(label)
                                 .on_click(cx.listener(move |inbox, _, _, cx| {
                                     let form = inbox.composer.as_mut().unwrap();
@@ -325,11 +342,12 @@ impl Inbox {
                                 .px_2()
                                 .py_1()
                                 .border_1()
-                                .border_color(rgb(if index == form.active { ACCENT } else { RULE }))
+                                .track_focus(&self.compose_fields[index])
+                                .border_color(rgb(RULE))
+                                .focus(|field| field.border_color(rgb(ACCENT)))
                                 .child(text)
                                 .on_click(cx.listener(move |inbox, _, window, cx| {
-                                    inbox.composer.as_mut().unwrap().active = index;
-                                    inbox.focus.focus(window);
+                                    inbox.compose_fields[index].focus(window);
                                     cx.notify();
                                 })),
                         )
@@ -342,34 +360,44 @@ impl Inbox {
                     .flex_wrap()
                     .gap_2()
                     .when(!form.busy && !form.blocked, |row| {
-                        row.child(control("save-draft", "Save draft").on_click(
-                            cx.listener(|inbox, _, _, cx| inbox.save_composer(false, cx)),
-                        ))
+                        row.child(
+                            compose_button("save-draft", "Save draft").on_click(cx.listener(
+                                |inbox, _, window, cx| {
+                                    inbox.compose_fields[0].focus(window);
+                                    inbox.save_composer(false, cx);
+                                },
+                            )),
+                        )
                         .child(
-                            control("queue-draft", "Queue send").on_click(
-                                cx.listener(|inbox, _, _, cx| inbox.save_composer(true, cx)),
-                            ),
+                            compose_button("queue-draft", "Queue send").on_click(cx.listener(
+                                |inbox, _, window, cx| {
+                                    inbox.compose_fields[0].focus(window);
+                                    inbox.save_composer(true, cx);
+                                },
+                            )),
                         )
                     })
                     .when(!form.busy && !form.dirty() && form.draft.is_some(), |row| {
-                        row.child(control("new-draft", "New draft").on_click(cx.listener(
-                            |inbox, _, _, cx| {
-                                let form = inbox.composer.as_mut().unwrap();
-                                if form.busy || form.dirty() {
-                                    return;
-                                }
-                                form.fields = Default::default();
-                                form.draft = None;
-                                form.blocked = false;
-                                form.status.clear();
-                                cx.notify();
-                            },
-                        )))
+                        row.child(
+                            compose_button("new-draft", "New draft").on_click(cx.listener(
+                                |inbox, _, window, cx| {
+                                    let form = inbox.composer.as_mut().unwrap();
+                                    if form.busy || form.dirty() {
+                                        return;
+                                    }
+                                    form.fields = Default::default();
+                                    form.draft = None;
+                                    form.blocked = false;
+                                    form.status.clear();
+                                    inbox.compose_fields[0].focus(window);
+                                    cx.notify();
+                                },
+                            )),
+                        )
                     })
-                    .child(
-                        control("close-composer", "Close")
-                            .on_click(cx.listener(|inbox, _, _, cx| inbox.close_composer(cx))),
-                    ),
+                    .child(compose_button("close-composer", "Close").on_click(
+                        cx.listener(|inbox, _, window, cx| inbox.close_composer(window, cx)),
+                    )),
             )
             .child(div().mt_2().child(if form.busy {
                 "Working…".into()
@@ -382,7 +410,7 @@ impl Inbox {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Saved drafts"),
         );
-        for (index, draft) in form.drafts.iter().enumerate() {
+        for draft in &form.drafts {
             let id = draft.id.clone();
             let label = if privacy {
                 "Private draft"
@@ -393,8 +421,10 @@ impl Inbox {
             };
             panel = panel.child(
                 div()
-                    .id(("saved-draft", index))
+                    .id(gpui::SharedString::from(format!("saved-draft-{id}")))
                     .py_1()
+                    .tab_index(0)
+                    .focus(|button| button.bg(rgb(SELECTED)))
                     .cursor_pointer()
                     .child(label.to_owned())
                     .on_click(
@@ -405,7 +435,7 @@ impl Inbox {
         panel = panel
             .child(
                 div().mt_4().flex().gap_2().child("Outbox").child(
-                    control("refresh-outbox", "Refresh")
+                    compose_button("refresh-outbox", "Refresh")
                         .on_click(cx.listener(|inbox, _, _, cx| inbox.refresh_composer(cx))),
                 ),
             )

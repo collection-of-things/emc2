@@ -70,6 +70,7 @@ struct Inbox {
     undo: Option<Undo>,
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
+    compose_fields: [FocusHandle; 3],
 }
 
 struct AccountForm {
@@ -211,6 +212,7 @@ impl Inbox {
             undo: None,
             confirm_trash: None,
             composer: None,
+            compose_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
 
@@ -825,9 +827,6 @@ impl Inbox {
         if self.automated {
             return;
         }
-        if self.composer.is_some() {
-            return self.compose_key(event, cx);
-        }
         if event.keystroke.key == "tab" {
             if event.keystroke.modifiers.shift {
                 window.focus_prev();
@@ -837,6 +836,9 @@ impl Inbox {
             cx.stop_propagation();
             cx.notify();
             return;
+        }
+        if self.composer.is_some() {
+            return self.compose_key(event, window, cx);
         }
         if self.setup.is_some() {
             let key = &event.keystroke;
@@ -895,7 +897,7 @@ impl Inbox {
             return;
         }
         if self.preview && event.keystroke.key == "c" {
-            return self.show_composer(cx);
+            return self.show_composer(window, cx);
         }
         if self.rows.is_empty() {
             return;
@@ -1176,12 +1178,13 @@ impl Render for Inbox {
                 let running =
                     self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
                 sidebar
-                    .child(control("compose", "Compose / Outbox").on_click(cx.listener(
-                        |inbox, _, window, cx| {
-                            inbox.focus.focus(window);
-                            inbox.show_composer(cx);
-                        },
-                    )))
+                    .child(
+                        composer::compose_button("compose", "Compose / Outbox").on_click(
+                            cx.listener(|inbox, _, window, cx| {
+                                inbox.show_composer(window, cx);
+                            }),
+                        ),
+                    )
                     .child(
                         focused_control("account-add", "Add account", &self.account_buttons[0])
                             .on_click(cx.listener(|inbox, _, window, cx| {
