@@ -11,7 +11,7 @@ node desktop/gpui-prototype/preview.mjs
 
 The preview builds and launches the Rust window without Electron. A separate
 Node child runs the existing mail service on loopback with its normal desktop
-session-token and CSRF checks. The inbox is read-only. This command accepts no
+session-token and CSRF checks. This command accepts no
 profile path: it creates a temporary encrypted profile with one synthetic
 message and removes it when the window closes. It cannot open saved profiles
 or connect real accounts. Close Electron before starting the preview: both use
@@ -28,6 +28,16 @@ inbox details and redacts the reader using the shared mail rules. Images start
 off in each Privacy session; turning them on there does not change the saved
 preference. Unsupported formatting falls back to plain text when no supported
 content can be shown.
+
+The preview uses the dark Graphite shell with a branded rail and a shared
+Privacy/Images toolbar. The Inbox fills the workspace until a reader,
+account form or composer opens beside it. Tab through the Inbox categories,
+mail actions and account controls; Enter or Space activates the focused
+control. **New message** opens the plain-text composer on the right;
+**Drafts / Outbox** opens the same panel with saved drafts and delivery status.
+Sync is at the bottom of the rail. For now, the Workspace labels and account
+list are informational; search, advanced filters and other Electron-only
+surfaces are not present in the preview.
 
 ## Benchmark harness
 

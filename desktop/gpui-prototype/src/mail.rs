@@ -99,19 +99,48 @@ pub struct Summary {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MailView {
     Primary,
+    Social,
+    Promotions,
+    Newsletters,
+    Transactions,
+    Updates,
     Snoozed,
     Done,
 }
 
 impl MailView {
-    pub const ALL: [Self; 3] = [Self::Primary, Self::Snoozed, Self::Done];
+    pub const INBOX: [Self; 6] = [
+        Self::Primary,
+        Self::Social,
+        Self::Promotions,
+        Self::Newsletters,
+        Self::Transactions,
+        Self::Updates,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Primary => "Primary",
+            Self::Social => "Social",
+            Self::Promotions => "Promotions",
+            Self::Newsletters => "Newsletters",
+            Self::Transactions => "Transactions",
+            Self::Updates => "Updates",
             Self::Snoozed => "Snoozed",
             Self::Done => "Done",
         }
+    }
+
+    pub fn inbox_tab(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Primary => "primary",
+            Self::Social => "social",
+            Self::Promotions => "promotions",
+            Self::Newsletters => "newsletters",
+            Self::Transactions => "transactions",
+            Self::Updates => "updates",
+            Self::Snoozed | Self::Done => return None,
+        })
     }
 
     pub fn includes(self, mail: &Summary, now: u64) -> bool {
@@ -120,11 +149,14 @@ impl MailView {
         }
         let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
         match self {
-            Self::Primary => {
-                !mail.archived && !snoozed && mail.handled.is_none() && mail.inbox_tab == "primary"
-            }
             Self::Snoozed => !mail.archived && snoozed,
             Self::Done => mail.archived,
+            tab => {
+                !mail.archived
+                    && !snoozed
+                    && mail.handled.is_none()
+                    && tab.inbox_tab() == Some(mail.inbox_tab.as_str())
+            }
         }
     }
 }
@@ -480,7 +512,27 @@ fn segment(id: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::body_route;
+    use super::{MailView, Summary, body_route};
+
+    #[test]
+    fn inbox_categories_use_disjoint_server_tabs_and_existing_visibility_rules() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": false, "inboxTab": "transactions"
+        }))
+        .unwrap();
+        for tab in MailView::INBOX {
+            assert_eq!(tab.includes(&mail, 100), tab == MailView::Transactions);
+        }
+        mail.snoozed_until = Some(200);
+        assert!(MailView::Snoozed.includes(&mail, 100));
+        assert!(!MailView::Transactions.includes(&mail, 100));
+        assert!(MailView::Transactions.includes(&mail, 200));
+        mail.archived = true;
+        assert!(MailView::Done.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+    }
 
     #[test]
     fn message_ids_are_single_opaque_segments() {

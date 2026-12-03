@@ -283,13 +283,24 @@ impl Inbox {
         let composing = self.compose_is_composing(cx);
         let mut panel = div()
             .id("compose-pane")
-            .size_full()
+            .w_full()
+            .h_full()
+            .max_w(px(theme::COMPOSE_WIDTH))
+            .max_h(px(theme::COMPOSE_HEIGHT))
+            .rounded(px(theme::DIALOG_RADIUS))
+            .bg(rgb(theme::RAISED))
+            .border_1()
+            .border_color(rgb(RULE))
             .overflow_y_scroll()
             .p_4()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("New synthetic email"),
+                    .pb_2()
+                    .mb_2()
+                    .border_b_1()
+                    .border_color(rgb(RULE))
+                    .child("New message"),
             )
             .child(
                 div().flex().flex_wrap().gap_2().children(
@@ -336,8 +347,24 @@ impl Inbox {
                     .map(|(index, label)| {
                         div()
                             .mt_2()
-                            .child(label)
-                            .child(self.compose_inputs[index].clone())
+                            .flex()
+                            .gap_2()
+                            .items_start()
+                            .child(
+                                div()
+                                    .w(px(theme::COMPOSE_LABEL_WIDTH))
+                                    .flex_none()
+                                    .pt_2()
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .text_color(rgb(MUTED))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.compose_inputs[index].clone()),
+                            )
                     }),
             )
             .child(
@@ -370,13 +397,16 @@ impl Inbox {
                             )),
                         )
                         .child(
-                            compose_button("queue-draft", "Queue send").on_click(cx.listener(
-                                |inbox, _, window, cx| {
+                            theme::mark(compose_button("queue-draft", "Queue send"))
+                                .bg(rgb(theme::PRIMARY))
+                                .text_color(rgb(theme::PRIMARY_INK))
+                                .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
+                                .focus(|button| button.border_color(rgb(INK)))
+                                .on_click(cx.listener(|inbox, _, window, cx| {
                                     let index = inbox.composer.as_ref().unwrap().last_field;
                                     inbox.compose_inputs[index].read(cx).focus.focus(window);
                                     inbox.save_composer(true, cx);
-                                },
-                            )),
+                                })),
                         )
                     })
                     .when(

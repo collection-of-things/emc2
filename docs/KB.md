@@ -1,5 +1,15 @@
 # Repository knowledge
 
+## GPUI preview shell
+
+The native preview ports the Electron renderer's dark Graphite tokens in
+`desktop/gpui-prototype/src/theme.rs`. The rail keeps Workspace, Mail and
+Accounts in that order; unavailable Workspace views are labels, not controls.
+Inbox categories read the existing snapshot's `inboxTab`. New message and
+Drafts / Outbox open the docked composer, and Sync lives in the rail footer.
+Mail actions target the highlighted row, even if another message is open
+beside it. See ADR 0156 for remaining layout differences.
+
 ## GPUI preview compose and Outbox
 
 Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
