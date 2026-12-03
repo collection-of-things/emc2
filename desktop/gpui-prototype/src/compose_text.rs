@@ -1,5 +1,4 @@
 use std::ops::Range;
-use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -65,14 +64,11 @@ impl ComposeText {
         self.place(self.caret, false);
     }
 
-    pub fn finish_composition_on_blur(&mut self) -> bool {
+    pub fn finish_composition_on_blur(&mut self, ime_open: bool) -> bool {
         if !self.is_composing() {
             return false;
         }
-        if self.marked.as_ref().is_some_and(|range| {
-            let mut chars = self.text[range.clone()].chars();
-            matches!((chars.next(), chars.next()), (Some(ch), None) if is_dead_key_accent(ch))
-        }) {
+        if !ime_open {
             self.cancel_composition();
             return false;
         }
@@ -243,27 +239,6 @@ impl ComposeText {
     }
 }
 
-fn is_dead_key_accent(ch: char) -> bool {
-    if is_combining_mark(ch)
-        || matches!(
-            ch,
-            '`' | '^' | '~' | 'ˇ' | 'ˉ' | 'ˌ' | 'ˍ' | 'ˎ' | 'ˏ' | 'ˋ' | 'ˊ' | 'ˆ' | '˜'
-        )
-    {
-        return true;
-    }
-    let mut non_mark = false;
-    let mut mark = false;
-    decompose_compatible(ch, |part| {
-        if is_combining_mark(part) {
-            mark = true;
-        } else if part != ' ' {
-            non_mark = true;
-        }
-    });
-    mark && !non_mark
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,7 +346,7 @@ mod tests {
         field.select_all();
         field.replace(None, "候補", 32, false, Some(None));
         assert!(field.is_composing());
-        assert!(field.finish_composition_on_blur());
+        assert!(field.finish_composition_on_blur(true));
         assert!(!field.is_composing());
         assert_eq!(field.marked, None);
         assert_eq!(field.text, "候補");
@@ -389,15 +364,20 @@ mod tests {
             field.select_all();
             field.replace(None, accent, 32, false, Some(None));
             assert!(field.is_composing());
-            assert!(!field.finish_composition_on_blur());
+            assert!(!field.finish_composition_on_blur(false));
             assert_eq!(field.committed(), "Subject");
             assert_eq!(field.selection(), 0..7);
             assert!(!field.is_composing());
         }
+    }
+
+    #[test]
+    fn blur_commits_a_dakuten_when_the_ime_is_open() {
         let mut field = ComposeText::default();
-        field.replace(None, "é", 32, false, Some(None));
-        assert!(field.finish_composition_on_blur());
-        assert_eq!(field.committed(), "é");
+        field.replace(None, "゛", 32, false, Some(None));
+        assert!(field.finish_composition_on_blur(true));
+        assert_eq!(field.committed(), "゛");
+        assert!(!field.is_composing());
     }
 
     #[test]

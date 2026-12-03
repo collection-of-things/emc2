@@ -17,7 +17,6 @@ required-features = ["native-window"]
 gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"], optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 serde = { version = "1", features = ["derive"] }
-unicode-normalization = "0.1"
 unicode-segmentation = "1"
 time = { version = "0.3", features = ["local-offset"] }
 ureq = { version = "3", default-features = false, features = ["json"] }

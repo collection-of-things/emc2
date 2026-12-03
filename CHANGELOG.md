@@ -31,6 +31,7 @@ unversioned history without treating it as a release record.
 - In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
 - Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+- The Windows GPUI preview keeps Japanese IME marks on field changes and no longer waits for a new composition before accepting input in the next field.
 - Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
 - The Windows GPUI composer discards late IME updates from the field that just lost focus, so they cannot enter the next field.
 

@@ -11,15 +11,6 @@ use gpui::{
 
 use crate::{ACCENT, Inbox, RULE, theme};
 
-#[cfg(windows)]
-fn end_native_composition(window: &Window) {
-    use raw_window_handle::HasWindowHandle;
-
-    if let Ok(handle) = HasWindowHandle::window_handle(window) {
-        emc2_gpui_prototype::windows_ime::cancel_on_blur(handle);
-    }
-}
-
 actions!(
     compose_input,
     [
@@ -114,11 +105,22 @@ impl ComposeInput {
 
     pub(super) fn blur(&mut self, _window: &Window, cx: &mut Context<Self>) {
         if self.field.is_composing() {
-            let _end_native = self.field.finish_composition_on_blur();
             #[cfg(windows)]
-            if _end_native {
-                end_native_composition(_window);
+            {
+                use emc2_gpui_prototype::windows_ime::{cancel_on_blur, ime_is_open};
+                use raw_window_handle::HasWindowHandle;
+
+                let handle = HasWindowHandle::window_handle(_window).ok();
+                if self
+                    .field
+                    .finish_composition_on_blur(handle.is_some_and(ime_is_open))
+                    && let Some(handle) = handle
+                {
+                    cancel_on_blur(handle);
+                }
             }
+            #[cfg(not(windows))]
+            self.field.finish_composition_on_blur(true);
             self.layout = None;
             cx.notify();
         }
