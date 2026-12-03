@@ -118,6 +118,23 @@ fn icon_markup(name: &str) -> Option<&'static str> {
         "undo" => "<path d='m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10h-3'/>",
         "close" => "<path d='m6 6 12 12M18 6 6 18'/>",
         "chevron" => "<path d='m6 9 6 6 6-6'/>",
+        "bold" => "<path d='M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z'/>",
+        "italic" => "<path d='M19 4h-9m4 16H5m10-16L9 20'/>",
+        "underline" => "<path d='M6 4v7a6 6 0 0 0 12 0V4M4 21h16'/>",
+        "link" => {
+            "<path d='M10 13l4-4m-6 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1'/>"
+        }
+        "bullets" => "<path d='M4 6h1m-1 6h1m-1 6h1M9 6h11M9 12h11M9 18h11'/>",
+        "numbers" => "<path d='M4 4h1v5m-1 4h2l-2 4h2m3-11h11M9 12h11M9 18h11'/>",
+        "quote" => "<path d='M10 6c-4 2-5 5-5 9h5v-5H6m13-4c-4 2-5 5-5 9h5v-5h-4'/>",
+        "paperclip" => {
+            "<path d='m20 11-8 8a5 5 0 0 1-7-7l9-9a3 3 0 0 1 4 4l-9 9a1 1 0 0 1-2-2l8-8'/>"
+        }
+        "expand" => "<path d='M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6'/>",
+        "minimize" => "<path d='M5 17h14'/>",
+        "commands" => {
+            "<path d='M9 9H6a3 3 0 1 1 3-3zm0 0h6V6a3 3 0 1 1 3 3zm0 0v6h6V9M9 15H6a3 3 0 1 0 3 3zm6 0h3a3 3 0 1 1-3 3z'/>"
+        }
         _ => return None,
     })
 }

@@ -42,11 +42,12 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some("ComposeInput");
+    let directional = Some("ComposeInput && !CommandsInput");
     cx.bind_keys([
         KeyBinding::new("left", Left, context),
         KeyBinding::new("right", Right, context),
-        KeyBinding::new("up", Up, context),
-        KeyBinding::new("down", Down, context),
+        KeyBinding::new("up", Up, directional),
+        KeyBinding::new("down", Down, directional),
         KeyBinding::new("home", Home, context),
         KeyBinding::new("end", End, context),
         KeyBinding::new("ctrl-home", DocumentStart, context),
@@ -65,7 +66,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", Copy, context),
         KeyBinding::new("ctrl-x", Cut, context),
         KeyBinding::new("ctrl-v", Paste, context),
-        KeyBinding::new("enter", Newline, context),
+        KeyBinding::new("enter", Newline, Some("ComposeBody")),
     ]);
 }
 
@@ -80,6 +81,8 @@ pub struct ComposeInput {
 
 impl ComposeInput {
     pub const SEARCH: usize = 5;
+    pub const COMMANDS: usize = 6;
+    pub const SCHEDULE: usize = 7;
     pub fn new(owner: WeakEntity<Inbox>, focus: FocusHandle, index: usize) -> Self {
         Self {
             owner,
@@ -99,7 +102,7 @@ impl ComposeInput {
     }
 
     fn editable(&self, cx: &App) -> bool {
-        if self.index == Self::SEARCH {
+        if matches!(self.index, Self::SEARCH | Self::COMMANDS) {
             return true;
         }
         self.owner
@@ -392,9 +395,15 @@ impl Render for ComposeInput {
         } else {
             self.field.text.clone()
         };
-        let placeholder = self.index == Self::SEARCH && display.is_empty();
+        let hint = match self.index {
+            Self::SEARCH => "Search all mail",
+            Self::COMMANDS => "Search commands",
+            Self::SCHEDULE => "YYYY-MM-DDTHH:MM",
+            _ => "",
+        };
+        let placeholder = !hint.is_empty() && display.is_empty();
         let text = StyledText::new(if placeholder {
-            "Search all mail".to_owned()
+            hint.to_owned()
         } else {
             display
         })
@@ -402,7 +411,11 @@ impl Render for ComposeInput {
         let layout = text.layout().clone();
         div()
             .id("compose-input")
-            .key_context("ComposeInput")
+            .key_context(match self.index {
+                Self::COMMANDS => "ComposeInput CommandsInput",
+                2 => "ComposeInput ComposeBody",
+                _ => "ComposeInput",
+            })
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .min_h(px(if self.index == 2 {
