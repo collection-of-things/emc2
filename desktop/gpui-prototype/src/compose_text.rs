@@ -1,4 +1,5 @@
 use std::ops::Range;
+use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -62,6 +63,21 @@ impl ComposeText {
         self.original = None;
         self.marked = None;
         self.place(self.caret, false);
+    }
+
+    pub fn finish_composition_on_blur(&mut self) -> bool {
+        if !self.is_composing() {
+            return false;
+        }
+        if self.marked.as_ref().is_some_and(|range| {
+            let mut chars = self.text[range.clone()].chars();
+            matches!((chars.next(), chars.next()), (Some(ch), None) if is_dead_key_accent(ch))
+        }) {
+            self.cancel_composition();
+            return false;
+        }
+        self.finish_composition();
+        true
     }
 
     fn cancel_composition(&mut self) {
@@ -227,6 +243,27 @@ impl ComposeText {
     }
 }
 
+fn is_dead_key_accent(ch: char) -> bool {
+    if is_combining_mark(ch)
+        || matches!(
+            ch,
+            '`' | '^' | '~' | 'ˇ' | 'ˉ' | 'ˌ' | 'ˍ' | 'ˎ' | 'ˏ' | 'ˋ' | 'ˊ' | 'ˆ' | '˜'
+        )
+    {
+        return true;
+    }
+    let mut non_mark = false;
+    let mut mark = false;
+    decompose_compatible(ch, |part| {
+        if is_combining_mark(part) {
+            mark = true;
+        } else if part != ' ' {
+            non_mark = true;
+        }
+    });
+    mark && !non_mark
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,7 +371,7 @@ mod tests {
         field.select_all();
         field.replace(None, "候補", 32, false, Some(None));
         assert!(field.is_composing());
-        field.finish_composition();
+        assert!(field.finish_composition_on_blur());
         assert!(!field.is_composing());
         assert_eq!(field.marked, None);
         assert_eq!(field.text, "候補");
@@ -343,6 +380,24 @@ mod tests {
         field.replace(None, "nihao", 32, false, Some(None));
         field.replace(None, "你好", 32, false, None);
         assert_eq!(field.committed(), "候補你好");
+    }
+
+    #[test]
+    fn blur_drops_a_standalone_dead_key_without_requesting_native_termination() {
+        for accent in ["´", "\u{301}", "`", "ˆ", "¨", "¸"] {
+            let mut field = ComposeText::from("Subject".to_owned());
+            field.select_all();
+            field.replace(None, accent, 32, false, Some(None));
+            assert!(field.is_composing());
+            assert!(!field.finish_composition_on_blur());
+            assert_eq!(field.committed(), "Subject");
+            assert_eq!(field.selection(), 0..7);
+            assert!(!field.is_composing());
+        }
+        let mut field = ComposeText::default();
+        field.replace(None, "é", 32, false, Some(None));
+        assert!(field.finish_composition_on_blur());
+        assert_eq!(field.committed(), "é");
     }
 
     #[test]

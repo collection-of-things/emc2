@@ -135,9 +135,11 @@ impl ComposeInput {
 
     pub(super) fn blur(&mut self, _window: &Window, cx: &mut Context<Self>) {
         if self.field.is_composing() {
-            self.field.finish_composition();
+            let _end_native = self.field.finish_composition_on_blur();
             #[cfg(windows)]
-            end_native_composition(_window, cx);
+            if _end_native {
+                end_native_composition(_window, cx);
+            }
             self.layout = None;
             cx.notify();
         }
