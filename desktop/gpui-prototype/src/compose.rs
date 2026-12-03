@@ -7,6 +7,33 @@ pub struct Content {
     pub body: String,
 }
 
+pub fn insert_field_text(
+    value: &mut String,
+    text: &str,
+    limit: usize,
+    multiline: bool,
+    replace: bool,
+) -> bool {
+    let capacity = if replace {
+        limit
+    } else {
+        limit.saturating_sub(value.chars().count())
+    };
+    let mut text = text
+        .chars()
+        .filter(|c| !c.is_control() || multiline && *c == '\n')
+        .take(capacity)
+        .peekable();
+    if text.peek().is_none() {
+        return false;
+    }
+    if replace {
+        value.clear();
+    }
+    value.extend(text);
+    true
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
@@ -78,6 +105,23 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn selected_text_is_replaced_only_when_valid_input_arrives() {
+        let mut value = "Original subject".to_owned();
+        assert!(!insert_field_text(&mut value, "\n", 32, false, true));
+        assert_eq!(value, "Original subject");
+        assert!(insert_field_text(
+            &mut value,
+            "New subject",
+            32,
+            false,
+            true
+        ));
+        assert_eq!(value, "New subject");
+        assert!(insert_field_text(&mut value, "!", 32, false, false));
+        assert_eq!(value, "New subject!");
+    }
 
     #[test]
     fn only_the_referenced_draft_is_locked_by_a_queued_send() {
