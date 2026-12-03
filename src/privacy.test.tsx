@@ -188,6 +188,9 @@ test("previews drop plain-text image placeholders but keep ordinary brackets", a
   const { previewText } = await import("../shared/mail-content");
   assert.equal(previewText("[https://cdn.example.test/logo.png] We didn't process  your transfer [cid:img1]\n[Action required]"), "We didn't process your transfer [Action required]");
   assert.equal(previewText("Transfer returned [https://www.example.test/content/da"), "Transfer returned");
+  assert.equal(previewText("<!-- draft noise --> ### **Deploy** update"), "Deploy update");
+  assert.equal(previewText("Launch for**Alice**now"), "Launch for Alice now");
+  assert.equal(previewText("Hello **Alice**!"), "Hello Alice!");
 });
 
 

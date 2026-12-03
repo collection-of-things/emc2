@@ -43,7 +43,7 @@
       "cardBase": 54,
       "cardMetadata": 18,
       "cardPreview": 20,
-      "compact": 28
+      "compact": 32
     },
     "avatars": {
       "low": 14,
@@ -56,7 +56,7 @@
     "readingPaneBreakpoint": 1200,
     "categoryPickerBreakpoint": 1200,
     "sidebar": 200,
-    "desktopTopbar": 52,
+    "desktopTopbar": 38,
     "calendarMonth": 296,
     "calendarDayMinHeight": 48,
     "calendarEntryMinHeight": 76
