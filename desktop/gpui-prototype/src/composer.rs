@@ -23,8 +23,13 @@ pub struct Composer {
     metadata: Content,
     saved_body: (String, Styles),
     undo_delay: Option<u64>,
+    undo_menu: bool,
+    about_undo: bool,
+    file_limits: bool,
     schedule: bool,
     discard: bool,
+    reply_to: Option<(String, String)>,
+    expanded: bool,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -204,7 +209,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn change_undo_delay(&mut self, cx: &mut Context<Self>) {
+    fn change_undo_delay(&mut self, seconds: u64, cx: &mut Context<Self>) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
@@ -214,12 +219,7 @@ impl Inbox {
         }
         let csrf = snapshot.csrf.clone();
         let api = self.api.clone();
-        let seconds = match form.undo_delay.unwrap_or(10) {
-            0 => 5,
-            5 => 10,
-            10 => 30,
-            _ => 0,
-        };
+        form.undo_menu = false;
         form.busy = true;
         let work = cx.background_executor().spawn(async move {
             let mut preferences = api.preferences()?;
@@ -369,6 +369,8 @@ impl Inbox {
                         let content = draft.content.clone();
                         form.set_draft(Some(draft));
                         form.drafts_open = false;
+                        form.reply_to = None;
+                        form.schedule = false;
                         inbox.load_compose_text(&content, body, cx);
                         let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                         cx.defer(move |cx| {
@@ -417,6 +419,23 @@ impl Inbox {
 
     pub fn compose_minimized(&self) -> bool {
         self.composer.as_ref().is_some_and(|form| form.minimized)
+    }
+
+    pub fn compose_inline(&self) -> bool {
+        self.composer.as_ref().is_some_and(|form| {
+            !form.minimized
+                && !form.drafts_open
+                && form.reply_to.as_ref().is_some_and(|(account, id)| {
+                    self.open
+                        .and_then(|row| self.rows.get(row))
+                        .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
+                        .is_some_and(|message| &message.account_id == account && &message.id == id)
+                })
+        })
+    }
+
+    pub fn compose_expanded(&self) -> bool {
+        self.composer.as_ref().is_some_and(|form| form.expanded)
     }
 
     pub fn reply_available(&self, forward: bool) -> bool {
@@ -515,6 +534,7 @@ impl Inbox {
             self.composer = Some(Composer {
                 account,
                 last_field: 2,
+                reply_to: Some((mail.account_id.clone(), mail.id.clone())),
                 metadata: Content {
                     in_reply_to: mail.message_id.clone(),
                     thread_id: mail.thread_id.clone(),
@@ -538,6 +558,7 @@ impl Inbox {
                 cx.notify();
             });
             self.compose_inputs[2].read(cx).focus.focus(window);
+            self.reader_scroll.scroll_to_top_of_item(1);
             self.refresh_composer(cx);
         }
         cx.notify();
@@ -546,6 +567,12 @@ impl Inbox {
     fn compose_is_composing(&self, window: &Window, cx: &App) -> bool {
         self.compose_inputs
             .iter()
+            .chain(
+                self.composer
+                    .as_ref()
+                    .filter(|form| form.schedule)
+                    .map(|_| &self.schedule_input),
+            )
             .map(|input| input.read(cx))
             .find(|input| input.focus.is_focused(window))
             .is_some_and(|input| input.field.is_composing())
@@ -592,6 +619,7 @@ impl Inbox {
         if let Some(form) = &mut self.composer {
             form.drafts_open = false;
             form.minimized = false;
+            form.reply_to = None;
             self.compose_inputs[form.last_field]
                 .read(cx)
                 .focus
@@ -713,6 +741,8 @@ impl Inbox {
                         let content = draft.content.clone();
                         form.set_draft(Some(draft));
                         form.drafts_open = false;
+                        form.reply_to = None;
+                        form.schedule = false;
                         inbox.load_compose_text(&content, body, cx);
                         let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                         cx.defer(move |cx| {
@@ -833,6 +863,7 @@ impl Inbox {
                             }
                         };
                         if form.draft.is_none() {
+                            form.schedule = false;
                             form.load_extras(&Content::default());
                             inbox.set_compose_text(Default::default(), cx);
                         }
@@ -905,6 +936,139 @@ impl Inbox {
         }
     }
 
+    fn compose_tools(&self, form: &Composer, composing: bool, cx: &mut Context<Self>) -> Div {
+        let mut formatting = div().flex().items_center().gap_1().flex_wrap();
+        for (index, (id, icon, label, format)) in [
+            ("format-bold", "bold", "Bold", Format::Bold),
+            ("format-italic", "italic", "Italic", Format::Italic),
+            (
+                "format-underline",
+                "underline",
+                "Underline",
+                Format::Underline,
+            ),
+            ("format-link", "link", "Link", Format::Link),
+            (
+                "format-bullets",
+                "bullets",
+                "Bulleted list",
+                Format::Bullets,
+            ),
+            (
+                "format-numbers",
+                "numbers",
+                "Numbered list",
+                Format::Numbers,
+            ),
+            ("format-quote", "quote", "Quote", Format::Quote),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index == 3 || index == 4 {
+                formatting = formatting.child(div().w(px(1.)).h(px(16.)).bg(rgb(RULE)));
+            }
+            formatting = formatting.child(compose_icon(id, icon, label).on_click(
+                cx.listener(move |inbox, _, window, cx| inbox.format_body(format, window, cx)),
+            ));
+        }
+        if !self.compose_inputs[2].read(cx).field.styles.is_empty()
+            && !form.busy
+            && !form.blocked
+            && !composing
+        {
+            formatting = formatting.child(
+                compose_button("clear-compose-format", "Clear formatting").on_click(cx.listener(
+                    |inbox, _, _, cx| {
+                        inbox.compose_inputs[2].update(cx, |input, cx| {
+                            input.field.styles = Styles::default();
+                            cx.notify();
+                        })
+                    },
+                )),
+            );
+        }
+        let bytes: u64 = form.attachments.iter().filter_map(|file| file.size).sum();
+        let delay = match form.undo_delay.unwrap_or(10) {
+            0 => "Off",
+            5 => "5 seconds",
+            30 => "30 seconds",
+            _ => "10 seconds",
+        };
+        div().flex().flex_col().gap_2()
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child(compose_button("attach-files", "").gap_2().child(theme::icon("paperclip")).child("Attach files")
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.attach_files(window, cx))))
+                .child(compose_button("file-limits", "File limits").on_click(cx.listener(|inbox, _, _, cx| {
+                    let form = inbox.composer.as_mut().unwrap();
+                    form.file_limits = !form.file_limits;
+                    cx.notify();
+                })))
+                .when(!form.attachments.is_empty(), |row| row.child(format!("{} {} · {bytes} bytes selected", form.attachments.len(), if form.attachments.len() == 1 {"file"} else {"files"}))))
+            .when(form.file_limits, |column| column.child("Up to 20 files · 25 MiB each · 25 MiB total; provider message limits include encoding"))
+            .child(formatting)
+            .child(div().flex().flex_wrap().items_center().gap_2()
+                .child("Undo delay")
+                .child(compose_button("undo-delay", delay).gap_1().child(theme::icon("chevron")).on_click(cx.listener(|inbox, _, _, cx| {
+                    let form = inbox.composer.as_mut().unwrap();
+                    if !form.busy {
+                        form.undo_menu = !form.undo_menu;
+                        cx.notify();
+                    }
+                })))
+                .child(compose_button("about-undo", "About undo").on_click(cx.listener(|inbox, _, _, cx| {
+                    let form = inbox.composer.as_mut().unwrap();
+                    form.about_undo = !form.about_undo;
+                    cx.notify();
+                }))))
+            .when(form.undo_menu && !form.busy, |column| column.child(
+                div().flex().flex_wrap().gap_1().children([
+                    ("undo-off", "Off", 0), ("undo-five", "5 seconds", 5), ("undo-ten", "10 seconds", 10),
+                ].map(|(id, label, seconds)| compose_button(id, label).on_click(cx.listener(
+                    move |inbox, _, _, cx| inbox.change_undo_delay(seconds, cx),
+                ))))))
+            .when(form.about_undo, |column| column.child("Cancel before submission. No recall after acceptance."))
+    }
+
+    fn schedule_controls(&self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_col().gap_2()
+            .child("Emc² must be running and online to send. Review a missed schedule. There is no recall after acceptance.")
+            .child(div().flex().flex_wrap().gap_1().children([
+                ("schedule-tomorrow", "Tomorrow morning", false),
+                ("schedule-monday", "Monday morning", true),
+            ].map(|(id, label, monday)| compose_button(id, label).on_click(cx.listener(
+                move |inbox, _, _, cx| inbox.schedule_input.update(cx, |input, cx| {
+                    input.set_text(mail_date::schedule_preset(now_millis(), monday), cx);
+                }),
+            )))))
+            .child("Local date and time (YYYY-MM-DDTHH:MM)")
+            .child(self.schedule_input.clone())
+    }
+
+    fn submit_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = self.composer.as_mut().unwrap();
+        let scheduled = if form.schedule {
+            let input = self.schedule_input.read(cx);
+            let Some(at) = mail_date::schedule_timestamp(input.field.committed(), now_millis())
+            else {
+                form.status =
+                    "Choose a valid local date and time between one minute and 366 days from now."
+                        .into();
+                input.focus.focus(window);
+                cx.notify();
+                return;
+            };
+            Some(at)
+        } else {
+            None
+        };
+        self.compose_inputs[form.last_field]
+            .read(cx)
+            .focus
+            .focus(window);
+        self.save_composer(true, scheduled, window, cx);
+    }
+
     pub fn compose_pane(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let form = self.composer.as_ref().unwrap();
         let privacy = self.settings.privacy;
@@ -925,15 +1089,19 @@ impl Inbox {
         let mut panel = div()
             .id("compose-pane")
             .w_full()
-            .h_full()
-            .max_w(px(theme::COMPOSE_WIDTH))
-            .max_h(px(theme::COMPOSE_HEIGHT))
+            .when(!self.compose_inline(), |panel| {
+                panel.h_full().overflow_y_scroll()
+            })
+            .when(!self.compose_inline() && !form.expanded, |panel| {
+                panel
+                    .max_w(px(theme::COMPOSE_WIDTH))
+                    .max_h(px(theme::COMPOSE_HEIGHT))
+            })
             .rounded(px(theme::DIALOG_RADIUS))
             .bg(rgb(theme::RAISED))
             .border_1()
             .border_color(rgb(RULE))
             .shadow_lg()
-            .overflow_y_scroll()
             .p_4()
             .child(
                 div()
@@ -947,6 +1115,8 @@ impl Inbox {
                     .border_color(rgb(RULE))
                     .child(if form.drafts_open {
                         "Drafts"
+                    } else if form.reply_to.is_some() {
+                        "Reply"
                     } else {
                         "New message"
                     })
@@ -955,8 +1125,9 @@ impl Inbox {
                             .flex()
                             .gap_1()
                             .child(
-                                compose_button(
+                                compose_icon(
                                     "minimize-composer",
+                                    if form.minimized { "expand" } else { "minimize" },
                                     if form.minimized { "Expand" } else { "Minimize" },
                                 )
                                 .on_click(cx.listener(
@@ -974,6 +1145,22 @@ impl Inbox {
                                         cx.notify();
                                     },
                                 )),
+                            )
+                            .child(
+                                compose_icon("expand-composer", "expand", "Expand to window")
+                                    .on_click(cx.listener(|inbox, _, window, cx| {
+                                        let form = inbox.composer.as_mut().unwrap();
+                                        form.expanded = !form.expanded || form.reply_to.is_some();
+                                        form.reply_to = None;
+                                        form.minimized = false;
+                                        if !form.drafts_open {
+                                            inbox.compose_inputs[form.last_field]
+                                                .read(cx)
+                                                .focus
+                                                .focus(window);
+                                        }
+                                        cx.notify();
+                                    })),
                             )
                             .child(
                                 icon_control(
@@ -1137,105 +1324,9 @@ impl Inbox {
                                 )
                         }),
                     )
-                    .child(
-                        div().flex().flex_wrap().gap_1().children(
-                            [
-                                ("format-bold", "B", Format::Bold),
-                                ("format-italic", "I", Format::Italic),
-                                ("format-underline", "U", Format::Underline),
-                                ("format-link", "Link", Format::Link),
-                                ("format-bullets", "Bulleted list", Format::Bullets),
-                                ("format-numbers", "Numbered list", Format::Numbers),
-                                ("format-quote", "Quote", Format::Quote),
-                            ]
-                            .map(|(id, label, format)| {
-                                compose_button(id, label).on_click(cx.listener(
-                                    move |inbox, _, window, cx| {
-                                        inbox.format_body(format, window, cx)
-                                    },
-                                ))
-                            }),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .child(compose_button("attach-files", "Attach files").on_click(
-                                cx.listener(|inbox, _, window, cx| inbox.attach_files(window, cx)),
-                            ))
-                            .when(
-                                !self.compose_inputs[2].read(cx).field.styles.is_empty()
-                                    && !form.busy
-                                    && !form.blocked
-                                    && !composing,
-                                |row| {
-                                    row.child(
-                                        compose_button("clear-compose-format", "Clear formatting")
-                                            .on_click(cx.listener(|inbox, _, _, cx| {
-                                                inbox.compose_inputs[2].update(cx, |input, cx| {
-                                                    input.field.styles = Styles::default();
-                                                    cx.notify();
-                                                });
-                                            })),
-                                    )
-                                },
-                            )
-                            .child(
-                                compose_button(
-                                    "undo-delay",
-                                    match form.undo_delay {
-                                        Some(0) => "Undo delay: off",
-                                        Some(5) => "Undo delay: 5 s",
-                                        Some(10) => "Undo delay: 10 s",
-                                        Some(30) => "Undo delay: 30 s",
-                                        _ => "Undo delay",
-                                    },
-                                )
-                                .on_click(
-                                    cx.listener(|inbox, _, _, cx| inbox.change_undo_delay(cx)),
-                                ),
-                            )
-                            .when(!form.busy && !form.blocked, |row| {
-                                row.child(compose_button("send-later", "Send later").on_click(
-                                    cx.listener(|inbox, _, _, cx| {
-                                        let form = inbox.composer.as_mut().unwrap();
-                                        form.schedule = !form.schedule;
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(
-                                    compose_button("discard-message", "Discard").on_click(
-                                        cx.listener(|inbox, _, window, cx| {
-                                            inbox.composer.as_mut().unwrap().discard = false;
-                                            inbox.discard_compose(window, cx);
-                                        }),
-                                    ),
-                                )
-                            }),
-                    )
-                    .when(form.schedule && !composing, |panel| {
-                        panel.child(
-                            div().flex().gap_1().children(
-                                [
-                                    ("send-in-hour", "In 1 hour", 3_600_000),
-                                    ("send-in-day", "In 24 hours", 86_400_000),
-                                ]
-                                .map(|(id, label, delay)| {
-                                    compose_button(id, label).on_click(cx.listener(
-                                        move |inbox, _, window, cx| {
-                                            inbox.save_composer(
-                                                true,
-                                                Some(now_millis() + delay),
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ))
-                                }),
-                            ),
-                        )
+                    .child(self.compose_tools(form, composing, cx))
+                    .when(form.schedule, |panel| {
+                        panel.child(self.schedule_controls(cx))
                     })
                     .when(form.discard, |panel| {
                         panel.child(
@@ -1321,18 +1412,58 @@ impl Inbox {
                                     }),
                                 ))
                                 .child(
-                                    theme::mark(compose_button("queue-draft", "Send"))
-                                        .bg(rgb(theme::PRIMARY))
-                                        .text_color(rgb(theme::PRIMARY_INK))
-                                        .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
-                                        .focus(|button| button.border_color(rgb(INK)))
+                                    theme::mark(compose_button(
+                                        "queue-draft",
+                                        if form.schedule {
+                                            "Schedule send"
+                                        } else {
+                                            "Send"
+                                        },
+                                    ))
+                                    .bg(rgb(theme::PRIMARY))
+                                    .text_color(rgb(theme::PRIMARY_INK))
+                                    .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
+                                    .focus(|button| button.border_color(rgb(INK)))
+                                    .on_click(cx.listener(
+                                        |inbox, _, window, cx| {
+                                            inbox.submit_compose(window, cx);
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    compose_button(
+                                        "send-later",
+                                        if form.schedule {
+                                            "Cancel scheduling"
+                                        } else {
+                                            "Send later"
+                                        },
+                                    )
+                                    .on_click(cx.listener(
+                                        |inbox, _, _, cx| {
+                                            let form = inbox.composer.as_mut().unwrap();
+                                            form.schedule = !form.schedule;
+                                            if form.schedule {
+                                                inbox.schedule_input.update(cx, |input, cx| {
+                                                    input.set_text(
+                                                        mail_date::schedule_preset(
+                                                            now_millis(),
+                                                            false,
+                                                        ),
+                                                        cx,
+                                                    )
+                                                });
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    compose_icon("discard-message", "trash", "Discard draft")
                                         .on_click(cx.listener(|inbox, _, window, cx| {
-                                            let index = inbox.composer.as_ref().unwrap().last_field;
-                                            inbox.compose_inputs[index]
-                                                .read(cx)
-                                                .focus
-                                                .focus(window);
-                                            inbox.save_composer(true, None, window, cx);
+                                            inbox.composer.as_mut().unwrap().discard = false;
+                                            inbox.discard_compose(window, cx);
                                         })),
                                 )
                             })
@@ -1349,6 +1480,8 @@ impl Inbox {
                                             }
                                             form.last_field = 0;
                                             form.set_draft(None);
+                                            form.reply_to = None;
+                                            form.schedule = false;
                                             form.load_extras(&Content::default());
                                             form.blocked = false;
                                             form.status.clear();
@@ -1482,6 +1615,15 @@ impl Inbox {
                 },
             )
     }
+}
+
+fn compose_icon(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    compose_button(id, "")
+        .p_0()
+        .size(px(theme::ICON_CELL))
+        .justify_center()
+        .child(theme::icon(icon))
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
 }
 
 fn compose_label(label: &'static str) -> Div {

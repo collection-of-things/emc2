@@ -20,7 +20,9 @@ visible when the list switches to taller cards.
 
 ## GPUI preview compose and Outbox
 
-The controls preview searches cached mail with `/` or `Ctrl+K` and uses the
+The controls preview searches cached mail with `/`. `Ctrl+K` opens Commands,
+including selected-email actions with shortcut hints and disabled reasons.
+The native preview uses the
 same service as Electron for batch actions, pins and forwards. Select all
 selects at most 200 visible messages. The compose card supports attachment
 uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
@@ -29,6 +31,10 @@ Active search reruns when the mail cursor changes. During the undo delay,
 **Undo send** in the compose status or on the matching Outbox row removes
 the pending entry and restores the draft without replacing unsaved edits.
 The synthetic service dispatches scheduled sends without network access.
+Send later offers tomorrow or Monday at 9 AM and a custom local date and
+time (YYYY-MM-DDTHH:MM). Undo delay defaults to 10 seconds and the dropdown
+can set Off, 5 seconds or 10 seconds. Replies start below the open message
+and can expand into a window; forwards and new messages float over the list.
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.
 Reopening a draft rebuilds editable ranges; an unchanged body keeps its

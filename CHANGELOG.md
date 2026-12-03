@@ -24,6 +24,10 @@ unversioned history without treating it as a release record.
 - The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 
+### Changed
+
+- The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
+
 ### Fixed
 
 - The GPUI preview refreshes active searches when cached mail changes, quotes formatted mail, and no longer carries discard confirmation between drafts. Successive formatting preserves earlier styles, and synthetic scheduled sends dispatch when due. Undo send returns a queued message to Drafts before submission.

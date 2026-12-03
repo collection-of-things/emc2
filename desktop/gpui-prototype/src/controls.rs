@@ -544,10 +544,7 @@ impl Inbox {
             }
             return true;
         }
-        if self.composer.is_none()
-            && (key.key == "/" && !key.modifiers.modified()
-                || key.key == "k" && key.modifiers.control)
-        {
+        if self.composer.is_none() && key.key == "/" && !key.modifiers.modified() {
             focus.focus(window);
             cx.stop_propagation();
             return true;
@@ -605,6 +602,7 @@ impl Inbox {
                 .child(theme::icon("search"))
                 .child(div().flex_1().min_w_0().child(self.search_input.clone()))
                 .into_any_element(),
+            self.commands_button(cx).into_any_element(),
             icon_control(
                 "mail-filter",
                 "filter",

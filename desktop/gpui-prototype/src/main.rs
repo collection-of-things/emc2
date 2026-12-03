@@ -1,4 +1,5 @@
 //! Native inbox window for the Windows preview and memory comparison.
+mod commands;
 mod compose_input;
 mod composer;
 mod controls;
@@ -73,8 +74,11 @@ struct Inbox {
     compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 5],
     compose_from_focus: FocusHandle,
     compose_close_focus: FocusHandle,
+    reader_scroll: gpui::ScrollHandle,
     _compose_subscriptions: Vec<gpui::Subscription>,
     search_input: gpui::Entity<compose_input::ComposeInput>,
+    commands: commands::Commands,
+    schedule_input: gpui::Entity<compose_input::ComposeInput>,
     controls: controls::Controls,
 }
 
@@ -209,7 +213,7 @@ impl Inbox {
         let owner = cx.weak_entity();
         let search_input = cx.new(|_| {
             compose_input::ComposeInput::new(
-                owner,
+                owner.clone(),
                 search_focus.clone(),
                 compose_input::ComposeInput::SEARCH,
             )
@@ -225,6 +229,22 @@ impl Inbox {
                 .search_input
                 .update(cx, |input, cx| input.blur(window, cx));
         }));
+        let schedule_focus = cx.focus_handle().tab_stop(true);
+        let schedule_input = cx.new(|_| {
+            compose_input::ComposeInput::new(
+                owner.clone(),
+                schedule_focus.clone(),
+                compose_input::ComposeInput::SCHEDULE,
+            )
+        });
+        compose_subscriptions.push(cx.observe(&schedule_input, |_, _, cx| cx.notify()));
+        compose_subscriptions.push(cx.on_blur(&schedule_focus, window, |inbox, window, cx| {
+            inbox
+                .schedule_input
+                .update(cx, |input, cx| input.blur(window, cx));
+        }));
+        let (commands, command_subscriptions) = commands::Commands::new(owner, window, cx);
+        compose_subscriptions.extend(command_subscriptions);
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
         let preview = preference.is_some();
         if preview {
@@ -321,8 +341,11 @@ impl Inbox {
             compose_inputs,
             compose_from_focus: cx.focus_handle().tab_stop(true),
             compose_close_focus: cx.focus_handle().tab_stop(true),
+            reader_scroll: gpui::ScrollHandle::new(),
             _compose_subscriptions: compose_subscriptions,
             search_input,
+            commands,
+            schedule_input,
             controls: controls::Controls::new(cx),
         }
     }
@@ -1098,6 +1121,9 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
+        if self.preview && self.command_keys(event, window, cx) {
+            return;
+        }
         if event.keystroke.key == "tab" {
             if let Some(form) = &mut self.setup
                 && let Some(index) = self
@@ -1202,7 +1228,7 @@ impl Inbox {
                 self.selected = (self.selected + 1).min(self.rows.len() - 1);
                 ScrollStrategy::Bottom
             }
-            "enter" => return self.open_row(self.selected, cx),
+            "enter" | "o" => return self.open_row(self.selected, cx),
             "escape" => {
                 if self.confirm_trash.take().is_none() {
                     self.close_reader();
@@ -1212,6 +1238,22 @@ impl Inbox {
             }
             "e" => return self.act(MailAction::Archive, cx),
             "v" => return self.act(MailAction::Inbox, cx),
+            "s" => {
+                let Some(mail) = self.selected_mail() else {
+                    return;
+                };
+                return self.act(
+                    if mail.pinned {
+                        MailAction::Unpin
+                    } else {
+                        MailAction::Pin
+                    },
+                    cx,
+                );
+            }
+            "r" | "f" if self.open == Some(self.selected) => {
+                return self.compose_from_reader(event.keystroke.key == "f", window, cx);
+            }
             "b" => {
                 return self.act(
                     if self.view == MailView::Snoozed {
@@ -2020,13 +2062,28 @@ impl Inbox {
                 .text_color(rgb(MUTED))
                 .child("Open a message to read it here."),
         };
+        let inline = self.compose_inline().then(|| self.compose_pane(window, cx));
         div().flex_1().min_w_0().min_h_0().bg(rgb(PANE)).child(
             div()
                 .id("reader")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.reader_scroll)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_4()
                 .p(px(theme::READER_INSET))
-                .child(div().flex().justify_center().child(content)),
+                .child(content.flex_none())
+                .when_some(inline, |reader, inline| {
+                    reader.child(
+                        div()
+                            .w_full()
+                            .max_w(px(theme::READER_MEASURE))
+                            .flex_none()
+                            .child(inline),
+                    )
+                }),
         )
     }
 }
@@ -2223,25 +2280,36 @@ impl Render for Inbox {
                             .child(list)
                             .when(split, |panes| panes.child(splitter).child(detail)),
                     )
-                    .when(self.composer.is_some(), |workspace| {
-                        workspace.child(
-                            div()
-                                .id("floating-composer")
-                                .occlude()
-                                .absolute()
-                                .right(px(theme::COMPOSE_MARGIN))
-                                .bottom(px(theme::COMPOSE_MARGIN))
-                                .w(relative(theme::COMPOSE_WIDTH_FRACTION))
-                                .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
-                                .when(self.compose_minimized(), |card| card.h(px(65.)))
-                                .max_w(px(theme::COMPOSE_WIDTH))
-                                .max_h(px(theme::COMPOSE_HEIGHT))
-                                .child(self.compose_pane(window, cx)),
-                        )
-                    }),
+                    .when(
+                        self.composer.is_some() && !self.compose_inline(),
+                        |workspace| {
+                            workspace.child(
+                                div()
+                                    .id("floating-composer")
+                                    .occlude()
+                                    .absolute()
+                                    .right(px(theme::COMPOSE_MARGIN))
+                                    .bottom(px(theme::COMPOSE_MARGIN))
+                                    .w(relative(theme::COMPOSE_WIDTH_FRACTION))
+                                    .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
+                                    .when(self.compose_expanded(), |card| {
+                                        card.w(relative(0.9)).h(relative(0.9))
+                                    })
+                                    .when(self.compose_minimized(), |card| card.h(px(65.)))
+                                    .when(!self.compose_expanded(), |card| {
+                                        card.max_w(px(theme::COMPOSE_WIDTH))
+                                            .max_h(px(theme::COMPOSE_HEIGHT))
+                                    })
+                                    .child(self.compose_pane(window, cx)),
+                            )
+                        },
+                    ),
             )
             .when(self.confirm_trash.is_some() || self.batch_trash(), |root| {
                 root.child(self.trash_modal(cx))
+            })
+            .when(self.commands.visible(), |root| {
+                root.child(self.command_palette(cx))
             })
     }
 }
