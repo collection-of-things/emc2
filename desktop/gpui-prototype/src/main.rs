@@ -8,12 +8,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use emc2_gpui_prototype::{
     account::imap_setup,
-    mail::{MailApi, Snapshot},
+    mail::{MailAction, MailApi, MailView, Snapshot, Undo},
     reader_model::{Reader, ReaderSettings},
 };
 use gpui::{
@@ -61,6 +61,10 @@ struct Inbox {
     status: Option<String>,
     setup: Option<AccountForm>,
     setup_pending: bool,
+    view: MailView,
+    action_pending: bool,
+    undo: Option<Undo>,
+    confirm_trash: Option<String>,
 }
 
 struct AccountForm {
@@ -79,6 +83,13 @@ fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
         .cursor_pointer()
         .hover(|button| button.bg(rgb(SELECTED)))
         .child(label)
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 impl AccountForm {
@@ -179,6 +190,10 @@ impl Inbox {
             status: None,
             setup: None,
             setup_pending: false,
+            view: MailView::Primary,
+            action_pending: false,
+            undo: None,
+            confirm_trash: None,
         }
     }
 
@@ -197,8 +212,9 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         let snapshot = self.snapshot.as_ref().unwrap();
+        let now = now_millis();
         self.rows = (0..snapshot.messages.len())
-            .filter(|&index| snapshot.messages[index].in_primary_inbox())
+            .filter(|&index| self.view.includes(&snapshot.messages[index], now))
             .collect();
         self.rows.sort_by(|&a, &b| {
             let (a, b) = (&snapshot.messages[a], &snapshot.messages[b]);
@@ -232,6 +248,209 @@ impl Inbox {
         self.body = None;
         self.image_request.store(true, Ordering::Relaxed);
         self.images.clear();
+        self.confirm_trash = None;
+    }
+
+    fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
+        self.close_reader();
+        self.selected = 0;
+        self.view = view;
+        if let Some(snapshot) = self.snapshot.take() {
+            self.rows.clear();
+            self.apply_snapshot(snapshot, cx);
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, action: MailAction, cx: &mut Context<Self>) {
+        if !self.preview || self.action_pending {
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if snapshot.syncing || self.sync_pending {
+            return;
+        }
+        let Some(&index) = self.rows.get(self.open.unwrap_or(self.selected)) else {
+            return;
+        };
+        let mail = &snapshot.messages[index];
+        let id = mail.id.clone();
+        let account_id = mail.account_id.clone();
+        if matches!(action, MailAction::Trash) && self.confirm_trash.as_deref() != Some(id.as_str())
+        {
+            self.confirm_trash = Some(id);
+            cx.notify();
+            return;
+        }
+        self.confirm_trash = None;
+        let csrf = snapshot.csrf.clone();
+        let api = self.api.clone();
+        self.action_pending = true;
+        let work = cx
+            .background_executor()
+            .spawn(async move { api.act(&csrf, &id, &account_id, action) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.action_pending = false;
+                inbox.status = Some(match result {
+                    Ok(receipt) => {
+                        if receipt.undo.is_some() {
+                            inbox.undo = receipt.undo;
+                        }
+                        "Mail action saved.".into()
+                    }
+                    Err(error) => format!("Mail action not confirmed: {error}"),
+                });
+                inbox.refresh(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn undo_action(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if self.action_pending || snapshot.syncing || self.sync_pending {
+            return;
+        }
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        let csrf = snapshot.csrf.clone();
+        let api = self.api.clone();
+        self.action_pending = true;
+        let work = cx
+            .background_executor()
+            .spawn(async move { api.undo(&csrf, &undo) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.action_pending = false;
+                inbox.status = Some(match result {
+                    Ok(()) => "Mail action undone.".into(),
+                    Err(error) => format!("Undo not confirmed: {error}"),
+                });
+                inbox.refresh(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn mail_controls(&self, cx: &mut Context<Self>) -> Div {
+        let mut bar = div()
+            .px_4()
+            .py_2()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .border_b_1()
+            .border_color(rgb(RULE));
+        if let Some(snapshot) = &self.snapshot {
+            if self.action_pending || snapshot.syncing || self.sync_pending {
+                return bar.text_color(rgb(MUTED)).child(if self.action_pending {
+                    "Saving mail action…"
+                } else {
+                    "Syncing…"
+                });
+            }
+            if let Some(&index) = self.rows.get(self.open.unwrap_or(self.selected)) {
+                let mail = &snapshot.messages[index];
+                let actions = [
+                    (
+                        "read",
+                        if mail.unread {
+                            "Mark read"
+                        } else {
+                            "Mark unread"
+                        },
+                        if mail.unread {
+                            MailAction::Read
+                        } else {
+                            MailAction::Unread
+                        },
+                    ),
+                    (
+                        "done",
+                        if mail.archived {
+                            "Move to Inbox"
+                        } else {
+                            "Done"
+                        },
+                        if mail.archived {
+                            MailAction::Inbox
+                        } else {
+                            MailAction::Archive
+                        },
+                    ),
+                    (
+                        "snooze",
+                        if self.view == MailView::Snoozed {
+                            "Unsnooze"
+                        } else {
+                            "Snooze 1 hour"
+                        },
+                        if self.view == MailView::Snoozed {
+                            MailAction::Unsnooze
+                        } else {
+                            MailAction::Snooze { until: 0 }
+                        },
+                    ),
+                    (
+                        "trash",
+                        if self.confirm_trash.as_deref() == Some(mail.id.as_str()) {
+                            "Confirm Move to Trash"
+                        } else {
+                            "Move to Trash"
+                        },
+                        MailAction::Trash,
+                    ),
+                ];
+                for (id, label, action) in actions {
+                    if id == "snooze" && mail.archived {
+                        continue;
+                    }
+                    bar = bar.child(control(id, label).on_click(cx.listener(
+                        move |inbox, _, _, cx| {
+                            let action =
+                                if id == "snooze" && matches!(action, MailAction::Snooze { .. }) {
+                                    MailAction::Snooze {
+                                        until: now_millis() + 3_600_000,
+                                    }
+                                } else {
+                                    action
+                                };
+                            inbox.act(action, cx);
+                        },
+                    )));
+                }
+                if self.confirm_trash.as_deref() == Some(mail.id.as_str()) {
+                    bar = bar.child(control("cancel-trash", "Cancel").on_click(cx.listener(
+                        |inbox, _, _, cx| {
+                            inbox.confirm_trash = None;
+                            cx.notify();
+                        },
+                    )));
+                }
+            }
+        }
+        if self.undo.is_some() {
+            bar = bar.child(
+                control("undo", "Undo")
+                    .on_click(cx.listener(|inbox, _, _, cx| inbox.undo_action(cx))),
+            );
+        }
+        bar
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -435,6 +654,7 @@ impl Inbox {
         );
         self.selected = row;
         self.open = Some(row);
+        self.confirm_trash = None;
         self.body = None;
         self.image_request.store(true, Ordering::Relaxed);
         self.image_request = Default::default();
@@ -618,11 +838,24 @@ impl Inbox {
             }
             "enter" => return self.open_row(self.selected, cx),
             "escape" => {
-                self.open = None;
-                self.body = None;
-                self.image_request.store(true, Ordering::Relaxed);
-                self.images.clear();
+                if self.confirm_trash.take().is_none() {
+                    self.close_reader();
+                }
                 return cx.notify();
+            }
+            "e" if self.view != MailView::Done => return self.act(MailAction::Archive, cx),
+            "v" if self.view == MailView::Done => return self.act(MailAction::Inbox, cx),
+            "b" if self.view != MailView::Done => {
+                return self.act(
+                    if self.view == MailView::Snoozed {
+                        MailAction::Unsnooze
+                    } else {
+                        MailAction::Snooze {
+                            until: now_millis() + 3_600_000,
+                        }
+                    },
+                    cx,
+                );
             }
             _ => return,
         };
@@ -823,13 +1056,19 @@ impl Render for Inbox {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Inbox prototype"),
             )
-            .child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(SELECTED))
-                    .child("Primary"),
+            .children(
+                MailView::ALL
+                    .into_iter()
+                    .filter(|view| self.preview || *view == MailView::Primary)
+                    .map(|view| {
+                        control(view.label(), view.label())
+                            .when(self.view == view, |row| row.bg(rgb(SELECTED)))
+                            .on_click(cx.listener(move |inbox, _, _, cx| {
+                                if inbox.preview && inbox.view != view {
+                                    inbox.switch_view(view, cx);
+                                }
+                            }))
+                    }),
             )
             .child(
                 div()
@@ -905,7 +1144,7 @@ impl Render for Inbox {
                         div()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Primary"),
+                            .child(self.view.label()),
                     )
                     .when(self.snapshot.is_some(), |this| {
                         this.child(
@@ -915,6 +1154,9 @@ impl Render for Inbox {
                         )
                     }),
             )
+            .when(self.preview && self.setup.is_none(), |list| {
+                list.child(self.mail_controls(cx))
+            })
             .when(!self.automated, |list| {
                 list.child(
                     div()

@@ -1,5 +1,12 @@
 # Repository knowledge
 
+## GPUI preview mail actions
+
+The synthetic preview's Done action archives without deleting. Snooze
+stays local and uses the existing single-message Undo receipt. Provider
+actions use account-bound batch results; an unknown result is shown without
+an automatic retry.
+
 ## Workspace save failures
 
 Explicit HTTP 4xx rejections keep the assistant access form editable and display the
