@@ -432,7 +432,7 @@ impl Inbox {
                 format!("Re: {}", mail.subject)
             };
             let quoted = body
-                .text
+                .quote_text()
                 .lines()
                 .map(|line| format!("> {line}"))
                 .collect::<Vec<_>>()
