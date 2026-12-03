@@ -329,12 +329,19 @@ impl Inbox {
 
     fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
+        let mail_changed = self
+            .snapshot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.mail_cursor != next.mail_cursor);
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.merge(next);
         } else {
             self.snapshot = Some(next);
         }
         self.rebuild_rows(selected, opened, cx);
+        if mail_changed {
+            self.refresh_search(cx);
+        }
     }
 
     fn row_identities(&self) -> (Option<(String, String)>, Option<(String, String)>) {
