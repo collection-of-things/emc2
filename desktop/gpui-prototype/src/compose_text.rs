@@ -235,8 +235,9 @@ impl ComposeText {
         } else if composition.is_none() {
             self.original = None;
         }
-        self.styles.replace(range.clone(), new_text.len());
+        let style_range = range.clone();
         self.text.replace_range(range, &new_text);
+        self.styles.replace(style_range, new_text.len(), &self.text);
         self.goal_column = None;
         self.marked = (composition.is_some() && start != end).then_some(start..end);
         if let Some(Some(selection)) = composition {
