@@ -150,6 +150,9 @@ impl Inbox {
                 inbox.compose_field_focused(index);
                 cx.notify();
             }));
+            compose_subscriptions.push(cx.on_blur(&field, window, move |inbox, _, cx| {
+                inbox.compose_inputs[index].update(cx, |input, cx| input.blur(cx));
+            }));
             compose_subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
             input
         });
@@ -1743,7 +1746,7 @@ impl Render for Inbox {
                 .justify_end()
                 .items_end()
                 .p(px(theme::COMPOSE_MARGIN))
-                .child(self.compose_pane(cx))
+                .child(self.compose_pane(window, cx))
         } else if self.setup.is_some() {
             self.account_form(cx)
         } else if split {

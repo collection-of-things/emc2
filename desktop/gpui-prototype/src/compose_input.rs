@@ -103,6 +103,14 @@ impl ComposeInput {
             .is_some_and(|owner| owner.read(cx).compose_editable())
     }
 
+    pub(super) fn blur(&mut self, cx: &mut Context<Self>) {
+        if self.field.is_composing() {
+            self.field.cancel_composition();
+            self.layout = None;
+            cx.notify();
+        }
+    }
+
     fn private(&self, cx: &App) -> bool {
         self.owner
             .upgrade()
@@ -228,19 +236,23 @@ impl EntityInputHandler for ComposeInput {
             .map(|range| self.field.to_utf16(range))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.field.finish_composition();
-        cx.notify();
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus.is_focused(window) && self.field.is_composing() {
+            self.field.finish_composition();
+            cx.notify();
+        }
     }
 
     fn replace_text_in_range(
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace(range, text, None, cx);
+        if self.focus.is_focused(window) {
+            self.replace(range, text, None, cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
@@ -248,10 +260,12 @@ impl EntityInputHandler for ComposeInput {
         range: Option<Range<usize>>,
         text: &str,
         selection: Option<Range<usize>>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace(range, text, Some(selection), cx);
+        if self.focus.is_focused(window) {
+            self.replace(range, text, Some(selection), cx);
+        }
     }
 
     fn bounds_for_range(

@@ -23,6 +23,10 @@ unversioned history without treating it as a release record.
 - The native preview now uses the Electron app's Graphite layout: a branded source rail, Inbox category tabs, one toolbar for Privacy and Images, and a right-side composer that keeps the mail list visible.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 
+### Fixed
+
+- Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+
 ## 0.3.0 - 2026-12-07
 
 ### Before the Rust update
