@@ -91,27 +91,32 @@ impl Styles {
         }
         if format.block() {
             range.start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-            if !text[..range.end].ends_with('\n') {
+            if text[..range.end].ends_with('\n') {
+                range.end -= 1;
+            } else {
                 range.end = text[range.end..]
                     .find('\n')
-                    .map_or(text.len(), |i| range.end + i + 1);
+                    .map_or(text.len(), |i| range.end + i);
             }
         }
         let mut spans = Vec::new();
         for span in self.0.drain(..) {
             if (span.format == format || span.format.block() && format.block())
-                && span.range.start < range.end
-                && range.start < span.range.end
+                && if format.block() {
+                    span.range.start <= range.end && range.start <= span.range.end
+                } else {
+                    span.range.start < range.end && range.start < span.range.end
+                }
             {
                 if span.range.start < range.start {
                     spans.push(Span {
-                        range: span.range.start..range.start,
+                        range: span.range.start..range.start - usize::from(format.block()),
                         ..span.clone()
                     });
                 }
                 if span.range.end > range.end {
                     spans.push(Span {
-                        range: range.end..span.range.end,
+                        range: range.end + usize::from(format.block())..span.range.end,
                         ..span
                     });
                 }
@@ -126,6 +131,16 @@ impl Styles {
         });
         self.0 = spans;
         true
+    }
+
+    fn block_for(&self, line: &Range<usize>) -> Option<Format> {
+        self.0
+            .iter()
+            .rev()
+            .find(|span| {
+                span.format.block() && span.range.start <= line.end && span.range.end >= line.start
+            })
+            .map(|span| span.format)
     }
 
     pub fn replace(&mut self, edit: Range<usize>, inserted: usize) {
@@ -248,15 +263,9 @@ impl Styles {
                 let start = offset;
                 let end = start + line.len();
                 offset = end + 1;
-                let block = self
-                    .0
-                    .iter()
-                    .rev()
-                    .find(|span| {
-                        span.format.block() && span.range.start <= end && span.range.end > start
-                    })
-                    .map(|span| span.format);
-                (start..end, block)
+                let range = start..end;
+                let block = self.block_for(&range);
+                (range, block)
             })
             .collect::<Vec<_>>();
         let mut html = String::new();
@@ -268,9 +277,15 @@ impl Styles {
                 let (line_html, line_plain) = self.inline(text, range.clone());
                 html.push_str(&line_html);
                 plain.push_str(&line_plain);
-                if index + 1 < lines.len() && lines[index + 1].1.is_none() {
+                if index + 1 < lines.len() && (lines[index + 1].1.is_none() || range.is_empty()) {
                     html.push_str("<br>");
                     plain.push('\n');
+                } else if index + 1 == lines.len()
+                    && range.is_empty()
+                    && index > 0
+                    && lines[index - 1].1.is_some()
+                {
+                    html.push_str("<p></p>");
                 }
                 index += 1;
                 continue;
@@ -313,12 +328,7 @@ impl Styles {
             }
             html.push_str(&format!("</{tag}>"));
         }
-        if lines.last().is_some_and(|(range, block)| {
-            block.is_some()
-                || range.is_empty() && html.ends_with("</blockquote>")
-                || range.is_empty() && html.ends_with("</ul>")
-                || range.is_empty() && html.ends_with("</ol>")
-        }) {
+        if lines.last().is_some_and(|(_, block)| block.is_some()) {
             plain.pop();
         }
         Some((plain, html))
@@ -333,7 +343,7 @@ impl Styles {
         while !rest.is_empty() {
             if !rest.starts_with('<') {
                 let end = rest.find('<').unwrap_or(rest.len());
-                if boundary && !text.is_empty() && !text.ends_with('\n') {
+                if boundary {
                     text.push('\n');
                 }
                 boundary = false;
@@ -345,6 +355,9 @@ impl Styles {
             let token = &rest[1..end];
             rest = &rest[end + 1..];
             if token == "br" {
+                if boundary {
+                    text.push('\n');
+                }
                 text.push('\n');
                 boundary = false;
                 continue;
@@ -355,7 +368,7 @@ impl Styles {
                     return None;
                 }
                 if let Some(format) = format
-                    && start < text.len()
+                    && (format.block() || start < text.len())
                 {
                     result.0.push(Span {
                         range: start..text.len(),
@@ -382,11 +395,14 @@ impl Styles {
                 "p" | "div" | "li" => None,
                 _ => return None,
             };
-            if boundary || matches!(tag, "div" | "p" | "li" | "blockquote" | "ul" | "ol") {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
+            if boundary {
+                text.push('\n');
                 boundary = false;
+            } else if matches!(tag, "div" | "p" | "li" | "blockquote" | "ul" | "ol")
+                && !text.is_empty()
+                && !text.ends_with('\n')
+            {
+                text.push('\n');
             }
             stack.push((tag, format, href, text.len()));
         }
@@ -485,5 +501,54 @@ mod tests {
         field.select_all();
         field.replace(None, "not a URL", 100, true, None);
         fixture("invalidatedLink", &field.styles, &field.text);
+    }
+
+    #[test]
+    fn quotes_and_lists_round_trip_blank_lines_and_style_spans() {
+        for style in [Format::Quote, Format::Bullets, Format::Numbers] {
+            for prefix in ["", "before"] {
+                for suffix in ["", "after"] {
+                    for before in usize::from(!prefix.is_empty())..=3 {
+                        for after in usize::from(!suffix.is_empty())..=3 {
+                            for block in ["quote", "one\ntwo", "one\n\ntwo"] {
+                                let start = prefix.len() + before;
+                                let text = format!(
+                                    "{prefix}{}{block}{}{suffix}",
+                                    "\n".repeat(before),
+                                    "\n".repeat(after)
+                                );
+                                let mut styles = Styles::default();
+                                assert!(styles.apply(&text, start..start + block.len(), style));
+                                let (plain, html) = styles.serialize(&text).unwrap();
+                                let (reopened, reopened_styles) = Styles::reopen(&html).unwrap();
+                                assert_eq!(reopened, text, "{style:?} {html}");
+                                assert_eq!(reopened_styles, styles, "{style:?} {html}");
+                                assert_eq!(
+                                    reopened_styles.serialize(&reopened),
+                                    Some((plain, html))
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blank_lines_around_blocks_match_compose_markup() {
+        let mut styles = Styles::default();
+        assert!(styles.apply("before\n\nquote\n\nafter", 8..13, Format::Quote));
+        fixture("blankLinesAroundQuote", &styles, "before\n\nquote\n\nafter");
+        let mut styles = Styles::default();
+        assert!(styles.apply("before\n\n\none\ntwo\n\n\nafter", 9..16, Format::Bullets));
+        fixture(
+            "blankLinesAroundList",
+            &styles,
+            "before\n\n\none\ntwo\n\n\nafter",
+        );
+        let mut styles = Styles::default();
+        assert!(styles.apply("quote\n", 0..5, Format::Quote));
+        fixture("trailingLineAfterQuote", &styles, "quote\n");
     }
 }
