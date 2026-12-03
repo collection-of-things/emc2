@@ -27,6 +27,12 @@ function imageDimension(value: string | number | undefined): number | undefined 
   return parseFloat(value);
 }
 
+export function formattedMailText(html: string): string {
+  const nodes = parseMailContent(html);
+  const parts: string[] = [];
+  return nodes && contentParts(nodes, parts) ? parts.join("").trim() : "";
+}
+
 export function nativeReader(mail: Mail, options: {
   privacy: boolean;
   images: boolean;
