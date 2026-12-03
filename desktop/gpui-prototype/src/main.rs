@@ -72,6 +72,7 @@ struct Inbox {
 
 struct AccountForm {
     fields: [String; 7],
+    last_field: usize,
 }
 
 fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -108,6 +109,7 @@ impl AccountForm {
     fn new() -> Self {
         Self {
             fields: ["", "", "", "", "993", "", "465"].map(str::to_owned),
+            last_field: 0,
         }
     }
 }
@@ -573,7 +575,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn submit_setup(&mut self, google: bool, cx: &mut Context<Self>) {
+    fn submit_setup(&mut self, google: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(snapshot), Some(form)) = (&self.snapshot, &self.setup) else {
             return;
         };
@@ -581,6 +583,7 @@ impl Inbox {
             return;
         }
         if !google && let Err(error) = imap_setup(&form.fields) {
+            self.account_fields[form.last_field].focus(window);
             self.status = Some(error.into());
             cx.notify();
             return;
@@ -596,13 +599,15 @@ impl Inbox {
                 None => api.oauth_launch(&csrf).map(Some),
             }
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
-            this.update(cx, |inbox, cx| {
+            this.update_in(cx, |inbox, window, cx| {
                 inbox.setup_pending = false;
                 inbox.status = Some(match result {
                     Ok(url) => {
-                        inbox.setup = None;
+                        if inbox.setup.take().is_some() {
+                            inbox.focus.focus(window);
+                        }
                         if let Some(url) = url {
                             cx.open_url(&url);
                             "Complete synthetic sign-in in your browser.".into()
@@ -611,7 +616,15 @@ impl Inbox {
                             "Account connected. Sync will start automatically.".into()
                         }
                     }
-                    Err(_) => "Account connection could not be confirmed. Check the settings and try again.".into(),
+                    Err(_) => {
+                        if !google
+                            && inbox.account_buttons[2].is_focused(window)
+                            && let Some(form) = &inbox.setup
+                        {
+                            inbox.account_fields[form.last_field].focus(window);
+                        }
+                        "Account connection could not be confirmed. Check the settings and try again.".into()
+                    }
                 });
                 cx.notify();
             }).ok();
@@ -659,6 +672,9 @@ impl Inbox {
                             .focus(|field| field.border_color(rgb(ACCENT)))
                             .child(value)
                             .on_click(cx.listener(move |inbox, _, window, cx| {
+                                if let Some(form) = &mut inbox.setup {
+                                    form.last_field = i;
+                                }
                                 inbox.account_fields[i].focus(window);
                                 cx.notify();
                             })),
@@ -682,15 +698,13 @@ impl Inbox {
                         .enumerate()
                         .map(|(index, (id, label))| {
                             focused_control(id, label, &self.account_buttons[index + 2]).on_click(
-                                cx.listener(move |inbox, _, window, cx| {
-                                    inbox.focus.focus(window);
-                                    match id {
-                                        "account-close" => {
-                                            inbox.setup = None;
-                                            cx.notify();
-                                        }
-                                        _ => inbox.submit_setup(id == "google-connect", cx),
+                                cx.listener(move |inbox, _, window, cx| match id {
+                                    "account-close" => {
+                                        inbox.setup = None;
+                                        inbox.focus.focus(window);
+                                        cx.notify();
                                     }
+                                    _ => inbox.submit_setup(id == "google-connect", window, cx),
                                 }),
                             )
                         }),
@@ -823,6 +837,14 @@ impl Inbox {
             return;
         }
         if event.keystroke.key == "tab" {
+            if let Some(form) = &mut self.setup
+                && let Some(index) = self
+                    .account_fields
+                    .iter()
+                    .position(|field| field.is_focused(window))
+            {
+                form.last_field = index;
+            }
             if event.keystroke.modifiers.shift {
                 window.focus_prev();
             } else {
@@ -843,9 +865,9 @@ impl Inbox {
                     .iter()
                     .position(|field| field.is_focused(window))
             {
+                self.setup.as_mut().unwrap().last_field = index;
                 if key.key == "enter" && !key.modifiers.modified() {
-                    self.focus.focus(window);
-                    self.submit_setup(false, cx);
+                    self.submit_setup(false, window, cx);
                     cx.stop_propagation();
                     return;
                 }
