@@ -35,6 +35,13 @@ pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Sta
 }
 
 impl Composer {
+    fn set_draft(&mut self, draft: Option<Draft>) {
+        if self.draft.as_ref().map(|draft| &draft.id) != draft.as_ref().map(|draft| &draft.id) {
+            self.discard = false;
+        }
+        self.draft = draft;
+    }
+
     fn load_extras(&mut self, content: &Content) {
         self.attachments = content.attachments.clone();
         self.formatted = content
@@ -400,7 +407,7 @@ impl Inbox {
                                 draft.content.bcc.join(", "),
                             ];
                             form.load_extras(&draft.content);
-                            form.draft = Some(draft);
+                            form.set_draft(Some(draft));
                             inbox.set_compose_text(fields, cx);
                             let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                             cx.defer(move |cx| {
@@ -623,7 +630,7 @@ impl Inbox {
                         form.account = account;
                         form.outbox = outbox;
                         form.load_extras(&draft.content);
-                        form.draft = Some(draft);
+                        form.set_draft(Some(draft));
                         form.drafts_open = false;
                         inbox.set_compose_text(fields, cx);
                         let focus = inbox.compose_inputs[0].read(cx).focus.clone();
@@ -704,11 +711,11 @@ impl Inbox {
                 form.busy = false;
                 match result {
                     Ok((draft, delivery)) => {
-                        form.draft = Some(draft);
+                        form.set_draft(Some(draft));
                         form.status = match delivery {
                             None => "Draft saved".into(),
                             Some(Ok(())) => {
-                                form.draft = None;
+                                form.set_draft(None);
                                 "Queued. Check Outbox for delivery.".into()
                             }
                             Some(Err(error)) => {
@@ -1229,7 +1236,7 @@ impl Inbox {
                                                 return;
                                             }
                                             form.last_field = 0;
-                                            form.draft = None;
+                                            form.set_draft(None);
                                             form.load_extras(&Content::default());
                                             form.blocked = false;
                                             form.status.clear();
