@@ -304,7 +304,10 @@ impl Inbox {
                 self.close_composer(window, cx);
             }
             cx.stop_propagation();
-        } else if event.keystroke.modifiers.control && event.keystroke.key == "s" {
+        } else if !self.drafts_visible()
+            && event.keystroke.modifiers.control
+            && event.keystroke.key == "s"
+        {
             self.save_composer(false, window, cx);
             cx.stop_propagation();
         }
@@ -567,10 +570,16 @@ impl Inbox {
         if !form.drafts_open {
             return panel;
         }
-        panel = panel.child(
-            compose_button("return-to-composer", "Back to message")
-                .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
-        );
+        panel = panel
+            .child(
+                compose_button("return-to-composer", "Back to message")
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
+            )
+            .child(div().mt_2().text_color(rgb(MUTED)).child(if form.busy {
+                "Working…".into()
+            } else {
+                form.status.clone()
+            }));
         panel = panel.child(
             div()
                 .mt_4()

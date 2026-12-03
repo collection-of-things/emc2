@@ -440,9 +440,7 @@ impl Inbox {
         let Some(mail) = self.selected_mail() else {
             return;
         };
-        if mail.direction.as_deref() == Some("sent")
-            && !matches!(action, MailAction::Read | MailAction::Unread)
-        {
+        if mail.direction.as_deref() == Some("sent") && !matches!(action, MailAction::Trash) {
             return;
         }
         let id = mail.id.clone();
@@ -592,7 +590,7 @@ impl Inbox {
                         && (mail.archived
                             || mail.snoozed_until.is_some_and(|until| until > now_millis())
                                 && self.view != MailView::Snoozed))
-                        || (id != "read" && mail.direction.as_deref() == Some("sent"))
+                        || mail.direction.as_deref() == Some("sent")
                     {
                         continue;
                     }
@@ -620,23 +618,21 @@ impl Inbox {
                         ),
                     );
                 }
-                if mail.direction.as_deref() != Some("sent") {
-                    bar = bar.child(
-                        icon_control(
-                            "trash",
-                            "trash",
-                            "Move to Trash",
-                            &self.mail_control_focus[3],
-                        )
-                        .on_click(cx.listener(|inbox, _, window, cx| {
-                            inbox.confirm_trash = inbox
-                                .selected_mail()
-                                .map(|mail| (mail.id.clone(), mail.account_id.clone()));
-                            inbox.mail_control_focus[5].focus(window);
-                            cx.notify();
-                        })),
-                    );
-                }
+                bar = bar.child(
+                    icon_control(
+                        "trash",
+                        "trash",
+                        "Move to Trash",
+                        &self.mail_control_focus[3],
+                    )
+                    .on_click(cx.listener(|inbox, _, window, cx| {
+                        inbox.confirm_trash = inbox
+                            .selected_mail()
+                            .map(|mail| (mail.id.clone(), mail.account_id.clone()));
+                        inbox.mail_control_focus[5].focus(window);
+                        cx.notify();
+                    })),
+                );
             }
         }
         if self.undo.is_some() {
