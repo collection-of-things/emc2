@@ -143,7 +143,7 @@ impl Styles {
             .map(|span| span.format)
     }
 
-    pub fn replace(&mut self, edit: Range<usize>, inserted: usize) {
+    pub fn replace(&mut self, edit: Range<usize>, inserted: usize, text: &str) {
         self.0.retain_mut(|span| {
             if span.range.end <= edit.start {
                 return true;
@@ -155,7 +155,8 @@ impl Styles {
             }
             span.range.start = span.range.start.min(edit.start);
             span.range.end = if span.range.end <= edit.end {
-                edit.start + inserted
+                let end = edit.start + inserted;
+                end - usize::from(span.format.block() && text[..end].ends_with('\n'))
             } else {
                 span.range.end - edit.len() + inserted
             };
@@ -550,5 +551,35 @@ mod tests {
         let mut styles = Styles::default();
         assert!(styles.apply("quote\n", 0..5, Format::Quote));
         fixture("trailingLineAfterQuote", &styles, "quote\n");
+    }
+
+    #[test]
+    fn replacing_the_last_block_line_does_not_style_an_uncovered_trailing_line() {
+        for format in [Format::Quote, Format::Bullets, Format::Numbers] {
+            for original in ["first\nlast", "first\nlast\n\nafter"] {
+                for replacement in ["pasted\n", "pasted\nsecond\n", ""] {
+                    let mut field = ComposeText::from(original.to_owned());
+                    assert!(field.styles.apply(original, 0..10, format));
+                    field.replace(Some(6..10), replacement, 100, true, None);
+                    let next = 6 + replacement.len();
+                    assert_eq!(
+                        field.styles.block_for(&(next..next)),
+                        None,
+                        "{format:?} {replacement:?}"
+                    );
+                    let (plain, html) = field.styles.serialize(&field.text).unwrap();
+                    let (reopened, spans) = Styles::reopen(&html).unwrap();
+                    assert_eq!(reopened, field.text);
+                    assert_eq!(spans, field.styles);
+                    assert_eq!(spans.serialize(&reopened), Some((plain, html)));
+                    if format == Format::Numbers
+                        && original == "first\nlast"
+                        && replacement == "pasted\n"
+                    {
+                        fixture("pastedLastListItem", &field.styles, &field.text);
+                    }
+                }
+            }
+        }
     }
 }

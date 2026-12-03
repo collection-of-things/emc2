@@ -4,6 +4,7 @@
   "blankLinesAroundQuote": { "html": "before<br><br><blockquote>quote</blockquote><br>after", "body": "before\n\n> quote\n\nafter" },
   "blankLinesAroundList": { "html": "before<br><br><br><ul><li>one</li><li>two</li></ul><br><br>after", "body": "before\n\n\n- one\n- two\n\n\nafter" },
   "trailingLineAfterQuote": { "html": "<blockquote>quote</blockquote><p></p>", "body": "> quote\n" },
+  "pastedLastListItem": { "html": "<ol><li>first</li><li>pasted</li></ol><p></p>", "body": "1. first\n2. pasted\n" },
   "reopen": { "html": "<strong>first</strong> <em>second</em>", "body": "first second" },
   "edit": { "html": "<strong>fi&lt;&amp;st</strong> <u>second</u>", "body": "fi<&st second" },
   "overlap": { "html": "<strong>fir<em>st</em></strong><em> second</em>", "body": "first second" },
