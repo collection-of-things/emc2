@@ -243,8 +243,9 @@ impl Inbox {
                             cx.read_from_clipboard().and_then(|item| item.text())
                         }
                         "enter" if index == 2 => Some("\n".into()),
-                        _ if !key.modifiers.modified() => key.key_char.clone(),
-                        _ => None,
+                        _ => key.key_char.clone().or_else(|| {
+                            (key.key == "space" && !key.modifiers.modified()).then(|| " ".into())
+                        }),
                     };
                     if let Some(text) = text {
                         let limit: usize = [10_000, 998, 100_000][index];
