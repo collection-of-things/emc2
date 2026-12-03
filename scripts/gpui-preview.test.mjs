@@ -141,6 +141,24 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     assert.equal((await post(`outbox/${entry.id}/reschedule`, { at })).status, 200);
     assert.equal((await (await request("outbox")).json()).find(item => item.id === entry.id).scheduledFor, at);
     assert.equal((await request(`outbox/${entry.id}`, { method: "DELETE", headers: write.headers, body: "{}" })).status, 200);
+    const dueDraft = await (await post(drafts, rich)).json();
+    const dueResponse = await post("send", {
+      sourceDraftId: dueDraft.id, sourceRevision: dueDraft.revision, scheduleAt: Date.now() + 600,
+      payload: { ...rich, accountId },
+    });
+    assert.equal(dueResponse.status, 202);
+    const due = (await dueResponse.json()).entry;
+    await t.test("the preview dispatches a synthetic scheduled message at its deadline", async () => {
+      const deadline = Date.now() + 4_000;
+      let status;
+      do {
+        status = (await (await request("outbox")).json()).find(item => item.id === due.id);
+        if (status?.state === "sent" || status?.review) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
+      assert.equal(status?.review, false, "a synthetic scheduled send must not be held as offline");
+      assert.equal(status?.state, "sent");
+    });
     const content = { to: ["sent-copy-warning@example.test"], subject: "Draft fixture", body: "Synthetic text" };
     const created = await post(drafts, content);
     assert.equal(created.status, 201);

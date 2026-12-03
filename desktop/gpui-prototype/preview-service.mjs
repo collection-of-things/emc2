@@ -82,7 +82,7 @@ transaction(() => {
     unread: true, archived: false, category: "important", relevance: 3, snoozedUntil: null, reason: "",
   });
 });
-setOutboxOnlineCheck(() => false);
+setOutboxOnlineCheck(() => true);
 const server = await startServer(callbackPort, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
 const [handle] = server.listeners("request");
 server.removeListener("request", handle);
