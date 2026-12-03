@@ -5,5 +5,7 @@
   "edit": { "html": "<strong>fi&lt;&amp;st</strong> <u>second</u>", "body": "fi<&st second" },
   "overlap": { "html": "<strong>fir<em>st</em></strong><em> second</em>", "body": "first second" },
   "list": { "html": "<ol><li>one</li><li>two</li></ol>", "body": "1. one\n2. two" },
-  "link": { "html": "<a href=\"https://example.test/\">https://example.test</a>", "body": "https://example.test (https://example.test/)" }
+  "link": { "html": "<a href=\"https://example.test/\">https://example.test</a>", "body": "https://example.test (https://example.test/)" },
+  "editedLink": { "html": "<a href=\"https://new.test/path\">https://new.test/path</a>", "body": "https://new.test/path" },
+  "invalidatedLink": { "html": "not a URL", "body": "not a URL" }
 }
