@@ -1626,7 +1626,7 @@ The repository has no `scripts/documentation.py`; documentation checks currently
 The Windows GPUI prototype's [profile-access module](../desktop/gpui-prototype/README.md#existing-electron-profile-access)
 can resolve the existing Electron install key while holding the Chromium
 singleton lock. This is not wired into the prototype UI or service launcher.
-See [ADR 0151](adr/0151-windows-preview-profile-access.md) for the format and lock contract.
+See [ADR 0152](adr/0152-windows-preview-profile-access.md) for the format and lock contract.
 
 ## Send outcomes
 
