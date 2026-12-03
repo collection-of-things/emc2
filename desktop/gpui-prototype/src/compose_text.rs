@@ -17,6 +17,7 @@ pub struct ComposeText {
     pub text: String,
     anchor: usize,
     caret: usize,
+    goal_column: Option<f32>,
     pub marked: Option<Range<usize>>,
 }
 
@@ -27,6 +28,7 @@ impl From<String> for ComposeText {
             text,
             anchor: end,
             caret: end,
+            goal_column: None,
             marked: None,
         }
     }
@@ -66,11 +68,27 @@ impl ComposeText {
     }
 
     pub fn select_all(&mut self) {
+        self.goal_column = None;
         self.anchor = 0;
         self.caret = self.text.len();
     }
 
     pub fn place(&mut self, offset: usize, extend: bool) {
+        self.goal_column = None;
+        self.place_at(offset, extend);
+    }
+
+    pub fn place_vertically(
+        &mut self,
+        column: f32,
+        extend: bool,
+        hit_test: impl FnOnce(f32) -> usize,
+    ) {
+        let goal = *self.goal_column.get_or_insert(column);
+        self.place_at(hit_test(goal), extend);
+    }
+
+    fn place_at(&mut self, offset: usize, extend: bool) {
         let offset = offset.min(self.text.len());
         if offset == self.text.len() {
             self.caret = offset;
@@ -159,6 +177,7 @@ impl ComposeText {
         let start = range.start;
         let end = start + new_text.len();
         self.text.replace_range(range, &new_text);
+        self.goal_column = None;
         self.marked = (composition.is_some() && start != end).then_some(start..end);
         if let Some(Some(selection)) = composition {
             self.anchor = start + byte_offset(&new_text, selection.start);
@@ -255,5 +274,21 @@ mod tests {
         assert!(field.marked.is_some());
         field.replace(None, "例", 32, false, None);
         assert_eq!(field.committed(), "to@例example.test");
+    }
+
+    #[test]
+    fn vertical_selection_preserves_goal_across_a_short_line_and_resets_on_edit() {
+        let mut field = ComposeText::from("abcde\nx\nabcde".to_owned());
+        field.place(4, false);
+        field.place_vertically(4., true, |column| 6 + (column as usize).min(1));
+        assert_eq!(field.selection(), 4..7);
+        field.place_vertically(1., true, |column| 8 + column as usize);
+        assert_eq!(field.selection(), 4..12);
+        field.navigate(Movement::Left, false);
+        field.place_vertically(2., false, |column| 8 + column as usize);
+        assert_eq!(field.caret(), 10);
+        field.replace(None, "!", 32, true, None);
+        field.place_vertically(3., false, |column| column as usize);
+        assert_eq!(field.caret(), 3);
     }
 }

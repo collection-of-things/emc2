@@ -162,10 +162,14 @@ impl ComposeInput {
         };
         let height = layout.line_height();
         position.y += height * if down { 1.5 } else { -0.5 };
-        if let Some(index) = self.index_at(position) {
-            self.field.place(index, extend);
-            cx.notify();
-        }
+        self.field
+            .place_vertically(f32::from(position.x), extend, |goal| {
+                position.x = px(goal);
+                layout
+                    .index_for_position(position)
+                    .unwrap_or_else(|index| index)
+            });
+        cx.notify();
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
