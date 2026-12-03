@@ -18,6 +18,7 @@ const idleSettleMs = 20_000;
 const readerSettleMs = 5_000;
 const runCommand = promisify(execFile);
 const mode = process.argv[2] ?? "demo";
+const automated = mode === "benchmark" || (mode === "smoke" && process.argv[3] === "--automated");
 assert(process.platform === "win32" && process.arch === "x64");
 assert(["demo", "smoke", "benchmark"].includes(mode));
 const baseEnv = Object.fromEntries(Object.entries(process.env)
@@ -120,7 +121,7 @@ async function arm(kind, name, dimensions, takeSamples) {
     assert(messages === 5000 && port > 0, "The synthetic service failed to start.");
     const { MAIL_DATA_KEY: _, ...clientEnv } = env;
     clientEnv.EMC2_PROTOTYPE_PORT = String(port);
-    if (takeSamples) clientEnv.EMC2_PROTOTYPE_AUTOMATED = "1";
+    if (automated) clientEnv.EMC2_PROTOTYPE_AUTOMATED = "1";
     if (dimensions) {
       clientEnv.EMC2_PROTOTYPE_WIDTH = String(dimensions[0]);
       clientEnv.EMC2_PROTOTYPE_HEIGHT = String(dimensions[1]);
@@ -146,12 +147,12 @@ async function arm(kind, name, dimensions, takeSamples) {
       return JSON.parse(await windows("sample", client, ["-Service", String(service.pid)]));
     };
     const idle = await sample(idleSettleMs);
-    if (!takeSamples) await windows("key", client, ["-Key", "Enter"]);
+    if (!automated) await windows("key", client, ["-Key", "Enter"]);
     else if (kind === "gpui") client.stdin.end("open\n");
     else writeFileSync(path.join(directory, "open-reader"), "");
     await rendered(client, clientLog.lines, /^READER_READY mail-0 true$/);
     const open = await sample(readerSettleMs);
-    if (mode === "smoke" && kind === "gpui") {
+    if (mode === "smoke" && !automated && kind === "gpui") {
       await windows("key", client, ["-Key", "Escape"]);
       await windows("key", client, ["-Key", "Down"]);
       await windows("key", client, ["-Key", "Enter"]);
@@ -219,6 +220,7 @@ if (mode === "demo") {
     writeFileSync(path.join(results, "windows-memory.json"), JSON.stringify(receipt, null, 2) + "\n");
     console.log(JSON.stringify(summary, null, 2));
   } else {
-    console.log("Both Windows clients opened the formatted test message. GPUI also opened the next row by keyboard.");
+    console.log("Both Windows clients opened the formatted test message.");
+    if (!automated) console.log("GPUI also opened the next row by keyboard.");
   }
 }

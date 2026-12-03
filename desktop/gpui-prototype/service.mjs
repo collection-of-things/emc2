@@ -54,8 +54,7 @@ transaction(() => {
       subject: index === 0 ? subjects[0] : subjects[sender] + " · " + index,
       date: Date.UTC(2026, 10, 30, 12) - index * 60_000, preview, body, html,
       direction: "received", unread: index % 3 === 1, archived: false, snoozedUntil: null,
-      category: "important", relevance: index % 3 === 0 ? 3 : 2,
-      inboxTabOverride: "primary", reason: "",
+      category: "important", relevance: index % 3 === 0 ? 3 : 2, labelIds: ["CATEGORY_PERSONAL"], reason: "",
     });
   }
 });

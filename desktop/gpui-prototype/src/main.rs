@@ -68,7 +68,7 @@ impl Inbox {
                 match snapshot {
                     Ok(snapshot) => {
                         inbox.rows = (0..snapshot.messages.len())
-                            .filter(|&index| snapshot.messages[index].needs_attention())
+                            .filter(|&index| snapshot.messages[index].in_primary_inbox())
                             .collect();
                         inbox
                             .rows
@@ -359,7 +359,7 @@ impl Render for Inbox {
                     .py_2()
                     .rounded_md()
                     .bg(rgb(SELECTED))
-                    .child("Needs attention"),
+                    .child("Primary"),
             )
             .child(
                 div()
@@ -397,7 +397,7 @@ impl Render for Inbox {
                         div()
                             .text_size(px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Needs attention"),
+                            .child("Primary"),
                     )
                     .when(self.snapshot.is_some(), |this| {
                         this.child(

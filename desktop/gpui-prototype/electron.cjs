@@ -13,19 +13,21 @@ app.setPath("sessionData", path.join(run, "electron"));
 
 // Observe the rendered list and formatted table using the app's existing markup.
 function readView() {
+  const inbox = [...document.querySelectorAll('nav[aria-label="Mail views"] > button')]
+    .find((button) => /^Inbox\d*$/.test(button.textContent.trim()));
+  if (inbox && inbox.getAttribute("aria-current") !== "page") inbox.click();
   const first = document.querySelector('[data-mail-id="mail-0"]');
-  const attention = [...document.querySelectorAll("button.active")]
-    .find((button) => button.textContent.includes("Needs attention"));
+  const primary = document.querySelector('button[data-tab="primary"].active, .inbox-category-picker option:checked[value="primary"]');
   const frame = document.querySelector(".formatted-mail-frame");
   const formatted = document.querySelector(".formatted-mail table") ||
     frame?.shadowRoot?.querySelector(".formatted-mail table");
   return {
-    inbox: !!first && attention?.textContent.includes("5000"),
+    inbox: !!first && primary?.textContent.includes("1667"),
     reader: !!formatted && formatted.rows.length === 4 && document.body.textContent.includes("November workspace summary"),
     size: [innerWidth, innerHeight],
     diagnostic: {
       first: !!first,
-      selectedView: attention?.textContent,
+      selectedView: primary?.textContent,
       rows: document.querySelectorAll("[data-mail-id]").length,
       text: document.body.textContent.slice(0, 500),
     },
