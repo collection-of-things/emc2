@@ -230,7 +230,7 @@ impl Inbox {
             let value = &mut form.fields[index];
             match key.key.as_str() {
                 "tab" => form.active = (index + if key.modifiers.shift { 2 } else { 1 }) % 3,
-                "a" if key.modifiers.control && !form.blocked => value.clear(),
+                "a" if key.modifiers.control => {}
                 "c" if key.modifiers.control => {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()))
                 }
