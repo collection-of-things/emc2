@@ -437,9 +437,14 @@ impl Inbox {
         self.controls.checked.clear();
         self.controls.error = None;
         self.controls.matches = None;
+        self.apply_controls(cx);
+        self.refresh_search(cx);
+    }
+
+    pub fn refresh_search(&mut self, cx: &mut Context<Self>) {
         self.controls.search_version += 1;
         let version = self.controls.search_version;
-        self.apply_controls(cx);
+        let query = self.controls.query.clone();
         if query.is_empty() {
             return;
         }
@@ -459,7 +464,10 @@ impl Inbox {
                     return;
                 }
                 match result {
-                    Ok(matches) => inbox.controls.matches = Some(matches),
+                    Ok(matches) => {
+                        inbox.controls.error = None;
+                        inbox.controls.matches = Some(matches);
+                    }
                     Err(_) => {
                         inbox.controls.error =
                             Some("Search unavailable. Check the search terms and try again.".into())
