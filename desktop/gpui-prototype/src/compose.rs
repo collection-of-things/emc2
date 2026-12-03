@@ -7,8 +7,57 @@ pub struct Content {
     pub body: String,
 }
 
+pub enum CaretMove {
+    Left,
+    Right,
+    Home,
+    End,
+}
+
+#[derive(Default)]
+pub struct Caret(Option<usize>);
+
+impl Caret {
+    pub fn offset(&self, value: &str) -> usize {
+        self.0
+            .filter(|&offset| value.is_char_boundary(offset))
+            .unwrap_or(value.len())
+    }
+
+    pub fn move_to(&mut self, value: &str, movement: CaretMove, selected: bool) {
+        let offset = self.offset(value);
+        self.0 = Some(match (movement, selected) {
+            (CaretMove::Left | CaretMove::Home, true) => 0,
+            (CaretMove::Right | CaretMove::End, true) => value.len(),
+            (CaretMove::Left, false) => value[..offset]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i),
+            (CaretMove::Right, false) => {
+                offset + value[offset..].chars().next().map_or(0, char::len_utf8)
+            }
+            (CaretMove::Home, false) => value[..offset].rfind('\n').map_or(0, |i| i + 1),
+            (CaretMove::End, false) => value[offset..]
+                .find('\n')
+                .map_or(value.len(), |i| offset + i),
+        });
+    }
+
+    pub fn backspace(&mut self, value: &mut String, selected: bool) {
+        if selected {
+            value.clear();
+            self.0 = None;
+        } else {
+            let end = self.offset(value);
+            self.move_to(value, CaretMove::Left, false);
+            value.replace_range(self.offset(value)..end, "");
+        }
+    }
+}
+
 pub fn insert_field_text(
     value: &mut String,
+    caret: &mut Caret,
     text: &str,
     limit: usize,
     multiline: bool,
@@ -19,18 +68,22 @@ pub fn insert_field_text(
     } else {
         limit.saturating_sub(value.chars().count())
     };
-    let mut text = text
+    let text: String = text
         .chars()
         .filter(|c| !c.is_control() || multiline && *c == '\n')
         .take(capacity)
-        .peekable();
-    if text.peek().is_none() {
+        .collect();
+    if text.is_empty() {
         return false;
     }
-    if replace {
+    let offset = if replace {
         value.clear();
-    }
-    value.extend(text);
+        0
+    } else {
+        caret.offset(value)
+    };
+    value.insert_str(offset, &text);
+    caret.0 = Some(offset + text.len());
     true
 }
 
@@ -109,18 +162,42 @@ mod tests {
     #[test]
     fn selected_text_is_replaced_only_when_valid_input_arrives() {
         let mut value = "Original subject".to_owned();
-        assert!(!insert_field_text(&mut value, "\n", 32, false, true));
+        let mut caret = Caret::default();
+        assert!(!insert_field_text(
+            &mut value, &mut caret, "\n", 32, false, true
+        ));
         assert_eq!(value, "Original subject");
         assert!(insert_field_text(
             &mut value,
+            &mut caret,
             "New subject",
             32,
             false,
             true
         ));
         assert_eq!(value, "New subject");
-        assert!(insert_field_text(&mut value, "!", 32, false, false));
+        assert!(insert_field_text(
+            &mut value, &mut caret, "!", 32, false, false
+        ));
         assert_eq!(value, "New subject!");
+    }
+
+    #[test]
+    fn caret_collapse_and_movement_preserve_text_and_utf8_boundaries() {
+        let mut value = "éx".to_owned();
+        let mut caret = Caret::default();
+        caret.move_to(&value, CaretMove::Left, true);
+        assert_eq!(caret.offset(&value), 0);
+        caret.move_to(&value, CaretMove::Right, false);
+        assert_eq!(caret.offset(&value), "é".len());
+        assert!(insert_field_text(
+            &mut value, &mut caret, "!", 32, false, false
+        ));
+        assert_eq!(value, "é!x");
+        caret.move_to(&value, CaretMove::End, true);
+        assert_eq!(caret.offset(&value), value.len());
+        caret.move_to(&value, CaretMove::Home, false);
+        assert_eq!(caret.offset(&value), 0);
     }
 
     #[test]
