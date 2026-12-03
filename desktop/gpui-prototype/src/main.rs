@@ -13,7 +13,7 @@ use std::{
 
 use emc2_gpui_prototype::{
     account::imap_setup,
-    mail::{MailAction, MailApi, MailView, Snapshot, Undo},
+    mail::{MailAction, MailApi, MailView, Snapshot, Summary, Undo},
     reader_model::{Reader, ReaderSettings},
 };
 use gpui::{
@@ -263,6 +263,13 @@ impl Inbox {
         cx.notify();
     }
 
+    fn selected_mail(&self) -> Option<&Summary> {
+        self.snapshot
+            .as_ref()?
+            .messages
+            .get(*self.rows.get(self.selected)?)
+    }
+
     fn act(&mut self, action: MailAction, cx: &mut Context<Self>) {
         if !self.preview || self.action_pending {
             return;
@@ -273,10 +280,9 @@ impl Inbox {
         if snapshot.syncing || self.sync_pending {
             return;
         }
-        let Some(&index) = self.rows.get(self.open.unwrap_or(self.selected)) else {
+        let Some(mail) = self.selected_mail() else {
             return;
         };
-        let mail = &snapshot.messages[index];
         let id = mail.id.clone();
         let account_id = mail.account_id.clone();
         if matches!(action, MailAction::Trash) && self.confirm_trash.as_deref() != Some(id.as_str())
@@ -364,8 +370,7 @@ impl Inbox {
                     "Syncing…"
                 });
             }
-            if let Some(&index) = self.rows.get(self.open.unwrap_or(self.selected)) {
-                let mail = &snapshot.messages[index];
+            if let Some(mail) = self.selected_mail() {
                 let actions = [
                     (
                         "read",
