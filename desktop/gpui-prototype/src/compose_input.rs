@@ -346,19 +346,21 @@ impl Render for ComposeInput {
             && let Some(owner) = self.owner.upgrade()
         {
             use emc2_gpui_prototype::compose::Format;
-            for (range, format) in owner.read(cx).format_marks(&self.field.text) {
+            for (range, formats) in owner.read(cx).format_marks(&self.field.text) {
                 let mut mark = HighlightStyle::default();
-                match format {
-                    Format::Bold => mark.font_weight = Some(gpui::FontWeight::BOLD),
-                    Format::Italic => mark.font_style = Some(gpui::FontStyle::Italic),
-                    Format::Underline | Format::Link => {
-                        mark.underline = Some(UnderlineStyle {
-                            color: Some(rgb(ACCENT).into()),
-                            thickness: px(1.),
-                            wavy: false,
-                        })
+                for format in formats {
+                    match format {
+                        Format::Bold => mark.font_weight = Some(gpui::FontWeight::BOLD),
+                        Format::Italic => mark.font_style = Some(gpui::FontStyle::Italic),
+                        Format::Underline | Format::Link => {
+                            mark.underline = Some(UnderlineStyle {
+                                color: Some(rgb(ACCENT).into()),
+                                thickness: px(1.),
+                                wavy: false,
+                            })
+                        }
+                        _ => continue,
                     }
-                    _ => continue,
                 }
                 highlights.push((range.clone(), mark));
             }

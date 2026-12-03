@@ -1,7 +1,7 @@
 use super::*;
 use emc2_gpui_prototype::compose::{
-    Attachment, Content, Delivery, Draft, DraftSummary, Format, Outbox, draft_outbox_status,
-    format_selection,
+    Attachment, Content, Delivery, Draft, DraftSummary, Format, FormattedBody, Outbox,
+    draft_outbox_status,
 };
 
 #[derive(Default)]
@@ -21,8 +21,8 @@ pub struct Composer {
     show_bcc: bool,
     attachments: Vec<Attachment>,
     metadata: Content,
-    formatted: Option<(String, String)>,
-    format_marks: Vec<(std::ops::Range<usize>, Format)>,
+    formatted: Option<FormattedBody>,
+    format_marks: Vec<(std::ops::Range<usize>, Vec<Format>)>,
     undo_delay: Option<u64>,
     schedule: bool,
     discard: bool,
@@ -47,7 +47,7 @@ impl Composer {
         self.formatted = content
             .html
             .as_ref()
-            .map(|html| (content.body.clone(), html.clone()));
+            .map(|html| FormattedBody::saved(content.body.clone(), html.clone()));
         self.format_marks.clear();
         self.metadata = Content {
             in_reply_to: content.in_reply_to.clone(),
@@ -84,8 +84,8 @@ impl Composer {
             html: self
                 .formatted
                 .as_ref()
-                .filter(|(plain, _)| plain == &body)
-                .map(|(_, html)| html.clone()),
+                .filter(|formatted| formatted.plain == body)
+                .map(|formatted| formatted.html.clone()),
             body,
             attachments: self.attachments.clone(),
             in_reply_to: self.metadata.in_reply_to.clone(),
@@ -111,10 +111,13 @@ impl Inbox {
         let input = self.compose_inputs[2].read(cx);
         let selection = input.field.selection();
         let old = input.field.committed();
-        let result = format_selection(old, selection.clone(), format);
         let form = self.composer.as_mut().unwrap();
-        let Some((plain, html)) = result else {
-            form.status = if matches!(format, Format::Link) {
+        let Some(formatted) =
+            FormattedBody::apply(form.formatted.as_ref(), old, selection.clone(), format)
+        else {
+            form.status = if form.formatted.is_some() {
+                "Cannot format this selection without changing existing markup. Try an unformatted range or choose Clear formatting."
+            } else if matches!(format, Format::Link) {
                 "Select an HTTP, HTTPS or mailto URL in the message."
             } else {
                 "Select some message text to format."
@@ -123,18 +126,12 @@ impl Inbox {
             cx.notify();
             return;
         };
-        if html.encode_utf16().count() > 256_000 {
+        if formatted.html.encode_utf16().count() > 256_000 {
             return;
         }
-        form.formatted = Some((plain.clone(), html));
-        form.format_marks = if matches!(
-            format,
-            Format::Bold | Format::Italic | Format::Underline | Format::Link
-        ) {
-            vec![(selection.clone(), format)]
-        } else {
-            Vec::new()
-        };
+        let plain = formatted.plain.clone();
+        form.format_marks = formatted.marks();
+        form.formatted = Some(formatted);
         form.status = "Formatting applied to the selected text.".into();
         self.compose_inputs[2].update(cx, |input, cx| {
             input.set_text(plain, cx);
@@ -144,13 +141,13 @@ impl Inbox {
         cx.notify();
     }
 
-    pub(super) fn format_marks(&self, body: &str) -> &[(std::ops::Range<usize>, Format)] {
+    pub(super) fn format_marks(&self, body: &str) -> &[(std::ops::Range<usize>, Vec<Format>)] {
         self.composer
             .as_ref()
             .filter(|form| {
                 form.formatted
                     .as_ref()
-                    .is_some_and(|(plain, _)| plain == body)
+                    .is_some_and(|formatted| formatted.plain == body)
             })
             .map_or(&[], |form| form.format_marks.as_slice())
     }
@@ -758,7 +755,7 @@ impl Inbox {
         let csrf = snapshot.csrf.clone();
         let content = form.content(&self.compose_inputs, cx);
         if form.formatted.is_some() && content.html.is_none() {
-            form.status = "The body changed. Apply formatting again or choose Clear formatting before saving.".into();
+            form.status = "The body changed. Restore the formatted text or choose Clear formatting before saving.".into();
             cx.notify();
             return;
         }
