@@ -597,14 +597,11 @@ impl Inbox {
         if event.keystroke.key == "p" {
             return self.update_reader_settings(true, cx);
         }
-        if let Some(index) = self
+        if self
             .reader_toggles
             .iter()
-            .position(|handle| handle.is_focused(window))
+            .any(|handle| handle.is_focused(window))
         {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                self.update_reader_settings(index == 0, cx);
-            }
             return;
         }
         if self.rows.is_empty() {
