@@ -25,6 +25,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+- Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
 
 ## 0.3.0 - 2026-12-07
 
