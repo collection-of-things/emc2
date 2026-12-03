@@ -14,7 +14,10 @@ Node child runs the existing mail service on loopback with its normal desktop
 session-token and CSRF checks. The inbox is read-only. This command accepts no
 profile path: it creates a temporary encrypted profile with one synthetic
 message and removes it when the window closes. It cannot open saved profiles
-or connect real accounts. The launcher owns the profile/key handoff and keeps
+or connect real accounts. Close Electron before starting the preview: both use
+the registered Google OAuth callback on loopback port 32145. Add account and
+Sync exercise the normal routes with synthetic providers only; never enter
+real credentials. The launcher owns the profile/key handoff and keeps
 the database key out of the GPUI process.
 
 Open a message with Enter or a double-click. The native reader supports

@@ -8,9 +8,11 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use emc2_gpui_prototype::{
+    account::imap_setup,
     mail::{MailApi, Snapshot},
     reader_model::{Reader, ReaderSettings},
 };
@@ -53,6 +55,39 @@ struct Inbox {
     reported_ready: bool,
     reported_body: Option<u64>,
     automated: bool,
+    preview: bool,
+    refresh_busy: bool,
+    sync_pending: bool,
+    status: Option<String>,
+    setup: Option<AccountForm>,
+    setup_pending: bool,
+}
+
+struct AccountForm {
+    fields: [String; 7],
+    active: usize,
+}
+
+fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(RULE))
+        .cursor_pointer()
+        .hover(|button| button.bg(rgb(SELECTED)))
+        .child(label)
+}
+
+impl AccountForm {
+    fn new() -> Self {
+        Self {
+            fields: ["", "", "", "", "993", "", "465"].map(str::to_owned),
+            active: 0,
+        }
+    }
 }
 
 impl Inbox {
@@ -62,6 +97,19 @@ impl Inbox {
         focus.focus(window);
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
+        let preview = preference.is_some();
+        if preview {
+            let executor = cx.background_executor().clone();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    executor.timer(Duration::from_secs(2)).await;
+                    if this.update(cx, |inbox, cx| inbox.refresh(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let saved_images = preference
             .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
@@ -87,13 +135,7 @@ impl Inbox {
             this.update(cx, |inbox, cx| {
                 match snapshot {
                     Ok(snapshot) => {
-                        inbox.rows = (0..snapshot.messages.len())
-                            .filter(|&index| snapshot.messages[index].in_primary_inbox())
-                            .collect();
-                        inbox
-                            .rows
-                            .sort_by_key(|&index| std::cmp::Reverse(snapshot.messages[index].date));
-                        inbox.snapshot = Some(snapshot);
+                        inbox.apply_snapshot(snapshot, cx);
                     }
                     Err(error) => {
                         eprintln!("INBOX_ERROR {error}");
@@ -131,7 +173,250 @@ impl Inbox {
             reported_ready: false,
             reported_body: None,
             automated,
+            preview,
+            refresh_busy: false,
+            sync_pending: false,
+            status: None,
+            setup: None,
+            setup_pending: false,
         }
+    }
+
+    fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
+        let identity = |row: usize| {
+            self.rows
+                .get(row)
+                .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
+                .map(|mail| (mail.id.clone(), mail.content_version.clone()))
+        };
+        let selected = identity(self.selected);
+        let opened = self.open.and_then(identity);
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.merge(next);
+        } else {
+            self.snapshot = Some(next);
+        }
+        let snapshot = self.snapshot.as_ref().unwrap();
+        self.rows = (0..snapshot.messages.len())
+            .filter(|&index| snapshot.messages[index].in_primary_inbox())
+            .collect();
+        self.rows.sort_by(|&a, &b| {
+            let (a, b) = (&snapshot.messages[a], &snapshot.messages[b]);
+            b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id))
+        });
+        let row_for = |id: &str| {
+            self.rows
+                .iter()
+                .position(|&index| snapshot.messages[index].id == id)
+        };
+        self.selected = selected
+            .and_then(|(id, _)| row_for(&id))
+            .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
+        if let Some((id, version)) = opened {
+            if let Some(row) = row_for(&id) {
+                if self.open != Some(row) && self.body.is_none()
+                    || snapshot.messages[self.rows[row]].content_version != version
+                {
+                    self.open_row(row, cx);
+                } else {
+                    self.open = Some(row);
+                }
+            } else {
+                self.close_reader();
+            }
+        }
+    }
+
+    fn close_reader(&mut self) {
+        self.open = None;
+        self.body = None;
+        self.image_request.store(true, Ordering::Relaxed);
+        self.images.clear();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if self.refresh_busy {
+            return;
+        }
+        self.refresh_busy = true;
+        let cursor = snapshot.mail_cursor.clone();
+        let api = self.api.clone();
+        let load = cx
+            .background_executor()
+            .spawn(async move { api.refresh(&cursor) });
+        cx.spawn(async move |this, cx| {
+            let result = load.await;
+            this.update(cx, |inbox, cx| {
+                inbox.refresh_busy = false;
+                match result {
+                    Ok(snapshot) => inbox.apply_snapshot(snapshot, cx),
+                    Err(_) => inbox.status = Some("Inbox refresh failed. Retrying…".into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn start_sync(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        if snapshot.syncing || self.sync_pending {
+            return;
+        }
+        self.sync_pending = true;
+        self.status = None;
+        let csrf = snapshot.csrf.clone();
+        let api = self.api.clone();
+        let load = cx
+            .background_executor()
+            .spawn(async move { api.sync(&csrf) });
+        cx.spawn(async move |this, cx| {
+            let result = load.await;
+            this.update(cx, |inbox, cx| {
+                inbox.sync_pending = false;
+                inbox.status = Some(match result {
+                    Ok(result) if result.errors.is_empty() => "Sync complete.".into(),
+                    Ok(_) => "Some accounts could not sync. See Accounts.".into(),
+                    Err(_) => "Sync could not finish. Try again.".into(),
+                });
+                inbox.refresh(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submit_setup(&mut self, google: bool, cx: &mut Context<Self>) {
+        let (Some(snapshot), Some(form)) = (&self.snapshot, &self.setup) else {
+            return;
+        };
+        if self.setup_pending || (google && !snapshot.google_configured) {
+            return;
+        }
+        if !google && let Err(error) = imap_setup(&form.fields) {
+            self.status = Some(error.into());
+            cx.notify();
+            return;
+        }
+        self.setup_pending = true;
+        self.status = None;
+        let fields = (!google).then(|| form.fields.clone());
+        let api = self.api.clone();
+        let csrf = snapshot.csrf.clone();
+        let work = cx.background_executor().spawn(async move {
+            match fields {
+                Some(fields) => api.add_imap(&csrf, &imap_setup(&fields)?).map(|()| None),
+                None => api.oauth_launch(&csrf).map(Some),
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.setup_pending = false;
+                inbox.status = Some(match result {
+                    Ok(url) => {
+                        inbox.setup = None;
+                        if let Some(url) = url {
+                            cx.open_url(&url);
+                            "Complete synthetic sign-in in your browser.".into()
+                        } else {
+                            inbox.refresh(cx);
+                            "Account connected. Sync will start automatically.".into()
+                        }
+                    }
+                    Err(_) => "Account connection could not be confirmed. Check the settings and try again.".into(),
+                });
+                cx.notify();
+            }).ok();
+        }).detach();
+        cx.notify();
+    }
+
+    fn account_form(&self, cx: &mut Context<Self>) -> Div {
+        let form = self.setup.as_ref().unwrap();
+        let labels = [
+            "Email",
+            "Password",
+            "Username (optional)",
+            "IMAP server",
+            "IMAP port",
+            "SMTP server",
+            "SMTP port",
+        ];
+        div().flex_1().min_w_0().bg(rgb(PANE)).child(
+            div()
+                .id("account-setup")
+                .size_full()
+                .overflow_y_scroll()
+                .p_4()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Add a synthetic account"),
+                )
+                .children(labels.into_iter().enumerate().map(|(i, label)| {
+                    let value = if i == 1 {
+                        "•".repeat(form.fields[i].chars().count())
+                    } else {
+                        form.fields[i].clone()
+                    };
+                    div().mt_2().child(label).child(
+                        div()
+                            .id(("account-field", i))
+                            .min_h(px(32.))
+                            .px_2()
+                            .py_1()
+                            .border_1()
+                            .border_color(rgb(if i == form.active { ACCENT } else { RULE }))
+                            .child(value)
+                            .on_click(cx.listener(move |inbox, _, window, cx| {
+                                if let Some(form) = &mut inbox.setup {
+                                    form.active = i;
+                                }
+                                inbox.focus.focus(window);
+                                cx.notify();
+                            })),
+                    )
+                }))
+                .child(
+                    div().mt_3().flex().gap_2().children(
+                        [
+                            (
+                                "imap-connect",
+                                if self.setup_pending {
+                                    "Connecting…"
+                                } else {
+                                    "Connect IMAP"
+                                },
+                            ),
+                            ("google-connect", "Connect Google"),
+                            ("account-close", "Close"),
+                        ]
+                        .map(|(id, label)| {
+                            control(id, label).on_click(cx.listener(
+                                move |inbox, _, _, cx| match id {
+                                    "account-close" => {
+                                        inbox.setup = None;
+                                        cx.notify();
+                                    }
+                                    _ => inbox.submit_setup(id == "google-connect", cx),
+                                },
+                            ))
+                        }),
+                    ),
+                )
+                .when_some(self.status.as_ref(), |form, status| {
+                    form.child(div().mt_2().child(status.clone()))
+                }),
+        )
     }
 
     /// Fetches the selected message without changing its read state.
@@ -251,6 +536,42 @@ impl Inbox {
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.automated {
+            return;
+        }
+        if self.setup.is_some() {
+            let key = &event.keystroke;
+            if key.key == "escape" {
+                self.setup = None;
+            } else if key.key == "enter" {
+                return self.submit_setup(false, cx);
+            } else if !self.setup_pending {
+                let form = self.setup.as_mut().unwrap();
+                if key.key == "tab" {
+                    form.active = (form.active + if key.modifiers.shift { 6 } else { 1 }) % 7;
+                } else {
+                    let value = &mut form.fields[form.active];
+                    if key.key == "backspace" {
+                        value.pop();
+                    } else if key.modifiers.control && key.key == "a" {
+                        value.clear();
+                    } else {
+                        let text = if key.modifiers.control && key.key == "v" {
+                            cx.read_from_clipboard().and_then(|item| item.text())
+                        } else {
+                            key.key_char.clone()
+                        };
+                        if let Some(text) = text {
+                            value.extend(
+                                text.chars()
+                                    .filter(|c| !c.is_control())
+                                    .take(1000usize.saturating_sub(value.chars().count())),
+                            );
+                        }
+                    }
+                }
+            }
+            cx.stop_propagation();
+            cx.notify();
             return;
         }
         if event.keystroke.key == "tab" {
@@ -528,8 +849,44 @@ impl Render for Inbox {
                     } else {
                         account.name.as_ref().unwrap_or(&account.email).clone()
                     };
-                    div().px_2().py_1().child(label)
+                    div().px_2().py_1().child(label).when_some(
+                        account
+                            .sync_status
+                            .as_deref()
+                            .or(account.error.as_ref().map(|_| "Sync failed")),
+                        |row, status| {
+                            row.child(div().text_color(rgb(MUTED)).child(status.to_owned()))
+                        },
+                    )
                 }))
+            })
+            .when(self.preview && self.snapshot.is_some(), |sidebar| {
+                let running =
+                    self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
+                sidebar
+                    .child(control("account-add", "Add account").on_click(cx.listener(
+                        |inbox, _, window, cx| {
+                            if !inbox.setup_pending {
+                                inbox.setup = Some(AccountForm::new());
+                                inbox.status = None;
+                            }
+                            inbox.focus.focus(window);
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        control("sync", if running { "Syncing…" } else { "Sync" })
+                            .on_click(cx.listener(|inbox, _, _, cx| inbox.start_sync(cx))),
+                    )
+                    .when_some(self.status.as_ref(), |sidebar, status| {
+                        sidebar.child(
+                            div()
+                                .px_2()
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(status.clone()),
+                        )
+                    })
             });
         let list = div()
             .w(self.list_width)
@@ -694,7 +1051,11 @@ impl Render for Inbox {
             .child(sidebar)
             .child(list)
             .child(splitter)
-            .child(self.reader(window))
+            .child(if self.setup.is_some() {
+                self.account_form(cx)
+            } else {
+                self.reader(window)
+            })
     }
 }
 
