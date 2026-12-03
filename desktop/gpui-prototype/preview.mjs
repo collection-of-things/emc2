@@ -71,7 +71,8 @@ async function launch() {
   if (process.platform !== "win32" || process.arch !== "x64" || process.argv.length !== 2)
     throw new Error("The GPUI preview requires Windows x64 and does not accept profile arguments.");
   const build = spawnSync("cargo", ["build", "--release", "--locked", "-j", "4"], {
-    cwd: home, stdio: "inherit", timeout: 900_000, windowsHide: true,
+    cwd: home, env: { ...process.env, CARGO_TARGET_DIR: path.join(home, "target") },
+    stdio: "inherit", timeout: 900_000, windowsHide: true,
   });
   if (build.status !== 0) throw new Error("The GPUI preview build failed.");
 
