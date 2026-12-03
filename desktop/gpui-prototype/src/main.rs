@@ -64,7 +64,7 @@ struct Inbox {
     view: MailView,
     action_pending: bool,
     undo: Option<Undo>,
-    confirm_trash: Option<String>,
+    confirm_trash: Option<(String, String)>,
 }
 
 struct AccountForm {
@@ -270,6 +270,12 @@ impl Inbox {
             .get(*self.rows.get(self.selected)?)
     }
 
+    fn trash_armed(&self, mail: &Summary) -> bool {
+        self.confirm_trash
+            .as_ref()
+            .is_some_and(|(id, account)| id == &mail.id && account == &mail.account_id)
+    }
+
     fn act(&mut self, action: MailAction, cx: &mut Context<Self>) {
         if !self.preview || self.action_pending {
             return;
@@ -285,10 +291,7 @@ impl Inbox {
         };
         let id = mail.id.clone();
         let account_id = mail.account_id.clone();
-        if matches!(action, MailAction::Trash) && self.confirm_trash.as_deref() != Some(id.as_str())
-        {
-            self.confirm_trash = Some(id);
-            cx.notify();
+        if matches!(action, MailAction::Trash) && !self.trash_armed(mail) {
             return;
         }
         self.confirm_trash = None;
@@ -411,15 +414,6 @@ impl Inbox {
                             MailAction::Snooze { until: 0 }
                         },
                     ),
-                    (
-                        "trash",
-                        if self.confirm_trash.as_deref() == Some(mail.id.as_str()) {
-                            "Confirm Move to Trash"
-                        } else {
-                            "Move to Trash"
-                        },
-                        MailAction::Trash,
-                    ),
                 ];
                 for (id, label, action) in actions {
                     if id == "snooze" && mail.archived {
@@ -439,13 +433,34 @@ impl Inbox {
                         },
                     )));
                 }
-                if self.confirm_trash.as_deref() == Some(mail.id.as_str()) {
-                    bar = bar.child(control("cancel-trash", "Cancel").on_click(cx.listener(
-                        |inbox, _, _, cx| {
-                            inbox.confirm_trash = None;
-                            cx.notify();
-                        },
-                    )));
+                bar = bar.child(control("trash", "Move to Trash").on_click(cx.listener(
+                    |inbox, _, _, cx| {
+                        inbox.confirm_trash = inbox
+                            .selected_mail()
+                            .map(|mail| (mail.id.clone(), mail.account_id.clone()));
+                        cx.notify();
+                    },
+                )));
+                if self.trash_armed(mail) {
+                    bar = bar.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .gap_2()
+                            .child(control("confirm-trash", "Confirm Move to Trash").on_click(
+                                cx.listener(|inbox, event: &ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        inbox.act(MailAction::Trash, cx);
+                                    }
+                                }),
+                            ))
+                            .child(control("cancel-trash", "Cancel").on_click(cx.listener(
+                                |inbox, _, _, cx| {
+                                    inbox.confirm_trash = None;
+                                    cx.notify();
+                                },
+                            ))),
+                    );
                 }
             }
         }
@@ -834,10 +849,12 @@ impl Inbox {
         }
         let strategy = match event.keystroke.key.as_str() {
             "up" => {
+                self.confirm_trash = None;
                 self.selected = self.selected.saturating_sub(1);
                 ScrollStrategy::Top
             }
             "down" => {
+                self.confirm_trash = None;
                 self.selected = (self.selected + 1).min(self.rows.len() - 1);
                 ScrollStrategy::Bottom
             }
@@ -909,6 +926,7 @@ impl Inbox {
                     return;
                 }
                 inbox.focus.focus(window);
+                inbox.confirm_trash = None;
                 inbox.selected = row;
                 if event.click_count() == 2 {
                     inbox.open_row(row, cx);
