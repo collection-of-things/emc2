@@ -1,7 +1,7 @@
 # Windows GPUI inbox prototype
 
 This standalone experiment measures the RAM cost of replacing the Emc² desktop
-frontend. It opens a read-only Needs attention view with a virtualized list and
+frontend. It opens a read-only Primary inbox view with a virtualized list and
 a resizable reader. Use Up and Down to select, Enter or double-click to open,
 and Escape to close a message.
 
@@ -18,6 +18,9 @@ writes and provider calls blocked. The native reader handles the fixture's
 headings, bold text, lists, and table. Use the main Emc² app for real mail.
 
 ## Windows result
+
+These measurements are from the earlier Needs attention prototype at
+`0c322bf`. The current Primary inbox has its own benchmark command below.
 
 | State | Electron + Node | GPUI + Node | Private RAM saved |
 | --- | ---: | ---: | ---: |
@@ -37,13 +40,14 @@ node desktop/gpui-prototype/run.mjs smoke
 node desktop/gpui-prototype/run.mjs benchmark
 ```
 
-The smoke test sends Windows keyboard input to both apps. The benchmark
-opens the same message through test controls, independent of keyboard focus.
+The smoke test sends Windows keyboard input to both apps. Add `--automated`
+after `smoke` to open the message through the benchmark's test controls without
+depending on keyboard focus.
 Leave the test windows alone until it finishes. The benchmark starts a fresh
 copy of the same Node mail service for every launch across three pairs and
 alternates launch order. The Electron window loads
 the repository's production React assets in a sandboxed wrapper with a minimal
-desktop bridge. Both windows show Needs attention at a 1440 × 900 content size
+desktop bridge. Both windows show Primary at a 1440 × 900 content size
 and open the same formatted message. The wrapper checks the rendered list and
 table before reporting readiness.
 

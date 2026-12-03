@@ -36,29 +36,21 @@ pub struct Summary {
     pub preview: String,
     pub date: u64,
     pub unread: bool,
-    pub relevance: u8,
     pub archived: bool,
     pub snoozed_until: Option<u64>,
     pub direction: Option<String>,
     pub inbox_tab: String,
-    pub inbox_tab_override: Option<String>,
     pub handled: Option<serde::de::IgnoredAny>,
-    #[serde(default)]
-    pub pinned: bool,
 }
 
-/// Checks the same Primary criteria for the synthetic inbox.
+/// Checks the same Primary inbox criteria for the synthetic mailbox.
 impl Summary {
-    pub fn needs_attention(&self) -> bool {
+    pub fn in_primary_inbox(&self) -> bool {
         !self.archived
             && self.snoozed_until.is_none()
             && self.direction.as_deref() != Some("sent")
             && self.handled.is_none()
             && self.inbox_tab == "primary"
-            && (self.unread
-                || self.relevance == 3
-                || self.pinned
-                || self.inbox_tab_override.as_deref() == Some("primary"))
     }
 }
 
