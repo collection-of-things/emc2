@@ -74,7 +74,14 @@ const server = await startServer(callbackPort, undefined, undefined, undefined, 
 const [handle] = server.listeners("request");
 server.removeListener("request", handle);
 server.on("request", (request, response) => {
-  const route = new URL(request.url, "http://127.0.0.1").pathname;
+  let route;
+  try {
+    route = new URL(request.url, "http://127.0.0.1").pathname;
+  } catch {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end('{"error":"Invalid request target."}');
+    return;
+  }
   const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
   const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
   const api = route.startsWith("/api/") && route.slice(5);

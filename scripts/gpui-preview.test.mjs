@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
@@ -18,6 +19,13 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     assert.equal(existsSync(path.join(database, "key")), false);
     assert.equal((await fetch(`${origin}/api/state`, { signal: AbortSignal.timeout(5_000) })).status, 403);
     assert.equal((await request("state", { headers: { Origin: "https://example.test" } })).status, 403);
+    const invalidTarget = await new Promise((resolve, reject) => {
+      httpRequest(origin, { path: "//[", signal: AbortSignal.timeout(5_000) }, response => {
+        response.resume();
+        resolve(response.statusCode);
+      }).on("error", reject).end();
+    });
+    assert.equal(invalidTarget, 400);
 
     const { messages } = await (await request("state")).json();
     assert.equal(messages.length, 1);
