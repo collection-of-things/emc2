@@ -43,6 +43,7 @@ google.gmail = () => ({ users: {
 
 const accountId = randomUUID();
 const id = `${accountId}:inbox/1`;
+const fixtureDate = "Wed, 02 Dec 2026 12:00:00 +0000";
 const body = "This is cached synthetic mail. The preview has not opened or connected a real account.";
 const unavailable = async () => { throw new Error("Unavailable in the synthetic preview."); };
 const excluded = new Set();
@@ -53,7 +54,7 @@ for (const provider of Object.keys(providers)) {
       if (account.id === accountId) return cached && !excluded.has(cached.id) ? [cached] : [];
       await new Promise(resolve => setTimeout(resolve, 400));
       const incoming = await parse(account, "1", Buffer.from(
-        `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nSubject: Synthetic sync\r\n\r\n${body}`
+        `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nDate: ${fixtureDate}\r\nSubject: Synthetic sync\r\n\r\n${body}`
       ), true);
       const existing = get("mail", incoming.id);
       return excluded.has(incoming.id) ? [] : [existing ?? incoming];
@@ -72,7 +73,7 @@ transaction(() => {
   put("account", accountId, { id: accountId, email: "preview@example.test", provider: "imap", credentials: {} });
   put("mail", id, {
     id, accountId, remoteId: "1", sender: "Example Sender", address: "sender@example.test",
-    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.now(),
+    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.parse(fixtureDate),
     preview: body, body, html: `<h2>Welcome to the GPUI preview</h2><p>${body}</p>`,
     unread: true, archived: false, category: "important", relevance: 3, snoozedUntil: null, reason: "",
   });
@@ -82,7 +83,14 @@ const server = await startServer(callbackPort, undefined, undefined, undefined, 
 const [handle] = server.listeners("request");
 server.removeListener("request", handle);
 server.on("request", (request, response) => {
-  const route = new URL(request.url, "http://127.0.0.1").pathname;
+  let route;
+  try {
+    route = new URL(request.url, "http://127.0.0.1").pathname;
+  } catch {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end('{"error":"Invalid request target."}');
+    return;
+  }
   const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
   const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
   const api = route.startsWith("/api/") && route.slice(5);
