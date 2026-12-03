@@ -2923,6 +2923,15 @@ token and CSRF guards with a fresh encrypted synthetic profile; it does not
 open saved profiles or replace the default Electron launch. The benchmark
 harness remains separate.
 
+The native reader requests an account/version-bound view of the body from the
+desktop-token-authenticated API. The service applies the shared HTML allowlist
+and privacy rules and returns native text and formatting data, not raw HTML.
+Remote images use the existing message-scoped proxy without a referrer; native
+links go to the system browser after HTTP(S) validation. The preview stores only
+its normal image preference in local app data. Privacy starts off, and its
+separate image override resets when Privacy is toggled. See
+[ADR 0151](adr/0151-native-desktop-reader.md).
+
 The standalone read-only prototype and reproducible comparison are in
 [desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
 three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic
@@ -2934,8 +2943,8 @@ message in both apps. The GPUI smoke also opened the next row and a Windows
 pointer check verified that the pane divider moved.
 
 The Electron baseline runs the production React renderer inside a test wrapper.
-The prototype renders a small native HTML subset. The figures describe this
-Windows inbox workload, without installed-app, live sync, or full reader
+The prototype renders a native subset of shared mail formatting. The figures
+describe the earlier Windows inbox workload, without installed-app, live sync, or full reader
 parity evidence.
 
 ## Workspace proposal refresh memory

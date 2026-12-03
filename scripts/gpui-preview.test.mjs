@@ -26,6 +26,14 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     assert.match(id, /:inbox\/1$/);
     const body = `messages/${encodeURIComponent(id)}/body?${new URLSearchParams({ accountId, contentVersion })}`;
     assert.equal((await (await request(body)).json()).mail.id, id);
+    const native = await (await request(body + "&view=native")).json();
+    assert.equal(native.nodes[0].tag, "h2");
+    assert.equal(native.nodes[0].children[0].text, "Welcome to the GPUI preview");
+    assert.equal(native.html, undefined);
+    const hidden = await (await request(body + "&view=native&privacy=1")).json();
+    assert.notEqual(hidden.sender, native.sender);
+    assert.notEqual(hidden.address, native.address);
+    assert.equal((await request(body.replace(contentVersion, "stale") + "&view=native")).status, 409);
 
     const write = {
       method: "PUT",
