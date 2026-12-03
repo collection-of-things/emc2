@@ -32,7 +32,9 @@ The synthetic service dispatches scheduled sends without network access.
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.
 Reopening a draft rebuilds editable ranges; an unchanged body keeps its
-original saved representation.
+original saved representation. Blank lines around quotes and lists survive
+that round trip. Editing linked text updates its destination or removes the
+link if the new text is not an allowed URL.
 
 Use **New message** or `c` to write a synthetic message.
 The fields use GPUI's platform text input for typing and IME, with
