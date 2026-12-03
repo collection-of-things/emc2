@@ -1,10 +1,149 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy)]
+pub enum Format {
+    Bold,
+    Italic,
+    Underline,
+    Link,
+    Bullets,
+    Numbers,
+    Quote,
+}
+
+pub fn format_selection(
+    text: &str,
+    selection: std::ops::Range<usize>,
+    format: Format,
+) -> Option<(String, String)> {
+    let selected = text.get(selection.clone())?;
+    if selected.is_empty() {
+        return None;
+    }
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\n', "<br>")
+    };
+    let before = &text[..selection.start];
+    let after = &text[selection.end..];
+    let escaped = escape(selected);
+    let tag = match format {
+        Format::Bold => "strong",
+        Format::Italic => "em",
+        Format::Underline => "u",
+        Format::Link => {
+            if selected.len() > 2048
+                || selected
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || ch.is_control())
+            {
+                return None;
+            }
+            let url = url::Url::parse(selected).ok()?;
+            if !matches!(url.scheme(), "http" | "https" | "mailto")
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return None;
+            }
+            let plain = if url.as_str() == selected {
+                text.to_owned()
+            } else {
+                format!("{before}{selected} ({url}){after}")
+            };
+            return Some((
+                plain,
+                format!(
+                    "{}<a href=\"{}\">{escaped}</a>{}",
+                    escape(before),
+                    escape(url.as_str()),
+                    escape(after)
+                ),
+            ));
+        }
+        Format::Bullets | Format::Numbers | Format::Quote => {
+            let mut plain = before.to_owned();
+            if !plain.is_empty() && !plain.ends_with('\n') {
+                plain.push('\n');
+            }
+            let tag = match format {
+                Format::Bullets => "ul",
+                Format::Numbers => "ol",
+                _ => "blockquote",
+            };
+            let mut html = format!("{}<{tag}>", escape(before));
+            for (i, line) in selected.split('\n').enumerate() {
+                if i > 0 && matches!(format, Format::Quote) {
+                    html.push_str("<br>");
+                }
+                match format {
+                    Format::Bullets => plain.push_str("- "),
+                    Format::Numbers => plain.push_str(&format!("{}. ", i + 1)),
+                    _ => plain.push_str("> "),
+                }
+                plain.push_str(line);
+                plain.push('\n');
+                if matches!(format, Format::Quote) {
+                    html.push_str(&escape(line));
+                } else {
+                    html.push_str(&format!("<li>{}</li>", escape(line)));
+                }
+            }
+            html.push_str(&format!("</{tag}>"));
+            if after.is_empty() {
+                plain.pop();
+            }
+            plain.push_str(after);
+            html.push_str(&escape(after));
+            return Some((plain, html));
+        }
+    };
+    Some((
+        text.to_owned(),
+        format!(
+            "{}<{tag}>{escaped}</{tag}>{}",
+            escape(before),
+            escape(after)
+        ),
+    ))
+}
+
 #[derive(Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Content {
     pub to: Vec<String>,
     pub subject: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cc: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bcc: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub filename: String,
+    pub content_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -21,20 +160,11 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub fn is_plain(&self) -> bool {
-        !self.extra.keys().any(|key| {
-            matches!(
-                key.as_str(),
-                "cc" | "bcc"
-                    | "html"
-                    | "attachments"
-                    | "inReplyTo"
-                    | "threadId"
-                    | "references"
-                    | "invitation"
-                    | "calendarContext"
-            )
-        })
+    pub fn is_supported(&self) -> bool {
+        !self
+            .extra
+            .keys()
+            .any(|key| matches!(key.as_str(), "invitation" | "calendarContext"))
     }
 }
 
@@ -90,6 +220,25 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn formatted_selection_uses_canonical_markup_and_matching_plain_text() {
+        assert_eq!(
+            format_selection("a<&z", 1..3, Format::Bold),
+            Some(("a<&z".into(), "a<strong>&lt;&amp;</strong>z".into()))
+        );
+        assert_eq!(
+            format_selection("one\ntwo", 0..7, Format::Numbers),
+            Some((
+                "1. one\n2. two".into(),
+                "<ol><li>one</li><li>two</li></ol>".into()
+            ))
+        );
+        assert_eq!(
+            format_selection("javascript:alert(1)", 0..19, Format::Link),
+            None
+        );
+    }
 
     #[test]
     fn draft_listing_loads_each_account_and_preserves_its_identity() {
@@ -182,6 +331,8 @@ pub(crate) struct Enqueue<'a> {
     pub source_draft_id: &'a str,
     pub source_revision: u64,
     pub payload: Payload<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_at: Option<u64>,
 }
 
 #[derive(Serialize)]

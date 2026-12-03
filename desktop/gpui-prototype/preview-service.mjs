@@ -95,14 +95,15 @@ server.on("request", (request, response) => {
     response.end('{"error":"Invalid request target."}');
     return;
   }
-  const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
-  const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
+  const read = /^(?:state|csrf|compose-preferences|messages\/search|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
+  const write = /^(?:accounts\/imap|accounts\/[^/]+\/attachments|oauth\/google\/start|sync|inbox-autopilot|messages\/[^/]+\/(?:undo|forward)|outbox\/[^/]+\/reschedule)$/;
   const api = route.startsWith("/api/") && route.slice(5);
   const drafts = api && /^accounts\/[^/]+\/drafts(?:\/[^/]+)?$/.test(api);
   if (api && (request.method === "GET" && (read.test(api) || drafts || api === "outbox") ||
-    request.method === "POST" && (write.test(api) || api === "send" || api === "messages/batch" || /^messages\/[^/]+\/undo$/.test(api) || (drafts && api.endsWith("/drafts"))) ||
+    request.method === "POST" && (write.test(api) || api === "send" || api === "messages/batch" || (drafts && api.endsWith("/drafts"))) ||
     request.method === "PATCH" && /^messages\/[^/]+$/.test(api) ||
-    request.method === "PUT" && (api === "inbox-autopilot" || (drafts && !api.endsWith("/drafts"))))) return handle(request, response);
+    request.method === "PUT" && (api === "inbox-autopilot" || api === "compose-preferences" || (drafts && !api.endsWith("/drafts"))) ||
+    request.method === "DELETE" && ((drafts && !api.endsWith("/drafts")) || /^outbox\/[^/]+$/.test(api)))) return handle(request, response);
   response.writeHead(403, { "Content-Type": "application/json" });
   response.end('{"error":"Unavailable in the synthetic preview."}');
 });

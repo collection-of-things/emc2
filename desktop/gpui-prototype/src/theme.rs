@@ -74,6 +74,17 @@ const BRAND: &str = "brand/lockup-lumen.svg";
 
 fn icon_markup(name: &str) -> Option<&'static str> {
     Some(match name {
+        "search" => "<circle cx='10' cy='10' r='6'/><path d='m14.5 14.5 5 5'/>",
+        "more" => "<path d='M5 12h.01m7 0h.01m7 0h.01' stroke-width='3'/>",
+        "star" => {
+            "<path d='m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z'/>"
+        }
+        "reply" => "<path d='m9 5-6 6 6 6m-6-6h9c5 0 8 3 8 8'/>",
+        "prev" => "<path d='m6 15 6-6 6 6'/>",
+        "next" => "<path d='m6 9 6 6 6-6'/>",
+        "check" => "<path d='m6 12 4 4 8-8'/>",
+        "filter" => "<path d='M3 6h18M6 12h12m-9 6h6'/>",
+        "forward" => "<path d='m14 5 7 7-7 7m7-7H3'/>",
         "today" => "<path d='m5 12 4 4L19 6'/>",
         "calendar" => {
             "<rect x='3' y='5' width='18' height='16' rx='2'/><path d='M3 10h18M8 3v4m8-4v4'/>"
