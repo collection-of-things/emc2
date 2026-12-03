@@ -46,12 +46,19 @@ pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
 pub const SPLITTER_WIDTH: f32 = 5.;
 pub const ROW_INSET: f32 = 16.;
-pub const COMPOSE_BODY_MIN: f32 = 124.;
+pub const COMPOSE_BODY_MIN: f32 = 180.;
 pub const COMPOSE_LABEL_WIDTH: f32 = 74.;
 pub const COMPOSE_WIDTH: f32 = 720.;
+pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
+pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;
 pub const COMPOSE_HEIGHT: f32 = 700.;
 pub const COMPOSE_MARGIN: f32 = 20.;
 pub const DIALOG_RADIUS: f32 = 14.;
+pub const TRASH_DIALOG_WIDTH: f32 = 520.;
+pub const ICON_SIZE: f32 = 16.;
+pub const ICON_CELL: f32 = 32.;
+pub const DANGER: u32 = 0xffa9b4;
+pub const BACKDROP: u32 = 0x000000a6;
 
 pub fn relative_date(date: u64, now: u64) -> String {
     let minutes = now.saturating_sub(date) / 60_000;
@@ -65,13 +72,66 @@ pub fn relative_date(date: u64, now: u64) -> String {
 
 const BRAND: &str = "brand/lockup-lumen.svg";
 
+fn icon_markup(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "today" => "<path d='m5 12 4 4L19 6'/>",
+        "calendar" => {
+            "<rect x='3' y='5' width='18' height='16' rx='2'/><path d='M3 10h18M8 3v4m8-4v4'/>"
+        }
+        "projects" => "<path d='M3 19V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v11z'/>",
+        "agents" => "<path d='M12 3c0 6 3 9 9 9-6 0-9 3-9 9 0-6-3-9-9-9 6 0 9-3 9-9Z'/>",
+        "contacts" | "accounts" => {
+            "<circle cx='12' cy='8' r='3'/><path d='M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2'/>"
+        }
+        "inbox" | "cached" => "<path d='M4 4h16l2 11v5H2v-5L4 4Zm-2 11h6l1 2h6l1-2h6'/>",
+        "drafts" => "<path d='M13 3H5v18h14V9zm0 0v6h6M8 13h8m-8 4h8'/>",
+        "done" => "<circle cx='12' cy='12' r='9'/><path d='m8 12 3 3 5-6'/>",
+        "archive" => {
+            "<rect x='3' y='3' width='18' height='5' rx='1'/><path d='M5 8v13h14V8m-9 4h4'/>"
+        }
+        "sent" => "<path d='m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13'/>",
+        "snooze" => "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>",
+        "add" => "<path d='M12 5v14M5 12h14'/>",
+        "sync" => {
+            "<path d='M20 7v5h-5M4 17v-5h5m-5 0a8 8 0 0 1 14-6l2 2M4 16l2 2a8 8 0 0 0 14-6'/>"
+        }
+        "eye" => {
+            "<path d='M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z'/><circle cx='12' cy='12' r='3'/>"
+        }
+        "image" => {
+            "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8' cy='8' r='1.5'/><path d='m21 15-5-5-7 8-3-3-3 3'/>"
+        }
+        "back" => "<path d='m10 5-7 7 7 7M3 12h18'/>",
+        "read" => "<path d='M3 8l9-5 9 5v12H3zm0 1 9 6 9-6'/>",
+        "trash" => "<path d='M3 6h18m-16 0 1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7'/>",
+        "undo" => "<path d='m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10h-3'/>",
+        "close" => "<path d='m6 6 12 12M18 6 6 18'/>",
+        "chevron" => "<path d='m6 9 6 6 6-6'/>",
+        _ => return None,
+    })
+}
+
+pub fn icon(name: &'static str) -> gpui::Svg {
+    svg()
+        .path(SharedString::from(format!("icon/{name}")))
+        .size(px(ICON_SIZE))
+        .flex_none()
+        .text_color(rgb(INK))
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok((path == BRAND).then(|| {
-            Cow::Borrowed(include_bytes!("../../../public/brand/lockup-lumen.svg").as_slice())
-        }))
+        Ok(if path == BRAND {
+            Some(Cow::Borrowed(
+                include_bytes!("../../../public/brand/lockup-lumen.svg").as_slice(),
+            ))
+        } else {
+            path.strip_prefix("icon/").and_then(icon_markup).map(|markup| Cow::Owned(
+                format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>{markup}</svg>").into_bytes()
+            ))
+        })
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {

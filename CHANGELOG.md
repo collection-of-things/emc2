@@ -20,7 +20,7 @@ unversioned history without treating it as a release record.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
 - The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
-- The native preview now uses the Electron app's Graphite layout: a branded source rail, Inbox category tabs, one toolbar for Privacy and Images, and a right-side composer that keeps the mail list visible.
+- The native Graphite preview adds icon navigation and Privacy/Image controls, full-width date-grouped mail, reader metadata and icon actions, a floating composer, and a keyboard-accessible Trash confirmation.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 - Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
 

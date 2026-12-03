@@ -31,10 +31,11 @@ content can be shown.
 
 The preview uses the dark Graphite shell with a branded rail and a shared
 Privacy/Images toolbar. The Inbox fills the workspace until a reader,
-account form or composer opens beside it. Tab through the Inbox categories,
+or account form opens beside it. Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
-control. **New message** opens the plain-text composer on the right;
-**Drafts / Outbox** opens the same panel with saved drafts and delivery status.
+control. **New message** opens the floating plain-text composer;
+**Drafts** opens saved drafts and Outbox status in the same card. **Send**
+queues delivery. Trash has a confirmation with Escape to cancel.
 Sync is at the bottom of the rail. For now, the Workspace labels and account
 list are informational; search, advanced filters and other Electron-only
 surfaces are not present in the preview.
