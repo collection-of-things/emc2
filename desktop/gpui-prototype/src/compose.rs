@@ -11,6 +11,178 @@ pub enum Format {
     Quote,
 }
 
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\n', "<br>")
+}
+
+#[derive(Clone)]
+enum Run {
+    Text(String, Vec<Format>),
+    Markup(String, String),
+}
+
+impl Run {
+    fn plain(&self) -> &str {
+        match self {
+            Self::Text(text, _) | Self::Markup(text, _) => text,
+        }
+    }
+
+    fn html(&self) -> String {
+        match self {
+            Self::Markup(_, html) => html.clone(),
+            Self::Text(text, formats) => formats.iter().rev().fold(escape(text), |html, format| {
+                let tag = match format {
+                    Format::Bold => "strong",
+                    Format::Italic => "em",
+                    Format::Underline => "u",
+                    _ => unreachable!(),
+                };
+                format!("<{tag}>{html}</{tag}>")
+            }),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct FormattedBody {
+    runs: Vec<Run>,
+    pub plain: String,
+    pub html: String,
+}
+
+impl FormattedBody {
+    pub fn saved(plain: String, html: String) -> Self {
+        Self {
+            runs: vec![Run::Markup(plain.clone(), html.clone())],
+            plain,
+            html,
+        }
+    }
+
+    pub fn apply(
+        prior: Option<&Self>,
+        text: &str,
+        range: std::ops::Range<usize>,
+        format: Format,
+    ) -> Option<Self> {
+        if prior.is_some_and(|body| body.plain != text) {
+            return None;
+        }
+        let (plain, html) = format_selection(text, range.clone(), format)?;
+        let base = [Run::Text(text.to_owned(), Vec::new())];
+        let runs = prior.map_or(base.as_slice(), |body| &body.runs);
+        let mut groups = [Vec::new(), Vec::new(), Vec::new()];
+        let mut start = 0;
+        for run in runs {
+            let end = start + run.plain().len();
+            let left = range.start.clamp(start, end) - start;
+            let right = range.end.clamp(start, end) - start;
+            match run {
+                Run::Text(value, formats) => {
+                    for (group, chunk) in groups.iter_mut().zip([
+                        &value[..left],
+                        &value[left..right],
+                        &value[right..],
+                    ]) {
+                        if !chunk.is_empty() {
+                            group.push(Run::Text(chunk.to_owned(), formats.clone()));
+                        }
+                    }
+                }
+                Run::Markup(_, _) if end <= range.start => groups[0].push(run.clone()),
+                Run::Markup(_, _) if start >= range.end => groups[2].push(run.clone()),
+                Run::Markup(_, _) => return None,
+            }
+            start = end;
+        }
+        let [mut before, mut selected, after] = groups;
+        if matches!(format, Format::Bold | Format::Italic | Format::Underline) {
+            for run in &mut selected {
+                if let Run::Text(_, formats) = run {
+                    formats.push(format);
+                }
+            }
+            before.extend(selected);
+        } else {
+            // Preserve the selected inline runs inside a link, quote or list.
+            let prefix = &text[..range.start];
+            let suffix = &text[range.end..];
+            let mut inner = html
+                .strip_prefix(&escape(prefix))?
+                .strip_suffix(&escape(suffix))?
+                .to_owned();
+            let mut lines = vec![String::new()];
+            for run in &selected {
+                let Run::Text(value, formats) = run else {
+                    return None;
+                };
+                for (index, part) in value.split('\n').enumerate() {
+                    if index > 0 {
+                        lines.push(String::new());
+                    }
+                    lines
+                        .last_mut()?
+                        .push_str(&Run::Text(part.to_owned(), formats.clone()).html());
+                }
+            }
+            let original = match format {
+                Format::Bullets | Format::Numbers => text[range]
+                    .split('\n')
+                    .map(|line| format!("<li>{}</li>", escape(line)))
+                    .collect::<String>(),
+                _ => escape(&text[range]),
+            };
+            let replacement = match format {
+                Format::Bullets | Format::Numbers => lines
+                    .iter()
+                    .map(|line| format!("<li>{line}</li>"))
+                    .collect::<String>(),
+                _ => lines.join("<br>"),
+            };
+            let start_tag = inner.find('>')? + 1;
+            let end_tag = inner.rfind("</")?;
+            if inner[start_tag..end_tag] != original {
+                return None;
+            }
+            inner.replace_range(start_tag..end_tag, &replacement);
+            let changed = plain.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            before.push(Run::Markup(changed.to_owned(), inner));
+        }
+        before.extend(after);
+        let html = before.iter().map(Run::html).collect();
+        Some(Self {
+            runs: before,
+            plain,
+            html,
+        })
+    }
+
+    pub fn marks(&self) -> Vec<(std::ops::Range<usize>, Vec<Format>)> {
+        let mut start = 0;
+        let mut marks = Vec::new();
+        for run in &self.runs {
+            let end = start + run.plain().len();
+            if let Run::Text(_, formats) = run
+                && !formats.is_empty()
+            {
+                marks.push((start..end, formats.clone()));
+            } else if let Run::Markup(_, html) = run
+                && html.starts_with("<a ")
+                && html.ends_with("</a>")
+            {
+                marks.push((start..end, vec![Format::Link]));
+            }
+            start = end;
+        }
+        marks
+    }
+}
+
 pub fn format_selection(
     text: &str,
     selection: std::ops::Range<usize>,
@@ -20,13 +192,6 @@ pub fn format_selection(
     if selected.is_empty() {
         return None;
     }
-    let escape = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\n', "<br>")
-    };
     let before = &text[..selection.start];
     let after = &text[selection.end..];
     let escaped = escape(selected);
@@ -253,6 +418,25 @@ mod tests {
                 "> first\nsecond".into(),
                 "<blockquote>first<br></blockquote>second".into()
             ))
+        );
+    }
+
+    #[test]
+    fn formatting_another_range_preserves_prior_inline_and_block_styles() {
+        let first = FormattedBody::apply(None, "first second", 0..5, Format::Bold).unwrap();
+        let second =
+            FormattedBody::apply(Some(&first), &first.plain, 3..12, Format::Italic).unwrap();
+        assert_eq!(
+            second.html,
+            "<strong>fir</strong><strong><em>st</em></strong><em> second</em>"
+        );
+        let quote = FormattedBody::apply(Some(&first), &first.plain, 0..5, Format::Quote).unwrap();
+        assert_eq!(quote.plain, "> first\n second");
+        let after =
+            FormattedBody::apply(Some(&quote), &quote.plain, 9..15, Format::Underline).unwrap();
+        assert_eq!(
+            after.html,
+            "<blockquote><strong>first</strong></blockquote> <u>second</u>"
         );
     }
 

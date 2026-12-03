@@ -25,6 +25,9 @@ same service as Electron for batch actions, pins and forwards. Select all
 selects at most 200 visible messages. The compose card supports attachment
 uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
 [ADR 0157](adr/0157-native-preview-mail-controls.md) for scope and differences.
+Active search reruns when the mail cursor changes. During the undo delay,
+**Undo send** removes the pending Outbox entry and restores the draft.
+The synthetic service dispatches scheduled sends without network access.
 
 Use **New message** or `c` to write a synthetic message.
 The fields use GPUI's platform text input for typing and IME, with
