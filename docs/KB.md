@@ -2932,6 +2932,12 @@ its normal image preference in local app data. Privacy starts off, and its
 separate image override resets when Privacy is toggled. See
 [ADR 0151](adr/0151-native-desktop-reader.md).
 
+Native account setup uses the existing IMAP validation and Google OAuth
+launch/callback routes with process-local synthetic providers. The preview
+binds to the registered desktop callback port (32145), so close Electron
+before launching it. Sync progress and mail changes come from authenticated
+cursor refreshes; the benchmark does not poll after its initial load.
+
 The standalone read-only prototype and reproducible comparison are in
 [desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
 three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic

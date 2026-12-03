@@ -26,7 +26,7 @@ function processExit(child) {
   });
 }
 
-export async function startPreviewService() {
+export async function startPreviewService(registeredCallback = false) {
   const loader = import.meta.resolve("tsx");
   const profile = prepareIsolatedProfile();
   const token = randomBytes(32).toString("hex");
@@ -43,7 +43,8 @@ export async function startPreviewService() {
   try {
     child = fork(fileURLToPath(new URL("preview-service.mjs", import.meta.url)), {
       cwd: profile.directory,
-      env: { ...systemEnv, MAIL_DATA_KEY: profile.key, MAIL_DESKTOP_TOKEN: token },
+      env: { ...systemEnv, MAIL_DATA_KEY: profile.key, MAIL_DESKTOP_TOKEN: token,
+        EMC2_PREVIEW_REGISTERED_CALLBACK: registeredCallback ? "1" : "0" },
       execArgv: ["--import", loader],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       windowsHide: true,
@@ -85,7 +86,7 @@ async function launch() {
   process.once("SIGTERM", interrupt);
   let service, client, closed;
   try {
-    service = await startPreviewService();
+    service = await startPreviewService(true);
     client = spawn(path.join(home, "target", "release", "emc2-gpui-prototype.exe"), [], {
       cwd: home,
       env: {
