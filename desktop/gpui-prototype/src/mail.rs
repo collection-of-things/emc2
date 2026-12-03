@@ -355,7 +355,7 @@ impl MailApi {
         csrf: &str,
         draft: &crate::compose::Draft,
         schedule_at: Option<u64>,
-    ) -> Result<()> {
+    ) -> Result<crate::compose::Outbox> {
         let receipt: crate::compose::QueueReceipt = self.write(
             "POST",
             "send",
@@ -371,7 +371,7 @@ impl MailApi {
             },
         )?;
         if receipt.queued {
-            Ok(())
+            Ok(receipt.entry)
         } else {
             Err("Queue acknowledgement missing.".into())
         }
@@ -455,6 +455,14 @@ impl MailApi {
 
     pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
         self.get("outbox", &[])
+    }
+    pub fn undo_send(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.write(
+            "POST",
+            &format!("outbox/{id}/edit"),
+            csrf,
+            &serde_json::json!({}),
+        )
     }
     pub fn act(
         &self,

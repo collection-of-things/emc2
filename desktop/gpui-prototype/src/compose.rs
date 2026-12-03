@@ -195,6 +195,20 @@ pub struct Outbox {
     pub source_draft_id: String,
     pub state: Delivery,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub due_at: u64,
+    #[serde(default)]
+    pub review: bool,
+    pub scheduled_for: Option<u64>,
+}
+
+impl Outbox {
+    pub fn can_undo_send(&self, now: u64) -> bool {
+        self.state == Delivery::Pending
+            && !self.review
+            && self.scheduled_for.is_none()
+            && self.due_at > now
+    }
 }
 
 pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static str> {
@@ -294,6 +308,7 @@ mod tests {
 #[derive(Deserialize)]
 pub(crate) struct QueueReceipt {
     pub queued: bool,
+    pub entry: Outbox,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]

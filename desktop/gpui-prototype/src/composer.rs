@@ -346,6 +346,90 @@ impl Inbox {
         cx.notify();
     }
 
+    fn undo_send(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let form = self.composer.as_mut().unwrap();
+        if form.busy
+            || form.dirty(&self.compose_inputs, cx)
+            || !form
+                .outbox
+                .iter()
+                .any(|entry| entry.id == id && entry.can_undo_send(now_millis()))
+        {
+            return;
+        }
+        form.busy = true;
+        let api = self.api.clone();
+        let csrf = snapshot.csrf.clone();
+        let window = window.window_handle();
+        let work = cx
+            .background_executor()
+            .spawn(async move { api.undo_send(&csrf, &id) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                let form = inbox.composer.as_mut().unwrap();
+                form.busy = false;
+                match result {
+                    Ok(draft) => {
+                        let fields = [
+                            draft.content.to.join(", "),
+                            draft.content.subject.clone(),
+                            draft.content.body.clone(),
+                            draft.content.cc.join(", "),
+                            draft.content.bcc.join(", "),
+                        ];
+                        form.account = draft.account_id.clone();
+                        form.blocked = draft.send_unknown;
+                        form.status = if form.blocked {
+                            "Delivery unknown — draft is read-only. Do not resend."
+                        } else {
+                            "Send cancelled before submission."
+                        }
+                        .into();
+                        form.load_extras(&draft.content);
+                        form.set_draft(Some(draft));
+                        form.drafts_open = false;
+                        inbox.set_compose_text(fields, cx);
+                        let focus = inbox.compose_inputs[0].read(cx).focus.clone();
+                        cx.defer(move |cx| {
+                            let _ = window.update(cx, |_, window, _| focus.focus(window));
+                        });
+                    }
+                    Err(_) => {
+                        form.status = "Undo not confirmed. Check Outbox before trying again.".into()
+                    }
+                }
+                inbox.refresh_composer(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn undo_send_control(
+        &self,
+        form: &Composer,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if form.busy || form.dirty(&self.compose_inputs, cx) {
+            return None;
+        }
+        let entry = form
+            .outbox
+            .iter()
+            .rev()
+            .find(|entry| entry.can_undo_send(now_millis()))?;
+        let id = entry.id.clone();
+        Some(compose_button("undo-send", "Undo send").on_click(
+            cx.listener(move |inbox, _, window, cx| inbox.undo_send(id.clone(), window, cx)),
+        ))
+    }
+
     pub fn compose_minimized(&self) -> bool {
         self.composer.as_ref().is_some_and(|form| form.minimized)
     }
@@ -714,7 +798,17 @@ impl Inbox {
                         form.set_draft(Some(draft));
                         form.status = match delivery {
                             None => "Draft saved".into(),
-                            Some(Ok(())) => {
+                            Some(Ok(entry)) => {
+                                let remaining = entry.due_at.saturating_sub(now_millis());
+                                if entry.can_undo_send(now_millis()) {
+                                    let executor = cx.background_executor().clone();
+                                    cx.spawn(async move |this, cx| {
+                                        executor.timer(Duration::from_millis(remaining)).await;
+                                        this.update(cx, |_, cx| cx.notify()).ok();
+                                    }).detach();
+                                }
+                                form.outbox.retain(|item| item.id != entry.id);
+                                form.outbox.push(entry);
                                 form.set_draft(None);
                                 "Queued. Check Outbox for delivery.".into()
                             }
@@ -1255,6 +1349,7 @@ impl Inbox {
                     } else {
                         form.status.clone()
                     }))
+                    .children(self.undo_send_control(form, cx))
             });
         if !form.drafts_open || form.minimized {
             return panel;
@@ -1268,7 +1363,8 @@ impl Inbox {
                 "Working…".into()
             } else {
                 form.status.clone()
-            }));
+            }))
+            .children(self.undo_send_control(form, cx));
         panel = panel.child(
             div()
                 .mt_4()
