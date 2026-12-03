@@ -788,6 +788,9 @@ impl Inbox {
             mail.account_id.clone(),
             mail.content_version.clone(),
         );
+        if !self.has_detail_pane() {
+            self.scroll.scroll_to_item(row, ScrollStrategy::Center);
+        }
         self.selected = row;
         self.open = Some(row);
         self.confirm_trash = None;
@@ -1013,6 +1016,10 @@ impl Inbox {
         };
         self.scroll.scroll_to_item(self.selected, strategy);
         cx.notify();
+    }
+
+    fn has_detail_pane(&self) -> bool {
+        self.open.is_some() || self.setup.is_some() || self.composer.is_some()
     }
 
     fn max_list_width(window: &Window) -> Pixels {
@@ -1680,7 +1687,7 @@ impl Render for Inbox {
                 );
             });
         }
-        let split = self.open.is_some() || self.setup.is_some() || self.composer.is_some();
+        let split = self.has_detail_pane();
         let list_width = self.split_list_width(window);
         let list = div()
             .when(split, |list| list.w(list_width).flex_none())

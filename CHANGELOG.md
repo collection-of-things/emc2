@@ -32,6 +32,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
+- Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
 - Body search results no longer vanish while opening or refreshing mail revalidates their changed content version.
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
