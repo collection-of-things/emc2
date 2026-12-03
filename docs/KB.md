@@ -9,6 +9,9 @@ Inbox categories read the existing snapshot's `inboxTab`. New message and
 Drafts / Outbox open the docked composer, and Sync lives in the rail footer.
 Mail actions target the highlighted row, even if another message is open
 beside it. See ADR 0156 for remaining layout differences.
+Clicking a different Inbox category, Snoozed, or Done returns focus to the
+list. Opening a message from the full-width list keeps the opened row
+visible when the list switches to taller cards.
 
 ## GPUI preview compose and Outbox
 
