@@ -1,9 +1,9 @@
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{env, error::Error, time::Duration};
+use std::{env, error::Error, fmt::Write, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-/// Talks to the per-run loopback service that the prototype launcher owns.
+/// Talks to the per-run loopback service that the launcher owns.
 #[derive(Clone)]
 pub struct MailApi {
     port: u16,
@@ -20,7 +20,8 @@ pub struct Snapshot {
 
 #[derive(Deserialize)]
 pub struct Account {
-    pub name: String,
+    pub name: Option<String>,
+    pub email: String,
 }
 
 /// Stores envelope data. The body arrives only when a message is opened.
@@ -43,7 +44,7 @@ pub struct Summary {
     pub handled: Option<serde::de::IgnoredAny>,
 }
 
-/// Checks the same Primary inbox criteria for the synthetic mailbox.
+/// Checks the Primary inbox criteria for the mail snapshot.
 impl Summary {
     pub fn in_primary_inbox(&self) -> bool {
         !self.archived
@@ -66,12 +67,12 @@ struct BodyResponse {
 }
 
 impl MailApi {
-    /// A launch without the synthetic service cannot reach an existing profile.
+    /// Connects only to the explicit launcher's authenticated loopback session.
     pub fn from_launcher() -> Result<Self> {
         let port: u16 = env::var("EMC2_PROTOTYPE_PORT")?.parse()?;
         let token = env::var("MAIL_DESKTOP_TOKEN")?;
         if port == 0 || token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("Use the synthetic inbox launcher.".into());
+            return Err("Use the GPUI preview or benchmark launcher.".into());
         }
         let client = ureq::Agent::config_builder()
             .proxy(None)
@@ -93,14 +94,8 @@ impl MailApi {
 
     /// Fetches a body tied to the exact summary the inbox displayed.
     pub fn body(&self, id: &str, account: &str, version: &str) -> Result<Body> {
-        if !id
-            .strip_prefix("mail-")
-            .is_some_and(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
-        {
-            return Err("Unexpected synthetic message ID.".into());
-        }
         let response: BodyResponse = self.get(
-            &format!("messages/{id}/body"),
+            &body_route(id)?,
             &[("accountId", account), ("contentVersion", version)],
         )?;
         Ok(response.mail)
@@ -118,5 +113,38 @@ impl MailApi {
             .with_config()
             .limit(12 * 1024 * 1024)
             .read_json()?)
+    }
+}
+
+fn body_route(id: &str) -> Result<String> {
+    if matches!(id, "" | "." | "..") {
+        return Err("Invalid message ID.".into());
+    }
+    let mut route = String::from("messages/");
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            route.push(char::from(byte));
+        } else {
+            write!(route, "%{byte:02X}").unwrap();
+        }
+    }
+    route.push_str("/body");
+    Ok(route)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::body_route;
+
+    #[test]
+    fn message_ids_are_single_opaque_segments() {
+        assert_eq!(body_route("mail-123").unwrap(), "messages/mail-123/body");
+        assert_eq!(
+            body_route("abc:inbox/1%?#+é").unwrap(),
+            "messages/abc%3Ainbox%2F1%25%3F%23%2B%C3%A9/body"
+        );
+        for id in ["", ".", ".."] {
+            assert!(body_route(id).is_err());
+        }
     }
 }

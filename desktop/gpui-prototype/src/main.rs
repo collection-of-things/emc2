@@ -1,16 +1,15 @@
-//! Disposable Windows inbox for the GPUI memory comparison.
-mod mail;
+//! Native inbox window for the Windows preview and memory comparison.
 mod reader;
 
 use std::env;
 
+use emc2_gpui_prototype::mail::{Body, MailApi, Snapshot};
 use gpui::{
     App, Application, Bounds, ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight,
     KeyDownEvent, MouseButton, Pixels, ScrollStrategy, Styled, TitlebarOptions,
     UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
     uniform_list,
 };
-use mail::{Body, MailApi, Snapshot};
 
 const BG: u32 = 0x0c0c0e;
 const PANE: u32 = 0x111113;
@@ -370,12 +369,10 @@ impl Render for Inbox {
                     .child("Accounts"),
             )
             .when_some(self.snapshot.as_ref(), |this, snapshot| {
-                this.children(
-                    snapshot
-                        .accounts
-                        .iter()
-                        .map(|account| div().px_2().py_1().child(account.name.clone())),
-                )
+                this.children(snapshot.accounts.iter().map(|account| {
+                    let label = account.name.as_ref().unwrap_or(&account.email);
+                    div().px_2().py_1().child(label.clone())
+                }))
             });
         let list = div()
             .w(self.list_width)
@@ -479,12 +476,12 @@ impl Render for Inbox {
     }
 }
 
-/// Boots only when the launcher has provisioned the synthetic mailbox.
+/// Boots only when a launcher has provisioned an authenticated service.
 fn main() {
     let api = match MailApi::from_launcher() {
         Ok(api) => api,
         Err(error) => {
-            eprintln!("Start the prototype with its launcher. {error}");
+            eprintln!("Start the GPUI window with its launcher. {error}");
             std::process::exit(1);
         }
     };
