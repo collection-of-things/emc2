@@ -11,6 +11,8 @@ pub struct Composer {
     blocked: bool,
     status: String,
     last_field: usize,
+    from_open: bool,
+    drafts_open: bool,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -67,7 +69,16 @@ impl Inbox {
     }
 
     pub fn show_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.preview || self.setup.is_some() || self.composer.is_some() {
+        if !self.preview || self.setup.is_some() {
+            return;
+        }
+        if let Some(form) = &mut self.composer {
+            form.drafts_open = false;
+            self.compose_inputs[form.last_field]
+                .read(cx)
+                .focus
+                .focus(window);
+            cx.notify();
             return;
         }
         let Some(account) = self
@@ -84,6 +95,22 @@ impl Inbox {
         self.set_compose_text(Default::default(), cx);
         self.compose_inputs[0].read(cx).focus.focus(window);
         self.refresh_composer(cx);
+    }
+
+    pub fn show_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.is_none() {
+            self.show_composer(window, cx);
+        }
+        if let Some(form) = &mut self.composer {
+            form.drafts_open = true;
+            form.from_open = false;
+            self.compose_close_focus.focus(window);
+            cx.notify();
+        }
+    }
+
+    pub fn drafts_visible(&self) -> bool {
+        self.composer.as_ref().is_some_and(|form| form.drafts_open)
     }
 
     fn refresh_composer(&mut self, cx: &mut Context<Self>) {
@@ -120,13 +147,14 @@ impl Inbox {
         cx.notify();
     }
 
-    fn recover_draft(&mut self, id: String, cx: &mut Context<Self>) {
+    fn recover_draft(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let form = self.composer.as_mut().unwrap();
         if form.busy || form.dirty(&self.compose_inputs, cx) {
             return;
         }
         let account = form.account.clone();
         let api = self.api.clone();
+        let window = window.window_handle();
         form.busy = true;
         let work = cx.background_executor().spawn(async move {
             let draft = api.open_draft(&account, &id)?;
@@ -150,7 +178,12 @@ impl Inbox {
                         form.status = status.unwrap_or("Saved draft opened").into();
                         form.outbox = outbox;
                         form.draft = Some(draft);
+                        form.drafts_open = false;
                         inbox.set_compose_text(fields, cx);
+                        let focus = inbox.compose_inputs[0].read(cx).focus.clone();
+                        cx.defer(move |cx| {
+                            let _ = window.update(cx, |_, window, _| focus.focus(window));
+                        });
                     }
                     Ok(_) => {
                         form.status =
@@ -262,7 +295,14 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         if event.keystroke.key == "escape" {
-            self.close_composer(window, cx);
+            let form = self.composer.as_mut().unwrap();
+            if form.from_open {
+                form.from_open = false;
+                self.compose_from_focus.focus(window);
+                cx.notify();
+            } else {
+                self.close_composer(window, cx);
+            }
             cx.stop_propagation();
         } else if event.keystroke.modifiers.control && event.keystroke.key == "s" {
             self.save_composer(false, window, cx);
@@ -276,10 +316,23 @@ impl Inbox {
         }
     }
 
-    pub fn compose_pane(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub fn compose_pane(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let form = self.composer.as_ref().unwrap();
         let privacy = self.settings.privacy;
         let composing = self.compose_is_composing(window, cx);
+        let sender = self
+            .snapshot
+            .iter()
+            .flat_map(|state| &state.accounts)
+            .find(|account| account.id == form.account)
+            .map(|account| {
+                if privacy {
+                    "••••••••"
+                } else {
+                    &account.email
+                }
+            })
+            .unwrap_or("No sender");
         let mut panel = div()
             .id("compose-pane")
             .w_full()
@@ -290,155 +343,234 @@ impl Inbox {
             .bg(rgb(theme::RAISED))
             .border_1()
             .border_color(rgb(RULE))
+            .shadow_lg()
             .overflow_y_scroll()
             .p_4()
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .font_weight(FontWeight::SEMIBOLD)
                     .pb_2()
                     .mb_2()
                     .border_b_1()
                     .border_color(rgb(RULE))
-                    .child("New message"),
+                    .child(if form.drafts_open {
+                        "Drafts"
+                    } else {
+                        "New message"
+                    })
+                    .child(
+                        icon_control(
+                            "close-composer",
+                            "close",
+                            "Close",
+                            &self.compose_close_focus,
+                        )
+                        .on_click(
+                            cx.listener(|inbox, _, window, cx| inbox.close_composer(window, cx)),
+                        ),
+                    ),
             )
-            .child(
-                div().flex().flex_wrap().gap_2().children(
-                    self.snapshot
-                        .iter()
-                        .flat_map(|state| state.accounts.iter())
-                        .map(|account| {
-                            let id = account.id.clone();
-                            let label = if privacy {
-                                "••••••••".into()
-                            } else {
-                                account.email.clone()
-                            };
-                            div()
-                                .id(gpui::SharedString::from(format!("sender-account-{id}")))
-                                .px_2()
-                                .py_1()
-                                .border_1()
-                                .border_color(rgb(if id == form.account { ACCENT } else { RULE }))
-                                .tab_index(0)
-                                .focus(|button| button.bg(rgb(SELECTED)).border_color(rgb(ACCENT)))
-                                .child(label)
-                                .on_click(cx.listener(move |inbox, _, _, cx| {
-                                    let form = inbox.composer.as_mut().unwrap();
-                                    if !form.busy
-                                        && !form.dirty(&inbox.compose_inputs, cx)
-                                        && form.account != id
-                                    {
-                                        *form = Composer {
-                                            account: id.clone(),
-                                            ..Default::default()
-                                        };
-                                        inbox.set_compose_text(Default::default(), cx);
-                                        inbox.refresh_composer(cx);
-                                    }
-                                }))
-                        }),
-                ),
-            )
-            .children(
-                ["To (comma-separated)", "Subject", "Message"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, label)| {
+            .when(!form.drafts_open, |panel| {
+                panel
+                    .child(
                         div()
-                            .mt_2()
                             .flex()
-                            .gap_2()
-                            .items_start()
+                            .flex_col()
+                            .gap_1()
                             .child(
                                 div()
-                                    .w(px(theme::COMPOSE_LABEL_WIDTH))
-                                    .flex_none()
-                                    .pt_2()
-                                    .text_size(px(theme::LABEL_SIZE))
-                                    .text_color(rgb(MUTED))
-                                    .child(label),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(compose_label("From"))
+                                    .child(
+                                        focused_control(
+                                            "compose-from",
+                                            "",
+                                            &self.compose_from_focus,
+                                        )
+                                        .flex_1()
+                                        .min_w_0()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .text_ellipsis()
+                                                .child(sender.to_owned()),
+                                        )
+                                        .child(theme::icon("chevron"))
+                                        .on_click(
+                                            cx.listener(|inbox, _, window, cx| {
+                                                inbox.compose_from_focus.focus(window);
+                                                let form = inbox.composer.as_mut().unwrap();
+                                                form.from_open = !form.from_open;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(self.compose_inputs[index].clone()),
-                            )
-                    }),
-            )
-            .child(
-                div()
-                    .mt_3()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .when(composing, |row| {
-                        row.children(["Save draft", "Queue send"].map(|label| {
-                            div()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(RULE))
-                                .text_color(rgb(MUTED))
-                                .opacity(0.65)
-                                .child(label)
-                        }))
-                    })
-                    .when(!composing && !form.busy && !form.blocked, |row| {
-                        row.child(
-                            compose_button("save-draft", "Save draft").on_click(cx.listener(
-                                |inbox, _, window, cx| {
-                                    let index = inbox.composer.as_ref().unwrap().last_field;
-                                    inbox.compose_inputs[index].read(cx).focus.focus(window);
-                                    inbox.save_composer(false, window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            theme::mark(compose_button("queue-draft", "Queue send"))
-                                .bg(rgb(theme::PRIMARY))
-                                .text_color(rgb(theme::PRIMARY_INK))
-                                .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
-                                .focus(|button| button.border_color(rgb(INK)))
-                                .on_click(cx.listener(|inbox, _, window, cx| {
-                                    let index = inbox.composer.as_ref().unwrap().last_field;
-                                    inbox.compose_inputs[index].read(cx).focus.focus(window);
-                                    inbox.save_composer(true, window, cx);
-                                })),
-                        )
-                    })
-                    .when(
-                        !form.busy && !form.dirty(&self.compose_inputs, cx) && form.draft.is_some(),
-                        |row| {
-                            row.child(compose_button("new-draft", "New draft").on_click(
-                                cx.listener(|inbox, _, window, cx| {
-                                    let form = inbox.composer.as_mut().unwrap();
-                                    if form.busy || form.dirty(&inbox.compose_inputs, cx) {
-                                        return;
-                                    }
-                                    form.last_field = 0;
-                                    form.draft = None;
-                                    form.blocked = false;
-                                    form.status.clear();
-                                    inbox.set_compose_text(Default::default(), cx);
-                                    inbox.compose_inputs[0].read(cx).focus.focus(window);
-                                    cx.notify();
-                                }),
-                            ))
-                        },
+                            .when(form.from_open, |selector| {
+                                selector.children(
+                                    self.snapshot
+                                        .iter()
+                                        .flat_map(|state| state.accounts.iter())
+                                        .map(|account| {
+                                            let id = account.id.clone();
+                                            let label = if privacy {
+                                                "••••••••".into()
+                                            } else {
+                                                account.email.clone()
+                                            };
+                                            div()
+                                                .id(gpui::SharedString::from(format!(
+                                                    "sender-account-{id}"
+                                                )))
+                                                .ml(px(theme::COMPOSE_LABEL_WIDTH))
+                                                .px_2()
+                                                .py_1()
+                                                .border_1()
+                                                .border_color(rgb(if id == form.account {
+                                                    ACCENT
+                                                } else {
+                                                    RULE
+                                                }))
+                                                .tab_index(0)
+                                                .focus(|button| {
+                                                    button
+                                                        .bg(rgb(SELECTED))
+                                                        .border_color(rgb(ACCENT))
+                                                })
+                                                .child(label)
+                                                .on_click(cx.listener(
+                                                    move |inbox, _, window, cx| {
+                                                        inbox.compose_from_focus.focus(window);
+                                                        let form = inbox.composer.as_mut().unwrap();
+                                                        form.from_open = false;
+                                                        if !form.busy
+                                                            && !form
+                                                                .dirty(&inbox.compose_inputs, cx)
+                                                            && form.account != id
+                                                        {
+                                                            let drafts_open = form.drafts_open;
+                                                            *form = Composer {
+                                                                account: id.clone(),
+                                                                drafts_open,
+                                                                ..Default::default()
+                                                            };
+                                                            inbox.set_compose_text(
+                                                                Default::default(),
+                                                                cx,
+                                                            );
+                                                            inbox.refresh_composer(cx);
+                                                        }
+                                                        cx.notify();
+                                                    },
+                                                ))
+                                        }),
+                                )
+                            }),
                     )
-                    .child(compose_button("close-composer", "Close").on_click(
-                        cx.listener(|inbox, _, window, cx| inbox.close_composer(window, cx)),
-                    )),
-            )
-            .child(div().mt_2().child(if composing {
-                "Finish typing first".into()
-            } else if form.busy {
-                "Working…".into()
-            } else {
-                form.status.clone()
-            }));
+                    .children(["To", "Subject", "Message"].into_iter().enumerate().map(
+                        |(index, label)| {
+                            div()
+                                .mt_2()
+                                .flex()
+                                .gap_2()
+                                .items_start()
+                                .child(compose_label(label).pt_2())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.compose_inputs[index].clone()),
+                                )
+                        },
+                    ))
+                    .child(
+                        div()
+                            .mt_3()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .when(composing, |row| {
+                                row.children(["Save draft", "Send"].map(|label| {
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgb(RULE))
+                                        .text_color(rgb(MUTED))
+                                        .opacity(0.65)
+                                        .child(label)
+                                }))
+                            })
+                            .when(!composing && !form.busy && !form.blocked, |row| {
+                                row.child(compose_button("save-draft", "Save draft").on_click(
+                                    cx.listener(|inbox, _, window, cx| {
+                                        let index = inbox.composer.as_ref().unwrap().last_field;
+                                        inbox.compose_inputs[index].read(cx).focus.focus(window);
+                                        inbox.save_composer(false, window, cx);
+                                    }),
+                                ))
+                                .child(
+                                    theme::mark(compose_button("queue-draft", "Send"))
+                                        .bg(rgb(theme::PRIMARY))
+                                        .text_color(rgb(theme::PRIMARY_INK))
+                                        .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
+                                        .focus(|button| button.border_color(rgb(INK)))
+                                        .on_click(cx.listener(|inbox, _, window, cx| {
+                                            let index = inbox.composer.as_ref().unwrap().last_field;
+                                            inbox.compose_inputs[index]
+                                                .read(cx)
+                                                .focus
+                                                .focus(window);
+                                            inbox.save_composer(true, window, cx);
+                                        })),
+                                )
+                            })
+                            .when(
+                                !form.busy
+                                    && !form.dirty(&self.compose_inputs, cx)
+                                    && form.draft.is_some(),
+                                |row| {
+                                    row.child(compose_button("new-draft", "New draft").on_click(
+                                        cx.listener(|inbox, _, window, cx| {
+                                            let form = inbox.composer.as_mut().unwrap();
+                                            if form.busy || form.dirty(&inbox.compose_inputs, cx) {
+                                                return;
+                                            }
+                                            form.last_field = 0;
+                                            form.draft = None;
+                                            form.blocked = false;
+                                            form.status.clear();
+                                            inbox.set_compose_text(Default::default(), cx);
+                                            inbox.compose_inputs[0].read(cx).focus.focus(window);
+                                            cx.notify();
+                                        }),
+                                    ))
+                                },
+                            ),
+                    )
+                    .child(div().mt_2().child(if composing {
+                        "Finish typing first".into()
+                    } else if form.busy {
+                        "Working…".into()
+                    } else {
+                        form.status.clone()
+                    }))
+            });
+        if !form.drafts_open {
+            return panel;
+        }
+        panel = panel.child(
+            compose_button("return-to-composer", "Back to message")
+                .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
+        );
         panel = panel.child(
             div()
                 .mt_4()
@@ -462,9 +594,9 @@ impl Inbox {
                     .focus(|button| button.bg(rgb(SELECTED)))
                     .cursor_pointer()
                     .child(label.to_owned())
-                    .on_click(
-                        cx.listener(move |inbox, _, _, cx| inbox.recover_draft(id.clone(), cx)),
-                    ),
+                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                        inbox.recover_draft(id.clone(), window, cx)
+                    })),
             );
         }
         panel = panel
@@ -486,6 +618,15 @@ impl Inbox {
                         row.child(div().text_color(rgb(MUTED)).child(warning.clone()))
                     })
             }));
-        div().flex_1().min_w_0().bg(rgb(PANE)).child(panel)
+        panel
     }
+}
+
+fn compose_label(label: &'static str) -> Div {
+    div()
+        .w(px(theme::COMPOSE_LABEL_WIDTH))
+        .flex_none()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(rgb(MUTED))
+        .child(label)
 }

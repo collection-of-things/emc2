@@ -24,6 +24,8 @@ pub struct Snapshot {
     removed_mail_ids: Vec<String>,
     pub csrf: String,
     pub syncing: bool,
+    pub last_sync: Option<u64>,
+    pub draft_count: Option<usize>,
     pub google_configured: bool,
 }
 
@@ -85,6 +87,7 @@ pub struct Summary {
     pub account_id: String,
     pub content_version: String,
     pub sender: String,
+    pub to: Option<String>,
     pub subject: String,
     pub preview: String,
     pub date: u64,
@@ -106,6 +109,9 @@ pub enum MailView {
     Updates,
     Snoozed,
     Done,
+    Handled,
+    Sent,
+    Cached,
 }
 
 impl MailView {
@@ -127,7 +133,10 @@ impl MailView {
             Self::Transactions => "Transactions",
             Self::Updates => "Updates",
             Self::Snoozed => "Snoozed",
-            Self::Done => "Done",
+            Self::Done => "Archive",
+            Self::Handled => "Handled",
+            Self::Sent => "Sent",
+            Self::Cached => "All cached",
         }
     }
 
@@ -139,18 +148,23 @@ impl MailView {
             Self::Newsletters => "newsletters",
             Self::Transactions => "transactions",
             Self::Updates => "updates",
-            Self::Snoozed | Self::Done => return None,
+            Self::Snoozed | Self::Done | Self::Handled | Self::Sent | Self::Cached => return None,
         })
     }
 
     pub fn includes(self, mail: &Summary, now: u64) -> bool {
-        if mail.direction.as_deref() == Some("sent") {
+        let sent = mail.direction.as_deref() == Some("sent");
+        if self == Self::Cached || self == Self::Sent {
+            return self == Self::Cached || sent;
+        }
+        if sent {
             return false;
         }
         let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
         match self {
             Self::Snoozed => !mail.archived && snoozed,
             Self::Done => mail.archived,
+            Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
             tab => {
                 !mail.archived
                     && !snoozed
@@ -532,6 +546,14 @@ mod tests {
         mail.archived = true;
         assert!(MailView::Done.includes(&mail, 200));
         assert!(!MailView::Transactions.includes(&mail, 200));
+        assert!(MailView::Cached.includes(&mail, 200));
+        mail.archived = false;
+        mail.handled = Some(serde::de::IgnoredAny);
+        assert!(MailView::Handled.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+        mail.direction = Some("sent".into());
+        assert!(MailView::Sent.includes(&mail, 200));
+        assert!(!MailView::Handled.includes(&mail, 200));
     }
 
     #[test]
