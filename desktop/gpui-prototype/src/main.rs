@@ -71,6 +71,7 @@ struct Inbox {
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
     compose_fields: [FocusHandle; 3],
+    _compose_focus_subscriptions: Vec<gpui::Subscription>,
 }
 
 struct AccountForm {
@@ -122,6 +123,16 @@ impl Inbox {
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
+        let compose_fields = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
+        let compose_focus_subscriptions = compose_fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                cx.on_focus(field, window, move |inbox, _, _| {
+                    inbox.compose_field_focused(index);
+                })
+            })
+            .collect();
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
         let preview = preference.is_some();
@@ -214,7 +225,8 @@ impl Inbox {
             undo: None,
             confirm_trash: None,
             composer: None,
-            compose_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            compose_fields,
+            _compose_focus_subscriptions: compose_focus_subscriptions,
         }
     }
 
@@ -842,7 +854,7 @@ impl Inbox {
             return;
         }
         if event.keystroke.key == "tab" {
-            self.leave_compose_field(window);
+            self.clear_compose_selection();
             if let Some(form) = &mut self.setup
                 && let Some(index) = self
                     .account_fields
