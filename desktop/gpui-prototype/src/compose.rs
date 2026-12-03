@@ -75,9 +75,18 @@ pub fn format_selection(
                 _ => "blockquote",
             };
             let mut html = format!("{}<{tag}>", escape(before));
-            for (i, line) in selected.split('\n').enumerate() {
+            let mut lines = selected.split('\n').peekable();
+            let mut i = 0;
+            while let Some(line) = lines.next() {
                 if i > 0 && matches!(format, Format::Quote) {
                     html.push_str("<br>");
+                }
+                if matches!(format, Format::Quote)
+                    && line.is_empty()
+                    && i > 0
+                    && lines.peek().is_none()
+                {
+                    break;
                 }
                 match format {
                     Format::Bullets => plain.push_str("- "),
@@ -91,6 +100,7 @@ pub fn format_selection(
                 } else {
                     html.push_str(&format!("<li>{}</li>", escape(line)));
                 }
+                i += 1;
             }
             html.push_str(&format!("</{tag}>"));
             if after.is_empty() {
@@ -234,6 +244,17 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn quote_ending_at_next_line_start_matches_compose_markup() {
+        assert_eq!(
+            format_selection("first\nsecond", 0..6, Format::Quote),
+            Some((
+                "> first\nsecond".into(),
+                "<blockquote>first<br></blockquote>second".into()
+            ))
+        );
+    }
 
     #[test]
     fn formatted_selection_uses_canonical_markup_and_matching_plain_text() {
