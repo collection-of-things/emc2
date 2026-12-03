@@ -48,6 +48,8 @@ struct Inbox {
     body_error: Option<String>,
     focus: FocusHandle,
     reader_toggles: [FocusHandle; 2],
+    account_fields: [FocusHandle; 7],
+    account_buttons: [FocusHandle; 5],
     scroll: UniformListScrollHandle,
     list_width: Pixels,
     drag_start: Option<(Pixels, Pixels)>,
@@ -65,7 +67,6 @@ struct Inbox {
 
 struct AccountForm {
     fields: [String; 7],
-    active: usize,
 }
 
 fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -81,11 +82,20 @@ fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
         .child(label)
 }
 
+fn focused_control(
+    id: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+) -> gpui::Stateful<Div> {
+    control(id, label)
+        .track_focus(focus)
+        .focus(|button| button.border_color(rgb(ACCENT)))
+}
+
 impl AccountForm {
     fn new() -> Self {
         Self {
             fields: ["", "", "", "", "993", "", "465"].map(str::to_owned),
-            active: 0,
         }
     }
 }
@@ -93,7 +103,7 @@ impl AccountForm {
 impl Inbox {
     /// Opens the window immediately and loads the real API snapshot off the UI thread.
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
@@ -166,6 +176,8 @@ impl Inbox {
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
+            account_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            account_buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             scroll: UniformListScrollHandle::new(),
             list_width: px(550.),
             drag_start: None,
@@ -375,13 +387,12 @@ impl Inbox {
                             .px_2()
                             .py_1()
                             .border_1()
-                            .border_color(rgb(if i == form.active { ACCENT } else { RULE }))
+                            .track_focus(&self.account_fields[i])
+                            .border_color(rgb(RULE))
+                            .focus(|field| field.border_color(rgb(ACCENT)))
                             .child(value)
                             .on_click(cx.listener(move |inbox, _, window, cx| {
-                                if let Some(form) = &mut inbox.setup {
-                                    form.active = i;
-                                }
-                                inbox.focus.focus(window);
+                                inbox.account_fields[i].focus(window);
                                 cx.notify();
                             })),
                     )
@@ -400,16 +411,21 @@ impl Inbox {
                             ("google-connect", "Connect Google"),
                             ("account-close", "Close"),
                         ]
-                        .map(|(id, label)| {
-                            control(id, label).on_click(cx.listener(
-                                move |inbox, _, _, cx| match id {
-                                    "account-close" => {
-                                        inbox.setup = None;
-                                        cx.notify();
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, label))| {
+                            focused_control(id, label, &self.account_buttons[index + 2]).on_click(
+                                cx.listener(move |inbox, _, window, cx| {
+                                    inbox.focus.focus(window);
+                                    match id {
+                                        "account-close" => {
+                                            inbox.setup = None;
+                                            cx.notify();
+                                        }
+                                        _ => inbox.submit_setup(id == "google-connect", cx),
                                     }
-                                    _ => inbox.submit_setup(id == "google-connect", cx),
-                                },
-                            ))
+                                }),
+                            )
                         }),
                     ),
                 )
@@ -538,55 +554,54 @@ impl Inbox {
         if self.automated {
             return;
         }
-        if self.setup.is_some() {
-            let key = &event.keystroke;
-            if key.key == "escape" {
-                self.setup = None;
-            } else if key.key == "enter" {
-                return self.submit_setup(false, cx);
-            } else if !self.setup_pending {
-                let form = self.setup.as_mut().unwrap();
-                if key.key == "tab" {
-                    form.active = (form.active + if key.modifiers.shift { 6 } else { 1 }) % 7;
-                } else {
-                    let value = &mut form.fields[form.active];
-                    if key.key == "backspace" {
-                        value.pop();
-                    } else if key.modifiers.control && key.key == "a" {
-                        value.clear();
-                    } else {
-                        let text = if key.modifiers.control && key.key == "v" {
-                            cx.read_from_clipboard().and_then(|item| item.text())
-                        } else {
-                            key.key_char.clone()
-                        };
-                        if let Some(text) = text {
-                            value.extend(
-                                text.chars()
-                                    .filter(|c| !c.is_control())
-                                    .take(1000usize.saturating_sub(value.chars().count())),
-                            );
-                        }
-                    }
-                }
+        if event.keystroke.key == "tab" {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev();
+            } else {
+                window.focus_next();
             }
             cx.stop_propagation();
             cx.notify();
             return;
         }
-        if event.keystroke.key == "tab" {
-            let [privacy, images] = &self.reader_toggles;
-            let reverse = event.keystroke.modifiers.shift;
-            let target = if privacy.is_focused(window) {
-                if reverse { &self.focus } else { images }
-            } else if images.is_focused(window) {
-                if reverse { privacy } else { &self.focus }
-            } else if reverse {
-                images
-            } else {
-                privacy
-            };
-            target.focus(window);
+        if self.setup.is_some() {
+            let key = &event.keystroke;
+            if key.key == "escape" {
+                self.setup = None;
+                self.focus.focus(window);
+            } else if !self.setup_pending
+                && let Some(index) = self
+                    .account_fields
+                    .iter()
+                    .position(|field| field.is_focused(window))
+            {
+                if key.key == "enter" && !key.modifiers.modified() {
+                    self.focus.focus(window);
+                    self.submit_setup(false, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                let form = self.setup.as_mut().unwrap();
+                let value = &mut form.fields[index];
+                if key.key == "backspace" {
+                    value.pop();
+                } else if key.modifiers.control && key.key == "a" {
+                    value.clear();
+                } else {
+                    let text = if key.modifiers.control && key.key == "v" {
+                        cx.read_from_clipboard().and_then(|item| item.text())
+                    } else {
+                        key.key_char.clone()
+                    };
+                    if let Some(text) = text {
+                        value.extend(
+                            text.chars()
+                                .filter(|c| !c.is_control())
+                                .take(1000usize.saturating_sub(value.chars().count())),
+                        );
+                    }
+                }
+            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -597,11 +612,7 @@ impl Inbox {
         if event.keystroke.key == "p" {
             return self.update_reader_settings(true, cx);
         }
-        if self
-            .reader_toggles
-            .iter()
-            .any(|handle| handle.is_focused(window))
-        {
+        if !self.focus.is_focused(window) {
             return;
         }
         if self.rows.is_empty() {
@@ -861,19 +872,27 @@ impl Render for Inbox {
                 let running =
                     self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
                 sidebar
-                    .child(control("account-add", "Add account").on_click(cx.listener(
-                        |inbox, _, window, cx| {
-                            if !inbox.setup_pending {
-                                inbox.setup = Some(AccountForm::new());
-                                inbox.status = None;
-                            }
-                            inbox.focus.focus(window);
-                            cx.notify();
-                        },
-                    )))
                     .child(
-                        control("sync", if running { "Syncing…" } else { "Sync" })
-                            .on_click(cx.listener(|inbox, _, _, cx| inbox.start_sync(cx))),
+                        focused_control("account-add", "Add account", &self.account_buttons[0])
+                            .on_click(cx.listener(|inbox, _, window, cx| {
+                                if !inbox.setup_pending {
+                                    inbox.setup = Some(AccountForm::new());
+                                    inbox.status = None;
+                                    inbox.account_fields[0].focus(window);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        focused_control(
+                            "sync",
+                            if running { "Syncing…" } else { "Sync" },
+                            &self.account_buttons[1],
+                        )
+                        .on_click(cx.listener(|inbox, _, window, cx| {
+                            inbox.account_buttons[1].focus(window);
+                            inbox.start_sync(cx);
+                        })),
                     )
                     .when_some(self.status.as_ref(), |sidebar, status| {
                         sidebar.child(
