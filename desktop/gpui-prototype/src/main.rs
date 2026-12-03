@@ -319,6 +319,24 @@ impl Inbox {
         cx.notify();
     }
 
+    fn activate_mail_view(
+        &mut self,
+        view: MailView,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.view != view {
+            self.switch_view(view, cx);
+            if matches!(event, ClickEvent::Mouse(_))
+                && self.composer.is_none()
+                && self.setup.is_none()
+            {
+                self.focus.focus(window);
+            }
+        }
+    }
+
     fn selected_mail(&self) -> Option<&Summary> {
         self.snapshot
             .as_ref()?
@@ -1090,10 +1108,8 @@ impl Inbox {
                             .when(self.view == view, |row| {
                                 row.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(INK))
                             })
-                            .on_click(cx.listener(move |inbox, _, _, cx| {
-                                if inbox.view != view {
-                                    inbox.switch_view(view, cx);
-                                }
+                            .on_click(cx.listener(move |inbox, event, window, cx| {
+                                inbox.activate_mail_view(view, event, window, cx);
                             }))
                     }))
                 }),
@@ -1337,10 +1353,8 @@ impl Inbox {
                                         .cursor_pointer()
                                         .hover(|tab| tab.bg(theme::hover()))
                                         .focus(|tab| tab.border_color(rgb(ACCENT)))
-                                        .on_click(cx.listener(move |inbox, _, _, cx| {
-                                            if inbox.view != view {
-                                                inbox.switch_view(view, cx);
-                                            }
+                                        .on_click(cx.listener(move |inbox, event, window, cx| {
+                                            inbox.activate_mail_view(view, event, window, cx);
                                         }))
                                 }),
                         )
