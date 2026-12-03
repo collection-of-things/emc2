@@ -133,8 +133,8 @@ impl Inbox {
                 inbox.compose_field_focused(index);
                 cx.notify();
             }));
-            compose_subscriptions.push(cx.on_blur(&field, window, move |inbox, _, cx| {
-                inbox.compose_inputs[index].update(cx, |input, cx| input.blur(cx));
+            compose_subscriptions.push(cx.on_blur(&field, window, move |inbox, window, cx| {
+                inbox.compose_inputs[index].update(cx, |input, cx| input.blur(window, cx));
             }));
             compose_subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
             input
