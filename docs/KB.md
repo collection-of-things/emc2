@@ -23,9 +23,11 @@ visible when the list switches to taller cards.
 Use **New message** or `c` to write a plain-text synthetic message.
 The three fields use GPUI's platform text input for typing and IME, with
 grapheme-aware selection and caret movement. Save draft and Send wait
-for the focused field's IME composition to end. Leaving a field commits the
-marked text and cancels the Windows IME session. The native window drops
-late IME updates until a new composition starts.
+for the focused field's IME composition to end. Leaving a field with an open
+Windows IME commits the marked text and cancels the IME session. The window
+drops at most one stale result; new input or the deferred expiry clears the
+guard. If the Windows IME is closed, the field discards the pending dead key
+without touching OS keyboard state.
 A pending standalone dead-key accent is dropped from the field without
 changing the OS keyboard state.
 **Save draft** (Ctrl+S) stores the current revision through the encrypted
