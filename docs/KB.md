@@ -5,8 +5,8 @@
 Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
 The three fields use GPUI's platform text input for typing and IME, with
 grapheme-aware selection and caret movement. Save draft and Queue send wait
-for the focused field's IME composition to end. Leaving a field discards its
-unconfirmed candidate and restores any replaced text.
+for the focused field's IME composition to end. Leaving a field commits the
+marked text and ends the Windows IME session so the next field starts clean.
 **Save draft** (Ctrl+S) stores the current revision through the encrypted
 draft API. **Queue send** submits that exact revision to the Node Outbox;
 **Refresh** shows queued, submitting, delivered, rejected, or unknown

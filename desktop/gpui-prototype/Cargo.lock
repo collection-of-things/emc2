@@ -1175,11 +1175,13 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "image",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "unicode-segmentation",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

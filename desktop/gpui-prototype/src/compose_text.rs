@@ -64,7 +64,7 @@ impl ComposeText {
         self.place(self.caret, false);
     }
 
-    pub fn cancel_composition(&mut self) {
+    fn cancel_composition(&mut self) {
         if let Some((text, anchor, caret)) = self.original.take() {
             self.text = text;
             self.anchor = anchor;
@@ -329,17 +329,20 @@ mod tests {
     }
 
     #[test]
-    fn blur_drops_the_candidate_and_clears_the_marked_range() {
+    fn blur_commits_the_candidate_and_clears_the_marked_range() {
         let mut field = ComposeText::from("Subject".to_owned());
         field.select_all();
         field.replace(None, "候補", 32, false, Some(None));
         assert!(field.is_composing());
-        field.cancel_composition();
+        field.finish_composition();
         assert!(!field.is_composing());
         assert_eq!(field.marked, None);
-        assert_eq!(field.text, "Subject");
-        assert_eq!(field.selection(), 0..7);
+        assert_eq!(field.text, "候補");
+        assert_eq!(field.selection(), 6..6);
         assert_eq!(field.committed(), field.text);
+        field.replace(None, "nihao", 32, false, Some(None));
+        field.replace(None, "你好", 32, false, None);
+        assert_eq!(field.committed(), "候補你好");
     }
 
     #[test]
