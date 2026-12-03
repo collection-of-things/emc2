@@ -26,7 +26,8 @@ selects at most 200 visible messages. The compose card supports attachment
 uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
 [ADR 0157](adr/0157-native-preview-mail-controls.md) for scope and differences.
 Active search reruns when the mail cursor changes. During the undo delay,
-**Undo send** removes the pending Outbox entry and restores the draft.
+**Undo send** in the compose status or on the matching Outbox row removes
+the pending entry and restores the draft without replacing unsaved edits.
 The synthetic service dispatches scheduled sends without network access.
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.

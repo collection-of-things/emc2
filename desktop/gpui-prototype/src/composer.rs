@@ -334,7 +334,6 @@ impl Inbox {
         };
         let form = self.composer.as_mut().unwrap();
         if form.busy
-            || form.dirty(&self.compose_inputs, cx)
             || !form
                 .outbox
                 .iter()
@@ -342,6 +341,7 @@ impl Inbox {
         {
             return;
         }
+        let reopen = !form.dirty(&self.compose_inputs, cx);
         form.busy = true;
         let api = self.api.clone();
         let csrf = snapshot.csrf.clone();
@@ -355,7 +355,7 @@ impl Inbox {
                 let form = inbox.composer.as_mut().unwrap();
                 form.busy = false;
                 match result {
-                    Ok(draft) => {
+                    Ok(draft) if reopen => {
                         form.account = draft.account_id.clone();
                         form.blocked = draft.send_unknown;
                         form.status = if form.blocked {
@@ -375,6 +375,14 @@ impl Inbox {
                             let _ = window.update(cx, |_, window, _| focus.focus(window));
                         });
                     }
+                    Ok(draft) => {
+                        form.status = if draft.send_unknown {
+                            "Delivery unknown. Review the restored draft in Drafts."
+                        } else {
+                            "Send cancelled before submission. The draft is in Drafts."
+                        }
+                        .into();
+                    }
                     Err(_) => {
                         form.status = "Undo not confirmed. Check Outbox before trying again.".into()
                     }
@@ -393,7 +401,7 @@ impl Inbox {
         form: &Composer,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if form.busy || form.dirty(&self.compose_inputs, cx) {
+        if form.busy {
             return None;
         }
         let entry = form
@@ -1373,8 +1381,7 @@ impl Inbox {
                 "Working…".into()
             } else {
                 form.status.clone()
-            }))
-            .children(self.undo_send_control(form, cx));
+            }));
         panel = panel.child(
             div()
                 .mt_4()
@@ -1414,6 +1421,7 @@ impl Inbox {
             )
             .children(form.outbox.iter().rev().map(|entry| {
                 let id = entry.id.clone();
+                let undo = id.clone();
                 div()
                     .py_1()
                     .child(format!(
@@ -1425,18 +1433,34 @@ impl Inbox {
                     .when_some(entry.warning.as_ref(), |row, warning| {
                         row.child(div().text_color(rgb(MUTED)).child(warning.clone()))
                     })
-                    .when(entry.state == Delivery::Pending && !form.busy, |row| {
+                    .when(entry.can_undo_send(now_millis()) && !form.busy, |row| {
                         row.child(
                             div()
-                                .id(gpui::SharedString::from(format!("reschedule-outbox-{id}")))
-                                .tab_index(0)
-                                .focus(|button| button.bg(rgb(SELECTED)))
-                                .child("Reschedule in 1 hour")
-                                .on_click(cx.listener(move |inbox, _, _, cx| {
-                                    inbox.reschedule_outbox(id.clone(), 3_600_000, cx)
-                                })),
+                                .id(gpui::SharedString::from(format!("undo-outbox-{undo}")))
+                                .child(compose_button("undo-outbox-send", "Undo send").on_click(
+                                    cx.listener(move |inbox, _, window, cx| {
+                                        inbox.undo_send(undo.clone(), window, cx)
+                                    }),
+                                )),
                         )
                     })
+                    .when(
+                        entry.state == Delivery::Pending
+                            && entry.scheduled_for.is_some()
+                            && !form.busy,
+                        |row| {
+                            row.child(
+                                div()
+                                    .id(gpui::SharedString::from(format!("reschedule-outbox-{id}")))
+                                    .tab_index(0)
+                                    .focus(|button| button.bg(rgb(SELECTED)))
+                                    .child("Reschedule in 1 hour")
+                                    .on_click(cx.listener(move |inbox, _, _, cx| {
+                                        inbox.reschedule_outbox(id.clone(), 3_600_000, cx)
+                                    })),
+                            )
+                        },
+                    )
             }));
         panel
     }

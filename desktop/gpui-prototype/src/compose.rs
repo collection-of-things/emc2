@@ -125,6 +125,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn undo_is_only_available_during_the_unscheduled_send_delay() {
+        let entry = |state, review, scheduled_for| {
+            serde_json::from_value::<Outbox>(json!({
+                "id": "send", "accountId": "account", "sourceDraftId": "draft",
+                "state": state, "review": review, "scheduledFor": scheduled_for, "dueAt": 5000,
+            }))
+            .unwrap()
+        };
+        let pending = entry("pending", false, None);
+        assert!(pending.can_undo_send(4999));
+        assert!(!pending.can_undo_send(5000));
+        assert!(!entry("pending", true, None).can_undo_send(4999));
+        assert!(!entry("pending", false, Some(5000)).can_undo_send(4999));
+        assert!(!entry("submitting", false, None).can_undo_send(4999));
+    }
+
+    #[test]
     fn draft_listing_loads_each_account_and_preserves_its_identity() {
         let accounts = ["first".to_owned(), "second".to_owned()];
         let drafts = collect_drafts(&accounts, |account| {
