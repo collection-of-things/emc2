@@ -251,7 +251,6 @@ impl Inbox {
                 .iter()
                 .position(|field| field.is_focused(window))
         {
-            form.last_field = index;
             let value = &mut form.fields[index];
             match key.key.as_str() {
                 "a" if key.modifiers.control => form.selection = Some(index),
@@ -305,15 +304,14 @@ impl Inbox {
         cx.notify();
     }
 
-    pub(super) fn leave_compose_field(&mut self, window: &Window) {
+    pub(super) fn compose_field_focused(&mut self, index: usize) {
         if let Some(form) = &mut self.composer {
-            if let Some(index) = self
-                .compose_fields
-                .iter()
-                .position(|field| field.is_focused(window))
-            {
-                form.last_field = index;
-            }
+            form.last_field = index;
+        }
+    }
+
+    pub(super) fn clear_compose_selection(&mut self) {
+        if let Some(form) = &mut self.composer {
             form.selection = None;
         }
     }
@@ -401,9 +399,7 @@ impl Inbox {
                                         .child(text),
                                 )
                                 .on_click(cx.listener(move |inbox, _, window, cx| {
-                                    let form = inbox.composer.as_mut().unwrap();
-                                    form.last_field = index;
-                                    form.selection = None;
+                                    inbox.clear_compose_selection();
                                     inbox.compose_fields[index].focus(window);
                                     cx.notify();
                                 })),
