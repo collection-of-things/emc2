@@ -79,6 +79,7 @@ pub struct ComposeInput {
 }
 
 impl ComposeInput {
+    pub const SEARCH: usize = 5;
     pub fn new(owner: WeakEntity<Inbox>, focus: FocusHandle, index: usize) -> Self {
         Self {
             owner,
@@ -98,6 +99,9 @@ impl ComposeInput {
     }
 
     fn editable(&self, cx: &App) -> bool {
+        if self.index == Self::SEARCH {
+            return true;
+        }
         self.owner
             .upgrade()
             .is_some_and(|owner| owner.read(cx).compose_editable())
@@ -140,7 +144,13 @@ impl ComposeInput {
         cx: &mut Context<Self>,
     ) {
         if self.editable(cx) {
-            let limit = [10_000, 998, 100_000][self.index];
+            let limit = match self.index {
+                0 => 10_000,
+                1 => 998,
+                2 => 100_000,
+                Self::SEARCH => 8192,
+                _ => 10_000,
+            };
             self.field
                 .replace(range, text, limit, self.index == 2, composition);
             self.layout = None;
@@ -327,9 +337,32 @@ impl Render for ComposeInput {
             };
         }
         let private = self.private(cx);
-        let focused = self.focus.is_focused(window);
         let mut highlights = Vec::new();
+        let focused = self.focus.is_focused(window);
         let selected = self.field.selection();
+        if self.index == 2
+            && !private
+            && (!focused || selected.is_empty() && self.field.marked.is_none())
+            && let Some(owner) = self.owner.upgrade()
+        {
+            use emc2_gpui_prototype::compose::Format;
+            for (range, format) in owner.read(cx).format_marks(&self.field.text) {
+                let mut mark = HighlightStyle::default();
+                match format {
+                    Format::Bold => mark.font_weight = Some(gpui::FontWeight::BOLD),
+                    Format::Italic => mark.font_style = Some(gpui::FontStyle::Italic),
+                    Format::Underline | Format::Link => {
+                        mark.underline = Some(UnderlineStyle {
+                            color: Some(rgb(ACCENT).into()),
+                            thickness: px(1.),
+                            wavy: false,
+                        })
+                    }
+                    _ => continue,
+                }
+                highlights.push((range.clone(), mark));
+            }
+        }
         if !private && focused {
             if let Some(marked) = &self.field.marked {
                 highlights.push((
@@ -358,7 +391,13 @@ impl Render for ComposeInput {
         } else {
             self.field.text.clone()
         };
-        let text = StyledText::new(display).with_highlights(highlights);
+        let placeholder = self.index == Self::SEARCH && display.is_empty();
+        let text = StyledText::new(if placeholder {
+            "Search all mail".to_owned()
+        } else {
+            display
+        })
+        .with_highlights(highlights);
         let layout = text.layout().clone();
         div()
             .id("compose-input")
@@ -375,6 +414,7 @@ impl Render for ComposeInput {
             .py_1()
             .border_1()
             .border_color(rgb(RULE))
+            .when(placeholder, |input| input.text_color(rgb(theme::MUTED)))
             .focus(|field| field.border_color(rgb(ACCENT)))
             .on_action(navigation!(Left, Left, false))
             .on_action(navigation!(Right, Right, false))

@@ -20,8 +20,14 @@ visible when the list switches to taller cards.
 
 ## GPUI preview compose and Outbox
 
-Use **New message** or `c` to write a plain-text synthetic message.
-The three fields use GPUI's platform text input for typing and IME, with
+The controls preview searches cached mail with `/` or `Ctrl+K` and uses the
+same service as Electron for batch actions, pins and forwards. Select all
+selects at most 200 visible messages. The compose card supports attachment
+uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
+[ADR 0157](adr/0157-native-preview-mail-controls.md) for scope and differences.
+
+Use **New message** or `c` to write a synthetic message.
+The fields use GPUI's platform text input for typing and IME, with
 grapheme-aware selection and caret movement. Save draft and Send wait
 for the focused field's IME composition to end. Leaving a field with an open
 Windows IME commits the marked text and cancels the IME session. The window

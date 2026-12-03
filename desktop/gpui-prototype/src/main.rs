@@ -1,6 +1,7 @@
 //! Native inbox window for the Windows preview and memory comparison.
 mod compose_input;
 mod composer;
+mod controls;
 mod reader;
 mod theme;
 
@@ -69,10 +70,12 @@ struct Inbox {
     undo: Option<Undo>,
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
-    compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 3],
+    compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 5],
     compose_from_focus: FocusHandle,
     compose_close_focus: FocusHandle,
     _compose_subscriptions: Vec<gpui::Subscription>,
+    search_input: gpui::Entity<compose_input::ComposeInput>,
+    controls: controls::Controls,
 }
 
 enum ListRow {
@@ -202,6 +205,26 @@ impl Inbox {
             input
         });
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
+        let search_focus = cx.focus_handle().tab_stop(true);
+        let owner = cx.weak_entity();
+        let search_input = cx.new(|_| {
+            compose_input::ComposeInput::new(
+                owner,
+                search_focus.clone(),
+                compose_input::ComposeInput::SEARCH,
+            )
+        });
+        compose_subscriptions.push(cx.observe(&search_input, |inbox, input, cx| {
+            let input = input.read(cx);
+            if !input.field.is_composing() {
+                inbox.search(input.field.committed().trim().to_owned(), cx);
+            }
+        }));
+        compose_subscriptions.push(cx.on_blur(&search_focus, window, |inbox, window, cx| {
+            inbox
+                .search_input
+                .update(cx, |input, cx| input.blur(window, cx));
+        }));
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
         let preview = preference.is_some();
         if preview {
@@ -299,31 +322,50 @@ impl Inbox {
             compose_from_focus: cx.focus_handle().tab_stop(true),
             compose_close_focus: cx.focus_handle().tab_stop(true),
             _compose_subscriptions: compose_subscriptions,
+            search_input,
+            controls: controls::Controls::new(cx),
         }
     }
 
     fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
+        let (selected, opened) = self.row_identities();
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.merge(next);
+        } else {
+            self.snapshot = Some(next);
+        }
+        self.rebuild_rows(selected, opened, cx);
+    }
+
+    fn row_identities(&self) -> (Option<(String, String)>, Option<(String, String)>) {
         let identity = |row: usize| {
             self.rows
                 .get(row)
                 .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
                 .map(|mail| (mail.id.clone(), mail.content_version.clone()))
         };
-        let selected = identity(self.selected);
-        let opened = self.open.and_then(identity);
-        if let Some(snapshot) = &mut self.snapshot {
-            snapshot.merge(next);
-        } else {
-            self.snapshot = Some(next);
-        }
-        let snapshot = self.snapshot.as_ref().unwrap();
+        (identity(self.selected), self.open.and_then(identity))
+    }
+
+    fn rebuild_rows(
+        &mut self,
+        selected: Option<(String, String)>,
+        opened: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
         let now = now_millis();
         self.rows = (0..snapshot.messages.len())
-            .filter(|&index| self.view.includes(&snapshot.messages[index], now))
+            .filter(|&index| {
+                self.controls
+                    .includes(self.view, &snapshot.messages[index], now)
+            })
             .collect();
         self.rows.sort_by(|&a, &b| {
             let (a, b) = (&snapshot.messages[a], &snapshot.messages[b]);
-            b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id))
+            self.controls.compare(a, b)
         });
         self.rebuild_list_rows();
         let snapshot = self.snapshot.as_ref().unwrap();
@@ -385,6 +427,11 @@ impl Inbox {
     }
 
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
+        self.controls.visit(view);
+        self.display_view(view, cx);
+    }
+
+    fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.close_reader();
         self.selected = 0;
         self.view = view;
@@ -428,6 +475,10 @@ impl Inbox {
     }
 
     fn act(&mut self, action: MailAction, cx: &mut Context<Self>) {
+        self.act_on(self.selected, action, cx);
+    }
+
+    fn act_on(&mut self, row: usize, action: MailAction, cx: &mut Context<Self>) {
         if !self.preview || self.action_pending {
             return;
         }
@@ -437,7 +488,11 @@ impl Inbox {
         if snapshot.syncing || self.sync_pending {
             return;
         }
-        let Some(mail) = self.selected_mail() else {
+        let Some(mail) = self
+            .rows
+            .get(row)
+            .and_then(|&index| snapshot.messages.get(index))
+        else {
             return;
         };
         if !self.view.allows(mail, action, now_millis()) {
@@ -644,8 +699,14 @@ impl Inbox {
     }
 
     fn dismiss_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let batch = self.batch_trash();
+        self.clear_batch_trash();
         self.confirm_trash = None;
-        self.mail_control_focus[3].focus(window);
+        if batch {
+            self.focus.focus(window);
+        } else {
+            self.mail_control_focus[3].focus(window);
+        }
         cx.notify();
     }
 
@@ -657,7 +718,11 @@ impl Inbox {
                 .bg(rgb(PANE)).p_4().flex().flex_col().gap_3().shadow_lg()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Move to Trash"))
                 .child(div().text_color(rgb(MUTED)).child(
-                    "Move this email to your provider’s Trash? It will be removed from this view. This does not permanently delete it."
+                    if self.batch_trash() {
+                        "Move the selected emails to their provider’s Trash? This does not permanently delete them."
+                    } else {
+                        "Move this email to your provider’s Trash? It will be removed from this view. This does not permanently delete it."
+                    }
                 ))
                 .child(div().flex().justify_between().gap_2()
                     .child(focused_control("cancel-trash", "Cancel", &self.mail_control_focus[5])
@@ -666,6 +731,13 @@ impl Inbox {
                         .text_color(rgb(theme::DANGER))
                         .on_click(cx.listener(|inbox, event: &ClickEvent, window, cx| {
                             if event.click_count() == 1 {
+                                if inbox.batch_trash() {
+                                    inbox.clear_batch_trash();
+                                    inbox.act_checked(MailAction::Trash, cx);
+                                    inbox.focus.focus(window);
+                                    cx.notify();
+                                    return;
+                                }
                                 inbox.act(MailAction::Trash, cx);
                                 if inbox.confirm_trash.is_none() {
                                     inbox.focus.focus(window);
@@ -1003,7 +1075,7 @@ impl Inbox {
         if self.automated {
             return;
         }
-        if self.confirm_trash.is_some() {
+        if self.confirm_trash.is_some() || self.batch_trash() {
             match event.keystroke.key.as_str() {
                 "escape" => self.dismiss_trash(window, cx),
                 "tab" => {
@@ -1035,6 +1107,9 @@ impl Inbox {
             }
             cx.stop_propagation();
             cx.notify();
+            return;
+        }
+        if self.preview && self.setup.is_none() && self.search_keys(event, window, cx) {
             return;
         }
         if self.composer.is_some() {
@@ -1087,6 +1162,13 @@ impl Inbox {
         }
         if event.keystroke.key == "p" {
             return self.update_reader_settings(true, cx);
+        }
+        if self.open.is_some() && event.keystroke.key == "escape" {
+            self.close_reader();
+            self.reveal_mail_row(self.selected, ScrollStrategy::Center);
+            self.focus.focus(window);
+            cx.notify();
+            return;
         }
         if !self.focus.is_focused(window) {
             if event.keystroke.key == "escape" {
@@ -1481,15 +1563,18 @@ impl Inbox {
             .gap_2()
             .border_b_1()
             .border_color(rgb(RULE))
-            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(
-                if self.setup.is_some() {
-                    "Add account"
-                } else if self.view.inbox_tab().is_some() {
-                    "Inbox"
-                } else {
-                    self.view.label()
-                },
-            ))
+            .when(self.preview, |bar| bar.children(self.header_controls(cx)))
+            .when(!self.preview, |bar| {
+                bar.child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(
+                    if self.setup.is_some() {
+                        "Add account"
+                    } else if self.view.inbox_tab().is_some() {
+                        "Inbox"
+                    } else {
+                        self.view.label()
+                    },
+                ))
+            })
             .when(self.preference_error, |bar| {
                 bar.child(
                     div()
@@ -1668,6 +1753,9 @@ impl Inbox {
                     cx.notify();
                 }
             }))
+            .when(self.preview, |row_element| {
+                row_element.child(self.checkbox(row, message, cx))
+            })
             .child(
                 theme::avatar(
                     initial,
@@ -1796,7 +1884,7 @@ impl Inbox {
     }
 
     /// Shows the current body or a loading or empty state.
-    fn reader(&mut self, window: &mut Window) -> Div {
+    fn reader(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match (self.open, &self.snapshot) {
             (Some(row), Some(snapshot)) => {
                 let message = &snapshot.messages[self.rows[row]];
@@ -1819,9 +1907,22 @@ impl Inbox {
                     .gap_4()
                     .child(
                         div()
-                            .text_size(px(theme::SUBJECT_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(theme::SUBJECT_SIZE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        body.map(|body| body.subject.clone()).unwrap_or_default(),
+                                    ),
+                            )
+                            .when(self.preview && body.is_some(), |heading| {
+                                heading.children(self.reader_heading(row, message, cx))
+                            }),
                     )
                     .child(
                         div()
@@ -1897,6 +1998,9 @@ impl Inbox {
                     )
                     .child(div().h(px(1.)).bg(rgb(RULE)))
                     .when_some(content, |this, (element, _)| this.child(element))
+                    .when(self.preview && body.is_some(), |this| {
+                        this.child(self.reader_reply_actions(cx))
+                    })
                     .when(self.body.is_none(), |this| {
                         this.child(
                             self.body_error
@@ -2044,9 +2148,11 @@ impl Render for Inbox {
                             .child("Actions apply to the highlighted message"),
                     );
                 }
-                reader = reader.child(self.mail_controls(true, cx));
+                reader = reader
+                    .child(self.mail_controls(true, cx))
+                    .child(self.reader_navigation(cx));
             }
-            reader.child(self.reader(window))
+            reader.child(self.reader(window, cx))
         } else {
             div()
         };
@@ -2092,9 +2198,16 @@ impl Render for Inbox {
                     .flex_col()
                     .bg(rgb(PANE))
                     .child(self.workspace_toolbar(cx))
+                    .when(self.preview, |workspace| {
+                        workspace.children(self.search_feedback(cx))
+                    })
                     .when(self.view.inbox_tab().is_some(), |workspace| {
                         workspace.child(self.inbox_tabs(cx))
                     })
+                    .when(
+                        self.preview && self.setup.is_none() && !self.rows.is_empty(),
+                        |workspace| workspace.child(self.batch_bar(cx)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -2113,13 +2226,14 @@ impl Render for Inbox {
                                 .bottom(px(theme::COMPOSE_MARGIN))
                                 .w(relative(theme::COMPOSE_WIDTH_FRACTION))
                                 .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
+                                .when(self.compose_minimized(), |card| card.h(px(65.)))
                                 .max_w(px(theme::COMPOSE_WIDTH))
                                 .max_h(px(theme::COMPOSE_HEIGHT))
                                 .child(self.compose_pane(window, cx)),
                         )
                     }),
             )
-            .when(self.confirm_trash.is_some(), |root| {
+            .when(self.confirm_trash.is_some() || self.batch_trash(), |root| {
                 root.child(self.trash_modal(cx))
             })
     }

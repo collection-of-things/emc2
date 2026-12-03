@@ -80,6 +80,14 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
       items: [{ id, accountId: owner }], operation: { action },
     })).json()).results[0].status;
     const current = async () => (await (await request("state")).json()).messages.find(mail => mail.id === id);
+    const search = await (await request("messages/search?" + new URLSearchParams({ query: "GPUI" }))).json();
+    assert.ok(search.matches.some(match => match.kind === "mail" && match.id === id && match.accountId === accountId));
+    assert.equal((await patch({ action: "pin" })).status, 200);
+    assert.equal((await current()).pinned, true);
+    assert.equal((await patch({ action: "unpin" })).status, 200);
+    const forwarded = await post(message + "/forward");
+    assert.equal(forwarded.status, 201);
+    assert.match((await forwarded.json()).body, /Forwarded message/);
     assert.equal(await batch("archive", "stale-account"), "failed");
     assert.equal((await current()).archived, false);
     assert.equal(await batch("read"), "done");
@@ -108,8 +116,31 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     });
     assert.equal(completed.status, 200);
     assert.ok((await (await request("state")).json()).accounts.some(account => account.provider === "gmail"));
+    await post("sync");
+    assert.equal((await (await request("state")).json()).syncing, false);
 
     const drafts = `accounts/${accountId}/drafts`;
+    const upload = await request(`accounts/${accountId}/attachments?filename=fixture.txt&contentType=text%2Fplain`, {
+      method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/octet-stream" },
+      body: "synthetic attachment",
+    });
+    assert.equal(upload.status, 201);
+    const rich = { to: ["fixture@example.test"], cc: ["cc@example.test"], bcc: ["bcc@example.test"],
+      subject: "Formatted fixture", body: "1. one\n2. two\n<&",
+      html: "<ol><li>one</li><li>two</li></ol>&lt;&amp;", attachments: [await upload.json()] };
+    const richDraftResult = await post(drafts, rich);
+    assert.equal(richDraftResult.status, 201);
+    const richDraft = await richDraftResult.json();
+    const scheduled = await post("send", {
+      sourceDraftId: richDraft.id, sourceRevision: richDraft.revision, scheduleAt: Date.now() + 3_600_000,
+      payload: { ...rich, accountId },
+    });
+    assert.equal(scheduled.status, 202);
+    const { entry } = await scheduled.json();
+    const at = Date.now() + 7_200_000;
+    assert.equal((await post(`outbox/${entry.id}/reschedule`, { at })).status, 200);
+    assert.equal((await (await request("outbox")).json()).find(item => item.id === entry.id).scheduledFor, at);
+    assert.equal((await request(`outbox/${entry.id}`, { method: "DELETE", headers: write.headers, body: "{}" })).status, 200);
     const content = { to: ["sent-copy-warning@example.test"], subject: "Draft fixture", body: "Synthetic text" };
     const created = await post(drafts, content);
     assert.equal(created.status, 201);
