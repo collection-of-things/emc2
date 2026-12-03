@@ -12,33 +12,12 @@ use gpui::{
 use crate::{ACCENT, Inbox, RULE, theme};
 
 #[cfg(windows)]
-fn end_native_composition(window: &Window, cx: &App) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::Input::Ime::{
-        CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
-    };
+fn end_native_composition(window: &Window) {
+    use raw_window_handle::HasWindowHandle;
 
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return;
-    };
-    let hwnd = handle.hwnd.get();
-    // IMM can dispatch input synchronously; call it on the UI thread outside the GPUI update.
-    cx.foreground_executor()
-        .spawn(async move {
-            let hwnd = hwnd as _;
-            // SAFETY: use the window's borrowed IMM context and release it on this same thread.
-            unsafe {
-                let context = ImmGetContext(hwnd);
-                if !context.is_null() {
-                    ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
-                    ImmReleaseContext(hwnd, context);
-                }
-            }
-        })
-        .detach();
+    if let Ok(handle) = HasWindowHandle::window_handle(window) {
+        emc2_gpui_prototype::windows_ime::cancel_on_blur(handle);
+    }
 }
 
 actions!(
@@ -138,7 +117,7 @@ impl ComposeInput {
             let _end_native = self.field.finish_composition_on_blur();
             #[cfg(windows)]
             if _end_native {
-                end_native_composition(_window, cx);
+                end_native_composition(_window);
             }
             self.layout = None;
             cx.notify();

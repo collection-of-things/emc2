@@ -32,6 +32,7 @@ unversioned history without treating it as a release record.
 - Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
 - Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
+- The Windows GPUI composer discards late IME updates from the field that just lost focus, so they cannot enter the next field.
 
 ## 0.3.0 - 2026-12-07
 
