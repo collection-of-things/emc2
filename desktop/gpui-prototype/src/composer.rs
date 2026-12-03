@@ -25,14 +25,14 @@ impl Composer {
             to: fields[0]
                 .read(cx)
                 .field
-                .text
+                .committed()
                 .split(',')
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            subject: fields[1].read(cx).field.text.clone(),
-            body: fields[2].read(cx).field.text.clone(),
+            subject: fields[1].read(cx).field.committed().into_owned(),
+            body: fields[2].read(cx).field.committed().into_owned(),
         }
     }
 
