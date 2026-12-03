@@ -46,12 +46,72 @@ pub struct DraftSummary {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Outbox {
     pub id: String,
+    pub account_id: String,
+    pub source_draft_id: String,
     pub state: Delivery,
     pub warning: Option<String>,
 }
 
+pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static str> {
+    let entry = outbox
+        .iter()
+        .find(|entry| entry.account_id == draft.account_id && entry.source_draft_id == draft.id);
+    if entry.is_some_and(|entry| entry.state == Delivery::Unknown) {
+        return Some("Delivery unknown — draft is read-only. Do not resend.");
+    }
+    if let Some(entry) = entry {
+        return Some(match entry.state {
+            Delivery::Pending => "Queued in Outbox — draft is read-only.",
+            Delivery::Submitting => "Sending — draft is read-only.",
+            _ => "Review this send in Outbox — draft is read-only.",
+        });
+    }
+    draft
+        .send_unknown
+        .then_some("Delivery unknown — draft is read-only. Do not resend.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_referenced_draft_is_locked_by_a_queued_send() {
+        let draft: Draft = serde_json::from_value(json!({
+            "id": "draft", "accountId": "account", "revision": 2, "sendUnknown": false,
+            "to": [], "subject": "", "body": "",
+        }))
+        .unwrap();
+        let entry = |account: &str, id: &str, state: &str| {
+            serde_json::from_value(json!({
+                "id": "send", "accountId": account, "sourceDraftId": id, "state": state,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            draft_outbox_status(
+                &draft,
+                &[
+                    entry("other", "draft", "pending"),
+                    entry("account", "other", "pending")
+                ]
+            ),
+            None
+        );
+        assert_eq!(
+            draft_outbox_status(&draft, &[entry("account", "draft", "pending")]),
+            Some("Queued in Outbox — draft is read-only.")
+        );
+        assert_eq!(
+            draft_outbox_status(&draft, &[entry("account", "draft", "unknown")]),
+            Some("Delivery unknown — draft is read-only. Do not resend.")
+        );
+    }
+}
 #[derive(Deserialize)]
 pub(crate) struct QueueReceipt {
     pub queued: bool,

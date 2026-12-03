@@ -1,5 +1,5 @@
 use super::*;
-use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox};
+use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox, draft_outbox_status};
 
 #[derive(Default)]
 pub struct Composer {
@@ -104,28 +104,27 @@ impl Inbox {
         let account = form.account.clone();
         let api = self.api.clone();
         form.busy = true;
-        let work = cx
-            .background_executor()
-            .spawn(async move { api.open_draft(&account, &id) });
+        let work = cx.background_executor().spawn(async move {
+            let draft = api.open_draft(&account, &id)?;
+            let outbox = api.outbox()?;
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>((draft, outbox))
+        });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 let form = inbox.composer.as_mut().unwrap();
                 form.busy = false;
                 match result {
-                    Ok(draft) if draft.is_plain() && draft.account_id == form.account => {
+                    Ok((draft, outbox)) if draft.is_plain() && draft.account_id == form.account => {
                         form.fields = [
                             draft.content.to.join(", "),
                             draft.content.subject.clone(),
                             draft.content.body.clone(),
                         ];
-                        form.blocked = draft.send_unknown;
-                        form.status = if form.blocked {
-                            "Delivery unknown — do not resend"
-                        } else {
-                            "Saved draft opened"
-                        }
-                        .into();
+                        let status = draft_outbox_status(&draft, &outbox);
+                        form.blocked = status.is_some();
+                        form.status = status.unwrap_or("Saved draft opened").into();
+                        form.outbox = outbox;
                         form.draft = Some(draft);
                     }
                     Ok(_) => {
