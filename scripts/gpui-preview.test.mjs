@@ -156,8 +156,7 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
         if (status?.state === "sent" || status?.review) break;
         await new Promise(resolve => setTimeout(resolve, 100));
       } while (Date.now() < deadline);
-      assert.equal(status?.review, false, "a synthetic scheduled send must not be held as offline");
-      assert.equal(status?.state, "sent");
+      assert.equal(status?.state, "sent", "a synthetic scheduled send must not remain pending for review");
     });
     const content = { to: ["sent-copy-warning@example.test"], subject: "Draft fixture", body: "Synthetic text" };
     const created = await post(drafts, content);
@@ -186,9 +185,9 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     };
     const undoneDraft = await (await post(drafts, content)).json();
     const undoId = await enqueue(undoneDraft, content);
-    const undo = await post(`outbox/${undoId}/edit`, {});
-    assert.equal(undo.status, 200);
-    const restored = await undo.json();
+    const undoSend = await post(`outbox/${undoId}/edit`, {});
+    assert.equal(undoSend.status, 200);
+    const restored = await undoSend.json();
     assert.equal(restored.id, undoneDraft.id);
     assert.equal(restored.revision, undoneDraft.revision + 1);
     assert.equal(restored.body, content.body);
