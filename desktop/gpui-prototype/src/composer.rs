@@ -1,5 +1,7 @@
 use super::*;
-use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox, draft_outbox_status};
+use emc2_gpui_prototype::compose::{
+    Content, Draft, DraftSummary, Outbox, draft_outbox_status, insert_field_text,
+};
 
 #[derive(Default)]
 pub struct Composer {
@@ -11,6 +13,7 @@ pub struct Composer {
     busy: bool,
     blocked: bool,
     status: String,
+    selection: Option<usize>,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -121,6 +124,7 @@ impl Inbox {
                             draft.content.subject.clone(),
                             draft.content.body.clone(),
                         ];
+                        form.selection = None;
                         let status = draft_outbox_status(&draft, &outbox);
                         form.blocked = status.is_some();
                         form.status = status.unwrap_or("Saved draft opened").into();
@@ -190,6 +194,7 @@ impl Inbox {
                             None => "Draft saved".into(),
                             Some(Ok(())) => {
                                 form.fields = Default::default();
+                                form.selection = None;
                                 form.draft = None;
                                 "Queued. Check Outbox for delivery.".into()
                             }
@@ -244,12 +249,17 @@ impl Inbox {
         {
             let value = &mut form.fields[index];
             match key.key.as_str() {
-                "a" if key.modifiers.control => {}
+                "a" if key.modifiers.control => form.selection = Some(index),
                 "c" if key.modifiers.control => {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()))
                 }
                 "backspace" if !form.blocked => {
-                    value.pop();
+                    if form.selection == Some(index) {
+                        value.clear();
+                        form.selection = None;
+                    } else {
+                        value.pop();
+                    }
                 }
                 _ if !form.blocked => {
                     let text = match key.key.as_str() {
@@ -263,11 +273,15 @@ impl Inbox {
                     };
                     if let Some(text) = text {
                         let limit: usize = [10_000, 998, 100_000][index];
-                        value.extend(
-                            text.chars()
-                                .filter(|c| !c.is_control() || index == 2 && *c == '\n')
-                                .take(limit.saturating_sub(value.chars().count())),
-                        );
+                        if insert_field_text(
+                            value,
+                            &text,
+                            limit,
+                            index == 2,
+                            form.selection == Some(index),
+                        ) {
+                            form.selection = None;
+                        }
                     }
                 }
                 _ => {}
@@ -275,6 +289,10 @@ impl Inbox {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    pub(super) fn clear_selection(&mut self) {
+        self.selection = None;
     }
 
     pub fn compose_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -344,8 +362,15 @@ impl Inbox {
                                 .track_focus(&self.compose_fields[index])
                                 .border_color(rgb(RULE))
                                 .focus(|field| field.border_color(rgb(ACCENT)))
-                                .child(text)
+                                .child(
+                                    div()
+                                        .when(form.selection == Some(index), |text| {
+                                            text.bg(rgb(0x202841))
+                                        })
+                                        .child(text),
+                                )
                                 .on_click(cx.listener(move |inbox, _, window, cx| {
+                                    inbox.composer.as_mut().unwrap().selection = None;
                                     inbox.compose_fields[index].focus(window);
                                     cx.notify();
                                 })),
@@ -385,6 +410,7 @@ impl Inbox {
                                         return;
                                     }
                                     form.fields = Default::default();
+                                    form.selection = None;
                                     form.draft = None;
                                     form.blocked = false;
                                     form.status.clear();
