@@ -14,6 +14,7 @@ pub struct Composer {
     blocked: bool,
     status: String,
     selection: Option<usize>,
+    last_field: usize,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -247,6 +248,7 @@ impl Inbox {
                 .iter()
                 .position(|field| field.is_focused(window))
         {
+            form.last_field = index;
             let value = &mut form.fields[index];
             match key.key.as_str() {
                 "a" if key.modifiers.control => form.selection = Some(index),
@@ -291,8 +293,17 @@ impl Inbox {
         cx.notify();
     }
 
-    pub(super) fn clear_selection(&mut self) {
-        self.selection = None;
+    pub(super) fn leave_compose_field(&mut self, window: &Window) {
+        if let Some(form) = &mut self.composer {
+            if let Some(index) = self
+                .compose_fields
+                .iter()
+                .position(|field| field.is_focused(window))
+            {
+                form.last_field = index;
+            }
+            form.selection = None;
+        }
     }
 
     pub fn compose_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -370,7 +381,9 @@ impl Inbox {
                                         .child(text),
                                 )
                                 .on_click(cx.listener(move |inbox, _, window, cx| {
-                                    inbox.composer.as_mut().unwrap().selection = None;
+                                    let form = inbox.composer.as_mut().unwrap();
+                                    form.last_field = index;
+                                    form.selection = None;
                                     inbox.compose_fields[index].focus(window);
                                     cx.notify();
                                 })),
@@ -387,7 +400,8 @@ impl Inbox {
                         row.child(
                             compose_button("save-draft", "Save draft").on_click(cx.listener(
                                 |inbox, _, window, cx| {
-                                    inbox.compose_fields[0].focus(window);
+                                    let index = inbox.composer.as_ref().unwrap().last_field;
+                                    inbox.compose_fields[index].focus(window);
                                     inbox.save_composer(false, cx);
                                 },
                             )),
@@ -395,7 +409,8 @@ impl Inbox {
                         .child(
                             compose_button("queue-draft", "Queue send").on_click(cx.listener(
                                 |inbox, _, window, cx| {
-                                    inbox.compose_fields[0].focus(window);
+                                    let index = inbox.composer.as_ref().unwrap().last_field;
+                                    inbox.compose_fields[index].focus(window);
                                     inbox.save_composer(true, cx);
                                 },
                             )),
@@ -410,6 +425,7 @@ impl Inbox {
                                         return;
                                     }
                                     form.fields = Default::default();
+                                    form.last_field = 0;
                                     form.selection = None;
                                     form.draft = None;
                                     form.blocked = false;

@@ -842,9 +842,7 @@ impl Inbox {
             return;
         }
         if event.keystroke.key == "tab" {
-            if let Some(form) = &mut self.composer {
-                form.clear_selection();
-            }
+            self.leave_compose_field(window);
             if let Some(form) = &mut self.setup
                 && let Some(index) = self
                     .account_fields
