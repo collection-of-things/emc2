@@ -47,10 +47,6 @@ pub fn byte_offset(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
-pub fn any_composing<'a>(fields: impl IntoIterator<Item = &'a ComposeText>) -> bool {
-    fields.into_iter().any(ComposeText::is_composing)
-}
-
 impl ComposeText {
     pub fn committed(&self) -> &str {
         self.original
@@ -68,12 +64,13 @@ impl ComposeText {
         self.place(self.caret, false);
     }
 
-    fn cancel_composition(&mut self) {
+    pub fn cancel_composition(&mut self) {
         if let Some((text, anchor, caret)) = self.original.take() {
             self.text = text;
             self.anchor = anchor;
             self.caret = caret;
             self.marked = None;
+            self.goal_column = None;
         }
     }
 
@@ -332,16 +329,17 @@ mod tests {
     }
 
     #[test]
-    fn draft_writes_wait_for_composition_in_any_field() {
-        let mut fields: [ComposeText; 3] = Default::default();
-        assert!(!any_composing(&fields));
-        fields[1].replace(None, "候補", 32, false, Some(None));
-        assert!(any_composing(&fields));
-        fields[2].replace(None, "仮", 32, true, Some(None));
-        fields[1].finish_composition();
-        assert!(any_composing(&fields));
-        fields[2].replace(None, "", 32, true, None);
-        assert!(!any_composing(&fields));
+    fn blur_drops_the_candidate_and_clears_the_marked_range() {
+        let mut field = ComposeText::from("Subject".to_owned());
+        field.select_all();
+        field.replace(None, "候補", 32, false, Some(None));
+        assert!(field.is_composing());
+        field.cancel_composition();
+        assert!(!field.is_composing());
+        assert_eq!(field.marked, None);
+        assert_eq!(field.text, "Subject");
+        assert_eq!(field.selection(), 0..7);
+        assert_eq!(field.committed(), field.text);
     }
 
     #[test]

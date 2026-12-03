@@ -1,6 +1,5 @@
 use super::*;
 use emc2_gpui_prototype::compose::{Content, Draft, DraftSummary, Outbox, draft_outbox_status};
-use emc2_gpui_prototype::compose_text::any_composing;
 
 #[derive(Default)]
 pub struct Composer {
@@ -47,12 +46,12 @@ impl Composer {
 }
 
 impl Inbox {
-    fn compose_is_composing(&self, cx: &App) -> bool {
-        any_composing(
-            self.compose_inputs
-                .iter()
-                .map(|input| &input.read(cx).field),
-        )
+    fn compose_is_composing(&self, window: &Window, cx: &App) -> bool {
+        self.compose_inputs
+            .iter()
+            .map(|input| input.read(cx))
+            .find(|input| input.focus.is_focused(window))
+            .is_some_and(|input| input.field.is_composing())
     }
 
     fn set_compose_text(&self, values: [String; 3], cx: &mut Context<Self>) {
@@ -168,8 +167,8 @@ impl Inbox {
         cx.notify();
     }
 
-    fn save_composer(&mut self, queue: bool, cx: &mut Context<Self>) {
-        if self.compose_is_composing(cx) {
+    fn save_composer(&mut self, queue: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.compose_is_composing(window, cx) {
             cx.notify();
             return;
         }
@@ -266,7 +265,7 @@ impl Inbox {
             self.close_composer(window, cx);
             cx.stop_propagation();
         } else if event.keystroke.modifiers.control && event.keystroke.key == "s" {
-            self.save_composer(false, cx);
+            self.save_composer(false, window, cx);
             cx.stop_propagation();
         }
     }
@@ -277,10 +276,10 @@ impl Inbox {
         }
     }
 
-    pub fn compose_pane(&self, cx: &mut Context<Self>) -> Div {
+    pub fn compose_pane(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let form = self.composer.as_ref().unwrap();
         let privacy = self.settings.privacy;
-        let composing = self.compose_is_composing(cx);
+        let composing = self.compose_is_composing(window, cx);
         let mut panel = div()
             .id("compose-pane")
             .size_full()
@@ -365,7 +364,7 @@ impl Inbox {
                                 |inbox, _, window, cx| {
                                     let index = inbox.composer.as_ref().unwrap().last_field;
                                     inbox.compose_inputs[index].read(cx).focus.focus(window);
-                                    inbox.save_composer(false, cx);
+                                    inbox.save_composer(false, window, cx);
                                 },
                             )),
                         )
@@ -374,7 +373,7 @@ impl Inbox {
                                 |inbox, _, window, cx| {
                                     let index = inbox.composer.as_ref().unwrap().last_field;
                                     inbox.compose_inputs[index].read(cx).focus.focus(window);
-                                    inbox.save_composer(true, cx);
+                                    inbox.save_composer(true, window, cx);
                                 },
                             )),
                         )
