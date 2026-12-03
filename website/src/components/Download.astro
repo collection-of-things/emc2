@@ -1,7 +1,7 @@
 ---
 import { osMarks } from "../lib/os";
 import { formatDate, formatSize, shortSha, type Installer, type LatestRelease, type ReleaseAsset } from "../lib/release";
-import { CAFE_REPO, GITHUB_REPO, RELEASES } from "../lib/site";
+import { GITHUB_REPO, RELEASES } from "../lib/site";
 
 interface Props {
   release: LatestRelease | null;
@@ -126,9 +126,8 @@ const lin = fileLine("linux");
     </article>
   </div>
   <p class="dl-note" data-reveal>
-    Source on <a href={CAFE_REPO} rel="noreferrer" target="_blank">git.cafe (collection-of-devs)</a>, where the core
-    team works, and <a href={GITHUB_REPO} rel="noreferrer" target="_blank">GitHub (collection-of-things)</a>, which
-    mirrors it both ways and hosts releases
+    Source on <a href={GITHUB_REPO} rel="noreferrer" target="_blank">GitHub (collection-of-things)</a>, which hosts
+    releases{" "}
     <span class="dl-counts" hidden>· <span data-count="stars">0</span> stars · <span data-count="downloads">0</span> downloads</span>
   </p>
 </section>
