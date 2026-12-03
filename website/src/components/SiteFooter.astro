@@ -3,7 +3,7 @@ import Painting from "./Painting.astro";
 import { artPlaceholders } from "../lib/art";
 import beach from "../assets/art/beach.jpg";
 import beachDark from "../assets/art/beach-dark.jpg";
-import { CAFE_REPO, GITHUB_REPO, RELEASES } from "../lib/site";
+import { GITHUB_REPO, RELEASES } from "../lib/site";
 
 const credits = [
   {
@@ -84,7 +84,6 @@ const credits = [
               <h4>Project</h4>
               <ul>
                 <li><a href={GITHUB_REPO} rel="noreferrer" target="_blank">GitHub</a></li>
-                <li><a href={CAFE_REPO} rel="noreferrer" target="_blank">git.cafe</a></li>
                 <li><a href={RELEASES} rel="noreferrer" target="_blank">Releases</a></li>
                 <li><a href={`${GITHUB_REPO}/blob/main/SECURITY.md`} rel="noreferrer" target="_blank">Security</a></li>
               </ul>

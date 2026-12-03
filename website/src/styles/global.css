@@ -4827,11 +4827,6 @@ button.mrow:hover:not(.on) {
   padding-left: 0;
 }
 
-.bar-cafe {
-  width: var(--bar-control-h);
-  padding: 0;
-}
-
 @media (max-width: 480px) {
   .bar-repo {
     width: var(--bar-control-h);

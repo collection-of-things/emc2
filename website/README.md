@@ -51,13 +51,14 @@ links on an older page.
   dark pill and the border. Each button links the exact installer from the
   latest release with a size and SHA-256 line and a copy button; Windows
   and macOS cards fold open first-launch warning help (SmartScreen,
-  notarization). The note under the cards names the two repositories and
+  notarization). The note under the cards names the GitHub repository and
   appends the live star and download counts once both load.
 - "Questions": the seven FAQ rows.
 - A painted footer: a Boudin beach (Whistler's Chelsea nocturne in the dark
   theme) whose top edge fades into the field, breathing like the hero. The
-  call to action is a tab joined to the full-width links bar, with GitHub
-  and git.cafe links and the credits as its bottom row under a hairline.
+  call to action is a tab joined to the full-width links bar, with GitHub,
+  Releases and Security links and the credits as its bottom row under a
+  hairline.
 
 ## Structure
 
@@ -77,7 +78,7 @@ The header is 52px tall on desktop and 48px at tablet and phone widths, with
 white text and matching 32px controls on the frame's blue; Download uses the
 footer's pink finish. The desktop navigation stays centered between the
 "Emc²" word and the action group: a theme toggle, an outline star with the
-live GitHub star count, an outline coffee cup for git.cafe, and Download.
+live GitHub star count, and Download.
 Unavailable counts stay hidden. Below 1025px, a native Menu disclosure keeps
 section links available and closes after navigation, Escape or an outside
 click.
