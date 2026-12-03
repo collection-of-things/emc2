@@ -184,6 +184,15 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
       assert.equal(entry.state, "pending");
       return entry.id;
     };
+    const undoneDraft = await (await post(drafts, content)).json();
+    const undoId = await enqueue(undoneDraft, content);
+    const undo = await post(`outbox/${undoId}/edit`, {});
+    assert.equal(undo.status, 200);
+    const restored = await undo.json();
+    assert.equal(restored.id, undoneDraft.id);
+    assert.equal(restored.revision, undoneDraft.revision + 1);
+    assert.equal(restored.body, content.body);
+    assert.equal((await (await request("outbox")).json()).some(item => item.id === undoId), false);
     const delivered = await enqueue(saved, edited);
     const uncertain = { ...content, to: ["unknown@example.test"] };
     const uncertainDraft = await (await post(drafts, uncertain)).json();
