@@ -11,6 +11,36 @@ use gpui::{
 
 use crate::{ACCENT, Inbox, RULE, theme};
 
+#[cfg(windows)]
+fn end_native_composition(window: &Window, cx: &App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR,
+    };
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get();
+    // IMM can dispatch input synchronously; call it on the UI thread outside the GPUI update.
+    cx.foreground_executor()
+        .spawn(async move {
+            let hwnd = hwnd as _;
+            // SAFETY: use the window's borrowed IMM context and release it on this same thread.
+            unsafe {
+                let context = ImmGetContext(hwnd);
+                if !context.is_null() {
+                    ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                    ImmReleaseContext(hwnd, context);
+                }
+            }
+        })
+        .detach();
+}
+
 actions!(
     compose_input,
     [
@@ -103,9 +133,11 @@ impl ComposeInput {
             .is_some_and(|owner| owner.read(cx).compose_editable())
     }
 
-    pub(super) fn blur(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn blur(&mut self, _window: &Window, cx: &mut Context<Self>) {
         if self.field.is_composing() {
-            self.field.cancel_composition();
+            self.field.finish_composition();
+            #[cfg(windows)]
+            end_native_composition(_window, cx);
             self.layout = None;
             cx.notify();
         }
@@ -250,6 +282,10 @@ impl EntityInputHandler for ComposeInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if range.is_none() && text.is_empty() && !self.field.is_composing() {
+            return;
+        }
         if self.focus.is_focused(window) {
             self.replace(range, text, None, cx);
         }
