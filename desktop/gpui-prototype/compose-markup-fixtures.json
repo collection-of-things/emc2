@@ -1,0 +1,9 @@
+{
+  "adjacentQuotes": { "html": "<blockquote>first<br>second</blockquote>", "body": "> first\n> second" },
+  "quoteThenPlain": { "html": "<blockquote>first</blockquote>second", "body": "> first\nsecond" },
+  "reopen": { "html": "<strong>first</strong> <em>second</em>", "body": "first second" },
+  "edit": { "html": "<strong>fi&lt;&amp;st</strong> <u>second</u>", "body": "fi<&st second" },
+  "overlap": { "html": "<strong>fir<em>st</em></strong><em> second</em>", "body": "first second" },
+  "list": { "html": "<ol><li>one</li><li>two</li></ol>", "body": "1. one\n2. two" },
+  "link": { "html": "<a href=\"https://example.test/\">https://example.test</a>", "body": "https://example.test (https://example.test/)" }
+}

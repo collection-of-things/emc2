@@ -1,8 +1,8 @@
 use super::*;
 use emc2_gpui_prototype::compose::{
-    Attachment, Content, Delivery, Draft, DraftSummary, Format, FormattedBody, Outbox,
-    draft_outbox_status,
+    Attachment, Content, Delivery, Draft, DraftSummary, Outbox, draft_outbox_status,
 };
+use emc2_gpui_prototype::compose_format::{Format, Styles};
 
 #[derive(Default)]
 pub struct Composer {
@@ -21,8 +21,7 @@ pub struct Composer {
     show_bcc: bool,
     attachments: Vec<Attachment>,
     metadata: Content,
-    formatted: Option<FormattedBody>,
-    format_marks: Vec<(std::ops::Range<usize>, Vec<Format>)>,
+    saved_body: (String, Styles),
     undo_delay: Option<u64>,
     schedule: bool,
     discard: bool,
@@ -44,11 +43,11 @@ impl Composer {
 
     fn load_extras(&mut self, content: &Content) {
         self.attachments = content.attachments.clone();
-        self.formatted = content
+        self.saved_body = content
             .html
             .as_ref()
-            .map(|html| FormattedBody::saved(content.body.clone(), html.clone()));
-        self.format_marks.clear();
+            .and_then(|html| Styles::reopen(html))
+            .unwrap_or_else(|| (content.body.clone(), Styles::default()));
         self.metadata = Content {
             in_reply_to: content.in_reply_to.clone(),
             thread_id: content.thread_id.clone(),
@@ -75,30 +74,36 @@ impl Composer {
                 .map(str::to_owned)
                 .collect()
         };
-        let body = fields[2].read(cx).field.committed().to_owned();
         Content {
             to: recipients(0),
             cc: recipients(3),
             bcc: recipients(4),
             subject: fields[1].read(cx).field.committed().to_owned(),
-            html: self
-                .formatted
-                .as_ref()
-                .filter(|formatted| formatted.plain == body)
-                .map(|formatted| formatted.html.clone()),
-            body,
             attachments: self.attachments.clone(),
             in_reply_to: self.metadata.in_reply_to.clone(),
             thread_id: self.metadata.thread_id.clone(),
             references: self.metadata.references.clone(),
+            ..Default::default()
         }
     }
 
+    fn body_matches(&self, body: &emc2_gpui_prototype::compose_text::ComposeText) -> bool {
+        self.saved_body.0 == body.committed() && &self.saved_body.1 == body.committed_styles()
+    }
+
     fn dirty(&self, fields: &[gpui::Entity<compose_input::ComposeInput>; 5], cx: &App) -> bool {
+        if !self.body_matches(&fields[2].read(cx).field) {
+            return true;
+        }
         let content = self.content(fields, cx);
         self.draft.as_ref().map_or_else(
             || content != Content::default(),
-            |draft| draft.content != content,
+            |draft| {
+                let mut saved = draft.content.clone();
+                saved.body.clear();
+                saved.html = None;
+                saved != content
+            },
         )
     }
 }
@@ -108,48 +113,28 @@ impl Inbox {
         if !self.compose_editable() || self.compose_is_composing(window, cx) {
             return;
         }
-        let input = self.compose_inputs[2].read(cx);
-        let selection = input.field.selection();
-        let old = input.field.committed();
-        let form = self.composer.as_mut().unwrap();
-        let Some(formatted) =
-            FormattedBody::apply(form.formatted.as_ref(), old, selection.clone(), format)
-        else {
-            form.status = if form.formatted.is_some() {
-                "Cannot format this selection without changing existing markup. Try an unformatted range or choose Clear formatting."
-            } else if matches!(format, Format::Link) {
-                "Select an HTTP, HTTPS or mailto URL in the message."
-            } else {
-                "Select some message text to format."
+        let applied = self.compose_inputs[2].update(cx, |input, cx| {
+            let selection = input.field.selection();
+            let applied = input
+                .field
+                .styles
+                .apply(&input.field.text, selection, format);
+            if applied {
+                input.focus.focus(window);
+                cx.notify();
             }
-            .into();
-            cx.notify();
-            return;
-        };
-        if formatted.html.encode_utf16().count() > 256_000 {
-            return;
-        }
-        let plain = formatted.plain.clone();
-        form.format_marks = formatted.marks();
-        form.formatted = Some(formatted);
-        form.status = "Formatting applied to the selected text.".into();
-        self.compose_inputs[2].update(cx, |input, cx| {
-            input.set_text(plain, cx);
-            input.field.place(selection.start, false);
-            input.focus.focus(window);
+            applied
         });
+        let form = self.composer.as_mut().unwrap();
+        form.status = if applied {
+            "Formatting applied to the selected text."
+        } else if matches!(format, Format::Link) {
+            "Select an HTTP, HTTPS or mailto URL in the message."
+        } else {
+            "Select some message text to format."
+        }
+        .into();
         cx.notify();
-    }
-
-    pub(super) fn format_marks(&self, body: &str) -> &[(std::ops::Range<usize>, Vec<Format>)] {
-        self.composer
-            .as_ref()
-            .filter(|form| {
-                form.formatted
-                    .as_ref()
-                    .is_some_and(|formatted| formatted.plain == body)
-            })
-            .map_or(&[], |form| form.format_marks.as_slice())
     }
 
     fn attach_files(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -371,13 +356,6 @@ impl Inbox {
                 form.busy = false;
                 match result {
                     Ok(draft) => {
-                        let fields = [
-                            draft.content.to.join(", "),
-                            draft.content.subject.clone(),
-                            draft.content.body.clone(),
-                            draft.content.cc.join(", "),
-                            draft.content.bcc.join(", "),
-                        ];
                         form.account = draft.account_id.clone();
                         form.blocked = draft.send_unknown;
                         form.status = if form.blocked {
@@ -387,9 +365,11 @@ impl Inbox {
                         }
                         .into();
                         form.load_extras(&draft.content);
+                        let body = form.saved_body.clone();
+                        let content = draft.content.clone();
                         form.set_draft(Some(draft));
                         form.drafts_open = false;
-                        inbox.set_compose_text(fields, cx);
+                        inbox.load_compose_text(&content, body, cx);
                         let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                         cx.defer(move |cx| {
                             let _ = window.update(cx, |_, window, _| focus.focus(window));
@@ -480,16 +460,11 @@ impl Inbox {
                     form.busy = false;
                     match result {
                         Ok(draft) if draft.account_id == form.account && draft.is_supported() => {
-                            let fields = [
-                                draft.content.to.join(", "),
-                                draft.content.subject.clone(),
-                                draft.content.body.clone(),
-                                draft.content.cc.join(", "),
-                                draft.content.bcc.join(", "),
-                            ];
                             form.load_extras(&draft.content);
+                            let body = form.saved_body.clone();
+                            let content = draft.content.clone();
                             form.set_draft(Some(draft));
-                            inbox.set_compose_text(fields, cx);
+                            inbox.load_compose_text(&content, body, cx);
                             let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                             cx.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, _| focus.focus(window));
@@ -572,6 +547,28 @@ impl Inbox {
         for (field, value) in self.compose_inputs.iter().zip(values) {
             field.update(cx, |field, cx| field.set_text(value, cx));
         }
+    }
+
+    fn load_compose_text(
+        &self,
+        content: &Content,
+        (body, styles): (String, Styles),
+        cx: &mut Context<Self>,
+    ) {
+        self.set_compose_text(
+            [
+                content.to.join(", "),
+                content.subject.clone(),
+                body,
+                content.cc.join(", "),
+                content.bcc.join(", "),
+            ],
+            cx,
+        );
+        self.compose_inputs[2].update(cx, |input, cx| {
+            input.field.styles = styles;
+            cx.notify();
+        });
     }
 
     pub(super) fn compose_editable(&self) -> bool {
@@ -698,22 +695,17 @@ impl Inbox {
                     Ok((account, draft, outbox))
                         if draft.is_supported() && draft.account_id == account =>
                     {
-                        let fields = [
-                            draft.content.to.join(", "),
-                            draft.content.subject.clone(),
-                            draft.content.body.clone(),
-                            draft.content.cc.join(", "),
-                            draft.content.bcc.join(", "),
-                        ];
                         let status = draft_outbox_status(&draft, &outbox);
                         form.blocked = status.is_some();
                         form.status = status.unwrap_or("Saved draft opened").into();
                         form.account = account;
                         form.outbox = outbox;
                         form.load_extras(&draft.content);
+                        let body = form.saved_body.clone();
+                        let content = draft.content.clone();
                         form.set_draft(Some(draft));
                         form.drafts_open = false;
-                        inbox.set_compose_text(fields, cx);
+                        inbox.load_compose_text(&content, body, cx);
                         let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                         cx.defer(move |cx| {
                             let _ = window.update(cx, |_, window, _| focus.focus(window));
@@ -753,12 +745,29 @@ impl Inbox {
             return;
         };
         let csrf = snapshot.csrf.clone();
-        let content = form.content(&self.compose_inputs, cx);
-        if form.formatted.is_some() && content.html.is_none() {
-            form.status = "The body changed. Restore the formatted text or choose Clear formatting before saving.".into();
+        let mut content = form.content(&self.compose_inputs, cx);
+        let body = &self.compose_inputs[2].read(cx).field;
+        if form.body_matches(body)
+            && let Some(draft) = &form.draft
+        {
+            content.body = draft.content.body.clone();
+            content.html = draft.content.html.clone();
+        } else if let Some((plain, html)) = body.committed_styles().serialize(body.committed()) {
+            content.body = plain;
+            content.html = Some(html);
+        } else {
+            content.body = body.committed().to_owned();
+        }
+        if content
+            .html
+            .as_ref()
+            .is_some_and(|html| html.encode_utf16().count() > 256_000)
+        {
+            form.status = "Formatted message is too large.".into();
             cx.notify();
             return;
         }
+        let saved_body = (body.committed().to_owned(), body.committed_styles().clone());
         if queue && (content.to.is_empty() || content.body.is_empty()) {
             form.status = "Add a recipient and message before sending.".into();
             cx.notify();
@@ -792,6 +801,7 @@ impl Inbox {
                 form.busy = false;
                 match result {
                     Ok((draft, delivery)) => {
+                        form.saved_body = saved_body;
                         form.set_draft(Some(draft));
                         form.status = match delivery {
                             None => "Draft saved".into(),
@@ -1148,15 +1158,18 @@ impl Inbox {
                                 cx.listener(|inbox, _, window, cx| inbox.attach_files(window, cx)),
                             ))
                             .when(
-                                form.formatted.is_some() && !form.busy && !form.blocked,
+                                !self.compose_inputs[2].read(cx).field.styles.is_empty()
+                                    && !form.busy
+                                    && !form.blocked
+                                    && !composing,
                                 |row| {
                                     row.child(
                                         compose_button("clear-compose-format", "Clear formatting")
                                             .on_click(cx.listener(|inbox, _, _, cx| {
-                                                let form = inbox.composer.as_mut().unwrap();
-                                                form.formatted = None;
-                                                form.format_marks.clear();
-                                                cx.notify();
+                                                inbox.compose_inputs[2].update(cx, |input, cx| {
+                                                    input.field.styles = Styles::default();
+                                                    cx.notify();
+                                                });
                                             })),
                                     )
                                 },

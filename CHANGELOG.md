@@ -33,6 +33,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - The GPUI preview refreshes active searches when cached mail changes, quotes formatted mail, and no longer carries discard confirmation between drafts. Successive formatting preserves earlier styles, and synthetic scheduled sends dispatch when due. Undo send returns a queued message to Drafts before submission.
+- The GPUI composer keeps styles through text edits and draft reopen, and adjacent quotes save with a single line break.
 - GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
 - GPUI Drafts now shows saved drafts and Outbox entries across all accounts, labelled by account.
 
