@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -44,6 +44,15 @@ pub fn byte_offset(text: &str, utf16: usize) -> usize {
 }
 
 impl ComposeText {
+    pub fn committed(&self) -> Cow<'_, str> {
+        match &self.marked {
+            Some(range) => {
+                Cow::Owned([&self.text[..range.start], &self.text[range.end..]].concat())
+            }
+            None => Cow::Borrowed(&self.text),
+        }
+    }
+
     pub fn caret(&self) -> usize {
         self.caret
     }
@@ -234,5 +243,17 @@ mod tests {
         assert_eq!(field.text, "é界");
         assert!(field.marked.is_none());
         assert_eq!(field.to_utf16(field.selection()), 2..2);
+    }
+
+    #[test]
+    fn draft_snapshot_excludes_only_live_ime_text() {
+        let mut field = ComposeText::from("to@example.test".to_owned());
+        field.place(3, false);
+        field.replace(None, "候補", 32, false, Some(None));
+        assert_eq!(field.committed(), "to@example.test");
+        assert_eq!(field.text, "to@候補example.test");
+        assert!(field.marked.is_some());
+        field.replace(None, "例", 32, false, None);
+        assert_eq!(field.committed(), "to@例example.test");
     }
 }
