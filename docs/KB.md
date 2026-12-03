@@ -3,6 +3,8 @@
 ## GPUI preview compose and Outbox
 
 Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
+The three fields use GPUI's platform text input for typing and IME, with
+grapheme-aware selection and caret movement.
 **Save draft** (Ctrl+S) stores the current revision through the encrypted
 draft API. **Queue send** submits that exact revision to the Node Outbox;
 **Refresh** shows queued, submitting, delivered, rejected, or unknown

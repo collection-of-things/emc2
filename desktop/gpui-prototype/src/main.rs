@@ -1,4 +1,5 @@
 //! Native inbox window for the Windows preview and memory comparison.
+mod compose_input;
 mod composer;
 mod reader;
 
@@ -70,8 +71,8 @@ struct Inbox {
     undo: Option<Undo>,
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
-    compose_fields: [FocusHandle; 3],
-    _compose_focus_subscriptions: Vec<gpui::Subscription>,
+    compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 3],
+    _compose_subscriptions: Vec<gpui::Subscription>,
 }
 
 struct AccountForm {
@@ -123,16 +124,18 @@ impl Inbox {
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         focus.focus(window);
-        let compose_fields = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-        let compose_focus_subscriptions = compose_fields
-            .iter()
-            .enumerate()
-            .map(|(index, field)| {
-                cx.on_focus(field, window, move |inbox, _, _| {
-                    inbox.compose_field_focused(index);
-                })
-            })
-            .collect();
+        let mut compose_subscriptions = Vec::new();
+        let compose_inputs = std::array::from_fn(|index| {
+            let field = cx.focus_handle().tab_stop(true);
+            let owner = cx.weak_entity();
+            let input = cx.new(|_| compose_input::ComposeInput::new(owner, field.clone(), index));
+            compose_subscriptions.push(cx.on_focus(&field, window, move |inbox, _, cx| {
+                inbox.compose_field_focused(index);
+                cx.notify();
+            }));
+            compose_subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
+            input
+        });
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
         let preview = preference.is_some();
@@ -225,8 +228,8 @@ impl Inbox {
             undo: None,
             confirm_trash: None,
             composer: None,
-            compose_fields,
-            _compose_focus_subscriptions: compose_focus_subscriptions,
+            compose_inputs,
+            _compose_subscriptions: compose_subscriptions,
         }
     }
 
@@ -854,7 +857,6 @@ impl Inbox {
             return;
         }
         if event.keystroke.key == "tab" {
-            self.clear_compose_selection();
             if let Some(form) = &mut self.setup
                 && let Some(index) = self
                     .account_fields
@@ -873,7 +875,7 @@ impl Inbox {
             return;
         }
         if self.composer.is_some() {
-            return self.compose_key(event, window, cx);
+            return self.compose_shortcut(event, window, cx);
         }
         if self.setup.is_some() {
             let key = &event.keystroke;
@@ -1420,7 +1422,7 @@ impl Render for Inbox {
             .child(list)
             .child(splitter)
             .child(if self.composer.is_some() {
-                self.compose_pane(window, cx)
+                self.compose_pane(cx)
             } else if self.setup.is_some() {
                 self.account_form(cx)
             } else {
@@ -1441,6 +1443,7 @@ fn main() {
     let title =
         env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc² GPUI Inbox Prototype".into());
     Application::new().run(move |cx: &mut App| {
+        compose_input::bind_keys(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
