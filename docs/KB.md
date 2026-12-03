@@ -10,6 +10,8 @@ Windows IME commits the marked text and cancels the IME session. The window
 drops at most one stale result; new input or the deferred expiry clears the
 guard. If the Windows IME is closed, the field discards the pending dead key
 without touching OS keyboard state.
+The Windows preview handles IME-On at the native window before GPUI key
+translation; the IME still owns its conversion mode and candidate text.
 A pending standalone dead-key accent is dropped from the field without
 changing the OS keyboard state.
 **Save draft** (Ctrl+S) stores the current revision through the encrypted
