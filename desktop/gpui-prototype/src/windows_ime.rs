@@ -1,3 +1,9 @@
+const VK_IME_ON: usize = 0x16;
+
+fn ime_on_key(virtual_key: usize, original_key: Option<usize>) -> bool {
+    original_key.unwrap_or(virtual_key) == VK_IME_ON
+}
+
 #[derive(Clone, Copy)]
 #[repr(usize)]
 enum BlurGuard {
@@ -50,14 +56,14 @@ impl BlurGuard {
 
 #[cfg(windows)]
 mod native {
-    use super::{BlurGuard, Dispatch, Message};
+    use super::{BlurGuard, Dispatch, Message, ime_on_key};
     use raw_window_handle::{RawWindowHandle, WindowHandle};
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
             Input::Ime::{
-                CPS_CANCEL, GCS_RESULTSTR, ImmGetContext, ImmGetOpenStatus, ImmNotifyIME,
-                ImmReleaseContext, NI_COMPOSITIONSTR,
+                CPS_CANCEL, GCS_RESULTSTR, ImmGetContext, ImmGetOpenStatus, ImmGetVirtualKey,
+                ImmNotifyIME, ImmReleaseContext, ImmSetOpenStatus, NI_COMPOSITIONSTR,
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
@@ -71,6 +77,55 @@ mod native {
     const CANCEL_BLURRED_IME: u32 = WM_APP + 1;
     const EXPIRE_BLURRED_IME: u32 = WM_APP + 2;
     const SUBCLASS_ID: usize = 0;
+    const VK_PROCESSKEY: usize = 0xe5;
+
+    pub fn install_ime_on_key(window: WindowHandle<'_>) {
+        let RawWindowHandle::Win32(window) = window.as_raw() else {
+            return;
+        };
+        // SAFETY: the current UI thread owns this window; the subclass owns no pointers.
+        unsafe {
+            SetWindowSubclass(
+                window.hwnd.get() as HWND,
+                Some(ime_on_subclass),
+                SUBCLASS_ID,
+                0,
+            )
+        };
+    }
+
+    unsafe extern "system" fn ime_on_subclass(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: the subclass callback and IMM context belong to hwnd on this thread.
+        unsafe {
+            if message == WM_NCDESTROY {
+                RemoveWindowSubclass(hwnd, Some(ime_on_subclass), id);
+            } else if message == WM_KEYDOWN
+                && ime_on_key(
+                    wparam,
+                    (wparam == VK_PROCESSKEY).then(|| ImmGetVirtualKey(hwnd) as usize),
+                )
+            {
+                let context = ImmGetContext(hwnd);
+                if !context.is_null() {
+                    // GPUI handles WM_KEYDOWN without calling DefWindowProcW.
+                    let opened =
+                        ImmGetOpenStatus(context) != 0 || ImmSetOpenStatus(context, 1) != 0;
+                    ImmReleaseContext(hwnd, context);
+                    if opened {
+                        return 0;
+                    }
+                }
+            }
+            DefSubclassProc(hwnd, message, wparam, lparam)
+        }
+    }
 
     pub fn ime_is_open(handle: WindowHandle<'_>) -> bool {
         let RawWindowHandle::Win32(handle) = handle.as_raw() else {
@@ -210,12 +265,22 @@ mod native {
 }
 
 #[cfg(windows)]
-pub use native::{cancel_on_blur, ime_is_open};
+pub use native::{cancel_on_blur, ime_is_open, install_ime_on_key};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compose_text::ComposeText;
+
+    #[test]
+    fn ime_on_is_distinct_from_kanji_off_and_composition_keys() {
+        assert!(ime_on_key(0x16, None));
+        assert!(ime_on_key(0xe5, Some(0x16)));
+        for key in [0x19, 0x1a, 0x20, 0x41, 0xe5] {
+            assert!(!ime_on_key(key, None));
+            assert!(!ime_on_key(0xe5, Some(key)));
+        }
+    }
 
     #[test]
     fn blur_drops_one_old_result_and_allows_a_new_startless_commit() {
