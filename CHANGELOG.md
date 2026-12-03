@@ -28,6 +28,7 @@ unversioned history without treating it as a release record.
 - The Windows GPUI preview keeps Japanese IME marks on field changes and no longer waits for a new composition before accepting input in the next field.
 - Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
 - The Windows GPUI composer discards late IME updates from the field that just lost focus, so they cannot enter the next field.
+- The Windows GPUI preview handles the Japanese IME-On key without changing the Kanji key or compose blur behavior.
 
 ## 0.3.0 - 2026-12-07
 
