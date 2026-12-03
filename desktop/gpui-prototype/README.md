@@ -17,6 +17,31 @@ four accounts. It serves them through the existing loopback mail API, with all
 writes and provider calls blocked. The native reader handles the fixture's
 headings, bold text, lists, and table. Use the main Emc² app for real mail.
 
+## Existing Electron profile access
+
+On Windows, the `profile_access` Rust module acquires the Electron profile
+lock with `ProfileLock::acquire` and reads the base64 mail key with
+`lock.resolve_install_key()`. Keep the lock alive until the Node service
+closes the store. This library does not select a profile, launch the service,
+or initialize missing encryption files. The inbox demo still uses only its
+synthetic profile.
+
+Run the Windows checks from the prototype directory:
+
+```powershell
+cargo check --locked
+cargo test --locked
+cargo test --locked --test profile_access -- --ignored --nocapture
+```
+
+The last command needs `npm ci` and `npm run build` from the repository root
+and a Windows desktop session. It runs the production Electron startup check
+with a fresh temporary `--user-data-dir`, verifies lock exclusion in both
+directions, compares the resolved key with Electron's key without printing
+either, reads an encrypted synthetic record through the Node API, checks that
+missing or damaged key material leaves file hashes unchanged, and reopens the
+profile in Electron. Do not run it against an existing user profile.
+
 ## Windows result
 
 These measurements are from the earlier Needs attention prototype at
