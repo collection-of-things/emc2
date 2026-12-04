@@ -24,11 +24,11 @@ so an IMAP connection that exhausted its retries can recover while hidden.
 The service runs on loopback with normal desktop-token and CSRF checks. Each
 window gets a fresh token and never receives the database key. With no
 arguments the tray uses a temporary encrypted profile with one synthetic
-message and removes it when the service exits. Close Electron before
-starting the preview: both use
-the registered Google OAuth callback on loopback port 32145. Add account and
-Sync exercise the normal routes with synthetic providers only; never enter
-real credentials.
+message and removes it when the service exits. The synthetic tray uses a
+separate loopback port, so it can run alongside Electron. Close Electron
+before starting with `--profile`: that mode needs the profile lock and the
+registered Google OAuth callback on loopback port 32145. In synthetic mode,
+Add account and Sync use synthetic providers only; never enter real credentials.
 
 Open a message with Enter or a double-click. The native reader supports
 headings, emphasis, lists, tables, browser links, and remote bitmap images.
@@ -111,7 +111,8 @@ and after the GPUI refusal.
 Do not run it against an existing user profile.
 
 The tray test needs `npm ci`, a logged-in Windows desktop with Explorer and
-port 32145 free. It uses a synthetic profile, checks the authenticated
+port 32145 free for a dummy Electron listener. It uses a synthetic profile,
+checks that its service starts on a different port, checks the authenticated
 listener stays online when the frontend process exits, checks second-launch
 handoff, and waits for the tray and service to stop. For a manual tray check,
 start without `--profile`, open from the tray, close the window, confirm

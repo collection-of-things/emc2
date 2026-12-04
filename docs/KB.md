@@ -3031,9 +3031,10 @@ separate image override resets when Privacy is toggled. See
 [ADR 0151](adr/0151-native-desktop-reader.md).
 
 Native account setup uses the existing IMAP validation and Google OAuth
-launch/callback routes with process-local synthetic providers. The preview
-binds to the registered desktop callback port (32145), so close Electron
-before launching it. Sync progress and mail changes come from authenticated
+launch/callback routes with process-local synthetic providers. The synthetic
+tray binds an ephemeral loopback port and sends it to each window. Only
+`--profile` uses the registered desktop callback port (32145); close Electron
+before launching that mode. Sync progress and mail changes come from authenticated
 cursor refreshes; the benchmark does not poll after its initial load.
 
 The standalone read-only prototype and reproducible comparison are in
