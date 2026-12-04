@@ -1,5 +1,5 @@
 import path from "node:path";
-import { drainService, pipeControl } from "./service-control.mjs";
+import { drainService, pipeControl, waitForTrayStop } from "./service-control.mjs";
 
 async function serve() {
   const profile = process.argv[2];
@@ -23,7 +23,7 @@ async function serve() {
     const backend = await import("../../server/index.ts");
     server = await backend.startServer(32145);
     control.ready(server);
-    await control.stop;
+    await waitForTrayStop(control.stop, backend);
     await drainService(backend);
   } finally {
     if (server) {

@@ -3007,6 +3007,8 @@ inbox; privacy-safe custom names remain visible while addresses stay hidden.
 The opt-in `node desktop/gpui-prototype/preview.mjs` command starts a native
 Windows tray host and the existing Node mail API with no frontend. The GPUI
 window opens from **Open** or a left-click and exits on close; sync continues.
+Like Electron, the tray service requests sync every five minutes, which also
+lets IMAP watchers recover after they have exhausted reconnect retries.
 Repeat launches open or focus the active preview. **Quit** holds scheduled
 and undo-delay entries for review, waits for admitted mail work, then stops
 the backend. Both window close and **Quit** confirm before discarding unsaved
