@@ -102,7 +102,7 @@ server.on("request", (request, response) => {
     return;
   }
   const read = /^(?:state|csrf|compose-preferences|messages\/search|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
-  const write = /^(?:accounts\/imap|accounts\/[^/]+\/attachments|oauth\/google\/start|sync|inbox-autopilot|messages\/[^/]+\/(?:undo|forward)|outbox\/[^/]+\/(?:edit|reschedule))$/;
+  const write = /^(?:accounts\/imap|accounts\/[^/]+\/attachments|oauth\/google\/start|sync|inbox-autopilot|messages\/[^/]+\/(?:undo|forward)|outbox\/[^/]+\/(?:edit|reschedule|send))$/;
   const api = route.startsWith("/api/") && route.slice(5);
   const drafts = api && /^accounts\/[^/]+\/drafts(?:\/[^/]+)?$/.test(api);
   if (api && (request.method === "GET" && (read.test(api) || drafts || api === "outbox") ||

@@ -1,6 +1,7 @@
 - The Windows GPUI preview retries mail sync every five minutes so IMAP can recover after being offline, even with the window closed.
 - The synthetic Windows GPUI tray no longer reserves Electron's loopback port. Desktop startup reports a bind failure instead of loading a listener that already occupies its port.
 - The Windows GPUI profile preview honors custom CA settings when connecting to mail servers.
+- The Windows GPUI Outbox identifies held messages and offers Send now, Edit, and Discard.
 # Changelog
 
 Entries describe user-visible changes. Published versions are newest first.

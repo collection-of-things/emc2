@@ -92,6 +92,18 @@ pub struct Outbox {
 }
 
 impl Outbox {
+    pub fn needs_review(&self) -> bool {
+        self.state == Delivery::Pending && self.review
+    }
+
+    pub fn label(&self) -> &'static str {
+        if self.needs_review() {
+            "Not sent. Review this saved message."
+        } else {
+            self.state.label()
+        }
+    }
+
     pub fn can_undo_send(&self, now: u64) -> bool {
         self.state == Delivery::Pending
             && !self.review
@@ -109,6 +121,9 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
     }
     if let Some(entry) = entry {
         return Some(match entry.state {
+            Delivery::Pending if entry.needs_review() => {
+                "Review this send in Outbox — draft is read-only."
+            }
             Delivery::Pending => "Queued in Outbox — draft is read-only.",
             Delivery::Submitting => "Sending — draft is read-only.",
             _ => "Review this send in Outbox — draft is read-only.",
@@ -139,6 +154,11 @@ mod tests {
         assert!(!entry("pending", true, None).can_undo_send(4999));
         assert!(!entry("pending", false, Some(5000)).can_undo_send(4999));
         assert!(!entry("submitting", false, None).can_undo_send(4999));
+        let held = entry("pending", true, Some(5000));
+        assert!(held.needs_review());
+        assert_eq!(held.label(), "Not sent. Review this saved message.");
+        assert_eq!(pending.label(), "Queued");
+        assert!(!entry("unknown", true, None).needs_review());
     }
 
     #[test]
