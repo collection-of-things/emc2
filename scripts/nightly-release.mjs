@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { nextReleaseVersion, releaseTags } from "./release-version.mjs";
+import { nextReleaseVersion, nightlyVersionPattern, releaseTags } from "./release-version.mjs";
 
-export const nightlyVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-nightly\.[1-9]\d{7}\.[1-9]\d*$/;
 const minimumGap = 6 * 60 * 60 * 1000;
 
 export function latestNightly(releases) {

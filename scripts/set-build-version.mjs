@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { nightlyVersionPattern } from "./nightly-release.mjs";
-import { releaseTags, releaseVersion } from "./release-version.mjs";
+import { nightlyVersionPattern, releaseTags, releaseVersion } from "./release-version.mjs";
 
 export function ciVersion(version, env, tags = [], sourceTags = []) {
   assert.match(version, /^\d+\.\d+\.\d+$/, "Commit a release version before building");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, StrictMode } from "react";
-import { Window } from "happy-dom";
+import { Window, type HTMLInputElement } from "happy-dom";
 import { version } from "../package.json";
 import { AboutVersion } from "./settings/AboutVersion";
 import type { UpdateBridge, UpdateState } from "../shared/updates";

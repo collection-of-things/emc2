@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { nightlyVersionPattern } from "./nightly-release.mjs";
+import { nightlyVersionPattern } from "./release-version.mjs";
 
 const checksumName = "SHA256SUMS.txt";
 
