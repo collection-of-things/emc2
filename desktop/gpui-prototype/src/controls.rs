@@ -406,7 +406,7 @@ impl Inbox {
                 .p_0()
                 .justify_center()
                 .child(theme::icon(icon).text_color(rgb(if enabled {
-                    INK
+                    MUTED
                 } else {
                     theme::CONTROL_DISABLED
                 })))
@@ -661,8 +661,10 @@ impl Inbox {
             || controls.sort != Sort::Newest;
         vec![
             div()
-                .w(px(144.))
+                .max_w(px(104.))
                 .flex_none()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(if self.setup.is_some() {
                     "Add account"
@@ -674,7 +676,7 @@ impl Inbox {
                 .into_any_element(),
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(180.))
                 .max_w(px(theme::READER_MEASURE))
                 .child(self.search_input.clone())
                 .into_any_element(),
@@ -688,7 +690,9 @@ impl Inbox {
                         &controls.header_focus[2],
                         true,
                     )
-                    .when(filter, |button| button.bg(rgb(theme::ACCENT_WASH)))
+                    .when(filter, |button| {
+                        button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
+                    })
                     .on_click(cx.listener(|inbox, _, _, cx| {
                         inbox.controls.filter_open = !inbox.controls.filter_open;
                         cx.notify();
@@ -697,6 +701,7 @@ impl Inbox {
                 .into_any_element(),
             div()
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .when(cfg!(windows), |space| {
                     space
@@ -843,8 +848,8 @@ impl Inbox {
 fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     toolbar_button(id, label, label, true)
         .tab_index(0)
-        .border_color(rgb(theme::CONTROL_BORDER))
-        .text_color(rgb(INK))
+        .border_color(rgb(theme::QUIET_BORDER))
+        .text_color(rgb(theme::NAV_INK))
 }
 
 fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {

@@ -22,7 +22,7 @@ pub const PRIMARY_INK: u32 = 0xffffff;
 pub const CONTROL_BORDER: u32 = 0x858590;
 // Decorative outlines are quieter than input boundaries and focus indicators.
 pub const QUIET_BORDER: u32 = 0x39393e;
-pub const CONTROL_DISABLED: u32 = 0x9a9aa3;
+pub const CONTROL_DISABLED: u32 = 0x676772;
 pub const CONTROL_HOVER: u32 = 0x29292e;
 pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
 
