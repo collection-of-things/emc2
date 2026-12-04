@@ -46,6 +46,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- Fixed a GPUI debug-build crash when displaying the composer and its Send button.
 - GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
 
 - Commands in the GPUI preview lets typed text reach its search field, and the undo-delay dropdown includes 30 seconds.
