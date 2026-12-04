@@ -2523,7 +2523,20 @@ impl Render for Inbox {
                 root.child(self.command_palette(cx))
             });
         #[cfg(windows)]
-        let root = root.child(Self::window_caption(window));
+        let root = root
+            .child(Self::window_caption(window))
+            .when(!window.is_maximized(), |root| {
+                root.child(
+                    div()
+                        .id("window-top-resize")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(theme::CAPTION_RESIZE_INSET))
+                        .occlude(),
+                )
+            });
         root
     }
 }
