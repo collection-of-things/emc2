@@ -53,7 +53,7 @@ pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
             .flex()
             .flex_col()
             .text_size(px(MAIL_BODY_SIZE))
-            .line_height(relative(1.5))
+            .line_height(relative(1.6))
             .text_color(rgb(BODY_INK))
             .gap(px(13.))
             .children(blocks)

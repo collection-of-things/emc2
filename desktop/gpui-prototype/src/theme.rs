@@ -20,8 +20,10 @@ pub const PRIMARY: u32 = 0x2459c2;
 pub const PRIMARY_HOVER: u32 = 0x2e62ce;
 pub const PRIMARY_INK: u32 = 0xffffff;
 pub const CONTROL_BORDER: u32 = 0x858590;
+// Decorative outlines are quieter than input boundaries and focus indicators.
+pub const QUIET_BORDER: u32 = 0x39393e;
 pub const CONTROL_DISABLED: u32 = 0x9a9aa3;
-pub const CONTROL_HOVER: u32 = 0x33333a;
+pub const CONTROL_HOVER: u32 = 0x29292e;
 pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
 
 pub const SIDEBAR_WIDTH: f32 = 216.;
@@ -30,13 +32,13 @@ pub const FRAME_GAP: f32 = 8.;
 pub const VIEWPORT_BORDER: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 8.;
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
-pub const BRAND_WIDTH: f32 = 122.;
+pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
 pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
 pub const CONTROL_HEIGHT: f32 = 28.;
-pub const TAB_HEIGHT: f32 = 38.;
+pub const TAB_HEIGHT: f32 = 30.;
 pub const CAPTION_WIDTH: f32 = 46.;
 #[cfg(windows)]
 pub const CAPTION_RESIZE_INSET: f32 = 8.;
@@ -52,15 +54,16 @@ pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 11.;
-pub const SUBJECT_SIZE: f32 = 22.;
-pub const ROW_HEIGHT: f32 = 76.;
-pub const COMPACT_ROW_HEIGHT: f32 = 44.;
+pub const SUBJECT_SIZE: f32 = 20.;
+pub const ROW_HEIGHT: f32 = 54.;
+pub const COMPACT_ROW_HEIGHT: f32 = 40.;
 pub const COMPACT_AVATAR_SIZE: f32 = 24.;
 pub const COMPACT_SENDER_WIDTH: f32 = 208.;
 pub const AVATAR_SIZE: f32 = 30.;
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
 pub const READER_INSET: f32 = 24.;
+pub const READER_TEXT_INDENT: f32 = READER_AVATAR_SIZE + 12.;
 pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
@@ -171,7 +174,6 @@ pub fn icon(name: &'static str) -> gpui::Svg {
         .path(SharedString::from(format!("icon/{name}")))
         .size(px(ICON_SIZE))
         .flex_none()
-        .text_color(rgb(INK))
 }
 
 pub struct Assets;
