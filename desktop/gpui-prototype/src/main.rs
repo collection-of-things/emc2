@@ -95,6 +95,14 @@ struct AccountForm {
 }
 
 fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control_with_hover(id, label, Some(SELECTED))
+}
+
+fn control_with_hover(
+    id: &'static str,
+    label: &'static str,
+    hover: Option<u32>,
+) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -106,7 +114,9 @@ fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .hover(|button| button.bg(rgb(SELECTED)))
+        .when_some(hover, |button, color| {
+            button.hover(move |style| style.bg(rgb(color)))
+        })
         .child(label)
 }
 
@@ -140,7 +150,16 @@ fn rail_heading(label: &'static str) -> Div {
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    theme::mark(control(id, ""))
+    rail_control_with_hover(id, icon, label, SELECTED)
+}
+
+fn rail_control_with_hover(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    hover: u32,
+) -> gpui::Stateful<Div> {
+    theme::mark(control_with_hover(id, "", Some(hover)))
         .w_full()
         .h(px(theme::NAV_HEIGHT))
         .text_color(rgb(theme::NAV_INK))
@@ -187,15 +206,8 @@ fn toolbar_button(
     tooltip: &'static str,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
-    control(id, label)
+    control_with_hover(id, label, enabled.then_some(theme::CONTROL_HOVER))
         .focus(|button| button.border_color(rgb(ACCENT)))
-        .hover(move |button| {
-            if enabled {
-                button.bg(rgb(theme::CONTROL_HOVER))
-            } else {
-                button
-            }
-        })
         .when(!enabled, |button| button.cursor_default())
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
 }
@@ -1388,13 +1400,12 @@ impl Inbox {
             .pb_4();
         if ready {
             nav = nav.child(
-                rail_control("compose", "add", "New message")
+                rail_control_with_hover("compose", "add", "New message", theme::PRIMARY_HOVER)
                     .tab_index(0)
                     .h(px(38.))
                     .bg(rgb(theme::PRIMARY))
                     .text_color(rgb(theme::PRIMARY_INK))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
                     .focus(|button| button.border_color(rgb(INK)))
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             );
