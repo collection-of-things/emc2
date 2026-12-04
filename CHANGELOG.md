@@ -23,6 +23,7 @@ unversioned history without treating it as a release record.
 - The native Graphite preview adds icon navigation and Privacy/Image controls, full-width date-grouped mail, reader metadata and icon actions, a floating composer, and a keyboard-accessible Trash confirmation.
 - The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
+- The Windows GPUI preview can optionally use an existing Electron-encrypted profile when Electron is closed. The default launch still uses synthetic mail.
 
 ### Changed
 

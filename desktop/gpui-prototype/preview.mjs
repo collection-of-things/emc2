@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const home = fileURLToPath(new URL(".", import.meta.url));
@@ -69,8 +70,13 @@ export async function startPreviewService(registeredCallback = false) {
 }
 
 async function launch() {
-  if (process.platform !== "win32" || process.arch !== "x64" || process.argv.length !== 2)
-    throw new Error("The GPUI preview requires Windows x64 and does not accept profile arguments.");
+  const args = process.argv.slice(2);
+  const existing = args.length === 1 && args[0] === "--profile";
+  if (process.platform !== "win32" || process.arch !== "x64" || (!existing && args.length))
+    throw new Error("Usage on Windows x64: node desktop/gpui-prototype/preview.mjs [--profile]");
+  const appData = process.env.APPDATA;
+  if (existing && (!appData || !path.isAbsolute(appData)))
+    throw new Error("The Windows roaming app data directory is unavailable.");
   const localData = process.env.LOCALAPPDATA;
   if (!localData || !path.isAbsolute(localData))
     throw new Error("The GPUI preview requires the Windows local app data directory.");
@@ -86,13 +92,16 @@ async function launch() {
   process.once("SIGTERM", interrupt);
   let service, client, closed;
   try {
-    service = await startPreviewService(true);
-    client = spawn(path.join(home, "target", "release", "emc2-gpui-prototype.exe"), [], {
+    const executable = path.join(home, "target", "release", "emc2-gpui-prototype.exe");
+    service = existing
+      ? await startProfileService(executable, path.join(appData, "Emc²"))
+      : await startPreviewService(true);
+    client = spawn(executable, [], {
       cwd: home,
       env: {
         ...systemEnv,
         EMC2_PROTOTYPE_PORT: String(service.port),
-        EMC2_PROTOTYPE_TITLE: "Emc² GPUI Preview (synthetic profile)",
+        EMC2_PROTOTYPE_TITLE: existing ? "Emc² GPUI Preview (desktop profile)" : "Emc² GPUI Preview (synthetic profile)",
         EMC2_PREVIEW_IMAGE_PREF: path.join(localData, "Emc2 GPUI Preview", "remote-images"),
         MAIL_DESKTOP_TOKEN: service.token,
       },
@@ -109,6 +118,51 @@ async function launch() {
     process.removeListener("SIGTERM", interrupt);
     if (client && client.exitCode === null && client.signalCode === null) client.kill();
     await Promise.all([closed, service?.stop()]);
+  }
+}
+
+export async function startProfileService(executable, profile) {
+  const token = randomBytes(32).toString("hex");
+  const script = fileURLToPath(new URL("profile-service.mjs", import.meta.url));
+  const child = spawn(executable, ["--profile-service", profile, process.execPath, script], {
+    cwd: home,
+    env: { ...systemEnv, MAIL_DESKTOP_TOKEN: token },
+    stdio: ["pipe", "pipe", "ignore"],
+    windowsHide: true,
+  });
+  child.stdin.on("error", () => {});
+  const closed = processExit(child);
+  const lines = createInterface({ input: child.stdout });
+  let deadline;
+  const stop = async () => {
+    child.stdin.end();
+    const timeout = setTimeout(() => child.kill(), 35_000).unref();
+    try { await closed; } finally { clearTimeout(timeout); }
+  };
+  try {
+    const ready = await Promise.race([
+      (async () => {
+        for await (const line of lines)
+          if (line.startsWith("PROFILE_READY ")) return JSON.parse(line.slice("PROFILE_READY ".length));
+        return undefined;
+      })(),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("The profile mail service did not start in time.")), 30_000).unref();
+      }),
+    ]);
+    if (ready?.address !== "127.0.0.1" || ready.port !== 32145) {
+      if (await closed === 2)
+        throw new Error("The desktop profile is already in use. Close Electron or the other preview first.");
+      throw new Error("Could not open the desktop profile. Confirm Electron is closed and the profile has its original protected key.");
+    }
+    return { port: ready.port, token, closed, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+    lines.close();
+    child.stdout.resume();
   }
 }
 
