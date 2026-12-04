@@ -3044,7 +3044,7 @@ Select all shares the list action bar. Reader icons are borderless at rest,
 with neutral hover and accent focus; compact Reply and Forward buttons sit
 under the body. Subject, sender and body share a centered 620px column, with
 body text at 15px/1.6 and indentation to the sender name on wider readers.
-See [ADR 0161](adr/0161-gpui-quiet-control-grammar.md).
+See [ADR 0162](adr/0162-gpui-quiet-control-grammar.md).
 The sidebar and header share the Graphite frame around an inset mail
 viewport, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
 header contains the native caption controls and a drag area. See
