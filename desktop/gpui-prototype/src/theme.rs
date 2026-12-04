@@ -34,6 +34,8 @@ pub const NAV_HEADING_HEIGHT: f32 = 28.;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const TAB_HEIGHT: f32 = 38.;
 pub const CAPTION_WIDTH: f32 = 46.;
+#[cfg(windows)]
+pub const CAPTION_RESIZE_INSET: f32 = 8.;
 #[cfg(any(windows, test))]
 pub const CAPTION_INK: u32 = 0xffffff;
 #[cfg(any(windows, test))]
