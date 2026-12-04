@@ -1670,6 +1670,9 @@ impl Inbox {
                         entry.id.chars().take(8).collect::<String>(),
                         self.compose_account_label(&entry.account_id)
                     ))
+                    .when_some(entry.draft_identity(&form.drafts, privacy), |row, identity| {
+                        row.child(div().child(identity))
+                    })
                     .when_some(entry.warning.as_ref(), |row, warning| {
                         row.child(div().text_color(rgb(MUTED)).child(warning.clone()))
                     })
