@@ -28,13 +28,12 @@ test("opaque sticky date captions cover the rows scrolling beneath them", () => 
   } finally { dom.window.close(); }
 });
 
-test("the interface bundles Inter before platform fallbacks", () => {
+test("the interface bundles Katagami Sans before platform fallbacks", () => {
   const entry = readFileSync(new URL("./main.tsx", import.meta.url), "utf8");
-  assert.match(entry, /@fontsource-variable\/inter/);
-  assert.match(entry, /@fontsource-variable\/inter\/wght-italic\.css/);
-  assert.match(stylesheet(), /--font-ui:\s*"Inter Variable",\s*Inter,/);
+  assert.match(entry, /@katagami\/fonts\/sans\.css/);
+  assert.match(stylesheet(), /--font-ui:\s*"Katagami Sans",\s*-apple-system,/);
   const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { dependencies: Record<string, string> };
-  assert.equal(packageJson.dependencies["@fontsource-variable/inter"], "5.3.0");
+  assert.equal(packageJson.dependencies["@katagami/fonts"], "1.9.1");
 });
 
 test("the list width re-evaluates the text scale where the preference lives", () => {

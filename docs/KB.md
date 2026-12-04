@@ -2239,7 +2239,7 @@ provider selection. Arrows, Home and End select enabled choices; one choice is
 in the tab order. Notification values, configuration saves and preference
 persistence reuse their existing handlers.
 
-Handled stays visible in the sidebar before first use; its empty view explains the local reversible action. Inter Variable is the bundled interface face across desktop platforms, with platform UI fonts only as fallbacks. Shared empty states carry a title, explanation and optional icon/action in workspace, contacts, assistant and settings lists. See [ADR 0143](adr/0143-discoverable-empty-states-and-interface-type.md).
+Handled stays visible in the sidebar before first use; its empty view explains the local reversible action. Katagami Sans is the bundled interface face across desktop platforms, with platform UI fallbacks. See [ADR 0151](adr/0151-katagami-interface-type.md). Shared empty states carry a title, explanation and optional icon/action in workspace, contacts, assistant and settings lists. See [ADR 0143](adr/0143-discoverable-empty-states-and-interface-type.md).
 
 
 `SearchToolbar` uses App’s existing search state. A new nonempty query opens
