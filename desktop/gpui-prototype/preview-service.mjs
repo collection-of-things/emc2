@@ -46,19 +46,27 @@ const id = `${accountId}:inbox/1`;
 const fixtureDate = "Wed, 02 Dec 2026 12:00:00 +0000";
 const body = "This is cached synthetic mail. The preview has not opened or connected a real account.";
 const unavailable = async () => { throw new Error("Unavailable in the synthetic preview."); };
+const excluded = new Set();
 for (const provider of Object.keys(providers)) {
   providers[provider] = {
     async list(account) {
       const cached = get("mail", id);
-      if (account.id === accountId) return cached ? [cached] : [];
+      if (account.id === accountId) return cached && !excluded.has(cached.id) ? [cached] : [];
       await new Promise(resolve => setTimeout(resolve, 400));
-      return [await parse(account, "1", Buffer.from(
+      const incoming = await parse(account, "1", Buffer.from(
         `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nDate: ${fixtureDate}\r\nSubject: Synthetic sync\r\n\r\n${body}`
-      ), true)];
+      ), true);
+      const existing = get("mail", incoming.id);
+      return excluded.has(incoming.id) ? [] : [existing ?? incoming];
     },
     sent: async () => ({ messages: [], truncated: false }),
     search: unavailable, thread: unavailable, images: unavailable, content: unavailable,
-    update: unavailable, updateFlags: unavailable, send: unavailable,
+    async update(_account, mail, action) {
+      if (action === "archive" || action === "trash") excluded.add(mail.id);
+      if (action === "inbox") excluded.delete(mail.id);
+    },
+    updateFlags: async () => [],
+    send: unavailable,
   };
 }
 transaction(() => {
@@ -86,7 +94,8 @@ server.on("request", (request, response) => {
   const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
   const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
   const api = route.startsWith("/api/") && route.slice(5);
-  if (api && (request.method === "GET" && read.test(api) || request.method === "POST" && write.test(api) ||
+  if (api && (request.method === "GET" && read.test(api) || request.method === "POST" && (write.test(api) || api === "messages/batch" || /^messages\/[^/]+\/undo$/.test(api)) ||
+    request.method === "PATCH" && /^messages\/[^/]+$/.test(api) ||
     request.method === "PUT" && api === "inbox-autopilot")) return handle(request, response);
   response.writeHead(403, { "Content-Type": "application/json" });
   response.end('{"error":"Unavailable in the synthetic preview."}');
