@@ -7,9 +7,7 @@ use gpui::{
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
-const RULE: u32 = 0x2c2c30;
-const MUTED: u32 = 0xa1a1aa;
-const ACCENT: u32 = 0x7aa2ff;
+use crate::theme::{ACCENT, BODY_INK, MAIL_BODY_SIZE, MUTED, RAISED, RULE};
 pub type ImageCache = HashMap<String, Arc<RenderImage>>;
 
 pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
@@ -54,6 +52,8 @@ pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
         div()
             .flex()
             .flex_col()
+            .text_size(px(MAIL_BODY_SIZE))
+            .text_color(rgb(BODY_INK))
             .gap(px(13.))
             .children(blocks)
             .into_any_element(),
@@ -252,7 +252,7 @@ impl ReaderView<'_> {
                                 .pl_3()
                                 .children(self.flow(children, style, pre)),
                             "pre" => div()
-                                .bg(rgb(0x222226))
+                                .bg(rgb(RAISED))
                                 .p_2()
                                 .font_family("Consolas")
                                 .children(self.flow(children, style, true)),
@@ -306,7 +306,7 @@ impl ReaderView<'_> {
                                                 .px_3()
                                                 .py_2()
                                                 .when(tag == "th", |cell| {
-                                                    cell.bg(rgb(0x222226))
+                                                    cell.bg(rgb(RAISED))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                 })
                                                 .children(self.flow(children, style, pre)),

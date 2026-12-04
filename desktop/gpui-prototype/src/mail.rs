@@ -24,6 +24,8 @@ pub struct Snapshot {
     removed_mail_ids: Vec<String>,
     pub csrf: String,
     pub syncing: bool,
+    pub last_sync: Option<u64>,
+    pub draft_count: Option<usize>,
     pub google_configured: bool,
 }
 
@@ -85,6 +87,7 @@ pub struct Summary {
     pub account_id: String,
     pub content_version: String,
     pub sender: String,
+    pub to: Option<String>,
     pub subject: String,
     pub preview: String,
     pub date: u64,
@@ -99,32 +102,91 @@ pub struct Summary {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MailView {
     Primary,
+    Social,
+    Promotions,
+    Newsletters,
+    Transactions,
+    Updates,
     Snoozed,
     Done,
+    Handled,
+    Sent,
+    Cached,
 }
 
 impl MailView {
-    pub const ALL: [Self; 3] = [Self::Primary, Self::Snoozed, Self::Done];
+    pub const INBOX: [Self; 6] = [
+        Self::Primary,
+        Self::Social,
+        Self::Promotions,
+        Self::Newsletters,
+        Self::Transactions,
+        Self::Updates,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Primary => "Primary",
+            Self::Social => "Social",
+            Self::Promotions => "Promotions",
+            Self::Newsletters => "Newsletters",
+            Self::Transactions => "Transactions",
+            Self::Updates => "Updates",
             Self::Snoozed => "Snoozed",
-            Self::Done => "Done",
+            Self::Done => "Archive",
+            Self::Handled => "Handled",
+            Self::Sent => "Sent",
+            Self::Cached => "All cached",
         }
     }
 
+    pub fn inbox_tab(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Primary => "primary",
+            Self::Social => "social",
+            Self::Promotions => "promotions",
+            Self::Newsletters => "newsletters",
+            Self::Transactions => "transactions",
+            Self::Updates => "updates",
+            Self::Snoozed | Self::Done | Self::Handled | Self::Sent | Self::Cached => return None,
+        })
+    }
+
     pub fn includes(self, mail: &Summary, now: u64) -> bool {
-        if mail.direction.as_deref() == Some("sent") {
+        let sent = mail.direction.as_deref() == Some("sent");
+        if self == Self::Cached || self == Self::Sent {
+            return self == Self::Cached || sent;
+        }
+        if sent {
             return false;
         }
         let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
         match self {
-            Self::Primary => {
-                !mail.archived && !snoozed && mail.handled.is_none() && mail.inbox_tab == "primary"
-            }
             Self::Snoozed => !mail.archived && snoozed,
             Self::Done => mail.archived,
+            Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
+            tab => {
+                !mail.archived
+                    && !snoozed
+                    && mail.handled.is_none()
+                    && tab.inbox_tab() == Some(mail.inbox_tab.as_str())
+            }
+        }
+    }
+
+    pub fn allows(self, mail: &Summary, action: MailAction, now: u64) -> bool {
+        if mail.direction.as_deref() == Some("sent") {
+            return matches!(action, MailAction::Trash);
+        }
+        let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
+        match action {
+            MailAction::Archive => !mail.archived,
+            MailAction::Inbox => mail.archived,
+            MailAction::Snooze { .. } => !mail.archived && !snoozed && self != Self::Snoozed,
+            MailAction::Unsnooze => !mail.archived && snoozed && self == Self::Snoozed,
+            MailAction::Read => mail.unread,
+            MailAction::Unread => !mail.unread,
+            MailAction::Trash => true,
         }
     }
 }
@@ -182,8 +244,10 @@ struct BatchItemResult {
 }
 
 impl MailApi {
-    pub fn drafts(&self, account: &str) -> Result<Vec<crate::compose::DraftSummary>> {
-        self.get(&draft_route(account, None)?, &[])
+    pub fn drafts(&self, accounts: &[String]) -> Result<Vec<crate::compose::DraftSummary>> {
+        crate::compose::collect_drafts(accounts, |account| {
+            self.get(&draft_route(account, None)?, &[])
+        })
     }
 
     pub fn open_draft(&self, account: &str, id: &str) -> Result<crate::compose::Draft> {
@@ -480,7 +544,58 @@ fn segment(id: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::body_route;
+    use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn cached_and_specialized_views_gate_actions_by_message_state() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": true, "inboxTab": "primary"
+        }))
+        .unwrap();
+        let snooze = MailAction::Snooze { until: 200 };
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Archive, 100));
+        assert!(MailView::Cached.allows(&mail, MailAction::Inbox, 100));
+        mail.archived = false;
+        assert!(MailView::Cached.allows(&mail, snooze, 100));
+        mail.snoozed_until = Some(200);
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Unsnooze, 100));
+        assert!(MailView::Snoozed.allows(&mail, MailAction::Unsnooze, 100));
+        mail.direction = Some("sent".into());
+        assert!(!MailView::Sent.allows(&mail, MailAction::Read, 100));
+        assert!(MailView::Sent.allows(&mail, MailAction::Trash, 100));
+    }
+
+    #[test]
+    fn inbox_categories_use_disjoint_server_tabs_and_existing_visibility_rules() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": false, "inboxTab": "transactions"
+        }))
+        .unwrap();
+        for tab in MailView::INBOX {
+            assert_eq!(tab.includes(&mail, 100), tab == MailView::Transactions);
+        }
+        mail.snoozed_until = Some(200);
+        assert!(MailView::Snoozed.includes(&mail, 100));
+        assert!(!MailView::Transactions.includes(&mail, 100));
+        assert!(MailView::Transactions.includes(&mail, 200));
+        mail.archived = true;
+        assert!(MailView::Done.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+        assert!(MailView::Cached.includes(&mail, 200));
+        mail.archived = false;
+        mail.handled = Some(serde::de::IgnoredAny);
+        assert!(MailView::Handled.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+        mail.direction = Some("sent".into());
+        assert!(MailView::Sent.includes(&mail, 200));
+        assert!(!MailView::Handled.includes(&mail, 200));
+    }
 
     #[test]
     fn message_ids_are_single_opaque_segments() {

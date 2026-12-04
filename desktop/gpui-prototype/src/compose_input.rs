@@ -9,7 +9,7 @@ use gpui::{
     UnderlineStyle, WeakEntity, Window, actions, div, fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::{ACCENT, Inbox, RULE};
+use crate::{ACCENT, Inbox, RULE, theme};
 
 actions!(
     compose_input,
@@ -347,7 +347,7 @@ impl Render for ComposeInput {
                 highlights.push((
                     selected.clone(),
                     HighlightStyle {
-                        background_color: Some(rgb(0x30456d).into()),
+                        background_color: Some(rgb(theme::TEXT_SELECTION).into()),
                         ..Default::default()
                     },
                 ));
@@ -365,7 +365,12 @@ impl Render for ComposeInput {
             .key_context("ComposeInput")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
-            .min_h(px(if self.index == 2 { 124. } else { 32. }))
+            .min_h(px(if self.index == 2 {
+                theme::COMPOSE_BODY_MIN
+            } else {
+                theme::NAV_HEIGHT
+            }))
+            .rounded(px(theme::CONTROL_RADIUS))
             .px_2()
             .py_1()
             .border_1()
