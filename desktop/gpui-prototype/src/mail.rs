@@ -456,13 +456,23 @@ impl MailApi {
     pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
         self.get("outbox", &[])
     }
-    pub fn edit_outbox(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+    pub fn edit_outbox(
+        &self,
+        csrf: &str,
+        id: &str,
+        account_id: &str,
+        draft_id: &str,
+    ) -> Result<Option<crate::compose::Draft>> {
+        if !self.open_draft(account_id, draft_id)?.is_supported() {
+            return Ok(None);
+        }
         self.write(
             "POST",
             &format!("outbox/{}/edit", segment(id)?),
             csrf,
             &serde_json::json!({}),
         )
+        .map(Some)
     }
     pub fn send_outbox(&self, csrf: &str, id: &str) -> Result<serde_json::Value> {
         self.write(
@@ -749,6 +759,56 @@ fn segment(id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn outbox_edit_does_not_release_an_unsupported_calendar_draft() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let api = super::MailApi {
+            port: listener.local_addr().unwrap().port(),
+            token: "fixture".into(),
+            client: ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build()
+                .new_agent(),
+        };
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            drop(listener);
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(request.starts_with("GET /api/accounts/account/drafts/draft "));
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            let body = r#"{"id":"draft","accountId":"account","revision":1,"sendUnknown":false,"to":[],"subject":"Meeting","body":"Invite","invitation":{}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        assert!(
+            api.edit_outbox("csrf", "send", "account", "draft")
+                .unwrap()
+                .is_none()
+        );
+        server.join().unwrap();
+    }
 
     #[test]
     fn cached_and_specialized_views_gate_actions_by_message_state() {

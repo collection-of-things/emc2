@@ -342,18 +342,21 @@ impl Inbox {
             return;
         };
         let form = self.composer.as_mut().unwrap();
-        if form.busy
-            || !form.outbox.iter().any(|entry| {
-                entry.id == id
-                    && if held {
-                        entry.needs_review()
-                    } else {
-                        entry.can_undo_send(now_millis())
-                    }
-            })
-        {
+        if form.busy {
             return;
         }
+        let Some(entry) = form.outbox.iter().find(|entry| {
+            entry.id == id
+                && if held {
+                    entry.needs_review()
+                } else {
+                    entry.can_undo_send(now_millis())
+                }
+        }) else {
+            return;
+        };
+        let account_id = entry.account_id.clone();
+        let draft_id = entry.source_draft_id.clone();
         let reopen = !form.dirty(&self.compose_inputs, cx);
         form.busy = true;
         let api = self.api.clone();
@@ -361,14 +364,14 @@ impl Inbox {
         let window = window.window_handle();
         let work = cx
             .background_executor()
-            .spawn(async move { api.edit_outbox(&csrf, &id) });
+            .spawn(async move { api.edit_outbox(&csrf, &id, &account_id, &draft_id) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 let form = inbox.composer.as_mut().unwrap();
                 form.busy = false;
                 match result {
-                    Ok(draft) if reopen && draft.is_supported() => {
+                    Ok(Some(draft)) if reopen && draft.is_supported() => {
                         form.account = draft.account_id.clone();
                         form.blocked = draft.send_unknown;
                         form.status = if form.blocked {
@@ -392,7 +395,7 @@ impl Inbox {
                             let _ = window.update(cx, |_, window, _| focus.focus(window));
                         });
                     }
-                    Ok(draft) => {
+                    Ok(Some(draft)) => {
                         form.status = if draft.send_unknown {
                             "Delivery unknown. Review the restored draft in Drafts."
                         } else if held {
@@ -401,6 +404,11 @@ impl Inbox {
                             "Send cancelled before submission. The draft is in Drafts."
                         }
                         .into();
+                    }
+                    Ok(None) => {
+                        form.status =
+                            "This draft uses fields unsupported in the preview. It was not changed."
+                                .into();
                     }
                     Err(_) => {
                         form.status = if held {
