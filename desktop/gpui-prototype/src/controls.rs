@@ -719,7 +719,9 @@ impl Inbox {
                 .flex_1()
                 .h_full()
                 .when(cfg!(windows), |space| {
-                    space.window_control_area(gpui::WindowControlArea::Drag)
+                    space
+                        .occlude()
+                        .window_control_area(gpui::WindowControlArea::Drag)
                 })
                 .into_any_element(),
         ]

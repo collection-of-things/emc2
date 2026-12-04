@@ -243,6 +243,7 @@ fn caption_button(
     let close = matches!(area, WindowControlArea::Close);
     div()
         .id(id)
+        .occlude()
         .window_control_area(area)
         .w(px(theme::CAPTION_WIDTH))
         .h_full()
@@ -1620,7 +1621,9 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .when(cfg!(windows), |brand| {
-                        brand.window_control_area(gpui::WindowControlArea::Drag)
+                        brand
+                            .occlude()
+                            .window_control_area(gpui::WindowControlArea::Drag)
                     })
                     .child(theme::brand()),
             )
@@ -1724,7 +1727,9 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .when(cfg!(windows), |space| {
-                            space.window_control_area(gpui::WindowControlArea::Drag)
+                            space
+                                .occlude()
+                                .window_control_area(gpui::WindowControlArea::Drag)
                         })
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(if self.setup.is_some() {
