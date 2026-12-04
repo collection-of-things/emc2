@@ -3927,5 +3927,5 @@ remain on stable. The desktop looks for versioned nightlies in up to 100
 canonical GitHub releases, newest first. Both channels share the local data
 folder, and switching channels never downgrades the app. The rolling
 `nightly` release is no longer updated or selected. See
-[ADR 0151](adr/0151-versioned-nightly-update-channel.md). The first hosted
+[ADR 0161](adr/0161-versioned-nightly-update-channel.md). The first hosted
 versioned release and native two-version updates are unverified.

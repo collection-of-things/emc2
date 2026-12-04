@@ -188,7 +188,7 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   hours after the last versioned nightly. The `nightly` dispatch option on
   `main` uses the same gate. Set the repository Actions variable
   `PAUSE_NIGHTLY=true` to pause scheduled nightlies. See
-  [ADR 0151](docs/adr/0151-versioned-nightly-update-channel.md).
+  [ADR 0161](docs/adr/0161-versioned-nightly-update-channel.md).
 - Stable publication in [Build installers and release](.github/workflows/release.yml) runs on eligible
   pushes to `main` and manual dispatch on an existing stable version tag.
   A main push can publish automatically. Include `[skip release]` in the PR
