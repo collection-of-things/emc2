@@ -19,6 +19,7 @@ unversioned history without treating it as a release record.
 - Added an opt-in Windows GPUI preview that opens an isolated synthetic inbox through the existing mail service. The default Electron app and saved profiles are unchanged.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
+- The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 - Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
 
@@ -29,6 +30,11 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+- The Windows GPUI preview keeps Japanese IME marks on field changes and no longer waits for a new composition before accepting input in the next field.
+- Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
+- The Windows GPUI composer discards late IME updates from the field that just lost focus, so they cannot enter the next field.
+- The Windows GPUI preview handles the Japanese IME-On key without changing the Kanji key or compose blur behavior.
 - Body search results no longer vanish while opening or refreshing mail revalidates their changed content version.
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
 - Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip.

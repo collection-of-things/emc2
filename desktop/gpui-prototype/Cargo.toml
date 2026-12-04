@@ -17,8 +17,13 @@ required-features = ["native-window"]
 gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"], optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 serde = { version = "1", features = ["derive"] }
+unicode-segmentation = "1"
 ureq = { version = "3", default-features = false, features = ["json"] }
 url = "2"
 
 [dev-dependencies]
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
