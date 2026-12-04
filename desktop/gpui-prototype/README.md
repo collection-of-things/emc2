@@ -1,5 +1,24 @@
 # Windows GPUI inbox prototype
 
+## Opt-in preview
+
+Electron remains the default desktop app. From the repository root on Windows
+x64 with the pinned Node major version, `npm ci`, Rust, and MSVC build tools, run:
+
+```powershell
+node desktop/gpui-prototype/preview.mjs
+```
+
+The preview builds and launches the Rust window without Electron. A separate
+Node child runs the existing mail service on loopback with its normal desktop
+session-token and CSRF checks. The inbox is read-only. This command accepts no
+profile path: it creates a temporary encrypted profile with one synthetic
+message and removes it when the window closes. It cannot open saved profiles
+or connect real accounts. The launcher owns the profile/key handoff and keeps
+the database key out of the GPUI process.
+
+## Benchmark harness
+
 This standalone experiment measures the RAM cost of replacing the Emc² desktop
 frontend. It opens a read-only Primary inbox view with a virtualized list and
 a resizable reader. Use Up and Down to select, Enter or double-click to open,
