@@ -5,6 +5,8 @@ mod composer;
 mod controls;
 mod reader;
 mod theme;
+#[cfg(windows)]
+mod window_close;
 
 use std::{
     env, fs,
@@ -2416,7 +2418,12 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |window, cx| cx.new(|cx| Inbox::new(api, window, cx)),
+                move |window, cx| {
+                    let inbox = cx.new(|cx| Inbox::new(api, window, cx));
+                    #[cfg(windows)]
+                    window_close::guard(window, cx, inbox.downgrade());
+                    inbox
+                },
             )
             .expect("open the Windows GPUI window");
         });

@@ -882,6 +882,16 @@ impl Inbox {
         cx.notify();
     }
 
+    #[cfg(windows)]
+    pub fn needs_window_close_confirmation(&self, window: &Window, cx: &App) -> bool {
+        self.composer.as_ref().is_some_and(|form| {
+            form.busy
+                || form.blocked
+                || form.dirty(&self.compose_inputs, cx)
+                || self.compose_is_composing(window, cx)
+        })
+    }
+
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.composer.as_mut().unwrap();
         if form.busy {

@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use emc2_gpui_prototype::{
     profile_access::ProfileLock,
-    tray_lifecycle::{Action, Event, Tray},
+    tray_lifecycle::{Action, Event, TRAY_CLOSE_OWNER, TRAY_CLOSE_REJECTED, Tray},
 };
 use serde::Deserialize;
 use std::{
@@ -277,11 +277,13 @@ impl Drop for Service {
 }
 
 struct Host {
+    hwnd: HWND,
     config: Config,
     service: Service,
     tray: Tray,
     port: u16,
     window: Option<Child>,
+    close_posted: bool,
     pending_token: Option<Zeroizing<String>>,
     deadline: Option<Instant>,
 }
@@ -322,6 +324,7 @@ impl Host {
                     .spawn()?;
                 unsafe { AllowSetForegroundWindow(child.id()) };
                 self.window = Some(child);
+                self.close_posted = false;
             }
             Some(Action::Focus) => {
                 if let Some(child) = &self.window {
@@ -337,18 +340,44 @@ impl Host {
                 }
             }
             Some(Action::Revoke) => self.service.tell("REVOKE", token()?.as_str())?,
+            Some(Action::RequestClose) => self.request_close(),
             Some(Action::Drain) => {
                 self.pending_token.take();
                 self.deadline = None;
                 self.service.drain();
-                if let Some(child) = &self.window {
-                    let window = find_frontend(child.id());
-                    if window.is_null() || unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
-                        self.stop_frontend();
-                    }
-                }
             }
             None => {}
+        }
+        Ok(())
+    }
+
+    fn request_close(&mut self) {
+        if self.close_posted {
+            return;
+        }
+        let Some(child) = &self.window else { return };
+        let window = find_frontend(child.id());
+        if window.is_null() {
+            return;
+        }
+        unsafe {
+            if SetPropW(window, TRAY_CLOSE_OWNER, self.hwnd) != 0 {
+                if IsIconic(window) != 0 {
+                    ShowWindowAsync(window, SW_RESTORE);
+                }
+                SetForegroundWindow(window);
+                self.close_posted = PostMessageW(window, WM_CLOSE, 0, 0) != 0;
+                if !self.close_posted {
+                    RemovePropW(window, TRAY_CLOSE_OWNER);
+                }
+            }
+        }
+    }
+
+    fn close_rejected(&mut self, pid: u32) -> Result<()> {
+        if self.close_posted && self.window.as_ref().is_some_and(|child| child.id() == pid) {
+            self.close_posted = false;
+            self.event(Event::CloseRejected)?;
         }
         Ok(())
     }
@@ -381,6 +410,9 @@ impl Host {
             return Ok(self.window.is_some());
         }
         self.reap_window()?;
+        if self.tray == Tray::ClosingWindow {
+            self.request_close();
+        }
         while let Ok(reply) = self.service.replies.try_recv() {
             match reply {
                 Reply::Ready(port) => {
@@ -585,11 +617,13 @@ pub fn run() -> Result<()> {
     let mut shell = Shell::new(&config.home)?;
     let service = Service::start(&config)?;
     let mut host = Host {
+        hwnd: shell.data.hWnd,
         config,
         service,
         tray: Tray::Starting,
         port: 0,
         window: None,
+        close_posted: false,
         pending_token: None,
         deadline: Some(Instant::now() + Duration::from_secs(30)),
     };
@@ -614,6 +648,10 @@ pub fn run() -> Result<()> {
             (TRAY_INPUT, WM_LBUTTONUP) | (OPEN, _) => Some(Event::Open),
             (TRAY_INPUT, WM_RBUTTONUP) => shell.menu(was_quitting),
             (QUIT, _) => Some(Event::Quit),
+            (TRAY_CLOSE_REJECTED, _) => {
+                host.close_rejected(message.wParam as u32)?;
+                None
+            }
             (EXPLORER_RESTART, _) => {
                 unsafe { Shell_NotifyIconW(NIM_ADD, &shell.data) };
                 None
