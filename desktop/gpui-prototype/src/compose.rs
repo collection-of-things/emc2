@@ -63,6 +63,8 @@ pub struct DraftSummary {
     pub id: String,
     pub account_id: String,
     pub subject: String,
+    #[serde(default)]
+    pub to: Vec<String>,
 }
 
 pub(crate) fn collect_drafts<E>(
@@ -92,6 +94,26 @@ pub struct Outbox {
 }
 
 impl Outbox {
+    pub fn draft_identity(&self, drafts: &[DraftSummary], private: bool) -> Option<String> {
+        if private {
+            return Some("Private draft".into());
+        }
+        let draft = drafts
+            .iter()
+            .find(|draft| draft.account_id == self.account_id && draft.id == self.source_draft_id)?;
+        let subject = if draft.subject.is_empty() {
+            "(No subject)"
+        } else {
+            draft.subject.as_str()
+        };
+        let recipients = if draft.to.is_empty() {
+            "No recipient".into()
+        } else {
+            draft.to.join(", ")
+        };
+        Some(format!("{subject} · To: {recipients}"))
+    }
+
     pub fn needs_review(&self) -> bool {
         self.state == Delivery::Pending && self.review
     }
@@ -138,6 +160,41 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn outbox_identity_distinguishes_held_drafts_and_respects_privacy() {
+        let entry = |id| {
+            serde_json::from_value::<Outbox>(json!({
+                "id": "receipt", "accountId": "a", "sourceDraftId": id,
+                "state": "pending", "review": true,
+            }))
+            .unwrap()
+        };
+        let draft = |account, id, subject, to| {
+            serde_json::from_value::<DraftSummary>(json!({
+                "id": id, "accountId": account, "subject": subject, "to": [to],
+            }))
+            .unwrap()
+        };
+        let drafts = [
+            draft("other", "one", "Wrong account", "other@example.test"),
+            draft("a", "one", "First", "first@example.test"),
+            draft("a", "two", "Second", "second@example.test"),
+        ];
+        assert_eq!(
+            entry("one").draft_identity(&drafts, false).as_deref(),
+            Some("First · To: first@example.test")
+        );
+        assert_eq!(
+            entry("two").draft_identity(&drafts, false).as_deref(),
+            Some("Second · To: second@example.test")
+        );
+        assert_eq!(
+            entry("one").draft_identity(&drafts, true).as_deref(),
+            Some("Private draft")
+        );
+        assert_eq!(entry("missing").draft_identity(&drafts, false), None);
+    }
 
     #[test]
     fn undo_is_only_available_during_the_unscheduled_send_delay() {
