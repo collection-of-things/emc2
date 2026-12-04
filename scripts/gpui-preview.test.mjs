@@ -100,13 +100,13 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
     const post = (route, body) => request(route, windowToken, {
       method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    const queue = async () => {
-      const draftResponse = await post(`accounts/${accountId}/drafts`, content);
+    const queue = async (message = content) => {
+      const draftResponse = await post(`accounts/${accountId}/drafts`, message);
       assert.equal(draftResponse.status, 201);
       const draft = await draftResponse.json();
       const queued = await post("send", {
         sourceDraftId: draft.id, sourceRevision: draft.revision, scheduleAt: Date.now() + 3_600_000,
-        payload: { ...content, accountId },
+        payload: { ...message, accountId },
       });
       assert.equal(queued.status, 202);
       const { entry } = await queued.json();
@@ -117,6 +117,7 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
     const entry = await queue();
     const edited = await queue();
     const discarded = await queue();
+    const rejected = await queue({ ...content, to: ["rejected@example.test"] });
     const reopened = randomBytes(32).toString("hex");
     const acknowledged = first.next("PROFILE_SESSION");
     first.child.stdin.write(`REVOKE ${randomBytes(32).toString("hex")}\nSESSION ${reopened}\n`);
@@ -144,7 +145,7 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
       body: "{}", signal: AbortSignal.timeout(5_000),
     });
     const held = await (await read("outbox")).json();
-    for (const item of [entry, edited, discarded]) {
+    for (const item of [entry, edited, discarded, rejected]) {
       assert.ok(held.some(row => row.id === item.id && row.state === "pending" && row.review));
     }
     assert.equal((await act(`${entry.id}/send`)).status, 200);
@@ -152,9 +153,15 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
     assert.equal(restored.status, 200);
     assert.equal((await restored.json()).id, edited.sourceDraftId);
     assert.equal((await act(discarded.id, "DELETE")).status, 200);
+    assert.equal((await act(`${rejected.id}/send`)).status, 200);
     const resolved = await (await read("outbox")).json();
     assert.ok(resolved.some(row => row.id === entry.id && row.state === "sent"));
     assert.ok(resolved.every(row => row.id !== edited.id && row.id !== discarded.id));
+    assert.ok(resolved.some(row => row.id === rejected.id && row.state === "failed"));
+    assert.equal((await act(`${rejected.id}/send`)).status, 400);
+    const recovered = await act(`${rejected.id}/edit`);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).id, rejected.sourceDraftId);
   } finally {
     if (restart) await restart.stop();
     if (first.child.exitCode === null) await first.stop();
