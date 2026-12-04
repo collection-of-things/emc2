@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, StrictMode } from "react";
-import { Window } from "happy-dom";
+import { Window, type HTMLInputElement } from "happy-dom";
 import { version } from "../package.json";
 import { AboutVersion } from "./settings/AboutVersion";
 import type { UpdateBridge, UpdateState } from "../shared/updates";
@@ -61,6 +61,7 @@ test("About uses desktop update state, preserves newer events and checks without
   const bridge: UpdateBridge = {
     state: () => new Promise(resolve => { resolveInitial = resolve; }),
     command: command => { commands.push(command); return new Promise(resolve => { finish = resolve; }); },
+    setChannel: async channel => { commands.push(channel); return { phase: "current", channel }; },
     onState: callback => { listener = callback; return () => { listener = undefined; }; }, onDrain: () => () => {},
   };
   Object.assign(dom, { desktop: { updates: bridge } });
@@ -81,7 +82,12 @@ test("About uses desktop update state, preserves newer events and checks without
     await act(async () => button().click()); assert.deepEqual(commands, ["check"]);
     await act(async () => { listener!({ phase: "available", version: "9.1.0" }); finish({ phase: "current" }); });
     assert.match(text(), /Update 9.1.0 available/);
-    await act(async () => listener!({ phase: "current" })); assert.match(text(), /latest stable version/);
+    await act(async () => listener!({ phase: "current", channel: "stable" })); assert.match(text(), /No newer stable version/);
+    const nightly = container.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    assert.equal(nightly.checked, false);
+    await act(async () => nightly.click());
+    assert.equal(nightly.checked, true); assert.match(text(), /No newer nightly/);
+    assert.deepEqual(commands, ["check", "nightly"]);
     await act(async () => listener!({ phase: "error", reason: "network" })); assert.match(text(), /Could not confirm/);
     await act(async () => listener!({ phase: "unsupported", reason: "development" }));
     assert.match(text(), /unavailable for this build/); assert.equal(button().disabled, true);

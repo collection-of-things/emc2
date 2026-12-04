@@ -110,6 +110,16 @@ test("details can be dismissed with Escape and expose progress and failure statu
   } finally { await ui.close(); }
 });
 
+test("update details name the selected channel when there is no newer release", async () => {
+  const ui = await mount({ phase: "current", channel: "nightly" }, async () => assert.fail("must not check"));
+  try {
+    await ui.open();
+    assert.match(ui.container.textContent!, /No newer nightly/);
+    await ui.emit({ phase: "current", channel: "stable" });
+    assert.match(ui.container.textContent!, /No newer stable version/);
+  } finally { await ui.close(); }
+});
+
 test("macOS installer action explains automatic replacement and platform trust checks", async () => {
   const ui = await mount({ phase: "available", version: "0.1.12", method: "mac-installer" }, async () => ({ phase: "error", reason: "download", method: "mac-installer" }));
   try {

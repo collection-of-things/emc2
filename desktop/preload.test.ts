@@ -42,6 +42,8 @@ test("preload update bridge forwards only enum actions and correlates renderer d
   const updates = bridge.updates!;
   await updates.state(); await updates.command("download");
   assert.deepEqual(calls, [["update-state"], ["update-command", "download"]]);
+  await updates.setChannel!("nightly");
+  assert.deepEqual(calls.pop(), ["update-channel", "nightly"]);
   let drains = 0;
   const unsubscribe = updates.onDrain(async () => { drains++; });
   ipcRenderer.emit("update-drain", {}, "bad request");

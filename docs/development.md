@@ -43,10 +43,10 @@ pushes to `main`. It tests, builds and packages Windows x64, macOS arm64, macOS
 x64 and Linux x64, then publishes after all four platforms and asset validation
 pass. Windows and macOS also run isolated startup checks.
 
-[Nightly build](../.github/workflows/nightly.yml) packages the `nightly` branch
-for Linux x64, Windows x64 and macOS arm64 once a day when the branch has
-moved, and replaces the `nightly` prerelease. Nightly installers share the
-stable app's identity and data and do not update themselves.
+The same workflow publishes versioned nightlies from `main` when there are
+new commits and six hours have elapsed. Nightly installers share the stable
+app's identity and data. Opt in to nightly offers under **Settings → About and
+storage**.
 
 Use `[skip release]` in the merge title when a change must not publish a release.
 The workflow also supports an authorized manual run on an existing stable version

@@ -3,7 +3,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { constants } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, statfs } from "node:fs/promises";
 import path from "node:path";
-import { isHigherStableVersion, versionParts } from "../shared/updates.js";
+import { isHigherNightlyVersion, isHigherStableVersion, updateReleaseVersion, versionParts, type UpdateChannel } from "../shared/updates.js";
 import { bundleDigest, canonicalDirectory, runBounded, validateDestination, type Run } from "./mac-source-update.js";
 
 import { binaryEnvironment, binaryRuntimeDigest, binaryWorkspacePrefix, revealBinaryRecovery, verifyBinaryBundle, type BinaryReplacement } from "./mac-binary-replacement.js";
@@ -44,14 +44,13 @@ export async function macInstallerTarget(installation: MacInstallerInstallation,
 }
 
 export async function macInstallerCandidate(value: unknown, target: { version: string; arch: string },
-  read: (url: string, limit: number) => Promise<string>): Promise<MacInstallerCandidate | null> {
+  read: (url: string, limit: number) => Promise<string>, channel: UpdateChannel = "stable"): Promise<MacInstallerCandidate | null> {
   const release = value as { draft?: unknown; prerelease?: unknown; tag_name?: unknown; assets?: Asset[] } | null;
-  if (!release || release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string" ||
-      !release.tag_name.startsWith("v") || !versionParts(release.tag_name.slice(1), true) ||
+  const version = updateReleaseVersion(release?.tag_name, release?.prerelease, channel);
+  if (!release || release.draft !== false || !version ||
       !versionParts(target.version, false) || !["arm64", "x64"].includes(target.arch) ||
       !Array.isArray(release.assets) || release.assets.length > 100) throw invalid();
-  const version = release.tag_name.slice(1);
-  if (!isHigherStableVersion(version, target.version)) return null;
+  if (!(channel === "nightly" ? isHigherNightlyVersion : isHigherStableVersion)(version, target.version)) return null;
   const root = `https://github.com/${repository}/releases/download/${release.tag_name}/`;
   const names = new Set<string>();
   for (const asset of release.assets) {
