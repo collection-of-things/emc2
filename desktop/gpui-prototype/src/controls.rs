@@ -231,24 +231,29 @@ impl Inbox {
             })
             .child(div().flex_1())
             .child(
-                toolbar_icon(
-                    "reader-prev",
-                    "prev",
-                    "Previous email",
-                    &self.controls.reader_focus[1],
-                    row != 0,
-                )
-                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
-            )
-            .child(
-                toolbar_icon(
-                    "reader-next",
-                    "next",
-                    "Next email",
-                    &self.controls.reader_focus[2],
-                    row + 1 < self.rows.len(),
-                )
-                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(
+                        toolbar_icon(
+                            "reader-prev",
+                            "prev",
+                            "Previous email",
+                            &self.controls.reader_focus[1],
+                            row != 0,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
+                    )
+                    .child(
+                        toolbar_icon(
+                            "reader-next",
+                            "next",
+                            "Next email",
+                            &self.controls.reader_focus[2],
+                            row + 1 < self.rows.len(),
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+                    ),
             )
     }
 
