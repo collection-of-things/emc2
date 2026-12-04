@@ -24,6 +24,7 @@ unversioned history without treating it as a release record.
 - The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 - The Windows GPUI preview can optionally use an existing Electron-encrypted profile when Electron is closed. The default launch still uses synthetic mail.
+- The opt-in Windows GPUI preview now runs mail sync in the notification area. Close the window to free frontend memory; reopen it from the tray, or choose Quit to finish active mail work and shut down.
 
 ### Changed
 

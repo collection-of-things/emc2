@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { drainService, pipeControl } from "./service-control.mjs";
 
-assert(process.connected && process.send);
+const control = process.send ? undefined : pipeControl();
+if (control) process.env.MAIL_DATA_KEY = await control.key;
 assert(/^[a-f0-9]{64}$/.test(process.env.MAIL_DESKTOP_TOKEN ?? ""));
 assert(/^[A-Za-z0-9+/]{43}=$/.test(process.env.MAIL_DATA_KEY ?? ""));
-const disconnected = once(process, "disconnect");
-const directory = process.cwd();
+const disconnected = control?.stop ?? once(process, "disconnect");
+const directory = control ? process.argv[2] : process.cwd();
+assert(path.isAbsolute(directory ?? ""));
 process.env.MAIL_DATA_DIR = path.join(directory, "mail");
 process.env.MAIL_CONFIG_PATH = path.join(directory, "settings.env");
 process.env.MAIL_STATIC_DIR = path.join(directory, "no-web-assets");
@@ -18,7 +21,8 @@ process.env.GOOGLE_CLIENT_SECRET = "synthetic-preview";
 
 const { closeStore, get, put, transaction } = await import("../../server/store.ts");
 delete process.env.MAIL_DATA_KEY;
-const { quiesceMail, setOutboxOnlineCheck, startServer } = await import("../../server/index.ts");
+const backend = await import("../../server/index.ts");
+const { setOutboxOnlineCheck, startServer } = backend;
 const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
 const { providers, parse, SentCopyError } = await import("../../server/providers.ts");
 const { google } = await import("../../server/google-api.ts");
@@ -107,13 +111,15 @@ server.on("request", (request, response) => {
   response.writeHead(403, { "Content-Type": "application/json" });
   response.end('{"error":"Unavailable in the synthetic preview."}');
 });
-if (process.connected) {
+if (control) {
+  control.ready(server);
+} else if (process.connected) {
   const { address, port } = server.address();
   process.send({ address, port }, () => {});
 }
 await disconnected;
 try {
-  await quiesceMail(5_000);
+  await drainService(backend);
 } finally {
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
