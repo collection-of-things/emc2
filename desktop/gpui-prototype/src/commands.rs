@@ -81,11 +81,12 @@ fn palette_navigation_key(key: &str, composing: bool) -> bool {
 
 impl Inbox {
     pub fn commands_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        icon_control(
+        toolbar_icon(
             "open-commands",
             "commands",
             "Commands (Ctrl+K)",
             &self.commands.button,
+            true,
         )
         .on_click(cx.listener(|inbox, _, window, cx| inbox.open_commands(window, cx)))
     }

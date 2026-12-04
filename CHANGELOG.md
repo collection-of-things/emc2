@@ -27,6 +27,8 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
+- Refined the GPUI preview toolbar and sidebar logo, increased control contrast, and kept mail sync in the sidebar footer.
+
 - The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
 
 - New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar.

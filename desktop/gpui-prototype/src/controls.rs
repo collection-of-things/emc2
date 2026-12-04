@@ -12,7 +12,7 @@ enum Sort {
 }
 
 pub(super) struct Controls {
-    header_focus: [FocusHandle; 4],
+    header_focus: [FocusHandle; 3],
     history: Vec<MailView>,
     location: usize,
     query: String,
@@ -202,23 +202,23 @@ impl Inbox {
             })
             .child(div().flex_1())
             .child(
-                icon_control(
+                toolbar_icon(
                     "reader-prev",
                     "prev",
                     "Previous email",
                     &self.controls.reader_focus[1],
+                    row != 0,
                 )
-                .when(row == 0, |button| button.opacity(0.45))
                 .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
             )
             .child(
-                icon_control(
+                toolbar_icon(
                     "reader-next",
                     "next",
                     "Next email",
                     &self.controls.reader_focus[2],
+                    row + 1 < self.rows.len(),
                 )
-                .when(row + 1 >= self.rows.len(), |button| button.opacity(0.45))
                 .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
             )
     }
@@ -570,51 +570,56 @@ impl Inbox {
             || controls.relevance > 0
             || controls.sort != Sort::Newest;
         vec![
-            icon_control("navigation-back", "back", "Back", &controls.header_focus[0])
-                .when(!back, |button| button.opacity(0.45))
-                .on_click(
-                    cx.listener(|inbox, _, window, cx| inbox.move_view_history(-1, window, cx)),
+            theme::toolbar_group()
+                .child(
+                    toolbar_icon(
+                        "navigation-back",
+                        "back",
+                        "Back",
+                        &controls.header_focus[0],
+                        back,
+                    )
+                    .on_click(
+                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(-1, window, cx)),
+                    ),
+                )
+                .child(
+                    toolbar_icon(
+                        "navigation-forward",
+                        "forward",
+                        "Forward",
+                        &controls.header_focus[1],
+                        forward,
+                    )
+                    .on_click(
+                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(1, window, cx)),
+                    ),
                 )
                 .into_any_element(),
-            icon_control(
-                "navigation-forward",
-                "forward",
-                "Forward",
-                &controls.header_focus[1],
-            )
-            .when(!forward, |button| button.opacity(0.45))
-            .on_click(cx.listener(|inbox, _, window, cx| inbox.move_view_history(1, window, cx)))
-            .into_any_element(),
-            icon_control(
-                "header-refresh",
-                "sync",
-                "Refresh",
-                &controls.header_focus[3],
-            )
-            .on_click(cx.listener(|inbox, _, _, cx| inbox.start_sync(cx)))
-            .into_any_element(),
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(theme::icon("search"))
-                .child(div().flex_1().min_w_0().child(self.search_input.clone()))
+                .max_w(px(theme::READER_MEASURE))
+                .child(self.search_input.clone())
                 .into_any_element(),
-            self.commands_button(cx).into_any_element(),
-            icon_control(
-                "mail-filter",
-                "filter",
-                "Filters and sort",
-                &controls.header_focus[2],
-            )
-            .when(filter, |button| button.bg(rgb(theme::ACCENT_WASH)))
-            .on_click(cx.listener(|inbox, _, _, cx| {
-                inbox.controls.filter_open = !inbox.controls.filter_open;
-                cx.notify();
-            }))
-            .into_any_element(),
+            theme::toolbar_group()
+                .child(self.commands_button(cx))
+                .child(
+                    toolbar_icon(
+                        "mail-filter",
+                        "filter",
+                        "Filters and sort",
+                        &controls.header_focus[2],
+                        true,
+                    )
+                    .when(filter, |button| button.bg(rgb(theme::ACCENT_WASH)))
+                    .on_click(cx.listener(|inbox, _, _, cx| {
+                        inbox.controls.filter_open = !inbox.controls.filter_open;
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            div().flex_1().into_any_element(),
         ]
     }
 

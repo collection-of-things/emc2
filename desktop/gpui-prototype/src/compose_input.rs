@@ -416,6 +416,12 @@ impl Render for ComposeInput {
             let layout = text.layout().clone();
             (text.into_any_element(), TextGeometry::Plain(layout))
         };
+        let surface = InputSurface {
+            input: cx.entity(),
+            text: Some(text),
+            layout,
+            private,
+        };
         div()
             .id("compose-input")
             .key_context(match self.index {
@@ -435,8 +441,19 @@ impl Render for ComposeInput {
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(theme::CONTROL_BORDER))
             .when(placeholder, |input| input.text_color(rgb(theme::MUTED)))
+            .when(self.index == Self::SEARCH, |input| {
+                input
+                    .h(px(theme::HEADER_SEARCH_HEIGHT))
+                    .py_0()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .bg(rgb(theme::RAISED))
+                    .hover(|field| field.bg(rgb(theme::CONTROL_HOVER)))
+            })
             .focus(|field| field.border_color(rgb(ACCENT)))
             .on_action(navigation!(Left, Left, false))
             .on_action(navigation!(Right, Right, false))
@@ -479,11 +496,24 @@ impl Render for ComposeInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .child(InputSurface {
-                input: cx.entity(),
-                text: Some(text),
-                layout,
-                private,
+            .map(|input| {
+                if self.index == Self::SEARCH {
+                    input
+                        .child(theme::icon("search").text_color(rgb(theme::MUTED)))
+                        .child(div().flex_1().min_w_0().overflow_hidden().child(surface))
+                        .child(
+                            div()
+                                .flex_none()
+                                .px_1()
+                                .rounded_sm()
+                                .bg(rgb(theme::PANE))
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(theme::MUTED))
+                                .child("/"),
+                        )
+                } else {
+                    input.child(surface)
+                }
             })
     }
 }

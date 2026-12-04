@@ -34,6 +34,9 @@ pub struct Composer {
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     control(id, label)
+        .bg(rgb(theme::RAISED))
+        .border_color(rgb(theme::CONTROL_BORDER))
+        .hover(|button| button.bg(rgb(theme::CONTROL_HOVER)))
         .tab_index(0)
         .focus(|button| button.border_color(rgb(ACCENT)))
 }
@@ -1399,9 +1402,8 @@ impl Inbox {
                                         .py_1()
                                         .rounded_md()
                                         .border_1()
-                                        .border_color(rgb(RULE))
-                                        .text_color(rgb(MUTED))
-                                        .opacity(0.65)
+                                        .border_color(rgb(theme::CONTROL_BORDER))
+                                        .text_color(rgb(theme::CONTROL_DISABLED))
                                         .child(label)
                                 }))
                             })

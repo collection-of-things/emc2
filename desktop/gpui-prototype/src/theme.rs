@@ -15,13 +15,19 @@ pub const SELECTED: u32 = 0x29292a;
 pub const ACCENT: u32 = 0x7aa2ff;
 pub const ACCENT_WASH: u32 = 0x27334e;
 pub const TEXT_SELECTION: u32 = 0x30456d;
-pub const PRIMARY: u32 = 0x286cf2;
-pub const PRIMARY_HOVER: u32 = 0x407cf4;
+pub const PRIMARY: u32 = 0x2459c2;
+pub const PRIMARY_HOVER: u32 = 0x2e62ce;
 pub const PRIMARY_INK: u32 = 0xffffff;
+pub const CONTROL_BORDER: u32 = 0x858590;
+pub const CONTROL_DISABLED: u32 = 0x9a9aa3;
+pub const CONTROL_HOVER: u32 = 0x33333a;
 pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
 
 pub const SIDEBAR_WIDTH: f32 = 216.;
 pub const HEADER_HEIGHT: f32 = 52.;
+pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
+pub const BRAND_WIDTH: f32 = 122.;
+pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
 pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
@@ -176,7 +182,61 @@ impl AssetSource for Assets {
 }
 
 pub fn brand() -> gpui::Svg {
-    svg().path(BRAND).w(px(94.)).h(px(24.)).text_color(rgb(INK))
+    svg()
+        .path(BRAND)
+        .w(px(BRAND_WIDTH))
+        .h(px(BRAND_HEIGHT))
+        .flex_none()
+        .text_color(rgb(INK))
+}
+
+pub fn toolbar_group() -> Div {
+    gpui::div().flex_none().flex().items_center().gap_0p5()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: u32) -> f64 {
+        let linear = |shift| {
+            let s = f64::from((color >> shift) & 0xffu32) / 255.;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    }
+
+    #[test]
+    fn graphite_controls_meet_aa_contrast() {
+        let contrast = |fg, bg| {
+            let (fg, bg) = (luminance(fg), luminance(bg));
+            (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+        };
+        for (fg, bg) in [
+            (PRIMARY_INK, PRIMARY),
+            (PRIMARY_INK, PRIMARY_HOVER),
+            (INK, RAISED),
+            (INK, CONTROL_HOVER),
+            (CONTROL_DISABLED, RAISED),
+            (CONTROL_DISABLED, PANE),
+            (MUTED, RAISED),
+            (ACCENT, ACCENT_WASH),
+        ] {
+            assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
+        }
+        for (fg, bg) in [
+            (CONTROL_BORDER, PANE),
+            (CONTROL_BORDER, RAISED),
+            (CONTROL_BORDER, CONTROL_HOVER),
+            (ACCENT, RAISED),
+        ] {
+            assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
+        }
+    }
 }
 
 pub fn mark_corners<T: Styled>(element: T, small: f32, large: f32) -> T {
