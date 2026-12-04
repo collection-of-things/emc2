@@ -1,4 +1,4 @@
-# 0161. Share the quiet mail grammar with the GPUI preview
+# 0162. Share the quiet mail grammar with the GPUI preview
 
 ## Context
 
@@ -12,8 +12,9 @@ Apply the existing mail grammar from [ADR 0147](0147-quiet-mail-rows-measured-re
 to the opt-in native preview. This supersedes the category underlines,
 three-line cards and reply prompt in [ADR 0160](0160-gpui-mail-list-and-reader-polish.md).
 
-- Share sizing, ink and surface tokens in `theme.rs`. Icons inherit their
-  control's ink so active, disabled, hover and privacy states remain visible.
+- Share sizing, ink and surface tokens in `theme.rs`. Set SVG ink explicitly
+  for enabled, disabled and active states: GPUI does not inherit it from the
+  parent control. Hover surfaces and focus outlines remain on the control.
 - Reader and toolbar icons are borderless at rest in a 32px target. Hover uses
   a neutral wash; keyboard focus retains the high-contrast accent outline.
   Text inputs retain their stronger boundary. Secondary text buttons use a
