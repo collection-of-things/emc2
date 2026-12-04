@@ -22,8 +22,8 @@ use windows_sys::Win32::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-const KEY_BYTES: usize = 32;
-const BASE64_KEY_BYTES: usize = 44;
+pub use crate::profile_key::InstallKey;
+use crate::profile_key::{BASE64_KEY_BYTES, KEY_BYTES};
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
 
@@ -73,15 +73,6 @@ impl std::error::Error for ProfileError {}
 pub struct ProfileLock {
     profile: PathBuf,
     _lock: File,
-}
-
-/// A base64 install key for the mail service. Never include it in logs or arguments.
-pub struct InstallKey(Zeroizing<String>);
-
-impl InstallKey {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 impl ProfileLock {
@@ -235,15 +226,7 @@ fn decrypt_envelope(key: &[u8], envelope: &[u8]) -> Result<InstallKey, ProfileEr
             Tag::from_slice(tag),
         )
         .map_err(|_| ProfileError::AuthenticationFailed)?;
-    let mut decoded = Zeroizing::new([0; KEY_BYTES]);
-    if !matches!(
-        STANDARD.decode_slice(&*plaintext, &mut *decoded),
-        Ok(KEY_BYTES)
-    ) {
-        return Err(ProfileError::InvalidInstallKey);
-    }
-    let text = std::str::from_utf8(&*plaintext).map_err(|_| ProfileError::InvalidInstallKey)?;
-    Ok(InstallKey(Zeroizing::new(text.to_owned())))
+    InstallKey::from_plaintext(&plaintext).ok_or(ProfileError::InvalidInstallKey)
 }
 
 #[cfg(test)]
