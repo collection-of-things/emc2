@@ -404,7 +404,7 @@ impl Inbox {
                 .p_0()
                 .justify_center()
                 .child(theme::icon(icon).text_color(rgb(if enabled {
-                    MUTED
+                    theme::NAV_INK
                 } else {
                     theme::CONTROL_DISABLED
                 })))
