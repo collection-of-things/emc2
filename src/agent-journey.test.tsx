@@ -77,6 +77,9 @@ test("an explicitly granted MCP assistant reads cached mail, tracks work and exp
     const item = JSON.parse(tracked.content[0].text) as Commitment;
     assert.equal(store.get("commitment", item.id)?.sourceMailId, mail.id);
     await act(async () => root.render(<App />));
+    const today = [...document.querySelectorAll<HTMLButtonElement>(".sidebar button")].find(button => button.getAttribute("aria-label")?.startsWith("Today,"));
+    assert.ok(today);
+    await act(async () => today.click());
     for (let i = 0; i < 100 && !document.querySelector(".work-select"); i++)
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.equal(document.querySelector("h1")?.textContent, "Today");

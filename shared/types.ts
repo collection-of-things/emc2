@@ -165,6 +165,9 @@ export type Mail = {
   unread: boolean;
   pinned?: boolean;
   labelIds?: string[];
+  autoLabels?: import("./auto-labels").AutoLabelMatch[];
+  autoLabelsPending?: string[];
+  inboxTabOverride?: import("./inbox-tabs").InboxTab;
   category: Category;
   relevance: 1 | 2 | 3;
   reason: string;
@@ -182,7 +185,8 @@ export type MailSummary = Pick<Mail,
   "id" | "accountId" | "remoteId" | "sender" | "address" | "to" | "cc" | "replyTo" |
   "subject" | "preview" | "date" | "unread" | "pinned" | "labelIds" | "category" |
   "relevance" | "reason" | "archived" | "snoozedUntil" | "handled" | "messageId" | "threadId" |
-  "references" | "direction" | "inReplyTo" | "mailbox" | "attachments"
+  "references" | "direction" | "inReplyTo" | "mailbox" | "attachments" |
+  "autoLabels" | "autoLabelsPending" | "inboxTabOverride"
 > & { contentVersion: string; inboxTab: import("./inbox-tabs").InboxTab };
 // Full values remain accepted by isolated renderer fixtures and internal views.
 export type RendererMail = MailSummary | Mail;
@@ -247,6 +251,7 @@ export type State<T = Mail> = {
   accounts: Account[];
   messages: T[];
   labels: GmailLabel[];
+  autoLabels?: import("./auto-labels").AutoLabel[];
   rules: Rule[];
   googleConfigured: boolean;
   googleClientId: string | null;

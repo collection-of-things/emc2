@@ -385,6 +385,17 @@ input[type="checkbox"][role="switch"]:disabled {
   height: 40px;
   color: var(--text);
 }
+.settings-form .settings-checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.settings-form .settings-checkbox > input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
 .field-grid {
   display: grid;
   grid-template-columns: 1fr 100px;

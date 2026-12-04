@@ -34,6 +34,7 @@ import { LabelForm } from "./dialogs/LabelForm";
 import { ShortcutsDialog } from "./dialogs/ShortcutsDialog";
 import { SnoozeMenu } from "./dialogs/SnoozeMenu";
 import { TeachDialog } from "./dialogs/TeachDialog";
+import { MoveToTabDialog } from "./dialogs/MoveToTabDialog";
 import { TrashDialog } from "./dialogs/TrashDialog";
 import { CommandPalette, type PaletteCommand } from "./dialogs/CommandPalette";
 import { interactionActions, interactionPlatform, matches, read as readInteraction, save as saveInteraction, shortcutLabel } from "./interaction";
@@ -56,7 +57,7 @@ import { openCommitment } from "../shared/commitment-dates";
 import { nextRegion, regionOf, regionOrder, type Region } from "./region-focus";
 import { Reader, ReaderEmpty } from "./mail/Reader";
 import { tabName, viewNames, viewOrder, type View } from "./mail/format";
-import { accountLabel, customLabels, textSizeShortcut, filterMail, matchesLabel, markMailRead } from "./mail-ui";
+import { accountLabel, customLabels, textSizeShortcut, filterMail, labelFilterKey, matchesLabel, markMailRead, needsAttention } from "./mail-ui";
 import { reuseMailState } from "./mail-state";
 import { MailSearchApiContext, useMailSearch } from "./use-mail-search";
 import { replySource, useMailBody } from "./mail-body";
@@ -174,6 +175,7 @@ export function App() {
   const [trackingSession, setTrackingSession] = useState(0);
   const [trackingSource, setTrackingSource] = useState<string | undefined>(undefined);
   const [teach, setTeach] = useState<Mail | null>(null);
+  const [moveTabMail, setMoveTabMail] = useState<Mail | null>(null);
   const [snooze, setSnooze] = useState<(ReturnType<typeof mailMenuRequest> & { mail: Mail }) | null>(null);
   const closeSnooze = useCallback(() => setSnooze(null), []);
   const showSnooze = (mail: Mail, event?: ReactMouseEvent<HTMLElement>) => {
@@ -199,7 +201,7 @@ export function App() {
   const [reviewingUnsubscribe, setReviewingUnsubscribe] = useState(false);
   const [railSelect, setRailSelect] = useState<HTMLElement | null>(null);
   const [railActions, setRailActions] = useState<HTMLElement | null>(null);
-  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || snooze || trashMail || shortcuts || labelMail || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail);
+  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail);
   const navigationBlocked = settings || !!compose || toolbarBlocked;
   const navigate = (patch: Partial<MailLocation>, search = false) => {
     if (toolbarBlocked) return false;
@@ -690,12 +692,13 @@ export function App() {
     if (navigate({ accountFilter: "all", labelFilter: "all", query: "", readFilter: "all",
       relevanceFilter: "all", sort: "newest", selectedId: null, opened: false })) setSearching(false);
   };
-  const labels = state.labels.filter((label) =>
+  const allLabels = [...state.labels, ...(state.autoLabels ?? [])];
+  const labels = allLabels.filter((label) =>
     accountFilter === "all" || label.accountId === accountFilter);
-  const activeLabel = labels.find((label) => `${label.accountId}:${label.id}` === labelFilter);
+  const activeLabel = labels.find((label) => labelFilterKey(label) === labelFilter);
   useEffect(() => {
-    if (labelFilter !== "all" && !activeLabel) setLabelFilter("all");
-  }, [labelFilter, activeLabel]);
+    if (loaded && labelFilter !== "all" && !activeLabel) setLabelFilter("all");
+  }, [loaded, labelFilter, activeLabel]);
   const now = Date.now();
   const isSnoozed = (m: Mail) =>
     m.snoozedUntil !== null && m.snoozedUntil > now;
@@ -761,6 +764,7 @@ export function App() {
   const inboxMail = state.messages.filter((m) => m.direction !== "sent" && !m.archived && !isSnoozed(m) && !m.handled &&
     matchesLabel(m, activeLabel) && (accountFilter === "all" || accountFilter === m.accountId));
   const tabUnread = new Map<InboxTab, number>();
+  const attentionCount = inboxMail.filter(mail => needsAttention(mail, tabOf(mail))).length;
   for (const m of inboxMail) if (m.unread) tabUnread.set(tabOf(m), (tabUnread.get(tabOf(m)) ?? 0) + 1);
   const snoozedCount = state.messages.filter(
     (m) => m.direction !== "sent" && !m.archived && isSnoozed(m) && matchesLabel(m, activeLabel),
@@ -964,7 +968,7 @@ export function App() {
   const neighbourIndex = neighbours.findIndex((mail) => mail.id === selected?.id);
   const previousMail = neighbours[neighbourIndex - 1];
   const nextMail = neighbours[neighbourIndex + 1];
-  type MailMenuId = "open" | "read" | "unread" | "inbox" | "pin" | "handle" | "unhandle" | "reply" | "reply-all" | "forward-mail" | "archive" | "snooze" | "unsnooze" | "trash" | "track" | "meeting" | "teach";
+  type MailMenuId = "open" | "read" | "unread" | "inbox" | "pin" | "handle" | "unhandle" | "reply" | "reply-all" | "forward-mail" | "archive" | "snooze" | "unsnooze" | "trash" | "track" | "meeting" | "teach" | "move-tab";
   const busyReason = composeBusy ? "Another action is in progress" : syncing ? "Mail is syncing" : undefined;
   // Why a mailbox-state action is unavailable; undefined while it can run.
   const mailActionReason = (mail: Mail) =>
@@ -991,7 +995,9 @@ export function App() {
     { id: "trash", label: "Move to Trash", disabled: mailBusy(mail) || syncing || !!trashUnavailable(mail), description: trashUnavailable(mail) ?? (mailBusy(mail) ? "An action is pending for this email" : busyReason), run: () => setTrashMail(mail) },
     { id: "track", label: "Track work", disabled: composeBusy || navigationBlocked, description: composeBusy ? "Another action is in progress" : navigationBlocked ? "Not available right now" : undefined, run: () => openTracking(mail) },
     { id: "meeting", label: "Schedule meeting", disabled: composeBusy || navigationBlocked, description: composeBusy ? "Another action is in progress" : navigationBlocked ? "Not available right now" : undefined, run: () => openMeeting(mail) },
-    { id: "teach", label: "Teach sorting", key: shortcut("teach"), disabled: composeBusy || syncing, description: busyReason, separator: true, run: () => setTeach(mail) },
+    { id: "move-tab", label: "Move to tab", disabled: mailBusy(mail) || syncing || mail.archived || !!mail.handled || mail.direction === "sent",
+      description: mail.handled ? "Return this email to the Inbox first" : mailActionReason(mail), separator: true, run: () => setMoveTabMail(mail) },
+    { id: "teach", label: "Teach sorting", key: shortcut("teach"), disabled: composeBusy || syncing, description: busyReason, run: () => setTeach(mail) },
   ];
   const showMailMenu = (event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLElement>, mail: Mail, select = true) => {
     if (compose) return;
@@ -1364,6 +1370,7 @@ export function App() {
       onUnhandle={() => void changeMessage(selected, "unhandle")}
       onTrack={() => openTracking(selected)}
       onSchedule={() => openMeeting(selected)}
+      onMoveTab={() => setMoveTabMail(selected)}
       onClose={closeReader}
       onPrevious={inlineWorkView ? undefined : () => openReaderMail(previousMail)}
       onNext={inlineWorkView ? undefined : () => openReaderMail(nextMail)}
@@ -1429,7 +1436,7 @@ export function App() {
     setSearching(true);
     setFiltersOpen(false);
   };
-  const paletteViews = ["actions", "calendar", "projects", "agents", "contacts", "sent", "all"] as const;
+  const paletteViews = ["attention", "actions", "calendar", "projects", "agents", "contacts", "sent", "all"] as const;
   type PaletteId =
     | keyof typeof paletteActions
     | `view-${(typeof paletteViews)[number]}`
@@ -1467,6 +1474,7 @@ export function App() {
     { id: "trash", label: "Move to Trash" },
     { id: "track", label: "Track work" },
     { id: "meeting", label: "Schedule meeting" },
+    { id: "move-tab", label: "Move to tab" },
     { id: "teach", label: "Teach sorting", key: shortcut("teach") },
   ];
   const mailCommands = selected && !contactsView
@@ -1478,7 +1486,7 @@ export function App() {
         disabledReason: "Select an email first", aliases: commandAliases[`mail-${id}`], run: () => undefined }));
   const savedViews = useSavedViews({ api, active: ready && palette, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
     available: definition => (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
-      (definition.labelFilter === "all" || state.labels.some(label => `${label.accountId}:${label.id}` === definition.labelFilter &&
+      (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
         (definition.accountFilter === "all" || definition.accountFilter === label.accountId))),
     onOpen: definition => { setSearching(!!definition.query); navigate({ ...definition, page: "mail", selectedId: null, opened: false }); },
     onError: setNotice,
@@ -1498,6 +1506,7 @@ export function App() {
       disabledReason: !state.accounts.length ? "Add an account first" : undefined, run: () => switchView("drafts") },
     { id: "archive-view", label: "Show Archive", group: "navigation", aliases: commandAliases["archive-view"], run: () => switchView("archive") },
     { id: "handled-view", label: "Show Handled", group: "navigation", run: () => switchView("handled") },
+    { id: "auto-labels", label: "Manage Auto Labels", group: "navigation", run: () => navigate({ page: "settings", settingsSection: "sorting" }) },
     { id: "snoozed-view", label: "Show Snoozed", group: "navigation", aliases: commandAliases["snoozed-view"], run: () => switchView("snoozed") },
     { id: "pinned-view", label: "Find pinned mail in this view", group: "navigation", run: () => findPinned("view") },
     { id: "pinned-all", label: "Find pinned mail in All cached", group: "navigation", run: () => findPinned("all") },
@@ -1544,6 +1553,7 @@ export function App() {
               inboxCount: loaded ? inboxMail.length : undefined,
               snoozedCount: loaded ? snoozedCount : undefined,
               handledCount: loaded ? handledCount : undefined,
+              attentionCount: loaded ? attentionCount : undefined,
               dueCount,
               accounts: state.accounts,
               accountFilter,
@@ -1681,7 +1691,7 @@ export function App() {
                   toggleLabel={shortcut("selectMail")}
                   selectionShortcut={event => matches(event, "selectMail", interaction, interactionPlatform()) ? "toggle" :
                     interactionActions.some(({ id }) => matches(event, id, interaction, interactionPlatform())) ? null : "range"}
-                  disabled={!loaded || search.pending || composeBusy || settings || !!compose || updateInstalling || !!contextMenu || palette || !!teach || !!snooze || !!trashMail || shortcuts || !!labelMail || !!connecting}
+                  disabled={!loaded || search.pending || composeBusy || settings || !!compose || updateInstalling || !!contextMenu || palette || !!teach || !!moveTabMail || !!snooze || !!trashMail || shortcuts || !!labelMail || !!connecting}
                   unavailable={mail => backgroundActions.blocksMail(mail.accountId) || mailMutations.has(mail) || pendingReads.current.has(mail.id)}
                   syncing={syncing} onBlockingChange={setBulkBlocking}>
                 {reader && !split ? reader : filtered.length ? (
@@ -1701,6 +1711,7 @@ export function App() {
                       if (action && !action.disabled) action.run();
                     }}
                     accounts={state.accounts}
+                    autoLabels={state.autoLabels}
                     showAccount={accountFilter === "all" && state.accounts.length > 1}
                     actions={(mail) => mailMenuActions(mail).map((action) => action.id === "snooze"
                       ? { ...action, run: (event: ReactMouseEvent<HTMLButtonElement>) => showSnooze(mail, event) }
@@ -1719,8 +1730,8 @@ export function App() {
                     onRetry={() => { void reload().catch(error => setNotice(error.message)); }}
                     hasAccounts={state.accounts.length > 0}
                     filtered={hasListControls && (controlsHideMail || !emptyBeforeListControls)}
-                    title={view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No emails handled yet" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
-                    body={view === "handled" ? "Mark an email handled when it no longer needs you. It leaves the Inbox only in Emc² and can return anytime." : undefined}
+                    title={view === "attention" ? "Nothing needs attention" : view === "sent" ? "No cached Sent mail" : view === "all" ? "No cached mail" : view === "snoozed" ? "No snoozed mail" : view === "handled" ? "No emails handled yet" : view === "archive" ? "No archived mail" : `Nothing in ${tabName(tab)}`}
+                    body={view === "attention" ? "Unread, important and pinned Primary mail appears here." : view === "handled" ? "Mark an email handled when it no longer needs you. It leaves the Inbox only in Emc² and can return anytime." : undefined}
                     clearName={view === "inbox" ? tabName(tab) : undefined}
                     viewName={viewNames[view]}
                     syncing={syncing}
@@ -1779,6 +1790,8 @@ export function App() {
               mailWorkPending={mailWorkPending}
               perform={perform}
               api={api}
+              onMailSettingsChanged={reload}
+              onViewAutoLabel={label => navigate({ page: "mail", view: "all", accountFilter: label.accountId, labelFilter: labelFilterKey(label), query: "", readFilter: "all", relevanceFilter: "all", opened: false, selectedId: null })}
               onConnectAccount={setConnecting}
               onNotice={(text) => pushToast(text, "info")}
               onCopied={(text) => pushToast(text, "success")}
@@ -1999,6 +2012,19 @@ export function App() {
             }}
           />
         )}
+        {moveTabMail && <MoveToTabDialog
+          mail={moveTabMail}
+          current={tabOf(moveTabMail)}
+          busy={mailBusy(moveTabMail) || syncing}
+          onClose={() => setMoveTabMail(null)}
+          onMove={(next, future) => {
+            if (mailBusy(moveTabMail) || syncing) return;
+            setMoveTabMail(null);
+            void performMail(moveTabMail, () => api(`/messages/${encodeURIComponent(moveTabMail.id)}/inbox-tab`, "POST",
+              { accountId: moveTabMail.accountId, tab: next, future }),
+            next ? `Moved to ${tabName(next)}.` : "Email follows sorting rules again.");
+          }}
+        />}
         {snooze && (
           <SnoozeMenu
             {...snooze}

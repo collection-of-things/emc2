@@ -17,6 +17,9 @@ unversioned history without treating it as a release record.
 ### Added
 
 - Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
+- Needs attention opens first with unread, important and pinned Primary mail. Use Mark handled to clear a resolved email and Return to inbox to restore it.
+- Move an email to another Inbox tab from its action menu. You can also route future mail from that sender in the same account.
+- Create Auto Labels from mail filters or plain-language AI rules. Preview matches before saving, filter mail by the label and optionally send matches to an Inbox tab.
 
 ### Changed
 

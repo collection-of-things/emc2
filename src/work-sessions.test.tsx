@@ -67,7 +67,12 @@ test("mounted linked sessions preserve independent lifecycle, recovery, focus an
   const click = async (control: HTMLElement) => { await act(async () => { control.focus(); control.click(); }); };
   const field = (name: string) => { const label = [...container.querySelectorAll("label")].find((item) => item.firstChild?.textContent === name); assert.ok(label, `Missing field ${name}`); return label.querySelector<HTMLInputElement>("input")!; };
   const set = async (name: string, value: string) => { const input = field(name); await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value); input.dispatchEvent(new dom.window.Event("input", { bubbles: true })); input.dispatchEvent(new dom.window.Event("change", { bubbles: true })); }); };
-  const selectTask = async () => { await settle(() => !!container.querySelector(".work-select")); await click(container.querySelector<HTMLElement>(".work-select")!); };
+  const openToday = async () => {
+    const today = container.querySelector<HTMLButtonElement>('.sidebar button[aria-label^="Today,"]');
+    assert.ok(today);
+    if (today.getAttribute("aria-current") !== "page") await click(today);
+  };
+  const selectTask = async () => { await openToday(); await settle(() => !!container.querySelector(".work-select")); await click(container.querySelector<HTMLElement>(".work-select")!); };
   const submit = async () => { await act(async () => { container.querySelector<HTMLFormElement>(".session-form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); }); };
   const mutations = () => requests.filter(item => item.method !== "GET" && item.route.startsWith("/api/calendar/work-sessions"));
   let firstSession: CalendarEvent | undefined;
@@ -85,6 +90,7 @@ test("mounted linked sessions preserve independent lifecycle, recovery, focus an
   const mount = async () => {
     phase = "startup";
     await act(async () => root.render(<App />)); mounted = true;
+    await openToday();
     await settle(() => !pendingRequests && !!container.querySelector(".work-select")); phase = "source-open"; await selectTask();
     await settle(() => !pendingRequests && !button("Plan work").disabled);
     assert.deepEqual(inventory.filter(item => item.phase === "startup" && item.method !== "GET"), [{ phase: "startup", method: "POST", route: "/api/sync" }]);
@@ -114,7 +120,7 @@ test("mounted linked sessions preserve independent lifecycle, recovery, focus an
   });
   try {
     await scenario("explicit create guards, frozen-ID recovery and acknowledged save with failed refresh", async () => {
-      await act(async () => root.render(<App />)); mounted = true; await settle(() => !pendingRequests && !!container.querySelector(".work-select")); phase = "source-open"; await selectTask();
+      await act(async () => root.render(<App />)); mounted = true; await openToday(); await settle(() => !pendingRequests && !!container.querySelector(".work-select")); phase = "source-open"; await selectTask();
       assert.equal([...container.querySelectorAll("button")].some(item => item.textContent === "Plan work"), true, "Today details expose explicit Plan work");
       await settle(() => !pendingRequests && !button("Plan work").disabled);
       assert.deepEqual(inventory.filter(item => item.phase === "startup" && item.method !== "GET"), [{ phase: "startup", method: "POST", route: "/api/sync" }]);

@@ -21,6 +21,23 @@ Promotions, Newsletters, Transactions and Updates tabs. Gmail mail follows Gmail
 own categories; codes, security notices, support threads and replies always stay
 in Primary. Numbered account controls filter the view.
 
+### Needs attention and Handled
+
+Needs attention opens first. It shows unread, important or pinned Primary
+mail, plus messages you explicitly moved to Primary. A routine unread email
+can leave the view once you read it. Important and pinned mail stays until
+you handle it, snooze it, archive it or change its routing.
+
+Use **Mark handled** when a message no longer needs you. It disappears from
+Needs attention and Inbox, and stays in your provider's mailbox. Handled lists
+the email and shows who marked it and any reason they gave. Use **Return to
+inbox** or **Undo** to restore it. A new reply arrives as its own email.
+
+Choose **Move to tab** from an email's action menu to correct its category.
+You can also apply the same tab to future mail from that sender in this account.
+Choose **Use sorting rules** to reset the override on one message. You can remove
+a future sender rule under **Settings**, **Sorting and Teach**.
+
 Sender logos use the brand library first, with a third-party favicon service as
 fallback. The first uncached favicon lookup sends the sender's domain to that
 service, then caches the result on this computer. See [the security
@@ -39,7 +56,7 @@ decision](adr/0109-importance-marker-instead-of-row-sizing.md).
 
 ### Today and projects
 
-Today's actions opens first, with manually confirmed Needs reply, Needs work and
+Today has manually confirmed Needs reply, Needs work and
 Waiting lists. Each item links to its evidence and changes only through explicit
 confirmation. Clients and projects groups selected conversations and decisions,
 with approval before combining accounts.
@@ -99,6 +116,22 @@ saving. Future-only is the default; applying to existing matches requires its
 checkbox. The question condition checks question marks and does not infer intent.
 
 Removing a rule reapplies local sorting.
+
+### Auto Labels
+
+Open **Settings**, **Sorting and Teach**, then **New Auto Label**. Choose an
+account and enter a mail search filter or a plain-language rule. Search filters
+run locally. Plain-language rules use your configured Jev sorter and send the
+sender, subject and a short preview to that provider.
+
+**Preview matches** checks up to ten recent Inbox emails. Saving applies the
+label to future incoming mail. You can also label the preview matches now.
+Choose **Label only** to keep normal sorting, or pick a tab. Your manual moves
+and sender rules take precedence. Automatic routing respects the protections
+for known correspondents and security notices.
+
+Choose **View mail** next to a label or find it in **Filters**. The labels are
+stored in Emc² and apply across supported mail providers.
 
 ### Archive
 

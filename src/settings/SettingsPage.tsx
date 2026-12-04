@@ -33,6 +33,8 @@ import { InteractionSettings } from "./InteractionSettings";
 import { InboxAutopilotSettings } from "./InboxAutopilotSettings";
 import { PhoneAccessSettings } from "./PhoneAccessSettings";
 import { McpSection } from "./McpSection";
+import { AutoLabelSettings } from "./AutoLabelSettings";
+import type { AutoLabel } from "../../shared/auto-labels";
 import { settingsGroup, settingsGroupNames, settingsSections, type SettingsSection } from "./sections";
 
 export function SettingsPage({
@@ -43,6 +45,8 @@ export function SettingsPage({
   mailWorkPending = false,
   perform,
   api,
+  onMailSettingsChanged = async () => {},
+  onViewAutoLabel,
   onConnectAccount,
   onNotice,
   onCopied = onNotice,
@@ -83,6 +87,8 @@ export function SettingsPage({
   perform: ScopedPerform;
   scopeBusy?: (scope: ActionScope) => boolean;
   api: Api;
+  onMailSettingsChanged?: () => Promise<unknown>;
+  onViewAutoLabel?: (label: AutoLabel) => void;
   onConnectAccount: (provider: ImapProvider) => void;
   onNotice: (text: string) => void;
   onCopied?: (text: string) => void;
@@ -245,6 +251,8 @@ export function SettingsPage({
             draft={composeDraft} onDraftChange={onComposeDraft} onSave={onComposePreferences} busy={pending("compose") || composeSaving} />
         </section>}
         {section === "sorting" && <section>
+          <AutoLabelSettings labels={state.autoLabels ?? []} accounts={state.accounts} ai={state.jevConfigured}
+            api={api} onChanged={onMailSettingsChanged} onView={onViewAutoLabel} />
           <details className="settings-help"><summary>Sorting details</summary><p className="note">
             {state.jevConfigured
               ? `AI sorting is configured for Jev through ${jevProviders[state.jevProvider].name}. Sender, subject and preview text of new mail are sent to that provider.`

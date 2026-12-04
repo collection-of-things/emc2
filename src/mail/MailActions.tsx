@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ComponentType, type MouseEvent } from "react";
 import type { RendererMail as Mail } from "../../shared/types";
-import { Archive, ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sun, TaskSquare, Trash } from "../ui/icons";
+import { Archive, ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sort, Sun, TaskSquare, Trash } from "../ui/icons";
 
 type Icon = ComponentType<{ color?: string; size?: number }>;
 
@@ -40,7 +40,7 @@ export function Tool({ label, text = label, title, Icon, className, disabled, bu
 export function MailActions({
   mail, opened, reading, busy, mutationBusy = busy, syncing, snoozed, trashUnavailable, shortcut, paper,
   onRead, onUnread, onInbox, onReply, onArchive, onTrash, onSnooze, onUnsnooze, onClose,
-  onPrevious, onNext, previousDisabled, nextDisabled, onPin, onHandle, onUnhandle, onTrack, onSchedule, onTogglePaper,
+  onPrevious, onNext, previousDisabled, nextDisabled, onPin, onHandle, onUnhandle, onTrack, onSchedule, onTogglePaper, onMoveTab,
 }: {
   mail: Mail;
   opened: boolean;
@@ -70,6 +70,7 @@ export function MailActions({
   onUnhandle?: () => void;
   onTrack?: () => void;
   onSchedule?: () => void;
+  onMoveTab?: () => void;
   /* The dark scheme's per-message light reading surface; off in light mode. */
   paper?: boolean;
   onTogglePaper?: () => void;
@@ -138,6 +139,12 @@ export function MailActions({
       {(onTrack || onSchedule) && <div className="tool-group">
         {onTrack && <Tool label="Track work" text="Track" Icon={TaskSquare} disabled={busy} onClick={onTrack} />}
         {onSchedule && <Tool label="Schedule meeting" text="Meeting" Icon={CalendarPlus} disabled={busy} onClick={onSchedule} />}
+      </div>}
+      {onMoveTab && <div className="tool-group">
+        <Tool label="Move to tab" Icon={Sort} disabled={mutationBusy || syncing || mail.archived || !!mail.handled || mail.direction === "sent"} onClick={() => {
+          setMoreOpen(false);
+          onMoveTab();
+        }} />
       </div>}
       {opened && onTogglePaper && <div className="tool-group">
         <Tool label="Light background" title="Read this message on a light background" Icon={Sun} pressed={paper} onClick={onTogglePaper} />

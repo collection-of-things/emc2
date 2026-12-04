@@ -102,29 +102,49 @@ function jevTarget() {
     model: process.env.TYPESAFE_MODEL?.trim() || provider.model,
   };
 }
-// Jev judges one state against a map of typed questions and never writes prose.
-async function classifyWithJev(
-  mail: RuleMail,
-): Promise<Sorting> {
-  const target = jevTarget();
-  const state = [
-    `From: ${mail.address}`,
-    `Subject: ${mail.subject.slice(0, 300)}`,
-    "",
-    mail.preview,
+type JevQuestion = { type: "choice"; instructions: string; criteria: Record<string, string> }
+  | { type: "score"; instructions: string; criteria: string[] };
+class UnexpectedJevAnswer extends Error {}
+
+// Only the sender, subject and short preview go to the configured sorter.
+export function jevMailInput(mail: RuleMail): string {
+  return [
+    `From: ${mail.address}`, `Subject: ${mail.subject.slice(0, 300)}`, "", mail.preview.slice(0, 220),
   ].join("\n");
+}
+
+// Jev judges one state against a map of typed questions and never writes prose.
+export async function askJev(mail: RuleMail, questions: Record<string, JevQuestion>, signal?: AbortSignal) {
+  const target = jevTarget();
+  const timeout = AbortSignal.timeout(20000);
   const response = await fetch(target.endpoint, {
     method: "POST",
     redirect: "error",
-    signal: AbortSignal.timeout(20000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: {
       Authorization: `Bearer ${process.env.TYPESAFE_API_KEY}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
       model: target.model,
-      state,
-      questions: {
+      state: jevMailInput(mail),
+      questions,
+    }),
+  });
+  if (!response.ok) {
+    const detail =
+      response.status === 401
+        ? "Jev rejected the API key. Check it under Settings, Connection."
+        : `Jev could not sort mail (HTTP ${response.status}).`;
+    throw new SortingUnavailable(detail);
+  }
+  return systemOne.parse(await response.json()).answers;
+}
+
+/** Classify a message for the existing category, relevance and reason. */
+async function classifyWithJev(mail: RuleMail): Promise<Sorting> {
+  try {
+    const answers = await askJev(mail, {
         category: {
           type: "choice",
           instructions:
@@ -151,18 +171,7 @@ async function classifyWithJev(
           instructions: "What is this email, in the shortest useful phrase?",
           criteria: reasonCriteria,
         },
-      },
-    }),
-  });
-  if (!response.ok) {
-    const detail =
-      response.status === 401
-        ? "Jev rejected the API key. Check it under Settings, Connection."
-        : `Jev could not sort mail (HTTP ${response.status}).`;
-    throw new SortingUnavailable(detail);
-  }
-  try {
-    const { answers } = systemOne.parse(await response.json());
+    });
     const category = answers.category;
     const relevance = answers.relevance;
     const reason = answers.reason;
@@ -171,7 +180,7 @@ async function classifyWithJev(
       relevance?.type !== "score" ||
       reason?.type !== "choice"
     )
-      throw new Error("Unexpected answer types.");
+      throw new UnexpectedJevAnswer("Unexpected answer types.");
     return classification.parse({
       category: category.choice,
       // A three-level rubric scores 0-2; a fractional score rounds to a level.
@@ -184,7 +193,8 @@ async function classifyWithJev(
           ? reason.choice
           : "Potential correspondence",
     });
-  } catch {
+  } catch (error) {
+    if (!(error instanceof z.ZodError) && !(error instanceof SyntaxError) && !(error instanceof UnexpectedJevAnswer)) throw error;
     throw new SortingUnavailable(
       "Jev returned an answer this app could not read. Mail was synced using local sorting.",
     );

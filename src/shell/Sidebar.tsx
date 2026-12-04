@@ -50,6 +50,7 @@ export function Sidebar({
     view: View;
     onView: (view: View) => void;
     inboxCount?: number;
+    attentionCount?: number;
     snoozedCount?: number;
     handledCount?: number;
     dueCount?: number;
@@ -109,7 +110,7 @@ export function Sidebar({
           {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings ? null : mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
             <Heading id={group} folded={folded.has(group)} onFold={fold}>{group === "workspace" ? "Workspace" : "Mail"}</Heading>
             {!folded.has(group) && sidebarViews.filter(({ view }) => ["actions", "calendar", "projects", "agents", "contacts"].includes(view) === (group === "workspace")).map(({ view, Icon }) => {
-              const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : null;
+              const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : view === "attention" ? mail.attentionCount : null;
               if (view === "snoozed" && total === 0 && mail.view !== view) return null;
               return (
                 <Fragment key={view}><button
