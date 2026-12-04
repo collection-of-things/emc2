@@ -118,6 +118,10 @@ impl Outbox {
         self.state == Delivery::Pending && self.review
     }
 
+    pub fn can_edit_or_discard(&self) -> bool {
+        self.needs_review() || self.state == Delivery::Failed
+    }
+
     pub fn label(&self) -> &'static str {
         if self.needs_review() {
             "Not sent. Review this saved message."
@@ -213,9 +217,22 @@ mod tests {
         assert!(!entry("submitting", false, None).can_undo_send(4999));
         let held = entry("pending", true, Some(5000));
         assert!(held.needs_review());
+        assert!(held.can_edit_or_discard());
         assert_eq!(held.label(), "Not sent. Review this saved message.");
         assert_eq!(pending.label(), "Queued");
         assert!(!entry("unknown", true, None).needs_review());
+    }
+
+    #[test]
+    fn provider_rejection_allows_edit_or_discard_but_not_send_now() {
+        let entry: Outbox = serde_json::from_value(json!({
+            "id": "send", "accountId": "account", "sourceDraftId": "draft",
+            "state": "failed", "review": true,
+        }))
+        .unwrap();
+        assert!(entry.can_edit_or_discard());
+        assert!(!entry.needs_review());
+        assert!(!entry.can_undo_send(0));
     }
 
     #[test]

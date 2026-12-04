@@ -337,7 +337,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn edit_outbox(&mut self, id: String, held: bool, window: &Window, cx: &mut Context<Self>) {
+    fn edit_outbox(&mut self, id: String, review: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
@@ -347,8 +347,8 @@ impl Inbox {
         }
         let Some(entry) = form.outbox.iter().find(|entry| {
             entry.id == id
-                && if held {
-                    entry.needs_review()
+                && if review {
+                    entry.can_edit_or_discard()
                 } else {
                     entry.can_undo_send(now_millis())
                 }
@@ -376,7 +376,7 @@ impl Inbox {
                         form.blocked = draft.send_unknown;
                         form.status = if form.blocked {
                             "Delivery unknown — draft is read-only. Do not resend."
-                        } else if held {
+                        } else if review {
                             "Saved message opened for editing."
                         } else {
                             "Send cancelled before submission."
@@ -398,7 +398,7 @@ impl Inbox {
                     Ok(Some(draft)) => {
                         form.status = if draft.send_unknown {
                             "Delivery unknown. Review the restored draft in Drafts."
-                        } else if held {
+                        } else if review {
                             "The saved message is now in Drafts."
                         } else {
                             "Send cancelled before submission. The draft is in Drafts."
@@ -411,7 +411,7 @@ impl Inbox {
                                 .into();
                     }
                     Err(_) => {
-                        form.status = if held {
+                        form.status = if review {
                             "Edit not confirmed. Check Outbox and Drafts before trying again."
                         } else {
                             "Undo not confirmed. Check Outbox before trying again."
@@ -428,7 +428,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn resolve_held_outbox(
+    fn resolve_outbox(
         &mut self,
         id: String,
         action: OutboxResolution,
@@ -439,10 +439,13 @@ impl Inbox {
             return;
         };
         if form.busy
-            || !form
-                .outbox
-                .iter()
-                .any(|entry| entry.id == id && entry.needs_review())
+            || !form.outbox.iter().any(|entry| {
+                entry.id == id
+                    && match action {
+                        OutboxResolution::Send => entry.needs_review(),
+                        OutboxResolution::Discard => entry.can_edit_or_discard(),
+                    }
+            })
         {
             return;
         }
@@ -1695,7 +1698,7 @@ impl Inbox {
                                 )),
                         )
                     })
-                    .when(entry.needs_review() && !form.busy, |row| {
+                    .when(entry.can_edit_or_discard() && !form.busy, |row| {
                         let send = id.clone();
                         let edit = id.clone();
                         let discard = id.clone();
@@ -1704,16 +1707,20 @@ impl Inbox {
                                 .id(gpui::SharedString::from(format!("review-outbox-{id}")))
                                 .flex()
                                 .gap_2()
-                                .child(compose_button("send-held-outbox", "Send now").on_click(
-                                    cx.listener(move |inbox, _, window, cx| {
-                                        inbox.resolve_held_outbox(
-                                            send.clone(),
-                                            OutboxResolution::Send,
-                                            window,
-                                            cx,
-                                        )
-                                    }),
-                                ))
+                                .when(entry.needs_review(), |actions| {
+                                    actions.child(
+                                        compose_button("send-held-outbox", "Send now").on_click(
+                                            cx.listener(move |inbox, _, window, cx| {
+                                                inbox.resolve_outbox(
+                                                    send.clone(),
+                                                    OutboxResolution::Send,
+                                                    window,
+                                                    cx,
+                                                )
+                                            }),
+                                        ),
+                                    )
+                                })
                                 .child(compose_button("edit-held-outbox", "Edit").on_click(
                                     cx.listener(move |inbox, _, window, cx| {
                                         inbox.edit_outbox(edit.clone(), true, window, cx)
@@ -1721,7 +1728,7 @@ impl Inbox {
                                 ))
                                 .child(compose_button("discard-held-outbox", "Discard").on_click(
                                     cx.listener(move |inbox, _, window, cx| {
-                                        inbox.resolve_held_outbox(
+                                        inbox.resolve_outbox(
                                             discard.clone(),
                                             OutboxResolution::Discard,
                                             window,

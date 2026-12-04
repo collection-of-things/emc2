@@ -74,6 +74,8 @@ for (const provider of Object.keys(providers)) {
     updateFlags: async () => [],
     async send(_account, input) {
       if (input.to.includes("unknown@example.test")) throw new Error("Synthetic delivery interrupted.");
+      if (input.to.includes("rejected@example.test"))
+        throw Object.assign(new Error("Synthetic recipient rejected."), { responseCode: 550 });
       if (input.to.includes("sent-copy-warning@example.test"))
         throw new SentCopyError("Email was sent, but saving a Sent copy failed. Do not resend.");
     },
