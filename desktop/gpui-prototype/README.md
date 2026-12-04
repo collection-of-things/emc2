@@ -18,6 +18,8 @@ Use **Quit** in the tray menu to finish admitted mail work and release the
 profile. Both the window's close button and tray **Quit** ask before discarding
 unsaved edits. Choosing **Keep editing** leaves the window and service running.
 Unsent pending mail is held for review rather than sent at quit.
+The resident service also runs a sync every five minutes, as Electron does,
+so an IMAP connection that exhausted its retries can recover while hidden.
 
 The service runs on loopback with normal desktop-token and CSRF checks. Each
 window gets a fresh token and never receives the database key. With no

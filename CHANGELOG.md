@@ -1,3 +1,4 @@
+- The Windows GPUI preview retries mail sync every five minutes so IMAP can recover after being offline, even with the window closed.
 # Changelog
 
 Entries describe user-visible changes. Published versions are newest first.

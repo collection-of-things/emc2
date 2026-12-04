@@ -23,6 +23,21 @@ export function pipeControl() {
   };
 }
 
+export async function waitForTrayStop(stop, { syncMail }) {
+  const timer = setInterval(() => {
+    void syncMail()
+      .then(({ errors }) => {
+        for (const error of errors) console.error(error);
+      })
+      .catch(error => console.error(error));
+  }, 300_000);
+  try {
+    await stop;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 export async function drainService({ holdPendingOutbox, quiesceMail }) {
   holdPendingOutbox();
   for (;;) {

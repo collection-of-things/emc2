@@ -12,6 +12,29 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+import { waitForTrayStop } from "../desktop/gpui-prototype/service-control.mjs";
+
+test("the resident tray worker requests recovery sync every five minutes until shutdown", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const stop = Promise.withResolvers();
+  let attempts = 0;
+  const running = waitForTrayStop(stop.promise, {
+    async syncMail() {
+      attempts++;
+      return { errors: [] };
+    },
+  });
+  t.mock.timers.tick(299_999);
+  assert.equal(attempts, 0);
+  t.mock.timers.tick(1);
+  assert.equal(attempts, 1);
+  t.mock.timers.tick(300_000);
+  assert.equal(attempts, 2);
+  stop.resolve();
+  await running;
+  t.mock.timers.tick(300_000);
+  assert.equal(attempts, 2, "draining must not admit another periodic sync");
+});
 
 test("the tray worker rotates window auth and holds pending Outbox mail on drain", { timeout: 45_000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "emc2-tray-service-"));

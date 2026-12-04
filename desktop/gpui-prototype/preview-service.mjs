@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { drainService, pipeControl } from "./service-control.mjs";
+import { drainService, pipeControl, waitForTrayStop } from "./service-control.mjs";
 
 const control = process.send ? undefined : pipeControl();
 if (control) process.env.MAIL_DATA_KEY = await control.key;
@@ -113,11 +113,14 @@ server.on("request", (request, response) => {
 });
 if (control) {
   control.ready(server);
-} else if (process.connected) {
-  const { address, port } = server.address();
-  process.send({ address, port }, () => {});
+  await waitForTrayStop(disconnected, backend);
+} else {
+  if (process.connected) {
+    const { address, port } = server.address();
+    process.send({ address, port }, () => {});
+  }
+  await disconnected;
 }
-await disconnected;
 try {
   await drainService(backend);
 } finally {
