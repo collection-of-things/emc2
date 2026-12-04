@@ -43,7 +43,7 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
   const worker = fileURLToPath(new URL("../desktop/gpui-prototype/preview-service.mjs", import.meta.url));
   const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), worker, directory], {
     cwd: directory,
-    env: { ...process.env, MAIL_DESKTOP_TOKEN: initial, EMC2_PREVIEW_REGISTERED_CALLBACK: "0" },
+    env: { ...process.env, MAIL_DESKTOP_TOKEN: initial },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const exited = once(child, "exit");
@@ -216,8 +216,8 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     const browser = await fetch(origin + oauth.url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     assert.equal(browser.status, 302);
     const callback = new URL(browser.headers.get("location"));
-    assert.equal(callback.origin + callback.pathname, "http://127.0.0.1:32145/api/oauth/google/callback");
-    const completed = await fetch(origin + callback.pathname + callback.search, {
+    assert.equal(callback.origin + callback.pathname, origin + "/api/oauth/google/callback");
+    const completed = await fetch(callback, {
       headers: { cookie: browser.headers.get("set-cookie").split(";")[0] },
       signal: AbortSignal.timeout(5000),
     });

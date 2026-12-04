@@ -14,7 +14,6 @@ assert(path.isAbsolute(directory ?? ""));
 process.env.MAIL_DATA_DIR = path.join(directory, "mail");
 process.env.MAIL_CONFIG_PATH = path.join(directory, "settings.env");
 process.env.MAIL_STATIC_DIR = path.join(directory, "no-web-assets");
-const callbackPort = process.env.EMC2_PREVIEW_REGISTERED_CALLBACK === "1" ? 32145 : 0;
 process.env.APP_URL = "http://127.0.0.1:32145";
 process.env.GOOGLE_CLIENT_ID = "synthetic-preview";
 process.env.GOOGLE_CLIENT_SECRET = "synthetic-preview";
@@ -34,7 +33,10 @@ ImapFlow.prototype.mailboxOpen = async () => ({});
 ImapFlow.prototype.close = () => {};
 nodemailer.createTransport = () => ({ verify: async () => true });
 google.auth.OAuth2.prototype.generateAuthUrl = function ({ state }) {
-  return `${this.redirectUri}?${new URLSearchParams({ state, code: "synthetic-preview" })}`;
+  const callback = new URL(this.redirectUri);
+  callback.port = String(server.address().port);
+  callback.search = new URLSearchParams({ state, code: "synthetic-preview" });
+  return callback.href;
 };
 google.auth.OAuth2.prototype.getToken = async (code) => {
   if (code !== "synthetic-preview") throw new Error("Synthetic OAuth code required.");
@@ -87,7 +89,7 @@ transaction(() => {
   });
 });
 setOutboxOnlineCheck(() => true);
-const server = await startServer(callbackPort, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
 const [handle] = server.listeners("request");
 server.removeListener("request", handle);
 server.on("request", (request, response) => {

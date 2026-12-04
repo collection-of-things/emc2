@@ -200,8 +200,7 @@ impl Service {
             let key = Zeroizing::new(STANDARD.encode(random()?.as_slice()));
             command
                 .arg(config.home.join("preview-service.mjs"))
-                .arg(&directory.0)
-                .env("EMC2_PREVIEW_REGISTERED_CALLBACK", "1");
+                .arg(&directory.0);
             (None, Some(directory), key)
         };
         let mut child = command
@@ -220,17 +219,13 @@ impl Service {
                 .map_while(std::result::Result::ok)
             {
                 let reply = if let Some(data) = line.strip_prefix("PROFILE_READY ") {
-                    let Ok(Address {
-                        address,
-                        port: 32145,
-                    }) = serde_json::from_str(data)
-                    else {
+                    let Ok(Address { address, port }) = serde_json::from_str(data) else {
                         continue;
                     };
-                    if address != "127.0.0.1" {
+                    if address != "127.0.0.1" || port == 0 {
                         continue;
                     }
-                    Reply::Ready(32145)
+                    Reply::Ready(port)
                 } else if line == "PROFILE_SESSION" {
                     Reply::Authorized
                 } else {
@@ -403,7 +398,7 @@ impl Host {
         if let Some(status) = self.service.child.try_wait()? {
             if self.tray != Tray::Quitting || !status.success() {
                 return Err(
-                    "The preview mail service stopped. Check that port 32145 is free.".into(),
+                    "The preview mail service stopped. For an existing profile, check that Electron is closed and port 32145 is free.".into(),
                 );
             }
             self.reap_window()?;
@@ -419,6 +414,7 @@ impl Host {
                     self.port = port;
                     self.deadline = None;
                     self.event(Event::ServiceReady)?;
+                    let _ = writeln!(io::stdout(), "PROFILE_READY {port}");
                 }
                 Reply::Authorized => self.event(Event::Authorized)?,
             }

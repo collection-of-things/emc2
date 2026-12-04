@@ -2,11 +2,12 @@
 
 use std::{
     env,
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
     path::PathBuf,
     process::{Child, Command, Stdio},
     ptr::null_mut,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -20,7 +21,7 @@ use windows_sys::Win32::{
 
 const TRAY: *const u16 = windows_sys::w!("Emc2.GpuiPreview.Tray.v1");
 const TITLE: *const u16 = windows_sys::w!("Emc² GPUI Preview (synthetic profile)");
-const ADDRESS: SocketAddr =
+const ELECTRON_ADDRESS: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 32145);
 
 fn until<T>(label: &str, mut probe: impl FnMut() -> Option<T>) -> T {
@@ -47,16 +48,18 @@ fn post(hwnd: HWND, msg: u32, param: isize) {
     assert_ne!(unsafe { PostMessageW(hwnd, msg, 0, param) }, 0);
 }
 
-fn protected_listener() -> bool {
-    let Ok(mut stream) = TcpStream::connect_timeout(&ADDRESS, Duration::from_millis(500)) else {
+fn protected_listener(address: SocketAddr) -> bool {
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(500)) else {
         return false;
     };
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
-    stream
-        .write_all(b"GET /api/state HTTP/1.1\r\nHost: 127.0.0.1:32145\r\nConnection: close\r\n\r\n")
-        .unwrap();
+    write!(
+        stream,
+        "GET /api/state HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
     response.starts_with("HTTP/1.1 403 ")
@@ -98,14 +101,14 @@ impl Drop for Frontend {
 #[ignore = "requires a Windows desktop with Explorer, npm ci, and loopback port 32145 free"]
 fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
     assert!(tray_window().is_null(), "Quit any existing preview tray");
-    assert!(TcpStream::connect_timeout(&ADDRESS, Duration::from_millis(500)).is_err());
+    let _electron_port = TcpListener::bind(ELECTRON_ADDRESS).expect("reserve Electron's port");
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let disposable = tempfile::tempdir().unwrap();
     let node = env::split_paths(&env::var_os("PATH").unwrap())
         .map(|dir| dir.join("node.exe"))
         .find(|node| node.is_file())
         .expect("node.exe on PATH");
-    let launch = || {
+    let launch = |stdout| {
         let mut process = Command::new(env!("CARGO_BIN_EXE_emc2-preview-tray"));
         process.env_clear();
         process.envs(env::vars_os().filter(|(name, _)| {
@@ -123,26 +126,49 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
                     &disposable.path().join("remote-images"),
                 ])
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
+                .stdout(stdout)
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap(),
         )
     };
-    let mut owner = launch();
+    let mut owner = launch(Stdio::piped());
+    let stdout = owner.0.stdout.take().unwrap();
+    let (ready, port) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        if BufReader::new(stdout).read_line(&mut line).is_ok() {
+            let _ = ready.send(line);
+        }
+    });
     let tray = until("tray never appeared", || {
         let hwnd = tray_window();
         (!hwnd.is_null()).then_some(hwnd)
     });
-    until("protected service did not start hidden", || {
-        protected_listener().then_some(())
-    });
+    let ready = port
+        .recv_timeout(Duration::from_secs(35))
+        .expect("service did not announce its port");
+    let address = SocketAddr::new(
+        ELECTRON_ADDRESS.ip(),
+        ready
+            .trim()
+            .strip_prefix("PROFILE_READY ")
+            .unwrap()
+            .parse()
+            .unwrap(),
+    );
+    assert_ne!(address.port(), 0);
+    assert_ne!(address, ELECTRON_ADDRESS);
+    assert!(
+        protected_listener(address),
+        "protected service did not start hidden"
+    );
     assert!(frontend_window().is_none());
 
     post(tray, WM_APP + 1, WM_LBUTTONUP as isize);
     let window = until("tray click did not open the frontend", frontend_window);
     let first = Frontend::at(window);
-    let mut duplicate = launch();
+    let mut duplicate = launch(Stdio::null());
     assert!(
         until("duplicate launcher did not hand off", || duplicate
             .0
@@ -156,9 +182,9 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
     until("closed frontend process did not exit", || {
         (unsafe { WaitForSingleObject(first.handle, 0) } == WAIT_OBJECT_0).then_some(())
     });
-    assert!(protected_listener(), "the service stopped with the window");
+    assert!(protected_listener(address), "the service stopped with the window");
 
-    let mut reopen = launch();
+    let mut reopen = launch(Stdio::null());
     assert!(
         until("reopen launcher did not hand off", || reopen
             .0
@@ -178,5 +204,5 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
         .success()
     );
     assert!(frontend_window().is_none());
-    assert!(TcpStream::connect_timeout(&ADDRESS, Duration::from_millis(500)).is_err());
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err());
 }

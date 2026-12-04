@@ -27,7 +27,7 @@ function processExit(child) {
   });
 }
 
-export async function startPreviewService(registeredCallback = false) {
+export async function startPreviewService() {
   const loader = import.meta.resolve("tsx");
   const profile = prepareIsolatedProfile();
   const token = randomBytes(32).toString("hex");
@@ -44,8 +44,7 @@ export async function startPreviewService(registeredCallback = false) {
   try {
     child = fork(fileURLToPath(new URL("preview-service.mjs", import.meta.url)), {
       cwd: profile.directory,
-      env: { ...systemEnv, MAIL_DATA_KEY: profile.key, MAIL_DESKTOP_TOKEN: token,
-        EMC2_PREVIEW_REGISTERED_CALLBACK: registeredCallback ? "1" : "0" },
+      env: { ...systemEnv, MAIL_DATA_KEY: profile.key, MAIL_DESKTOP_TOKEN: token },
       execArgv: ["--import", loader],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       windowsHide: true,

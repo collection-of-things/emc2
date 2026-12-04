@@ -1056,12 +1056,13 @@ export function startServer(
   watchClient?: ImapWatchFactory,
   gmailRevision?: (account: StoredAccount) => Promise<string>,
 ): Promise<Server> {
-  if (onAccountConnected) desktopEvents.on("oauth", onAccountConnected);
-  if (onMailChanged) desktopEvents.on("mail-changed", onMailChanged);
-  if (onNewMail) desktopEvents.on("new-mail", onNewMail);
   return new Promise((resolve, reject) => {
     let automaticMaintenance: StorageMaintenance | undefined;
-    const server = app.listen(port, "127.0.0.1", () => {
+    const server = app.listen(port, "127.0.0.1");
+    server.once("listening", () => {
+      if (onAccountConnected) desktopEvents.on("oauth", onAccountConnected);
+      if (onMailChanged) desktopEvents.on("mail-changed", onMailChanged);
+      if (onNewMail) desktopEvents.on("new-mail", onNewMail);
       mailServerStopping = false;
       outbox.start();
       imapWatch = new ImapWatch((a) => {
