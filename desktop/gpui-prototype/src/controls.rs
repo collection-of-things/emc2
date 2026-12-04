@@ -105,7 +105,7 @@ impl Inbox {
             MailAction::Pin
         };
         let mut buttons = vec![
-            reader_icon(
+            toolbar_toggle(
                 "reader-pin",
                 "star",
                 if mail.pinned {
@@ -114,10 +114,8 @@ impl Inbox {
                     "Pin email"
                 },
                 &self.controls.reader_focus[3],
+                mail.pinned,
             )
-            .when(mail.pinned, |button| {
-                button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
-            })
             .on_click(cx.listener(move |inbox, _, _, cx| inbox.act_on(row, action, cx))),
         ];
         if self.reply_available(false) {
@@ -683,16 +681,13 @@ impl Inbox {
             theme::toolbar_group()
                 .child(self.commands_button(cx))
                 .child(
-                    toolbar_icon(
+                    toolbar_toggle(
                         "mail-filter",
                         "filter",
                         "Filters and sort",
                         &controls.header_focus[2],
-                        true,
+                        filter,
                     )
-                    .when(filter, |button| {
-                        button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
-                    })
                     .on_click(cx.listener(|inbox, _, _, cx| {
                         inbox.controls.filter_open = !inbox.controls.filter_open;
                         cx.notify();
