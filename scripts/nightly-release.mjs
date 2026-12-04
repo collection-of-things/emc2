@@ -52,7 +52,10 @@ if (import.meta.main) {
     ".[] | select(.draft == false and .prerelease == true) | {tag_name, published_at}"]);
   const last = latestNightly(releases ? releases.split("\n").map(line => JSON.parse(line)) : []);
   const now = Date.now();
-  if (nightlyDue(last, GITHUB_SHA, now, git)) {
+  const due = nightlyDue(last, GITHUB_SHA, now, git);
+  if (process.argv.includes("--verify")) {
+    assert.ok(due, "Another nightly was published after this run's checks; not publishing this one.");
+  } else if (due) {
     const { version } = JSON.parse(readFileSync("package.json", "utf8"));
     appendFileSync(GITHUB_OUTPUT, `version=${nightlyVersion(version, mergedReleaseTags(), now, GITHUB_RUN_NUMBER)}\n`);
   } else {
