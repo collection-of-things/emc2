@@ -10,4 +10,6 @@ pub mod profile_access;
 mod profile_key;
 pub mod reader_model;
 #[cfg(any(windows, test))]
+pub mod tray_lifecycle;
+#[cfg(any(windows, test))]
 pub mod windows_ime;
