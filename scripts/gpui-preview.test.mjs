@@ -11,8 +11,24 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+import { profileTrustEnvironment, startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
 import { waitForTrayStop } from "../desktop/gpui-prototype/service-control.mjs";
+
+test("the profile launcher forwards custom CA trust without inheriting unrelated variables", () => {
+  assert.deepEqual(profileTrustEnvironment({
+    node_extra_ca_certs: "fixture-root.pem",
+    SSL_CERT_FILE: "fixture-ca.pem",
+    NODE_USE_SYSTEM_CA: "1",
+    NODE_TLS_REJECT_UNAUTHORIZED: "0",
+    NODE_OPTIONS: "--require fixture.js",
+    HTTPS_PROXY: "https://proxy.example.test",
+    MAIL_DATA_KEY: "not-inherited",
+  }), {
+    NODE_EXTRA_CA_CERTS: path.resolve("fixture-root.pem"),
+    SSL_CERT_FILE: path.resolve("fixture-ca.pem"),
+    NODE_USE_SYSTEM_CA: "1",
+  });
+});
 
 test("the resident tray worker requests recovery sync every five minutes until shutdown", async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });

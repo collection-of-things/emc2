@@ -29,6 +29,9 @@ separate loopback port, so it can run alongside Electron. Close Electron
 before starting with `--profile`: that mode needs the profile lock and the
 registered Google OAuth callback on loopback port 32145. In synthetic mode,
 Add account and Sync use synthetic providers only; never enter real credentials.
+When using `--profile`, launch with `NODE_EXTRA_CA_CERTS` if the mail server
+requires your private CA. The preview preserves CA trust settings, not
+settings that disable TLS certificate verification.
 
 Open a message with Enter or a double-click. The native reader supports
 headings, emphasis, lists, tables, browser links, and remote bitmap images.
