@@ -86,39 +86,14 @@ async function launch() {
   });
   if (build.status !== 0) throw new Error("The GPUI preview build failed.");
 
-  const interrupted = Promise.withResolvers();
-  const interrupt = () => interrupted.resolve();
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", interrupt);
-  let service, client, closed;
-  try {
-    const executable = path.join(home, "target", "release", "emc2-gpui-prototype.exe");
-    service = existing
-      ? await startProfileService(executable, path.join(appData, "Emc²"))
-      : await startPreviewService(true);
-    client = spawn(executable, [], {
-      cwd: home,
-      env: {
-        ...systemEnv,
-        EMC2_PROTOTYPE_PORT: String(service.port),
-        EMC2_PROTOTYPE_TITLE: existing ? "Emc² GPUI Preview (desktop profile)" : "Emc² GPUI Preview (synthetic profile)",
-        EMC2_PREVIEW_IMAGE_PREF: path.join(localData, "Emc2 GPUI Preview", "remote-images"),
-        MAIL_DESKTOP_TOKEN: service.token,
-      },
-      stdio: "ignore",
-    });
-    closed = processExit(client);
-    await Promise.race([
-      closed.then(code => { if (code !== 0) throw new Error("The GPUI preview window failed."); }),
-      service.closed.then(() => { throw new Error("The preview mail service stopped unexpectedly."); }),
-      interrupted.promise,
-    ]);
-  } finally {
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", interrupt);
-    if (client && client.exitCode === null && client.signalCode === null) client.kill();
-    await Promise.all([closed, service?.stop()]);
-  }
+  const release = path.join(home, "target", "release");
+  const tray = spawn(path.join(release, "emc2-preview-tray.exe"), [
+    process.execPath, home, path.join(release, "emc2-gpui-prototype.exe"),
+    path.join(localData, "Emc2 GPUI Preview", "remote-images"),
+    ...(existing ? [path.join(appData, "Emc²")] : []),
+  ], { env: systemEnv, detached: true, stdio: "ignore", windowsHide: true });
+  await once(tray, "spawn");
+  tray.unref();
 }
 
 export async function startProfileService(executable, profile) {

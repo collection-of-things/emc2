@@ -3004,8 +3004,14 @@ inbox; privacy-safe custom names remain visible while addresses stay hidden.
 
 ## Windows GPUI inbox prototype
 
-The opt-in `node desktop/gpui-prototype/preview.mjs` command runs the GPUI
-window and existing mail API as separate processes. It uses the normal desktop
+The opt-in `node desktop/gpui-prototype/preview.mjs` command starts a native
+Windows tray host and the existing Node mail API with no frontend. The GPUI
+window opens from **Open** or a left-click and exits on close; sync continues.
+Repeat launches open or focus the active preview. **Quit** holds scheduled
+and undo-delay entries for review, waits for admitted mail work, then stops
+the backend. The host retains the Electron singleton lock until shutdown
+in profile mode. See [ADR 0159](adr/0159-gpui-preview-tray.md).
+The backend uses the normal desktop
 token and CSRF guards with a fresh encrypted synthetic profile; it does not
 open saved profiles unless explicitly opted in with `--profile`, and does not
 replace the default Electron launch. The benchmark

@@ -1,9 +1,93 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+
+test("the tray worker rotates window auth and holds pending Outbox mail on drain", { timeout: 45_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "emc2-tray-service-"));
+  const key = randomBytes(32).toString("base64");
+  const initial = randomBytes(32).toString("hex");
+  const worker = fileURLToPath(new URL("../desktop/gpui-prototype/preview-service.mjs", import.meta.url));
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), worker, directory], {
+    cwd: directory,
+    env: { ...process.env, MAIL_DESKTOP_TOKEN: initial, EMC2_PREVIEW_REGISTERED_CALLBACK: "0" },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  const lines = createInterface({ input: child.stdout });
+  const next = async prefix => {
+    for (;;) {
+      const [line] = await Promise.race([
+        once(lines, "line", { signal: AbortSignal.timeout(10_000) }),
+        exited.then(() => { throw new Error("The tray worker exited before replying."); }),
+      ]);
+      if (line.startsWith(prefix)) return line.slice(prefix.length);
+    }
+  };
+  try {
+    const ready = next("PROFILE_READY ");
+    child.stdin.write(key + "\n");
+    const { port } = JSON.parse(await ready);
+    const windowToken = randomBytes(32).toString("hex");
+    const authorized = next("PROFILE_SESSION");
+    child.stdin.write(`SESSION ${windowToken}\n`);
+    await authorized;
+    const request = (route, token = windowToken, options = {}) => fetch(`http://127.0.0.1:${port}/api/${route}`, {
+      ...options, headers: { "X-Desktop-Token": token, ...options.headers }, signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal((await request("state", initial)).status, 403);
+    const { accounts, csrf } = await (await request("state")).json();
+    const accountId = accounts[0].id;
+    const content = { to: ["fixture@example.test"], subject: "Hold on quit", body: "Synthetic" };
+    const post = (route, body) => request(route, windowToken, {
+      method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const draftResponse = await post(`accounts/${accountId}/drafts`, content);
+    assert.equal(draftResponse.status, 201);
+    const draft = await draftResponse.json();
+    const queued = await post("send", {
+      sourceDraftId: draft.id, sourceRevision: draft.revision, scheduleAt: Date.now() + 3_600_000,
+      payload: { ...content, accountId },
+    });
+    assert.equal(queued.status, 202);
+    const { entry } = await queued.json();
+    assert.equal(entry.state, "pending");
+    assert.equal(entry.review, false);
+    const reopened = randomBytes(32).toString("hex");
+    const acknowledged = next("PROFILE_SESSION");
+    child.stdin.write(`REVOKE ${randomBytes(32).toString("hex")}\nSESSION ${reopened}\n`);
+    await acknowledged;
+    assert.equal((await request("state", windowToken)).status, 403);
+    assert.equal((await request("state", reopened)).status, 200);
+    child.stdin.end();
+    assert.deepEqual(await exited, [0, null]);
+    const store = new URL("../server/store.ts", import.meta.url).href;
+    const { stdout } = await promisify(execFile)(process.execPath,
+      ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e",
+        `const { get, closeStore } = await import(${JSON.stringify(store)});
+         const { state, review } = get("outbox", process.argv[1]);
+         console.log(JSON.stringify({ state, review })); closeStore();`, entry.id],
+      { env: { ...process.env, MAIL_DATA_DIR: path.join(directory, "mail"), MAIL_DATA_KEY: key }, timeout: 10_000 });
+    assert.deepEqual(JSON.parse(stdout), { state: "pending", review: true });
+  } finally {
+    if (child.exitCode === null) {
+      child.stdin.end();
+      await exited;
+    }
+    lines.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("the preview uses an isolated encrypted profile and the desktop HTTP session", { timeout: 45_000 }, async t => {
   const service = await startPreviewService();
