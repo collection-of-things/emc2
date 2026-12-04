@@ -57,29 +57,38 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
   const key = randomBytes(32).toString("base64");
   const initial = randomBytes(32).toString("hex");
   const worker = fileURLToPath(new URL("../desktop/gpui-prototype/preview-service.mjs", import.meta.url));
-  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), worker, directory], {
-    cwd: directory,
-    env: { ...process.env, MAIL_DESKTOP_TOKEN: initial },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const exited = once(child, "exit");
-  const lines = createInterface({ input: child.stdout });
-  const next = async prefix => {
-    for (;;) {
-      const [line] = await Promise.race([
-        once(lines, "line", { signal: AbortSignal.timeout(10_000) }),
-        exited.then(() => { throw new Error("The tray worker exited before replying."); }),
-      ]);
-      if (line.startsWith(prefix)) return line.slice(prefix.length);
-    }
-  };
-  try {
-    const ready = next("PROFILE_READY ");
+  const launch = token => {
+    const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), worker, directory], {
+      cwd: directory,
+      env: { ...process.env, MAIL_DESKTOP_TOKEN: token },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    const lines = createInterface({ input: child.stdout });
+    const next = async prefix => {
+      for (;;) {
+        const [line] = await Promise.race([
+          once(lines, "line", { signal: AbortSignal.timeout(10_000) }),
+          exited.then(() => { throw new Error("The tray worker exited before replying."); }),
+        ]);
+        if (line.startsWith(prefix)) return line.slice(prefix.length);
+      }
+    };
+    const ready = next("PROFILE_READY ").then(JSON.parse);
     child.stdin.write(key + "\n");
-    const { port } = JSON.parse(await ready);
+    const stop = async () => {
+      child.stdin.end();
+      try { return await exited; } finally { lines.close(); }
+    };
+    return { child, next, ready, stop };
+  };
+  const first = launch(initial);
+  let restart;
+  try {
+    const { port } = await first.ready;
     const windowToken = randomBytes(32).toString("hex");
-    const authorized = next("PROFILE_SESSION");
-    child.stdin.write(`SESSION ${windowToken}\n`);
+    const authorized = first.next("PROFILE_SESSION");
+    first.child.stdin.write(`SESSION ${windowToken}\n`);
     await authorized;
     const request = (route, token = windowToken, options = {}) => fetch(`http://127.0.0.1:${port}/api/${route}`, {
       ...options, headers: { "X-Desktop-Token": token, ...options.headers }, signal: AbortSignal.timeout(5_000),
@@ -91,25 +100,30 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
     const post = (route, body) => request(route, windowToken, {
       method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    const draftResponse = await post(`accounts/${accountId}/drafts`, content);
-    assert.equal(draftResponse.status, 201);
-    const draft = await draftResponse.json();
-    const queued = await post("send", {
-      sourceDraftId: draft.id, sourceRevision: draft.revision, scheduleAt: Date.now() + 3_600_000,
-      payload: { ...content, accountId },
-    });
-    assert.equal(queued.status, 202);
-    const { entry } = await queued.json();
-    assert.equal(entry.state, "pending");
-    assert.equal(entry.review, false);
+    const queue = async () => {
+      const draftResponse = await post(`accounts/${accountId}/drafts`, content);
+      assert.equal(draftResponse.status, 201);
+      const draft = await draftResponse.json();
+      const queued = await post("send", {
+        sourceDraftId: draft.id, sourceRevision: draft.revision, scheduleAt: Date.now() + 3_600_000,
+        payload: { ...content, accountId },
+      });
+      assert.equal(queued.status, 202);
+      const { entry } = await queued.json();
+      assert.equal(entry.state, "pending");
+      assert.equal(entry.review, false);
+      return entry;
+    };
+    const entry = await queue();
+    const edited = await queue();
+    const discarded = await queue();
     const reopened = randomBytes(32).toString("hex");
-    const acknowledged = next("PROFILE_SESSION");
-    child.stdin.write(`REVOKE ${randomBytes(32).toString("hex")}\nSESSION ${reopened}\n`);
+    const acknowledged = first.next("PROFILE_SESSION");
+    first.child.stdin.write(`REVOKE ${randomBytes(32).toString("hex")}\nSESSION ${reopened}\n`);
     await acknowledged;
     assert.equal((await request("state", windowToken)).status, 403);
     assert.equal((await request("state", reopened)).status, 200);
-    child.stdin.end();
-    assert.deepEqual(await exited, [0, null]);
+    assert.deepEqual(await first.stop(), [0, null]);
     const store = new URL("../server/store.ts", import.meta.url).href;
     const { stdout } = await promisify(execFile)(process.execPath,
       ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e",
@@ -118,12 +132,32 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
          console.log(JSON.stringify({ state, review })); closeStore();`, entry.id],
       { env: { ...process.env, MAIL_DATA_DIR: path.join(directory, "mail"), MAIL_DATA_KEY: key }, timeout: 10_000 });
     assert.deepEqual(JSON.parse(stdout), { state: "pending", review: true });
-  } finally {
-    if (child.exitCode === null) {
-      child.stdin.end();
-      await exited;
+    const token = randomBytes(32).toString("hex");
+    restart = launch(token);
+    const { port: restartedPort } = await restart.ready;
+    const read = route => fetch(`http://127.0.0.1:${restartedPort}/api/${route}`, {
+      headers: { "X-Desktop-Token": token }, signal: AbortSignal.timeout(5_000),
+    });
+    const session = await (await read("state")).json();
+    const act = (route, method = "POST") => fetch(`http://127.0.0.1:${restartedPort}/api/outbox/${route}`, {
+      method, headers: { "X-Desktop-Token": token, "X-CSRF-Token": session.csrf, "Content-Type": "application/json" },
+      body: "{}", signal: AbortSignal.timeout(5_000),
+    });
+    const held = await (await read("outbox")).json();
+    for (const item of [entry, edited, discarded]) {
+      assert.ok(held.some(row => row.id === item.id && row.state === "pending" && row.review));
     }
-    lines.close();
+    assert.equal((await act(`${entry.id}/send`)).status, 200);
+    const restored = await act(`${edited.id}/edit`);
+    assert.equal(restored.status, 200);
+    assert.equal((await restored.json()).id, edited.sourceDraftId);
+    assert.equal((await act(discarded.id, "DELETE")).status, 200);
+    const resolved = await (await read("outbox")).json();
+    assert.ok(resolved.some(row => row.id === entry.id && row.state === "sent"));
+    assert.ok(resolved.every(row => row.id !== edited.id && row.id !== discarded.id));
+  } finally {
+    if (restart) await restart.stop();
+    if (first.child.exitCode === null) await first.stop();
     await rm(directory, { recursive: true, force: true });
   }
 });

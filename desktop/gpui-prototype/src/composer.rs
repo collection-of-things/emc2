@@ -32,6 +32,12 @@ pub struct Composer {
     expanded: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutboxResolution {
+    Send,
+    Discard,
+}
+
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     control(id, label)
         .bg(rgb(theme::RAISED))
@@ -331,16 +337,20 @@ impl Inbox {
         cx.notify();
     }
 
-    fn undo_send(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+    fn edit_outbox(&mut self, id: String, held: bool, window: &Window, cx: &mut Context<Self>) {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
         let form = self.composer.as_mut().unwrap();
         if form.busy
-            || !form
-                .outbox
-                .iter()
-                .any(|entry| entry.id == id && entry.can_undo_send(now_millis()))
+            || !form.outbox.iter().any(|entry| {
+                entry.id == id
+                    && if held {
+                        entry.needs_review()
+                    } else {
+                        entry.can_undo_send(now_millis())
+                    }
+            })
         {
             return;
         }
@@ -351,18 +361,20 @@ impl Inbox {
         let window = window.window_handle();
         let work = cx
             .background_executor()
-            .spawn(async move { api.undo_send(&csrf, &id) });
+            .spawn(async move { api.edit_outbox(&csrf, &id) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 let form = inbox.composer.as_mut().unwrap();
                 form.busy = false;
                 match result {
-                    Ok(draft) if reopen => {
+                    Ok(draft) if reopen && draft.is_supported() => {
                         form.account = draft.account_id.clone();
                         form.blocked = draft.send_unknown;
                         form.status = if form.blocked {
                             "Delivery unknown — draft is read-only. Do not resend."
+                        } else if held {
+                            "Saved message opened for editing."
                         } else {
                             "Send cancelled before submission."
                         }
@@ -383,16 +395,97 @@ impl Inbox {
                     Ok(draft) => {
                         form.status = if draft.send_unknown {
                             "Delivery unknown. Review the restored draft in Drafts."
+                        } else if held {
+                            "The saved message is now in Drafts."
                         } else {
                             "Send cancelled before submission. The draft is in Drafts."
                         }
                         .into();
                     }
                     Err(_) => {
-                        form.status = "Undo not confirmed. Check Outbox before trying again.".into()
+                        form.status = if held {
+                            "Edit not confirmed. Check Outbox and Drafts before trying again."
+                        } else {
+                            "Undo not confirmed. Check Outbox before trying again."
+                        }
+                        .into();
                     }
                 }
                 inbox.refresh_composer(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn resolve_held_outbox(
+        &mut self,
+        id: String,
+        action: OutboxResolution,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(snapshot), Some(form)) = (&self.snapshot, &mut self.composer) else {
+            return;
+        };
+        if form.busy
+            || !form
+                .outbox
+                .iter()
+                .any(|entry| entry.id == id && entry.needs_review())
+        {
+            return;
+        }
+        let csrf = snapshot.csrf.clone();
+        let api = self.api.clone();
+        form.busy = true;
+        let confirmation = (action == OutboxResolution::Discard).then(|| {
+            window.prompt(
+                gpui::PromptLevel::Warning,
+                "Discard this unsent message from this device?",
+                None,
+                &[
+                    gpui::PromptButton::cancel("Keep message"),
+                    gpui::PromptButton::new("Discard"),
+                ],
+                cx,
+            )
+        });
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let confirmed = if let Some(answer) = confirmation {
+                matches!(answer.await, Ok(1))
+            } else {
+                true
+            };
+            let result = if confirmed {
+                Some(
+                    executor
+                        .spawn(async move {
+                            match action {
+                                OutboxResolution::Send => api.send_outbox(&csrf, &id),
+                                OutboxResolution::Discard => api.discard_outbox(&csrf, &id),
+                            }
+                        })
+                        .await,
+                )
+            } else {
+                None
+            };
+            this.update(cx, |inbox, cx| {
+                let form = inbox.composer.as_mut().unwrap();
+                form.busy = false;
+                if let Some(result) = result {
+                    form.status = match (action, result.is_ok()) {
+                        (OutboxResolution::Send, true) => "Send processed. Check Outbox for delivery.",
+                        (OutboxResolution::Discard, true) => "Saved message discarded.",
+                        (_, false) => "Outbox action not confirmed. Refresh and review its status before trying again.",
+                    }
+                    .into();
+                    inbox.refresh_composer(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -416,7 +509,7 @@ impl Inbox {
             .find(|entry| entry.can_undo_send(now_millis()))?;
         let id = entry.id.clone();
         Some(compose_button("undo-send", "Undo send").on_click(
-            cx.listener(move |inbox, _, window, cx| inbox.undo_send(id.clone(), window, cx)),
+            cx.listener(move |inbox, _, window, cx| inbox.edit_outbox(id.clone(), false, window, cx)),
         ))
     }
 
@@ -1573,7 +1666,7 @@ impl Inbox {
                     .py_1()
                     .child(format!(
                         "{} · {} · {}",
-                        entry.state.label(),
+                        entry.label(),
                         entry.id.chars().take(8).collect::<String>(),
                         self.compose_account_label(&entry.account_id)
                     ))
@@ -1586,7 +1679,43 @@ impl Inbox {
                                 .id(gpui::SharedString::from(format!("undo-outbox-{undo}")))
                                 .child(compose_button("undo-outbox-send", "Undo send").on_click(
                                     cx.listener(move |inbox, _, window, cx| {
-                                        inbox.undo_send(undo.clone(), window, cx)
+                                        inbox.edit_outbox(undo.clone(), false, window, cx)
+                                    }),
+                                )),
+                        )
+                    })
+                    .when(entry.needs_review() && !form.busy, |row| {
+                        let send = id.clone();
+                        let edit = id.clone();
+                        let discard = id.clone();
+                        row.child(
+                            div()
+                                .id(gpui::SharedString::from(format!("review-outbox-{id}")))
+                                .flex()
+                                .gap_2()
+                                .child(compose_button("send-held-outbox", "Send now").on_click(
+                                    cx.listener(move |inbox, _, window, cx| {
+                                        inbox.resolve_held_outbox(
+                                            send.clone(),
+                                            OutboxResolution::Send,
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                                ))
+                                .child(compose_button("edit-held-outbox", "Edit").on_click(
+                                    cx.listener(move |inbox, _, window, cx| {
+                                        inbox.edit_outbox(edit.clone(), true, window, cx)
+                                    }),
+                                ))
+                                .child(compose_button("discard-held-outbox", "Discard").on_click(
+                                    cx.listener(move |inbox, _, window, cx| {
+                                        inbox.resolve_held_outbox(
+                                            discard.clone(),
+                                            OutboxResolution::Discard,
+                                            window,
+                                            cx,
+                                        )
                                     }),
                                 )),
                         )

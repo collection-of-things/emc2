@@ -456,10 +456,26 @@ impl MailApi {
     pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
         self.get("outbox", &[])
     }
-    pub fn undo_send(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+    pub fn edit_outbox(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
         self.write(
             "POST",
-            &format!("outbox/{id}/edit"),
+            &format!("outbox/{}/edit", segment(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+    pub fn send_outbox(&self, csrf: &str, id: &str) -> Result<serde_json::Value> {
+        self.write(
+            "POST",
+            &format!("outbox/{}/send", segment(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+    pub fn discard_outbox(&self, csrf: &str, id: &str) -> Result<serde_json::Value> {
+        self.write(
+            "DELETE",
+            &format!("outbox/{}", segment(id)?),
             csrf,
             &serde_json::json!({}),
         )
