@@ -34,6 +34,7 @@ import { menuPosition, nativeMenuItems, overlayColors, readWindowControls, write
 import { isExternalLink, isLocalNavigation, swipeNavigation, trustedWindowSender } from "./navigation.js";
 import { LEGACY_APP_NAME, migrateLegacyUserData } from "./migrate.js";
 import type { Updates } from "./updates.js";
+import type { UpdateChannel } from "../shared/updates.js";
 import { canonicalKey, readCurrentRecord, migrateLegacyKey, MIGRATION_ERROR, type CurrentRecord } from "./keychain.js";
 import { isOpenCodeCredential, openCodeConfig } from "../shared/opencode.js";
 import { registerWorkspaceBackupIpc } from "./workspace-backup.js";
@@ -631,6 +632,9 @@ else {
       };
       if (!checking) {
         const { Updates, registerUpdateIpc } = await import("./updates.js");
+        const channelPath = path.join(dataPath, "update-channel");
+        let channel: UpdateChannel = "stable";
+        try { if (readFileSync(channelPath, "utf8") === "nightly") channel = "nightly"; } catch {}
         const mac = isMac && app.isPackaged ? {
           downloads: app.getPath("downloads"), home: app.getPath("home"), installed: path.dirname(path.dirname(path.dirname(process.execPath))),
           runtime: process.execPath, helper: path.join(__dirname, "mac-binary-replacement.cjs"), version: app.getVersion(),
@@ -638,6 +642,11 @@ else {
         } : undefined;
         updates = new Updates({
           mac,
+          channel: { initial: channel, save: (value) => {
+            const staged = `${channelPath}.${randomBytes(16).toString("hex")}`;
+            writeFileSync(staged, value, { mode: 0o600, flag: "wx" });
+            renameSync(staged, channelPath);
+          } },
           target: { platform: process.platform, arch: process.arch, version: app.getVersion(),
             packaged: app.isPackaged, appImage: process.env.APPIMAGE },
           publish: (state) => window?.webContents.send("update-state", state),

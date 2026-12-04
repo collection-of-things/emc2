@@ -88,6 +88,7 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
+- Nightlies now publish versioned prereleases from `main`. Desktop users can opt in under **Settings → About and storage**; stable installations never receive nightly offers unless opted in. ([#332](https://github.com/collection-of-things/emc2/pull/332))
 - New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar. ([#305](https://github.com/collection-of-things/emc2/pull/305))
 - The landing page names GitHub as the single source repository: the header, footer, download note and FAQ no longer mention or link git.cafe. ([#310](https://github.com/collection-of-things/emc2/pull/310))
 

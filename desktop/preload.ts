@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { NotificationBridge } from "../shared/notifications.js";
-import type { UpdateCommand, UpdateState } from "../shared/updates.js";
+import type { UpdateChannel, UpdateCommand, UpdateState } from "../shared/updates.js";
 const systemVersion = typeof process.getSystemVersion === "function" ? process.getSystemVersion().split(".").map(part => Number(part)) : [];
 const systemMajor = systemVersion[0] || 0;
 const windowsBuild = process.platform === "win32" ? systemVersion[2] || 0 : 0;
@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld("desktop", {
   updates: process.argv?.includes("--emc2-disable-updates") ? undefined : {
     state: () => ipcRenderer.invoke("update-state"),
     command: (command: UpdateCommand) => ipcRenderer.invoke("update-command", command),
+    setChannel: (channel: UpdateChannel) => ipcRenderer.invoke("update-channel", channel),
     onState: (callback: (state: UpdateState) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, state: UpdateState) => callback(state);
       ipcRenderer.on("update-state", listener);
