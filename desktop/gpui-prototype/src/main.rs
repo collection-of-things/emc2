@@ -2178,81 +2178,87 @@ impl Inbox {
                                 .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
                         ),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_3()
-                            .when_some(body, |line, body| {
-                                let index = snapshot
-                                    .accounts
-                                    .iter()
-                                    .position(|account| account.id == message.account_id)
-                                    .unwrap_or(0);
-                                line.child(theme::avatar(
-                                    body.sender.chars().next().unwrap_or(' ').to_string(),
-                                    index,
-                                    theme::READER_AVATAR_SIZE,
-                                ))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .text_size(px(theme::LABEL_SIZE))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(
-                                                    div()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(body.sender.clone()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_color(rgb(MUTED))
-                                                        .text_size(px(theme::PREVIEW_SIZE))
-                                                        .child(body.address.clone()),
-                                                ),
-                                        )
-                                        .when_some(
-                                            message
-                                                .to
-                                                .as_deref()
-                                                .filter(|to| !to.trim().is_empty()),
-                                            |column, to| {
-                                                column.child(
-                                                    div()
-                                                        .text_color(rgb(MUTED))
-                                                        .text_size(px(theme::META_SIZE))
-                                                        .child(if self.settings.privacy {
-                                                            "To ••••••••".to_owned()
-                                                        } else {
-                                                            format!("To {to}")
-                                                        }),
-                                                )
-                                            },
-                                        ),
-                                )
-                                .when(!self.settings.privacy, |line| {
-                                    line.child(
+                    .child(div().flex().flex_wrap().items_start().gap_3().when_some(
+                        body,
+                        |line, body| {
+                            let index = snapshot
+                                .accounts
+                                .iter()
+                                .position(|account| account.id == message.account_id)
+                                .unwrap_or(0);
+                            line.child(theme::avatar(
+                                body.sender.chars().next().unwrap_or(' ').to_string(),
+                                index,
+                                theme::READER_AVATAR_SIZE,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .child(
                                         div()
-                                            .flex_none()
-                                            .text_size(px(theme::META_SIZE))
-                                            .text_color(rgb(MUTED))
-                                            .child(mail_date::full_date(message.date)),
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(body.sender.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_color(rgb(MUTED))
+                                                    .text_size(px(theme::PREVIEW_SIZE))
+                                                    .child(body.address.clone()),
+                                            ),
                                     )
-                                })
-                                .when(self.preview, |line| {
-                                    line.children(self.reader_heading(row, message, cx))
-                                })
-                            }),
-                    )
+                                    .when_some(
+                                        message.to.as_deref().filter(|to| !to.trim().is_empty()),
+                                        |column, to| {
+                                            column.child(
+                                                div()
+                                                    .text_color(rgb(MUTED))
+                                                    .text_size(px(theme::META_SIZE))
+                                                    .child(if self.settings.privacy {
+                                                        "To ••••••••".to_owned()
+                                                    } else {
+                                                        format!("To {to}")
+                                                    }),
+                                            )
+                                        },
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .when(reader_width < px(600.), |actions| {
+                                        actions.w_full().justify_end()
+                                    })
+                                    .when(!self.settings.privacy, |actions| {
+                                        actions.child(
+                                            div()
+                                                .flex_none()
+                                                .mr_1()
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(MUTED))
+                                                .child(mail_date::full_date(message.date)),
+                                        )
+                                    })
+                                    .when(self.preview, |actions| {
+                                        actions.children(self.reader_heading(row, message, cx))
+                                    }),
+                            )
+                        },
+                    ))
                     .when_some(content, |this, (element, _)| {
                         this.child(div().min_w_0().pl(px(text_indent)).child(element))
                     })
