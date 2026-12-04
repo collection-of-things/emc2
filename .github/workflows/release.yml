@@ -249,6 +249,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -272,6 +273,11 @@ jobs:
           args=()
           if [ "$GITHUB_EVENT_NAME" = push ]; then args+=(--allow-unreleased); fi
           node scripts/release-notes.mjs "${RELEASE_VERSION:-${GITHUB_REF_NAME#v}}" "${args[@]}" > "$RUNNER_TEMP/release-notes.md"
+      - name: Recheck the nightly gate before tagging
+        if: env.RELEASE_CHANNEL == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/nightly-release.mjs --verify
       - name: Create the release tag
         if: github.event_name == 'push' || env.RELEASE_CHANNEL == 'nightly'
         env:

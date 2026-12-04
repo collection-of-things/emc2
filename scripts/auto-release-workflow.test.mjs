@@ -192,6 +192,10 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
 });
 
 test("nightlies share release packaging and publish versioned prereleases only when due", () => {
+  const publish = job("publish");
+  const recheck = publish.indexOf("run: node scripts/nightly-release.mjs --verify");
+  assert.ok(recheck > 0 && recheck < publish.indexOf("name: Create the release tag"));
+  assert.match(publish, /fetch-depth: 0/);
   assert.match(workflow, /\n  schedule:\n    - cron: "8,38 \* \* \* \*"\n  workflow_dispatch:\n/);
   assert.match(job("checks"), /vars\.PAUSE_NIGHTLY != 'true'[\s\S]*run: node scripts\/nightly-release\.mjs/);
   assert.match(job("linux"), /needs\.checks\.outputs\.nightly_version != ''/);
