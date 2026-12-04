@@ -206,31 +206,34 @@ fn toolbar_button(
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
 }
 
-/// Renders subject and preview as one ellipsized text. It keeps normal
-/// white-space: GPUI 0.2.2 reuses a nowrap text layout after its first
-/// measurement, so a nowrap line keeps a stale truncation width.
+/// Renders subject and preview as one ellipsized text. GPUI 0.2.2 truncates
+/// using the base font, so the heavier subject weight is the base and the
+/// preview is the lighter highlight; the cut then always fits on one line.
+/// Normal white-space keeps the layout cache keyed on the final width.
 fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
     let text = if preview.is_empty() {
         subject.to_owned()
     } else {
         format!("{subject}  {preview}")
     };
-    let subject_style = HighlightStyle {
-        color: Some(ink.into()),
-        font_weight: Some(if unread {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        }),
+    let preview_style = HighlightStyle {
+        color: Some(rgb(MUTED).into()),
+        font_weight: Some(FontWeight::NORMAL),
         ..Default::default()
     };
+    let preview_run = (!preview.is_empty()).then(|| (subject.len()..text.len(), preview_style));
     div()
         .w_full()
         .min_w_0()
         .text_ellipsis()
         .text_size(px(theme::LABEL_SIZE))
-        .text_color(rgb(MUTED))
-        .child(StyledText::new(text).with_highlights([(0..subject.len(), subject_style)]))
+        .text_color(ink)
+        .font_weight(if unread {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
+        .child(StyledText::new(text).with_highlights(preview_run))
 }
 
 fn toolbar_icon(
