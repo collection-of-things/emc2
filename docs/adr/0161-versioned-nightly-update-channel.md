@@ -1,4 +1,4 @@
-# ADR 0151 — Versioned nightlies from main and an opt-in update channel
+# ADR 0161 — Versioned nightlies from main and an opt-in update channel
 
 Date: 2026-12-04
 
