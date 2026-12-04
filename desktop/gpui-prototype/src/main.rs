@@ -2383,6 +2383,10 @@ impl Render for Inbox {
 
 /// Boots only when a launcher has provisioned an authenticated service.
 fn main() {
+    #[cfg(windows)]
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-service")) {
+        std::process::exit(profile_service());
+    }
     let api = match MailApi::from_launcher() {
         Ok(api) => api,
         Err(error) => {
@@ -2416,4 +2420,64 @@ fn main() {
             )
             .expect("open the Windows GPUI window");
         });
+}
+
+#[cfg(windows)]
+fn profile_service() -> i32 {
+    use emc2_gpui_prototype::profile_access::{ProfileError, ProfileLock};
+    use std::{
+        io::{self, Write},
+        path::Path,
+        process::{Command, Stdio},
+    };
+
+    fn run() -> Result<(), Box<dyn std::error::Error>> {
+        let args: Vec<_> = env::args_os().skip(2).collect();
+        let [profile, node, script] = args.as_slice() else {
+            return Err("Invalid preview service launch.".into());
+        };
+        let path = Path::new(profile).canonicalize()?;
+        let lock = ProfileLock::acquire(&path)?;
+        if !path.join("mail/mail.sqlite").is_file() {
+            return Err("No existing mail database.".into());
+        }
+        let key = lock.resolve_install_key()?;
+        let mut service = Command::new(node)
+            .args(["--import", "tsx"])
+            .arg(script)
+            .arg(path)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let mut input = service.stdin.take().unwrap();
+        if let Err(error) = lock
+            .keep_locked_in(&service)
+            .and_then(|()| writeln!(input, "{}", key.as_str()))
+        {
+            drop(input);
+            let _ = service.wait();
+            return Err(error.into());
+        }
+        drop(key);
+        std::thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            drop(input);
+        });
+        if !service.wait()?.success() {
+            return Err("The profile mail service exited unsuccessfully.".into());
+        }
+        Ok(())
+    }
+
+    match run() {
+        Ok(()) => 0,
+        Err(error)
+            if matches!(
+                error.downcast_ref::<ProfileError>(),
+                Some(ProfileError::InUse)
+            ) =>
+        {
+            2
+        }
+        Err(_) => 1,
+    }
 }
