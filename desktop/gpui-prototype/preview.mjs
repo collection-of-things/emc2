@@ -11,6 +11,19 @@ const home = fileURLToPath(new URL(".", import.meta.url));
 const systemEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   /^(path|systemroot|windir|comspec|systemdrive|temp|tmp|home|userprofile)$/i.test(name)));
 
+export function profileTrustEnvironment(env) {
+  const trust = {};
+  for (const [name, value] of Object.entries(env)) {
+    const key = name.toUpperCase();
+    if (!value) continue;
+    if (["NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"].includes(key))
+      trust[key] = path.resolve(value);
+    else if (key === "NODE_USE_SYSTEM_CA")
+      trust[key] = value;
+  }
+  return trust;
+}
+
 function prepareIsolatedProfile() {
   const directory = mkdtempSync(path.join(tmpdir(), "emc2-gpui-preview-"));
   return {
@@ -90,7 +103,8 @@ async function launch() {
     process.execPath, home, path.join(release, "emc2-gpui-prototype.exe"),
     path.join(localData, "Emc2 GPUI Preview", "remote-images"),
     ...(existing ? [path.join(appData, "Emc²")] : []),
-  ], { env: systemEnv, detached: true, stdio: "ignore", windowsHide: true });
+  ], { env: existing ? { ...systemEnv, ...profileTrustEnvironment(process.env) } : systemEnv,
+    detached: true, stdio: "ignore", windowsHide: true });
   await once(tray, "spawn");
   tray.unref();
 }
@@ -100,7 +114,7 @@ export async function startProfileService(executable, profile) {
   const script = fileURLToPath(new URL("profile-service.mjs", import.meta.url));
   const child = spawn(executable, ["--profile-service", profile, process.execPath, script], {
     cwd: home,
-    env: { ...systemEnv, MAIL_DESKTOP_TOKEN: token },
+    env: { ...systemEnv, ...profileTrustEnvironment(process.env), MAIL_DESKTOP_TOKEN: token },
     stdio: ["pipe", "pipe", "ignore"],
     windowsHide: true,
   });
