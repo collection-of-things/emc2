@@ -51,6 +51,8 @@ toolbar combines Select all and mail actions. The reader pairs a Reply to
 sender… prompt, which opens the existing inline composer, with a Forward button.
 On Windows, the app header contains the window controls in place of a separate
 title bar.
+The sidebar and header share the Graphite frame around an inset, rounded mail
+viewport.
 Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
 control. **New message** opens the floating plain-text composer;

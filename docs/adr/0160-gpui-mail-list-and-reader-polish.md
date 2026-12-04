@@ -26,6 +26,12 @@ header instead of a separate title bar. The brand and empty header space are
 draggable. Native hit testing handles the caption buttons, and Close posts
 WM_CLOSE so the platform's close path still applies.
 
+Follow [ADR 0141](0141-inset-working-viewport.md) for the Graphite shell:
+the sidebar and 52px header share one continuous frame, and the mail panes
+sit in a single clipped viewport with an 8px gap and a 1px edge. Use an 8px
+radius on all GPUI platforms; this preview has no Flush setting, viewport
+shadows, or viewport animations.
+
 ## Consequences
 
 Privacy masking, remote image behavior, mail routes, and keyboard shortcuts
