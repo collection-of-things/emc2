@@ -39,10 +39,13 @@ enum OutboxResolution {
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control(id, label)
+    compose_button_base(id, label).hover(|button| button.bg(rgb(theme::CONTROL_HOVER)))
+}
+
+fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control_base(id, label)
         .bg(rgb(theme::RAISED))
         .border_color(rgb(theme::CONTROL_BORDER))
-        .hover(|button| button.bg(rgb(theme::CONTROL_HOVER)))
         .tab_index(0)
         .focus(|button| button.border_color(rgb(ACCENT)))
 }
@@ -1530,7 +1533,7 @@ impl Inbox {
                                     }),
                                 ))
                                 .child(
-                                    theme::mark(compose_button(
+                                    theme::mark(compose_button_base(
                                         "queue-draft",
                                         if form.schedule {
                                             "Schedule send"
@@ -1794,4 +1797,16 @@ fn compose_label(label: &'static str) -> Div {
         .text_size(px(theme::LABEL_SIZE))
         .text_color(rgb(MUTED))
         .child(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compose_buttons_register_hover_once() {
+        let _ = compose_button("save-draft", "Save draft");
+        let _ = compose_button_base("queue-draft", "Send")
+            .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)));
+    }
 }
