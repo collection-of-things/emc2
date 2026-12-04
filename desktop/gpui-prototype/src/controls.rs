@@ -105,7 +105,7 @@ impl Inbox {
             MailAction::Pin
         };
         let mut buttons = vec![
-            icon_control(
+            reader_icon(
                 "reader-pin",
                 "star",
                 if mail.pinned {
@@ -122,7 +122,7 @@ impl Inbox {
         ];
         if self.reply_available(false) {
             buttons.push(
-                icon_control(
+                reader_icon(
                     "reader-reply",
                     "reply",
                     "Reply",
@@ -143,14 +143,14 @@ impl Inbox {
             .flex()
             .gap_2()
             .when(self.reply_available(false), |row| {
-                row.child(filter_button("reply-under-body", "Reply").on_click(
+                row.child(reader_button("reply-under-body", "Reply").on_click(
                     cx.listener(|inbox, _, window, cx| {
                         inbox.compose_from_reader(false, window, cx)
                     }),
                 ))
             })
             .when(self.reply_available(true), |row| {
-                row.child(filter_button("forward-under-body", "Forward").on_click(
+                row.child(reader_button("forward-under-body", "Forward").on_click(
                     cx.listener(|inbox, _, window, cx| inbox.compose_from_reader(true, window, cx)),
                 ))
             })
@@ -167,7 +167,7 @@ impl Inbox {
             .border_b_1()
             .border_color(rgb(RULE))
             .child(
-                icon_control(
+                reader_icon(
                     "reader-more",
                     "more",
                     "More email actions",
@@ -188,7 +188,7 @@ impl Inbox {
                         ("reader-unsnooze", "Unsnooze", MailAction::Unsnooze),
                     ] {
                         if self.view.allows(mail, action, now_millis()) {
-                            bar = bar.child(filter_button(id, label).on_click(cx.listener(
+                            bar = bar.child(reader_button(id, label).on_click(cx.listener(
                                 move |inbox, _, window, cx| {
                                     inbox.controls.more_open = false;
                                     inbox.controls.reader_focus[0].focus(window);
@@ -209,6 +209,7 @@ impl Inbox {
                     &self.controls.reader_focus[1],
                     row != 0,
                 )
+                .border_color(rgb(theme::CONTROL_BORDER))
                 .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
             )
             .child(
@@ -219,6 +220,7 @@ impl Inbox {
                     &self.controls.reader_focus[2],
                     row + 1 < self.rows.len(),
                 )
+                .border_color(rgb(theme::CONTROL_BORDER))
                 .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
             )
     }
@@ -728,6 +730,13 @@ impl Inbox {
         }
         rows
     }
+}
+
+fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    toolbar_button(id, label, label, true)
+        .tab_index(0)
+        .border_color(rgb(theme::CONTROL_BORDER))
+        .text_color(rgb(INK))
 }
 
 fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {

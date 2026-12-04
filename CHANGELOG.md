@@ -28,6 +28,7 @@ unversioned history without treating it as a release record.
 ### Changed
 
 - Refined the GPUI preview toolbar and sidebar logo, increased control contrast, and kept mail sync in the sidebar footer.
+- Matched the GPUI reader actions to the toolbar with high-contrast outlines, rounded hover states, focus rings, and tooltips.
 
 - The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
 

@@ -13,6 +13,9 @@ The top bar keeps history beside cached-mail search with its `/` shortcut hint,
 then Commands and Filters, with Privacy and Images at the right. The preview
 does not expose Electron's application updater; Sync refreshes mail, not the
 app.
+The reader's action and navigation rows, message-header Pin and Reply icons,
+and bottom Reply and Forward buttons use the toolbar's rounded hover, accent
+focus, and tooltip treatment with high-contrast control outlines.
 Date groups and reader timestamps are hidden in Privacy, and the reader
 masks recipient addresses. Trash opens a separate confirmation; Tab stays
 inside it and Escape cancels.

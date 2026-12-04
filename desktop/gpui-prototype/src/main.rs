@@ -179,6 +179,25 @@ fn icon_control(
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
 }
 
+fn toolbar_button(
+    id: &'static str,
+    label: &'static str,
+    tooltip: &'static str,
+    enabled: bool,
+) -> gpui::Stateful<Div> {
+    control(id, label)
+        .focus(|button| button.border_color(rgb(ACCENT)))
+        .hover(move |button| {
+            if enabled {
+                button.bg(rgb(theme::CONTROL_HOVER))
+            } else {
+                button
+            }
+        })
+        .when(!enabled, |button| button.cursor_default())
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
+}
+
 fn toolbar_icon(
     id: &'static str,
     icon: &'static str,
@@ -186,7 +205,8 @@ fn toolbar_icon(
     focus: &FocusHandle,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
-    focused_control(id, "", focus)
+    toolbar_button(id, "", label, enabled)
+        .track_focus(focus)
         .p_0()
         .size(px(theme::ICON_CELL))
         .flex_none()
@@ -196,15 +216,15 @@ fn toolbar_icon(
         } else {
             theme::CONTROL_DISABLED
         })))
-        .hover(move |button| {
-            if enabled {
-                button.bg(rgb(theme::CONTROL_HOVER))
-            } else {
-                button
-            }
-        })
-        .when(!enabled, |button| button.cursor_default())
-        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+}
+
+fn reader_icon(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+) -> gpui::Stateful<Div> {
+    toolbar_icon(id, icon, label, focus, true).border_color(rgb(theme::CONTROL_BORDER))
 }
 
 impl AccountForm {
@@ -631,6 +651,7 @@ impl Inbox {
     }
 
     fn mail_controls(&self, reader: bool, cx: &mut Context<Self>) -> Div {
+        let action_icon = if reader { reader_icon } else { icon_control };
         let mut bar = div()
             .px_3()
             .py_1()
@@ -641,7 +662,7 @@ impl Inbox {
             .border_color(rgb(RULE));
         if reader {
             bar = bar.child(
-                icon_control(
+                reader_icon(
                     "reader-back",
                     "back",
                     "Back to list",
@@ -716,7 +737,7 @@ impl Inbox {
                         _ => "read",
                     };
                     bar = bar.child(
-                        icon_control(id, icon, label, &self.mail_control_focus[index]).on_click(
+                        action_icon(id, icon, label, &self.mail_control_focus[index]).on_click(
                             cx.listener(move |inbox, _, window, cx| {
                                 inbox.focus.focus(window);
                                 let action = if id == "snooze"
@@ -734,7 +755,7 @@ impl Inbox {
                     );
                 }
                 bar = bar.child(
-                    icon_control(
+                    action_icon(
                         "trash",
                         "trash",
                         "Move to Trash",
@@ -752,7 +773,7 @@ impl Inbox {
         }
         if self.undo.is_some() {
             bar = bar.child(
-                icon_control("undo", "undo", "Undo", &self.mail_control_focus[6]).on_click(
+                action_icon("undo", "undo", "Undo", &self.mail_control_focus[6]).on_click(
                     cx.listener(|inbox, _, window, cx| {
                         inbox.focus.focus(window);
                         inbox.undo_action(cx);
