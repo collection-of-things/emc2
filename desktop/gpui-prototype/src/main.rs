@@ -33,7 +33,7 @@ use gpui::{
     rgb, size, uniform_list,
 };
 
-use theme::{ACCENT, BG, INK, MUTED, PANE, RULE, SELECTED};
+use theme::{ACCENT, FRAME, INK, MUTED, PANE, RULE, SELECTED};
 
 /// Owns one read-only inbox, its cursor, and at most one open message.
 struct Inbox {
@@ -996,7 +996,7 @@ impl Inbox {
             "SMTP server",
             "SMTP port",
         ];
-        div().flex_1().min_w_0().bg(rgb(PANE)).child(
+        div().flex_1().min_w_0().child(
             div()
                 .id("account-setup")
                 .size_full()
@@ -1368,10 +1368,14 @@ impl Inbox {
         self.open.is_some() || self.setup.is_some()
     }
 
+    fn working_width(window: &Window) -> Pixels {
+        window.viewport_size().width
+            - px(theme::SIDEBAR_WIDTH + 2. * (theme::FRAME_GAP + theme::VIEWPORT_BORDER))
+    }
+
     fn max_list_width(window: &Window) -> Pixels {
-        (window.viewport_size().width
-            - px(theme::SIDEBAR_WIDTH + theme::READER_MIN + theme::SPLITTER_WIDTH))
-        .max(px(theme::LIST_MIN))
+        (Self::working_width(window) - px(theme::READER_MIN + theme::SPLITTER_WIDTH))
+            .max(px(theme::LIST_MIN))
     }
 
     fn split_list_width(&self, window: &Window) -> Pixels {
@@ -1611,8 +1615,6 @@ impl Inbox {
             .h_full()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(rgb(RULE))
             .child(
                 div()
                     .h(px(theme::HEADER_HEIGHT))
@@ -1715,9 +1717,6 @@ impl Inbox {
             .flex()
             .items_center()
             .gap_2()
-            .bg(rgb(PANE))
-            .border_b_1()
-            .border_color(rgb(RULE))
             .when(self.preview, |bar| bar.children(self.header_controls(cx)))
             .when(!self.preview, |bar| {
                 bar.child(
@@ -1785,8 +1784,8 @@ impl Inbox {
             .absolute()
             .top_0()
             .right_0()
-            .h(px(theme::HEADER_HEIGHT - 1.))
-            .bg(rgb(PANE))
+            .h(px(theme::HEADER_HEIGHT))
+            .bg(rgb(FRAME))
             .flex()
             .child(caption_button(
                 "caption-min",
@@ -2267,11 +2266,11 @@ impl Inbox {
                 .child("Open a message to read it here."),
         };
         let inline = self.compose_inline().then(|| self.compose_pane(window, cx));
-        let inline_width = (window.viewport_size().width
+        let inline_width = (Self::working_width(window)
             - list_width
-            - px(theme::SIDEBAR_WIDTH + theme::SPLITTER_WIDTH + 2. * theme::READER_INSET))
+            - px(theme::SPLITTER_WIDTH + 2. * theme::READER_INSET))
         .clamp(px(0.), px(theme::READER_MEASURE));
-        div().flex_1().min_w_0().min_h_0().bg(rgb(PANE)).child(
+        div().flex_1().min_w_0().min_h_0().child(
             div()
                 .id("reader")
                 .size_full()
@@ -2447,7 +2446,7 @@ impl Render for Inbox {
             .track_focus(&self.focus)
             .size_full()
             .flex()
-            .bg(rgb(BG))
+            .bg(rgb(FRAME))
             .text_color(rgb(INK))
             .text_size(px(theme::BODY_SIZE))
             .font_family("Segoe UI")
@@ -2480,21 +2479,35 @@ impl Render for Inbox {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .bg(rgb(PANE))
                     .child(self.workspace_toolbar(cx))
-                    .when(self.preview, |workspace| {
-                        workspace.children(self.search_feedback(cx))
-                    })
-                    .when(self.view.inbox_tab().is_some(), |workspace| {
-                        workspace.child(self.inbox_tabs(cx))
-                    })
                     .child(
                         div()
+                            .id("working-viewport")
                             .flex_1()
+                            .min_w_0()
                             .min_h_0()
+                            .m(px(theme::FRAME_GAP))
+                            .border_1()
+                            .border_color(rgb(theme::VIEWPORT_EDGE))
+                            .rounded(px(theme::VIEWPORT_RADIUS))
+                            .bg(rgb(PANE))
+                            .overflow_hidden()
                             .flex()
-                            .child(list)
-                            .when(split, |panes| panes.child(splitter).child(detail)),
+                            .flex_col()
+                            .when(self.preview, |viewport| {
+                                viewport.children(self.search_feedback(cx))
+                            })
+                            .when(self.view.inbox_tab().is_some(), |viewport| {
+                                viewport.child(self.inbox_tabs(cx))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .child(list)
+                                    .when(split, |panes| panes.child(splitter).child(detail)),
+                            ),
                     )
                     .when(
                         self.composer.is_some() && !self.compose_inline(),

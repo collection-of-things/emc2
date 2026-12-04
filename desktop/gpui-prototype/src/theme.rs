@@ -2,8 +2,9 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Div, Hsla, ParentElement, SharedString, Styled, px, rgb, rgba, svg};
 
-pub const BG: u32 = 0x0c0c0e;
+pub const FRAME: u32 = 0x0b0b0c;
 pub const PANE: u32 = 0x161618;
+pub const VIEWPORT_EDGE: u32 = 0x2d2d2f;
 pub const RAISED: u32 = 0x222226;
 pub const INK: u32 = 0xf5f5f7;
 pub const BODY_INK: u32 = 0xe6e6e9;
@@ -25,6 +26,9 @@ pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd0
 
 pub const SIDEBAR_WIDTH: f32 = 216.;
 pub const HEADER_HEIGHT: f32 = 52.;
+pub const FRAME_GAP: f32 = 8.;
+pub const VIEWPORT_BORDER: f32 = 1.;
+pub const VIEWPORT_RADIUS: f32 = 8.;
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
 pub const BRAND_WIDTH: f32 = 122.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
@@ -250,7 +254,10 @@ mod tests {
             (INK, ACCENT_WASH),
             (ACCENT, ACCENT_WASH),
             (CAPTION_INK, CAPTION_CLOSE_HOVER),
-            (CAPTION_INK, PANE),
+            (CAPTION_INK, FRAME),
+            (NAV_INK, FRAME),
+            (MUTED, FRAME),
+            (INK, FRAME),
             (CAPTION_INK, CONTROL_HOVER),
         ] {
             assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
