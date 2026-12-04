@@ -1857,10 +1857,18 @@ impl Inbox {
                                     .bg(rgb(SELECTED))
                             })
                             .child(
-                                div()
-                                    .size(px(5.))
-                                    .rounded_full()
-                                    .bg(rgb(theme::CATEGORY_INK[index])),
+                                theme::icon(
+                                    [
+                                        "inbox",
+                                        "social",
+                                        "promotions",
+                                        "newsletters",
+                                        "transactions",
+                                        "updates",
+                                    ][index],
+                                )
+                                .size(px(14.))
+                                .text_color(rgb(theme::CATEGORY_INK[index])),
                             )
                             .child(view.label())
                             .when(counts[index] > 0, |tab| {
