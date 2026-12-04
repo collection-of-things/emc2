@@ -105,7 +105,7 @@ impl Inbox {
             MailAction::Pin
         };
         let mut buttons = vec![
-            reader_icon(
+            toolbar_toggle(
                 "reader-pin",
                 "star",
                 if mail.pinned {
@@ -114,10 +114,8 @@ impl Inbox {
                     "Pin email"
                 },
                 &self.controls.reader_focus[3],
+                mail.pinned,
             )
-            .when(mail.pinned, |button| {
-                button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
-            })
             .on_click(cx.listener(move |inbox, _, _, cx| inbox.act_on(row, action, cx))),
         ];
         if self.reply_available(false) {
@@ -138,26 +136,21 @@ impl Inbox {
         buttons
     }
 
-    pub fn reader_reply_actions(&self, sender: &str, cx: &mut Context<Self>) -> Div {
+    pub fn reader_reply_actions(&self, cx: &mut Context<Self>) -> Div {
         let reply = self.reply_available(false);
         let forward = self.reply_available(true);
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .when(reply || forward, |actions| actions.pt_2())
             .when(reply, |actions| {
-                actions.child(
-                    Self::reader_reply_button(
-                        "reply-prompt",
-                        format!("Reply to {sender}…"),
-                        false,
-                        cx,
-                    )
-                    .flex_1()
-                    .min_w_0()
-                    .bg(rgb(theme::RAISED))
-                    .text_color(rgb(MUTED)),
-                )
+                actions.child(Self::reader_reply_button(
+                    "reply-prompt",
+                    "Reply".into(),
+                    false,
+                    cx,
+                ))
             })
             .when(forward, |actions| {
                 actions.child(
@@ -175,10 +168,11 @@ impl Inbox {
     ) -> gpui::Stateful<Div> {
         toolbar_button(id, "", if forward { "Forward" } else { "Reply" }, true)
             .tab_index(0)
-            .h(px(theme::LIST_TOOLBAR_HEIGHT))
+            .h(px(theme::ICON_CELL))
             .px_3()
             .gap_2()
-            .border_color(rgb(theme::CONTROL_BORDER))
+            .border_color(rgb(theme::QUIET_BORDER))
+            .text_color(rgb(theme::NAV_INK))
             .child(theme::icon(if forward { "forward" } else { "reply" }))
             .child(
                 div()
@@ -237,26 +231,29 @@ impl Inbox {
             })
             .child(div().flex_1())
             .child(
-                toolbar_icon(
-                    "reader-prev",
-                    "prev",
-                    "Previous email",
-                    &self.controls.reader_focus[1],
-                    row != 0,
-                )
-                .border_color(rgb(theme::CONTROL_BORDER))
-                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
-            )
-            .child(
-                toolbar_icon(
-                    "reader-next",
-                    "next",
-                    "Next email",
-                    &self.controls.reader_focus[2],
-                    row + 1 < self.rows.len(),
-                )
-                .border_color(rgb(theme::CONTROL_BORDER))
-                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(
+                        toolbar_icon(
+                            "reader-prev",
+                            "prev",
+                            "Previous email",
+                            &self.controls.reader_focus[1],
+                            row != 0,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
+                    )
+                    .child(
+                        toolbar_icon(
+                            "reader-next",
+                            "next",
+                            "Next email",
+                            &self.controls.reader_focus[2],
+                            row + 1 < self.rows.len(),
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+                    ),
             )
     }
 
@@ -412,7 +409,7 @@ impl Inbox {
                 .p_0()
                 .justify_center()
                 .child(theme::icon(icon).text_color(rgb(if enabled {
-                    INK
+                    theme::NAV_INK
                 } else {
                     theme::CONTROL_DISABLED
                 })))
@@ -666,6 +663,52 @@ impl Inbox {
             || controls.relevance > 0
             || controls.sort != Sort::Newest;
         vec![
+            div()
+                .max_w(px(104.))
+                .flex_none()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(if self.setup.is_some() {
+                    "Add account"
+                } else if self.view.inbox_tab().is_some() {
+                    "Inbox"
+                } else {
+                    self.view.label()
+                })
+                .into_any_element(),
+            div()
+                .flex_1()
+                .min_w(px(180.))
+                .max_w(px(theme::READER_MEASURE))
+                .child(self.search_input.clone())
+                .into_any_element(),
+            theme::toolbar_group()
+                .child(self.commands_button(cx))
+                .child(
+                    toolbar_toggle(
+                        "mail-filter",
+                        "filter",
+                        "Filters and sort",
+                        &controls.header_focus[2],
+                        filter,
+                    )
+                    .on_click(cx.listener(|inbox, _, _, cx| {
+                        inbox.controls.filter_open = !inbox.controls.filter_open;
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .when(cfg!(windows), |space| {
+                    space
+                        .occlude()
+                        .window_control_area(gpui::WindowControlArea::Drag)
+                })
+                .into_any_element(),
             theme::toolbar_group()
                 .child(
                     toolbar_icon(
@@ -691,38 +734,6 @@ impl Inbox {
                         cx.listener(|inbox, _, window, cx| inbox.move_view_history(1, window, cx)),
                     ),
                 )
-                .into_any_element(),
-            div()
-                .flex_1()
-                .min_w_0()
-                .max_w(px(theme::READER_MEASURE))
-                .child(self.search_input.clone())
-                .into_any_element(),
-            theme::toolbar_group()
-                .child(self.commands_button(cx))
-                .child(
-                    toolbar_icon(
-                        "mail-filter",
-                        "filter",
-                        "Filters and sort",
-                        &controls.header_focus[2],
-                        true,
-                    )
-                    .when(filter, |button| button.bg(rgb(theme::ACCENT_WASH)))
-                    .on_click(cx.listener(|inbox, _, _, cx| {
-                        inbox.controls.filter_open = !inbox.controls.filter_open;
-                        cx.notify();
-                    })),
-                )
-                .into_any_element(),
-            div()
-                .flex_1()
-                .h_full()
-                .when(cfg!(windows), |space| {
-                    space
-                        .occlude()
-                        .window_control_area(gpui::WindowControlArea::Drag)
-                })
                 .into_any_element(),
         ]
     }
@@ -837,8 +848,8 @@ impl Inbox {
 fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     toolbar_button(id, label, label, true)
         .tab_index(0)
-        .border_color(rgb(theme::CONTROL_BORDER))
-        .text_color(rgb(INK))
+        .border_color(rgb(theme::QUIET_BORDER))
+        .text_color(rgb(theme::NAV_INK))
 }
 
 fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {

@@ -20,8 +20,10 @@ pub const PRIMARY: u32 = 0x2459c2;
 pub const PRIMARY_HOVER: u32 = 0x2e62ce;
 pub const PRIMARY_INK: u32 = 0xffffff;
 pub const CONTROL_BORDER: u32 = 0x858590;
-pub const CONTROL_DISABLED: u32 = 0x9a9aa3;
-pub const CONTROL_HOVER: u32 = 0x33333a;
+// Decorative outlines are quieter than input boundaries and focus indicators.
+pub const QUIET_BORDER: u32 = 0x39393e;
+pub const CONTROL_DISABLED: u32 = 0x8c8c96;
+pub const CONTROL_HOVER: u32 = 0x29292e;
 pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
 
 pub const SIDEBAR_WIDTH: f32 = 216.;
@@ -30,13 +32,13 @@ pub const FRAME_GAP: f32 = 8.;
 pub const VIEWPORT_BORDER: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 8.;
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
-pub const BRAND_WIDTH: f32 = 122.;
+pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
 pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
 pub const CONTROL_HEIGHT: f32 = 28.;
-pub const TAB_HEIGHT: f32 = 38.;
+pub const TAB_HEIGHT: f32 = 30.;
 pub const CAPTION_WIDTH: f32 = 46.;
 #[cfg(windows)]
 pub const CAPTION_RESIZE_INSET: f32 = 8.;
@@ -52,15 +54,16 @@ pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 11.;
-pub const SUBJECT_SIZE: f32 = 22.;
-pub const ROW_HEIGHT: f32 = 76.;
-pub const COMPACT_ROW_HEIGHT: f32 = 44.;
+pub const SUBJECT_SIZE: f32 = 20.;
+pub const ROW_HEIGHT: f32 = 54.;
+pub const COMPACT_ROW_HEIGHT: f32 = 40.;
 pub const COMPACT_AVATAR_SIZE: f32 = 24.;
 pub const COMPACT_SENDER_WIDTH: f32 = 208.;
 pub const AVATAR_SIZE: f32 = 30.;
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
 pub const READER_INSET: f32 = 24.;
+pub const READER_TEXT_INDENT: f32 = READER_AVATAR_SIZE + 12.;
 pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
@@ -99,6 +102,15 @@ const BRAND: &str = "brand/lockup-lumen.svg";
 fn icon_markup(name: &str) -> Option<&'static str> {
     Some(match name {
         "search" => "<circle cx='10' cy='10' r='6'/><path d='m14.5 14.5 5 5'/>",
+        "social" => {
+            "<path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'/><circle cx='9' cy='7' r='4'/>"
+        }
+        "promotions" => "<path d='m3 9 12-5v16L3 15V9Zm12 0h5v6h-5M5 16l2 5h3l-2-4'/>",
+        "newsletters" => {
+            "<rect x='4' y='3' width='16' height='18' rx='1'/><path d='M8 7h8m-8 4h8m-8 4h5'/>"
+        }
+        "transactions" => "<path d='M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 4h6m-6 4h6m-6 4h3'/>",
+        "updates" => "<path d='M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4'/>",
         "more" => "<path d='M5 12h.01m7 0h.01m7 0h.01' stroke-width='3'/>",
         "star" => {
             "<path d='m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z'/>"
@@ -167,11 +179,12 @@ fn icon_markup(name: &str) -> Option<&'static str> {
 }
 
 pub fn icon(name: &'static str) -> gpui::Svg {
+    // Svg needs its own ink in GPUI; parent text color is not inherited.
     svg()
         .path(SharedString::from(format!("icon/{name}")))
         .size(px(ICON_SIZE))
         .flex_none()
-        .text_color(rgb(INK))
+        .text_color(rgb(MUTED))
 }
 
 pub struct Assets;
