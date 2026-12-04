@@ -3037,11 +3037,15 @@ tray binds an ephemeral loopback port and sends it to each window. Only
 before launching that mode. Sync progress and mail changes come from authenticated
 cursor refreshes; the benchmark does not poll after its initial load.
 
-The Graphite inbox uses one line per message at full width and three lines per
-message in split view. Category underlines, unread dots, and a left-edge marker
-distinguish category, unread, and row selection respectively. Select all shares
-the list action bar; the reader's Reply to sender… prompt opens the inline
-composer. The sidebar and header share the Graphite frame around an inset mail
+The Graphite inbox uses 40px single-line rows at full width and 54px two-line
+cards in split view. Neutral category pills and selection fills keep emphasis
+on mail; unread dots badge the avatar and the open row keeps an accent edge.
+Select all shares the list action bar. Reader icons are borderless at rest,
+with neutral hover and accent focus; compact Reply and Forward buttons sit
+under the body. Subject, sender and body share a centered 620px column, with
+body text at 15px/1.6 and indentation to the sender name on wider readers.
+See [ADR 0161](adr/0161-gpui-quiet-control-grammar.md).
+The sidebar and header share the Graphite frame around an inset mail
 viewport, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
 header contains the native caption controls and a drag area. See
 [ADR 0160](adr/0160-gpui-mail-list-and-reader-polish.md).

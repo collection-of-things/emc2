@@ -44,8 +44,8 @@ pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Sta
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     control_base(id, label)
-        .bg(rgb(theme::RAISED))
-        .border_color(rgb(theme::CONTROL_BORDER))
+        .text_color(rgb(theme::NAV_INK))
+        .border_color(rgb(theme::QUIET_BORDER))
         .tab_index(0)
         .focus(|button| button.border_color(rgb(ACCENT)))
 }
