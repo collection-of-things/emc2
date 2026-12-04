@@ -206,7 +206,9 @@ fn toolbar_button(
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
 }
 
-/// Renders subject and preview as one text so GPUI ellipsizes the whole line.
+/// Renders subject and preview as one ellipsized text. It keeps normal
+/// white-space: GPUI 0.2.2 reuses a nowrap text layout after its first
+/// measurement, so a nowrap line keeps a stale truncation width.
 fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
     let text = if preview.is_empty() {
         subject.to_owned()
@@ -225,7 +227,6 @@ fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
     div()
         .w_full()
         .min_w_0()
-        .whitespace_nowrap()
         .text_ellipsis()
         .text_size(px(theme::LABEL_SIZE))
         .text_color(rgb(MUTED))
