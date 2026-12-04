@@ -32,15 +32,24 @@ pub const FOOTER_HEIGHT: f32 = 42.;
 pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
 pub const CONTROL_HEIGHT: f32 = 28.;
+pub const TAB_HEIGHT: f32 = 38.;
+#[cfg(windows)]
+pub const CAPTION_WIDTH: f32 = 46.;
+#[cfg(any(windows, test))]
+pub const CAPTION_INK: u32 = 0xffffff;
+#[cfg(any(windows, test))]
+pub const CAPTION_CLOSE_HOVER: u32 = 0xc42b1c;
+pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
+pub const ROW_MARK_WIDTH: f32 = 2.;
 pub const CONTROL_RADIUS: f32 = 8.;
 pub const BODY_SIZE: f32 = 14.;
 pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 11.;
-pub const SUBJECT_SIZE: f32 = 20.;
-pub const ROW_HEIGHT: f32 = 74.;
-pub const COMPACT_ROW_HEIGHT: f32 = 40.;
+pub const SUBJECT_SIZE: f32 = 22.;
+pub const ROW_HEIGHT: f32 = 76.;
+pub const COMPACT_ROW_HEIGHT: f32 = 44.;
 pub const COMPACT_AVATAR_SIZE: f32 = 24.;
 pub const COMPACT_SENDER_WIDTH: f32 = 208.;
 pub const AVATAR_SIZE: f32 = 30.;
@@ -142,6 +151,9 @@ fn icon_markup(name: &str) -> Option<&'static str> {
         }
         "expand" => "<path d='M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6'/>",
         "minimize" => "<path d='M5 17h14'/>",
+        "caption-minimize" => "<path d='M5 12h14'/>",
+        "caption-maximize" => "<path d='M5 5h14v14H5z'/>",
+        "caption-restore" => "<path d='M8 6V4h12v12h-2M4 8h12v12H4z'/>",
         "commands" => {
             "<path d='M9 9H6a3 3 0 1 1 3-3zm0 0h6V6a3 3 0 1 1 3 3zm0 0v6h6V9M9 15H6a3 3 0 1 0 3 3zm6 0h3a3 3 0 1 1-3 3z'/>"
         }
@@ -226,7 +238,19 @@ mod tests {
             (CONTROL_DISABLED, RAISED),
             (CONTROL_DISABLED, PANE),
             (MUTED, RAISED),
+            (MUTED, CONTROL_HOVER),
+            (MUTED, PANE),
+            (MUTED, SELECTED),
+            (MUTED, ACCENT_WASH),
+            (READ_INK, PANE),
+            (READ_INK, SELECTED),
+            (READ_INK, ACCENT_WASH),
+            (INK, SELECTED),
+            (INK, ACCENT_WASH),
             (ACCENT, ACCENT_WASH),
+            (CAPTION_INK, CAPTION_CLOSE_HOVER),
+            (CAPTION_INK, PANE),
+            (CAPTION_INK, CONTROL_HOVER),
         ] {
             assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
         }
@@ -238,6 +262,8 @@ mod tests {
             (ACCENT, PANE),
             (ACCENT, CONTROL_HOVER),
             (ACCENT, RAISED),
+            (ACCENT, PANE),
+            (ACCENT, SELECTED),
         ] {
             assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
         }

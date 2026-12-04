@@ -3037,6 +3037,13 @@ tray binds an ephemeral loopback port and sends it to each window. Only
 before launching that mode. Sync progress and mail changes come from authenticated
 cursor refreshes; the benchmark does not poll after its initial load.
 
+The Graphite inbox uses one line per message at full width and three lines per
+message in split view. Category underlines, unread dots, and a left-edge marker
+distinguish category, unread, and row selection respectively. Select all shares
+the list action bar; the reader's Reply to sender… prompt opens the inline
+composer. The Windows header contains the native caption controls and a drag
+area. See [ADR 0160](adr/0160-gpui-mail-list-and-reader-polish.md).
+
 The standalone read-only prototype and reproducible comparison are in
 [desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
 three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic

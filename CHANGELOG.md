@@ -36,6 +36,8 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
+- The GPUI preview makes the inbox easier to scan with a unified selection toolbar, distinct unread and selected rows, and a cleaner reading pane with a one-click inline reply prompt.
+- The Windows GPUI preview puts minimize, maximize/restore, and close in the app header instead of a separate title bar.
 - Refined the GPUI preview toolbar and sidebar logo, increased control contrast, and kept mail sync in the sidebar footer.
 - Matched the GPUI reader actions to the toolbar with high-contrast outlines, rounded hover states, focus rings, and tooltips.
 

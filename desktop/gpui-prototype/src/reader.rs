@@ -3,7 +3,7 @@ use std::{collections::HashMap, io::Cursor, ops::Range, sync::Arc};
 use emc2_gpui_prototype::reader_model::{Node, Reader, browser_url};
 use gpui::{
     AnyElement, FontStyle, FontWeight, HighlightStyle, InteractiveText, ObjectFit, RenderImage,
-    StyledText, UnderlineStyle, div, img, prelude::*, px, rgb,
+    StyledText, UnderlineStyle, div, img, prelude::*, px, relative, rgb,
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
@@ -53,6 +53,7 @@ pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
             .flex()
             .flex_col()
             .text_size(px(MAIL_BODY_SIZE))
+            .line_height(relative(1.5))
             .text_color(rgb(BODY_INK))
             .gap(px(13.))
             .children(blocks)
