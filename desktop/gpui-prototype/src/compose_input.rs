@@ -1,6 +1,9 @@
 use std::ops::Range;
 
-use emc2_gpui_prototype::compose_text::{ComposeText, Movement};
+use emc2_gpui_prototype::{
+    compose_format::{EditorLine, Format, Gutter},
+    compose_text::{ComposeText, Movement},
+};
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId, HighlightStyle,
@@ -75,7 +78,7 @@ pub struct ComposeInput {
     pub focus: FocusHandle,
     index: usize,
     pub field: ComposeText,
-    layout: Option<TextLayout>,
+    layout: Option<TextGeometry>,
     dragging: bool,
 }
 
@@ -183,27 +186,23 @@ impl ComposeInput {
     }
 
     fn index_at(&self, position: Point<Pixels>) -> Option<usize> {
-        self.layout.as_ref().map(|layout| {
-            layout
-                .index_for_position(position)
-                .unwrap_or_else(|index| index)
-                .min(self.field.text.len())
-        })
+        self.layout
+            .as_ref()?
+            .index_for_position(position)
+            .map(|index| index.min(self.field.text.len()))
     }
 
     fn vertical(&mut self, down: bool, extend: bool, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else { return };
-        let Some(mut position) = layout.position_for_index(self.field.caret()) else {
+        let Some((mut position, height)) = layout.position_for_index(self.field.caret()) else {
             return;
         };
-        let height = layout.line_height();
         position.y += height * if down { 1.5 } else { -0.5 };
+        let end = self.field.text.len();
         self.field
             .place_vertically(f32::from(position.x), extend, |goal| {
                 position.x = px(goal);
-                layout
-                    .index_for_position(position)
-                    .unwrap_or_else(|index| index)
+                layout.index_for_position(position).unwrap_or(end)
             });
         cx.notify();
     }
@@ -311,11 +310,11 @@ impl EntityInputHandler for ComposeInput {
             return Some(bounds);
         };
         let range = self.field.from_utf16(range);
-        let a = layout.position_for_index(range.start)?;
-        let b = layout.position_for_index(range.end)?;
+        let (a, _) = layout.position_for_index(range.start)?;
+        let (b, height) = layout.position_for_index(range.end)?;
         Some(Bounds::from_corners(
             point(a.x.min(b.x), a.y),
-            point(a.x.max(b.x), b.y + layout.line_height()),
+            point(a.x.max(b.x), b.y + height),
         ))
     }
 
@@ -347,7 +346,6 @@ impl Render for ComposeInput {
             && !private
             && (!focused || selected.is_empty() && self.field.marked.is_none())
         {
-            use emc2_gpui_prototype::compose_format::Format;
             for (range, formats) in self.field.styles.marks(0..self.field.text.len()) {
                 let mut mark = HighlightStyle::default();
                 for format in formats {
@@ -402,13 +400,22 @@ impl Render for ComposeInput {
             _ => "",
         };
         let placeholder = !hint.is_empty() && display.is_empty();
-        let text = StyledText::new(if placeholder {
+        let display = if placeholder {
             hint.to_owned()
         } else {
             display
-        })
-        .with_highlights(highlights);
-        let layout = text.layout().clone();
+        };
+        let (text, layout) = if !private && self.index == 2 && self.field.styles.has_blocks() {
+            block_text(
+                &display,
+                self.field.styles.editor_lines(&display),
+                &highlights,
+            )
+        } else {
+            let text = StyledText::new(display).with_highlights(highlights);
+            let layout = text.layout().clone();
+            (text.into_any_element(), TextGeometry::Plain(layout))
+        };
         div()
             .id("compose-input")
             .key_context(match self.index {
@@ -417,6 +424,7 @@ impl Render for ComposeInput {
                 _ => "ComposeInput",
             })
             .track_focus(&self.focus)
+            .min_w_0()
             .cursor(CursorStyle::IBeam)
             .min_h(px(if self.index == 2 {
                 theme::COMPOSE_BODY_MIN
@@ -480,10 +488,104 @@ impl Render for ComposeInput {
     }
 }
 
+#[derive(Clone)]
+enum TextGeometry {
+    Plain(TextLayout),
+    Blocks(Vec<(EditorLine, TextLayout)>),
+}
+
+impl TextGeometry {
+    fn index_for_position(&self, position: Point<Pixels>) -> Option<usize> {
+        let index = |layout: &TextLayout| {
+            layout
+                .index_for_position(position)
+                .unwrap_or_else(|index| index)
+        };
+        match self {
+            Self::Plain(layout) => Some(index(layout)),
+            Self::Blocks(rows) => {
+                let row = rows.partition_point(|(_, layout)| layout.bounds().top() <= position.y);
+                let (line, layout) = rows.get(row.saturating_sub(1))?;
+                Some(line.body_index(index(layout)))
+            }
+        }
+    }
+
+    fn position_for_index(&self, index: usize) -> Option<(Point<Pixels>, Pixels)> {
+        let (layout, index) = match self {
+            Self::Plain(layout) => (layout, index),
+            Self::Blocks(rows) => {
+                let row = rows
+                    .partition_point(|(line, _)| line.range.start <= index)
+                    .checked_sub(1)?;
+                let (line, layout) = &rows[row];
+                (layout, line.local_index(index)?)
+            }
+        };
+        Some((layout.position_for_index(index)?, layout.line_height()))
+    }
+}
+
+fn block_text(
+    body: &str,
+    lines: impl Iterator<Item = EditorLine>,
+    highlights: &[(Range<usize>, HighlightStyle)],
+) -> (AnyElement, TextGeometry) {
+    let mut block = div().w_full().min_w_0().flex().flex_col();
+    let mut layouts = Vec::new();
+    for line in lines {
+        let start = line.range.start;
+        let end = line.range.end;
+        let first = highlights.partition_point(|(range, _)| range.end <= start);
+        let marks = highlights[first..]
+            .iter()
+            .take_while(|(range, _)| range.start < end)
+            .filter_map(|(range, mark)| {
+                let from = range.start.max(start);
+                let to = range.end.min(end);
+                (from < to).then(|| ((from - start)..(to - start), mark.clone()))
+            });
+        let text = StyledText::new(if start == end {
+            " ".to_owned()
+        } else {
+            body[start..end].to_owned()
+        })
+        .with_highlights(marks);
+        let layout = text.layout().clone();
+        let mut row = div().w_full().min_w_0().flex().flex_none();
+        match line.gutter {
+            Some(Gutter::Quote) => {
+                row = row
+                    .border_l(px(theme::COMPOSE_QUOTE_BAR))
+                    .border_color(rgb(RULE))
+                    .pl(px(theme::COMPOSE_QUOTE_PADDING));
+            }
+            Some(gutter @ (Gutter::Bullet | Gutter::Number(_))) => {
+                let marker = match gutter {
+                    Gutter::Bullet => "•".to_owned(),
+                    Gutter::Number(number) => format!("{number}."),
+                    Gutter::Quote => unreachable!(),
+                };
+                row = row.gap(px(theme::COMPOSE_LIST_GAP)).child(
+                    div()
+                        .flex_none()
+                        .min_w(px(theme::COMPOSE_LIST_MARKER_MIN))
+                        .text_align(gpui::TextAlign::Right)
+                        .child(marker),
+                );
+            }
+            None => {}
+        }
+        block = block.child(row.child(div().flex_1().min_w_0().child(text)));
+        layouts.push((line, layout));
+    }
+    (block.into_any_element(), TextGeometry::Blocks(layouts))
+}
+
 struct InputSurface {
     input: Entity<ComposeInput>,
-    text: Option<StyledText>,
-    layout: TextLayout,
+    text: Option<AnyElement>,
+    layout: TextGeometry,
     private: bool,
 }
 
@@ -512,7 +614,7 @@ impl Element for InputSurface {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut text = self.text.take().unwrap().into_any_element();
+        let mut text = self.text.take().unwrap();
         (text.request_layout(window, cx), text)
     }
 
@@ -549,10 +651,10 @@ impl Element for InputSurface {
             );
             if !self.private
                 && input.field.selection().is_empty()
-                && let Some(origin) = self.layout.position_for_index(input.field.caret())
+                && let Some((origin, height)) = self.layout.position_for_index(input.field.caret())
             {
                 window.paint_quad(fill(
-                    Bounds::new(origin, size(px(1.5), self.layout.line_height())),
+                    Bounds::new(origin, size(px(1.5), height)),
                     rgb(ACCENT),
                 ));
             }

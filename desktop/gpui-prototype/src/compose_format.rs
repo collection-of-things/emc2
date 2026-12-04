@@ -11,6 +11,31 @@ pub enum Format {
     Quote,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gutter {
+    Quote,
+    Bullet,
+    Number(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorLine {
+    pub range: Range<usize>,
+    pub gutter: Option<Gutter>,
+}
+
+impl EditorLine {
+    pub fn local_index(&self, index: usize) -> Option<usize> {
+        (self.range.start..=self.range.end)
+            .contains(&index)
+            .then(|| index - self.range.start)
+    }
+
+    pub fn body_index(&self, local: usize) -> usize {
+        self.range.start + local.min(self.range.len())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Span {
     range: Range<usize>,
@@ -143,6 +168,44 @@ impl Styles {
             .map(|span| span.format)
     }
 
+    fn lines<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (Range<usize>, Option<Format>)> + 'a {
+        let mut offset = 0;
+        text.split('\n').map(move |line| {
+            let range = offset..offset + line.len();
+            offset = range.end + 1;
+            let block = self.block_for(&range);
+            (range, block)
+        })
+    }
+
+    pub fn has_blocks(&self) -> bool {
+        self.0.iter().any(|span| span.format.block())
+    }
+
+    pub fn editor_lines<'a>(&'a self, text: &'a str) -> impl Iterator<Item = EditorLine> + 'a {
+        let mut number = 0;
+        self.lines(text).map(move |(range, format)| {
+            let gutter = match format {
+                Some(Format::Numbers) => {
+                    number += 1;
+                    Some(Gutter::Number(number))
+                }
+                other => {
+                    number = 0;
+                    match other {
+                        Some(Format::Quote) => Some(Gutter::Quote),
+                        Some(Format::Bullets) => Some(Gutter::Bullet),
+                        _ => None,
+                    }
+                }
+            };
+            EditorLine { range, gutter }
+        })
+    }
+
     pub fn replace(&mut self, edit: Range<usize>, inserted: usize, text: &str) {
         self.0.retain_mut(|span| {
             if span.range.end <= edit.start {
@@ -257,18 +320,7 @@ impl Styles {
         if self.0.is_empty() {
             return None;
         }
-        let mut offset = 0;
-        let lines = text
-            .split('\n')
-            .map(|line| {
-                let start = offset;
-                let end = start + line.len();
-                offset = end + 1;
-                let range = start..end;
-                let block = self.block_for(&range);
-                (range, block)
-            })
-            .collect::<Vec<_>>();
+        let lines = self.lines(text).collect::<Vec<_>>();
         let mut html = String::new();
         let mut plain = String::new();
         let mut index = 0;
@@ -581,5 +633,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn editor_gutters_round_trip_without_adding_marker_offsets() {
+        let html = "<blockquote>é🙂</blockquote><ol><li>你</li><li>好</li></ol><ul><li>item</li></ul>plain<ol><li>again</li></ol>";
+        let (body, styles) = Styles::reopen(html).unwrap();
+        let lines = styles.editor_lines(&body).collect::<Vec<_>>();
+        assert_eq!(
+            lines.iter().map(|line| line.gutter).collect::<Vec<_>>(),
+            [
+                Some(Gutter::Quote),
+                Some(Gutter::Number(1)),
+                Some(Gutter::Number(2)),
+                Some(Gutter::Bullet),
+                None,
+                Some(Gutter::Number(1)),
+            ]
+        );
+        assert_eq!(lines[0].local_index(2), Some(2));
+        assert_eq!(lines[0].body_index(usize::MAX), "é🙂".len());
+        assert_eq!(lines[1].body_index(0), "é🙂\n".len());
+        assert_eq!(lines[1].local_index("é🙂\n你".len()), Some("你".len()));
+        let field = ComposeText::from(body.clone());
+        assert_eq!(
+            field.to_utf16(lines[1].body_index(0)..lines[2].body_index(0)),
+            4..6
+        );
+        let (_, saved) = styles.serialize(&body).unwrap();
+        let (body, styles) = Styles::reopen(&saved).unwrap();
+        assert_eq!(styles.editor_lines(&body).collect::<Vec<_>>(), lines);
     }
 }

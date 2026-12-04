@@ -41,6 +41,8 @@ Reopening a draft rebuilds editable ranges; an unchanged body keeps its
 original saved representation. Blank lines around quotes and lists survive
 that round trip. Editing linked text updates its destination or removes the
 link if the new text is not an allowed URL.
+Quotes and lists render a gutter beside the editable text; the markers are
+not included in selection, clipboard or IME offsets.
 
 Use **New message** or `c` to write a synthetic message.
 The fields use GPUI's platform text input for typing and IME, with

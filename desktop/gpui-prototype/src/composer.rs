@@ -1090,6 +1090,7 @@ impl Inbox {
         let mut panel = div()
             .id("compose-pane")
             .w_full()
+            .min_w_0()
             .when(!self.compose_inline(), |panel| {
                 panel.h_full().overflow_y_scroll()
             })
