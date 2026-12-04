@@ -179,10 +179,12 @@ fn icon_markup(name: &str) -> Option<&'static str> {
 }
 
 pub fn icon(name: &'static str) -> gpui::Svg {
+    // Svg needs its own ink in GPUI; parent text color is not inherited.
     svg()
         .path(SharedString::from(format!("icon/{name}")))
         .size(px(ICON_SIZE))
         .flex_none()
+        .text_color(rgb(MUTED))
 }
 
 pub struct Assets;

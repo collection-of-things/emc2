@@ -213,18 +213,54 @@ fn toolbar_icon(
     focus: &FocusHandle,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
+    toolbar_icon_with_color(
+        id,
+        icon,
+        label,
+        focus,
+        enabled,
+        if enabled {
+            MUTED
+        } else {
+            theme::CONTROL_DISABLED
+        },
+    )
+}
+
+fn toolbar_toggle(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+    active: bool,
+) -> gpui::Stateful<Div> {
+    toolbar_icon_with_color(
+        id,
+        icon,
+        label,
+        focus,
+        true,
+        if active { ACCENT } else { MUTED },
+    )
+    .when(active, |button| button.bg(rgb(theme::ACCENT_WASH)))
+}
+
+fn toolbar_icon_with_color(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+    enabled: bool,
+    color: u32,
+) -> gpui::Stateful<Div> {
     toolbar_button(id, "", label, enabled)
         .track_focus(focus)
         .p_0()
         .size(px(theme::ICON_CELL))
         .flex_none()
         .justify_center()
-        .text_color(rgb(if enabled {
-            MUTED
-        } else {
-            theme::CONTROL_DISABLED
-        }))
-        .child(theme::icon(icon))
+        .text_color(rgb(color))
+        .child(theme::icon(icon).text_color(rgb(color)))
 }
 
 fn reader_icon(
@@ -1766,14 +1802,19 @@ impl Inbox {
                                 (_, true) => "Images: on",
                                 (_, false) => "Images: off",
                             };
-                            toolbar_icon(id, icon, label, &self.reader_toggles[index], true)
-                                .when(if index == 0 { enabled } else { !enabled }, |button| {
-                                    button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
-                                })
-                                .on_click(cx.listener(move |inbox, _, window, cx| {
+                            toolbar_toggle(
+                                id,
+                                icon,
+                                label,
+                                &self.reader_toggles[index],
+                                if index == 0 { enabled } else { !enabled },
+                            )
+                            .on_click(cx.listener(
+                                move |inbox, _, window, cx| {
                                     inbox.reader_toggles[index].focus(window);
                                     inbox.update_reader_settings(index == 0, cx);
-                                }))
+                                },
+                            ))
                         }),
                     ),
                 )
