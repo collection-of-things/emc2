@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { nightlyVersionPattern } from "./nightly-release.mjs";
 
 const checksumName = "SHA256SUMS.txt";
 
 export function releaseAssetNames(version) {
-  if (typeof version !== "string" || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
-    throw new Error("Expected an exact stable version (for example 1.2.3, without a v prefix)");
+  if (typeof version !== "string" || (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) && !nightlyVersionPattern.test(version))) {
+    throw new Error("Expected an exact stable version or versioned nightly (without a v prefix)");
   }
   return [
     `Emc2-${version}-win-x64.exe`,
@@ -62,7 +63,7 @@ export async function prepareReleaseAssets(directory, version) {
 if (import.meta.main) {
   try {
     if (process.argv.length !== 4) {
-      throw new Error("Usage: node scripts/prepare-release-assets.mjs <directory> <stable-version>");
+      throw new Error("Usage: node scripts/prepare-release-assets.mjs <directory> <version>");
     }
     const assets = await prepareReleaseAssets(process.argv[2], process.argv[3]);
     console.log(`PASS: validated ${assets.length} release assets and wrote ${checksumName}`);

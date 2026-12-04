@@ -9,8 +9,8 @@ import vm from "node:vm";
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
-test("only the budgeted CI, nightly and release workflows remain", () => {
-  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "nightly.yml", "release.yml"]);
+test("only the budgeted CI and unified release workflows remain", () => {
+  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "release.yml"]);
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.deepEqual(ci.match(/runs-on: \S+/g), ["runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: windows-latest"]);
   const windows = ci.split("\n  windows:\n")[1];
@@ -32,7 +32,7 @@ test("only the budgeted CI, nightly and release workflows remain", () => {
   const triggers = workflow.split("\non:\n")[1].split("\npermissions:")[0];
   assert.match(triggers, /^  push:\n    branches: \[main\]\n    paths-ignore:\n/);
   assert.match(triggers, /\n  workflow_dispatch:\n/);
-  assert.doesNotMatch(workflow, /workflow_call|inputs\.|pull_request|merge_group|schedule:/);
+  assert.doesNotMatch(workflow, /workflow_call|pull_request|merge_group/);
   assert.doesNotMatch(workflow, /npm version|git tag|git commit|git push/);
   assert.match(job("checks"), /!contains\(github\.event\.head_commit\.message, '\[skip release\]'\)/);
   assert.match(job("checks"), /run: echo "version=\$\(node scripts\/release-version\.mjs\)" >> "\$GITHUB_OUTPUT"/);
@@ -43,7 +43,7 @@ test("manual release requires an existing stable tag at the immutable build comm
   assert.match(checks, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(checks, /fetch-depth: 0/);
   assert.ok(checks.indexOf("name: Require an existing stable version tag") < checks.indexOf("name: Run actionlint"));
-  const command = checks.match(/- name: Require an existing stable version tag\n        if: github.event_name == 'workflow_dispatch'\n        shell: bash\n        run: \|\n([\s\S]*?)(?=      - )/)[1].replace(/^ {10}/gm, "");
+  const command = checks.match(/- name: Require an existing stable version tag\n        if: github.event_name == 'workflow_dispatch' && !inputs\.nightly\n        shell: bash\n        run: \|\n([\s\S]*?)(?=      - )/)[1].replace(/^ {10}/gm, "");
   const dir = mkdtempSync(path.join(tmpdir(), "emc2-release-tag-"));
   try {
     const env = { ...process.env, GIT_AUTHOR_NAME: "Example", GIT_AUTHOR_EMAIL: "example@example.test", GIT_COMMITTER_NAME: "Example", GIT_COMMITTER_EMAIL: "example@example.test" };
@@ -85,11 +85,11 @@ test("every platform tests and packages with its existing architecture and runne
     assert.match(body, /CSC_IDENTITY_AUTO_DISCOVERY: "false"/);
     assert.match(body, key === "linux" ? /steps: &platform-steps/ : /steps: \*platform-steps/, key);
     if (key.startsWith("macos")) assert.match(body, /shell: bash --noprofile --norc -eo pipefail \{0\}/);
-    if (key !== "linux") assert.doesNotMatch(body, /\n    if:/);
+    if (key !== "linux") assert.match(body, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
   }
   const steps = job("linux");
   assert.match(steps, /ref: \$\{\{ github\.sha \}\}/);
-  assert.match(steps, /EMC2_BUILD_REF: \$\{\{ github\.event_name == 'push' && github\.sha \|\| github\.ref \}\}/);
+  assert.match(steps, /EMC2_BUILD_REF: \$\{\{ \(github\.event_name == 'push' \|\| env\.RELEASE_CHANNEL == 'nightly'\) && github\.sha \|\| github\.ref \}\}/);
   assert.match(steps, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
   assert.match(steps, /- run: npm ci --no-audit --no-fund\n      - if: runner.os == 'Linux'\n        run: npm test\n      - run: npm run check:icons\n      - run: npm run build/);
@@ -157,7 +157,7 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.match(builds, /permissions:\n  contents: read/);
   assert.doesNotMatch(builds, /contents: write/);
   assert.match(publish, /needs: \[checks, linux, windows, macos-arm64, macos-x64\]/);
-  assert.match(publish, /if: github.event_name == 'push' \|\| startsWith\(github.ref, 'refs\/tags\/v'\)/);
+  assert.match(publish, /if: github.event_name == 'push' \|\| startsWith\(github.ref, 'refs\/tags\/v'\) \|\| needs.checks.outputs.nightly_version != ''/);
   assert.doesNotMatch(publish, /always\(|continue-on-error/);
   assert.match(publish, /permissions:\n      contents: write/);
   assert.ok(publish.indexOf("actions/checkout@") < publish.indexOf("actions/download-artifact@"));
@@ -170,7 +170,7 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.match(publish, /\.\/\*\.exe \.\/\*\.dmg \.\/\*\.AppImage latest.yml latest-linux.yml SHA256SUMS.txt/);
   assert.match(publish, /--verify-tag/);
   assert.doesNotMatch(publish, /sha256sum/);
-  assert.match(workflow, /group: release\n/);
+  assert.match(workflow, /group: .*'nightly' \|\| 'release'/);
   assert.match(workflow, /cancel-in-progress: false/);
 });
 
@@ -191,17 +191,12 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.ok(notes < publish.indexOf("gh release create"));
 });
 
-test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {
-  const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.match(nightly, /\non:\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/);
-  assert.doesNotMatch(nightly, /\n  (push|pull_request|pull_request_target|workflow_call):/);
-  assert.match(nightly, /\npermissions:\n  contents: read\n/);
-  assert.equal(nightly.match(/contents: write/g)?.length, 1, "only publishing may write");
-  assert.match(nightly, /refs\/heads\/nightly[\s\S]*refs\/tags\/nightly[\s\S]*"\$head" != "\$published"/);
-  assert.match(nightly, /needs: source\n    if: needs\.source\.outputs\.sha != ''/);
-  assert.deepEqual(nightly.match(/runner: \S+/g), ["runner: ubuntu-latest", "runner: windows-2025", "runner: macos-15"]);
-  assert.equal(nightly.match(/ref: \$\{\{ needs\.source\.outputs\.sha \}\}/g)?.length, 1);
-  assert.doesNotMatch(nightly, /EMC2_RELEASE_VERSION|latest(-linux)?\.yml|--verify-tag|refs\/tags\/v/);
-  assert.match(nightly, /gh release create nightly [^\n]*SHA256SUMS\.txt \\\n[^\n]*--target "\$SHA" \\\n\s+--prerelease --latest=false/);
-  for (const use of nightly.match(/uses: \S+/g)) assert.ok(workflow.includes(use), `${use} is pinned as in release.yml`);
+test("nightlies share release packaging and publish versioned prereleases only when due", () => {
+  assert.match(workflow, /\n  schedule:\n    - cron: "8,38 \* \* \* \*"\n  workflow_dispatch:\n/);
+  assert.match(job("checks"), /vars\.PAUSE_NIGHTLY != 'true'[\s\S]*run: node scripts\/nightly-release\.mjs/);
+  assert.match(job("linux"), /needs\.checks\.outputs\.nightly_version != ''/);
+  assert.match(job("linux"), /EMC2_NIGHTLY_VERSION: \$\{\{ needs\.checks\.outputs\.nightly_version \}\}/);
+  assert.match(job("publish"), /TAG: v\$\{\{ needs\.checks\.outputs\.nightly_version \|\| needs\.checks\.outputs\.version \}\}/);
+  assert.match(job("publish"), /if \[ "\$RELEASE_CHANNEL" = nightly \]; then\n\s+args=\(--prerelease --latest=false/);
+  assert.doesNotMatch(workflow, /gh release delete|refs\/heads\/nightly/);
 });

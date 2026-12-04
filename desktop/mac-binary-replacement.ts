@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { bundleDigest, canonicalDirectory, runBounded, validateDestination, type Run } from "./mac-source-update.js";
-import { versionParts } from "../shared/updates.js";
+import { nightlyVersionParts, versionParts } from "../shared/updates.js";
 
 async function waitForParentExit(parent: number, signal: AbortSignal) {
   const deadline = Date.now() + 60000;
@@ -17,6 +17,7 @@ async function waitForParentExit(parent: number, signal: AbortSignal) {
 }
 
 export type BinaryCandidate = { version: string; arch: "arm64" | "x64" };
+const isBinaryVersion = (value: unknown) => typeof value === "string" && (versionParts(value, true) || nightlyVersionParts(value));
 export type BinaryReplacement = { parent: number; installed: string; home: string; workspace: string;
   candidate: BinaryCandidate; digest: string; installedDigest: string; quarantine: string; profile?: string };
 const invalid = () => new Error("mac-binary-replacement");
@@ -45,7 +46,7 @@ async function verifyArchitecture(executable: string, arch: BinaryCandidate["arc
 
 export async function verifyBinaryBundle(bundle: string, candidate: BinaryCandidate, quarantine: string,
   cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal, run: Run = runBounded) {
-  if (!versionParts(candidate.version, true) || !["arm64", "x64"].includes(candidate.arch) || !validQuarantine(quarantine)) throw invalid();
+  if (!isBinaryVersion(candidate.version) || !["arm64", "x64"].includes(candidate.arch) || !validQuarantine(quarantine)) throw invalid();
   await canonicalDirectory(bundle);
   if (await run("/usr/bin/xattr", ["-p", "com.apple.quarantine", bundle], cwd, env, signal) !== quarantine) throw invalid();
   await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle], cwd, env, signal);
@@ -66,7 +67,7 @@ export async function validateBinaryReplacement(value: unknown, parent: number):
       typeof request.digest !== "string" || !/^[a-f0-9]{128}$/.test(request.digest) ||
       typeof request.installedDigest !== "string" || !/^[a-f0-9]{128}$/.test(request.installedDigest) ||
       !request.candidate || Object.keys(request.candidate).sort().join(",") !== "arch,version" ||
-      !versionParts(request.candidate.version, true) || !["arm64", "x64"].includes(request.candidate.arch) ||
+      !isBinaryVersion(request.candidate.version) || !["arm64", "x64"].includes(request.candidate.arch) ||
       typeof request.quarantine !== "string" || !validQuarantine(request.quarantine) ||
       (request.profile !== undefined && (typeof request.profile !== "string" || !path.isAbsolute(request.profile) ||
         path.normalize(request.profile) !== request.profile || request.profile.includes("\0")))) throw invalid();

@@ -54,6 +54,30 @@ test("release preflight rejects foreign URLs, CI filenames, missing metadata and
   ]) assert.throws(() => releaseAssets(invalid, target));
 });
 
+test("nightly releases require opt-in and stay subject to exact assets, manifests and increasing versions", () => {
+  const version = "0.1.7-nightly.20261204.10";
+  const tag_name = `v${version}`;
+  const download = `https://github.com/collection-of-things/emc2/releases/download/`;
+  const filename = `Emc2-${version}-win-x64.exe`;
+  const nightly = { ...release(), prerelease: true, tag_name, assets: [
+    { name: filename, size: bytes.length, browser_download_url: download + tag_name + "/" + filename },
+    { name: "latest.yml", size: 300, browser_download_url: download + tag_name + "/latest.yml" },
+  ] };
+  assert.throws(() => releaseAssets(nightly, target), /candidate/);
+  const select = (value: unknown, installed: string) => releaseAssets(value, { ...target, version: installed }, [download], "nightly");
+  const chosen = select(nightly, "0.1.7-nightly.20261204.9")!;
+  assert.equal(chosen.version, version);
+  assert.equal(select(nightly, "0.1.7"), null);
+  assert.equal(select(nightly, "0.1.7-nightly.20261204.11"), null);
+  assert.equal(select(nightly, version), null);
+  assert.throws(() => select({ ...nightly, prerelease: false }, target.version), /candidate/);
+  assert.throws(() => select({ ...nightly, tag_name: "nightly" }, target.version), /candidate/);
+  assert.throws(() => select({ ...nightly, assets: [{ ...nightly.assets[0], size: -1 }] }, target.version), /candidate/);
+  const files = [{ url: filename, size: bytes.length, sha512: digest }];
+  assert.equal(validateCandidate(chosen, manifest({ version, files })).sha512, digest);
+  assert.throws(() => validateCandidate(chosen, manifest({ version, files: [{ ...files[0], sha512: "not-a-checksum" }] })), /candidate/);
+});
+
 test("releases from the renamed canonical repository qualify, but one release cannot mix owners", () => {
   const moved = (asset: { browser_download_url: string }) => ({ ...asset, browser_download_url: asset.browser_download_url.replace("screen-devs/aggregate-mail", "collection-of-things/emc2") });
   const stale = (asset: { browser_download_url: string }) => ({ ...asset, browser_download_url: asset.browser_download_url.replace("screen-devs/aggregate-mail", preRenameSlug) });
@@ -630,6 +654,59 @@ function fixture(overrides: Partial<ConstructorParameters<typeof Updates>[0]> = 
 }
 type UpdaterCancellation = NonNullable<Awaited<ReturnType<NonNullable<ConstructorParameters<typeof Updates>[0]["cancellation"]>>>>;
 
+test("changing the saved channel invalidates an old offer and selects only that channel", async () => {
+  const stableApi = "https://api.github.com/repos/collection-of-things/emc2/releases/latest";
+  const nightlyApi = "https://api.github.com/repos/collection-of-things/emc2/releases?per_page=20&page=1";
+  const moved = { ...release(), assets: release().assets.map(item => ({
+    ...item, browser_download_url: item.browser_download_url.replace("screen-devs/aggregate-mail", "collection-of-things/emc2"),
+  })) };
+  const saved: string[] = [], urls: string[] = [];
+  const f = fixture({ channel: { initial: "stable", save: channel => saved.push(channel) }, read: async url => {
+    urls.push(url);
+    if (url === stableApi) return JSON.stringify(moved);
+    if (url === nightlyApi) return JSON.stringify([moved, { ...moved, prerelease: true, tag_name: "nightly" }]);
+    return manifest();
+  } });
+  assert.equal((await f.updates.command("check")).phase, "available");
+  assert.equal(urls[0], stableApi);
+  assert.deepEqual(await f.updates.setChannel("nightly"), { phase: "current", channel: "nightly" });
+  assert.equal(urls.at(-1), nightlyApi);
+  await f.updates.command("download");
+  assert.ok(!f.calls.includes("download"));
+  assert.equal((await f.updates.setChannel("stable")).phase, "available");
+  assert.deepEqual(saved, ["nightly", "stable"]);
+});
+
+test("a saved nightly preference checks only the canonical prerelease feed and validates the exact installer", async () => {
+  const version = "0.1.8-nightly.20261204.12", tag_name = `v${version}`;
+  const urls: string[] = [], nightlyApi = "https://api.github.com/repos/collection-of-things/emc2/releases?per_page=20&page=1";
+  const assetRoot = `https://github.com/collection-of-things/emc2/releases/download/${tag_name}/`;
+  const installer = `Emc2-${version}-win-x64.exe`;
+  const nightly = { ...release(), prerelease: true, tag_name, assets: [
+    { name: installer, size: bytes.length, browser_download_url: assetRoot + installer },
+    { name: "latest.yml", size: 300, browser_download_url: assetRoot + "latest.yml" },
+  ] };
+  let selected: string | undefined;
+  let driver: ReturnType<typeof fixture>["driver"];
+  const f = fixture({ channel: { initial: "nightly", save: () => assert.fail("already saved") },
+    read: async url => {
+      urls.push(url);
+      if (url === nightlyApi) return JSON.stringify([release(), nightly, { ...nightly, draft: true, tag_name: tag_name.replace(".12", ".99") }]);
+      assert.equal(url, assetRoot + "latest.yml");
+      return manifest({ version, files: [{ url: installer, size: bytes.length, sha512: digest }] });
+    },
+    create: async candidate => {
+      selected = candidate.asset.browser_download_url;
+      driver.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: candidate.info, versionInfo: candidate.info });
+      return driver;
+    },
+  });
+  driver = f.driver;
+  assert.deepEqual(await f.updates.command("check"), { phase: "available", version, channel: "nightly" });
+  assert.equal(selected, assetRoot + installer);
+  assert.deepEqual(urls, [nightlyApi, assetRoot + "latest.yml"]);
+});
+
 test("checks prefer the collection-of-things repository and fall back to the original one", async () => {
   const newApi = "https://api.github.com/repos/collection-of-things/emc2/releases/latest";
   const oldApi = "https://api.github.com/repos/screen-devs/aggregate-mail/releases/latest";
@@ -873,11 +950,14 @@ test("update IPC authenticates the main renderer frame and accepts only a comman
   registerUpdateIpc({ handle: (channel, handler) => { handlers.set(channel, handler); } }, () => contents, "http://127.0.0.1:32145", f.updates);
   const good = { sender: contents, senderFrame: contents.mainFrame };
   const command = handlers.get("update-command")!, state = handlers.get("update-state")!;
+  const channel = handlers.get("update-channel")!;
   assert.deepEqual(state(good), { phase: "idle" });
   for (const event of [{ sender: {}, senderFrame: contents.mainFrame }, { sender: contents, senderFrame: {} }])
     assert.throws(() => command(event, "check"), /rejected/);
   for (const args of [[], ["https://example.test"], ["check", "extra"], [{ command: "install" }]])
     assert.throws(() => command(good, ...args), /rejected/);
+  assert.throws(() => channel({ ...good, senderFrame: {} }, "nightly"), /rejected/);
+  for (const args of [[], ["preview"], ["nightly", "extra"]]) assert.throws(() => channel(good, ...args), /rejected/);
   assert.throws(() => state(good, "extra"));
   url = "https://example.test/"; assert.throws(() => command(good, "check"));
   url = "http://127.0.0.1:32145/foreign"; assert.throws(() => command(good, "check"));

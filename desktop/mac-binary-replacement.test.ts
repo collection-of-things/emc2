@@ -37,9 +37,14 @@ test("binary helper validates private sibling workspace, exact candidate, quaran
   const f = await fixture();
   try {
     if (process.platform !== "win32") assert.deepEqual(await validateBinaryReplacement(f.request, process.pid), f.request);
+    if (process.platform !== "win32") {
+      const nightly = { ...f.request, candidate: { ...candidate, version: "0.2.8-nightly.20261204.7" } };
+      assert.deepEqual(await validateBinaryReplacement(nightly, process.pid), nightly);
+    }
     for (const changes of [{ parent: process.pid + 1 }, { workspace: f.root }, { digest: "bad" }, { installedDigest: undefined },
       { installedDigest: "a".repeat(128) }, { quarantine: "" },
-      { candidate: { ...candidate, arch: "ia32" } }, { candidate: { ...candidate, url: "foreign" } }, { profile: "relative" }, { extra: true }])
+      { candidate: { ...candidate, arch: "ia32" } }, { candidate: { ...candidate, url: "foreign" } }, { candidate: { ...candidate, version: "0.2.8-preview.1" } },
+      { profile: "relative" }, { extra: true }])
       await assert.rejects(validateBinaryReplacement({ ...f.request, ...changes }, process.pid));
     if (process.platform !== "win32") {
       await chmod(f.workspace, 0o755); await assert.rejects(validateBinaryReplacement(f.request, process.pid));
