@@ -18,7 +18,7 @@
   },
   "typography": {
     "body": {
-      "fontFamily": "Inter Variable, Inter, -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif",
+      "fontFamily": "Katagami Sans, -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif",
       "fontSize": "14px",
       "lineHeight": 1.45
     },
