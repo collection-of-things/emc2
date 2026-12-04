@@ -3009,7 +3009,9 @@ Windows tray host and the existing Node mail API with no frontend. The GPUI
 window opens from **Open** or a left-click and exits on close; sync continues.
 Repeat launches open or focus the active preview. **Quit** holds scheduled
 and undo-delay entries for review, waits for admitted mail work, then stops
-the backend. The host retains the Electron singleton lock until shutdown
+the backend. Both window close and **Quit** confirm before discarding unsaved
+edits; **Keep editing** cancels either and leaves sync running.
+The host retains the Electron singleton lock until shutdown
 in profile mode. See [ADR 0159](adr/0159-gpui-preview-tray.md).
 The backend uses the normal desktop
 token and CSRF guards with a fresh encrypted synthetic profile; it does not

@@ -15,7 +15,9 @@ notification area without opening a window. Left-click its icon or use
 small Win32 host and one Node mail service stay running for sync. Launching
 again opens or focuses the existing tray's window without changing profiles.
 Use **Quit** in the tray menu to finish admitted mail work and release the
-profile. Unsent pending mail is held for review rather than sent at quit.
+profile. Both the window's close button and tray **Quit** ask before discarding
+unsaved edits. Choosing **Keep editing** leaves the window and service running.
+Unsent pending mail is held for review rather than sent at quit.
 
 The service runs on loopback with normal desktop-token and CSRF checks. Each
 window gets a fresh token and never receives the database key. With no
