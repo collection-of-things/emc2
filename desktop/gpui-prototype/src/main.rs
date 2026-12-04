@@ -220,7 +220,7 @@ fn toolbar_icon(
         focus,
         enabled,
         if enabled {
-            MUTED
+            theme::NAV_INK
         } else {
             theme::CONTROL_DISABLED
         },
@@ -240,7 +240,7 @@ fn toolbar_toggle(
         label,
         focus,
         true,
-        if active { ACCENT } else { MUTED },
+        if active { ACCENT } else { theme::NAV_INK },
     )
     .when(active, |button| button.bg(rgb(theme::ACCENT_WASH)))
 }
