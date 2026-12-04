@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
-import { nextReleaseVersion, nightlyVersionPattern, releaseTags } from "./release-version.mjs";
+import { nextReleaseVersion, nightlyVersionPattern } from "./release-version.mjs";
 
 const minimumGap = 6 * 60 * 60 * 1000;
 
@@ -20,6 +20,11 @@ export function nightlyDue(last, sha, now, git) {
   if (!last) return true;
   if (now - last.time < minimumGap) return false;
   return git.resolve(last.tag) !== sha && git.isAncestor(last.tag, sha);
+}
+
+export function mergedReleaseTags(cwd) {
+  return execFileSync("git", ["tag", "--list", "v[0-9]*", "--merged", "HEAD"], { cwd, encoding: "utf8" })
+    .trim().split(/\s+/).filter(Boolean);
 }
 
 export function nightlyVersion(current, tags, now, runNumber) {
@@ -49,7 +54,7 @@ if (import.meta.main) {
   const now = Date.now();
   if (nightlyDue(last, GITHUB_SHA, now, git)) {
     const { version } = JSON.parse(readFileSync("package.json", "utf8"));
-    appendFileSync(GITHUB_OUTPUT, `version=${nightlyVersion(version, releaseTags().tags, now, GITHUB_RUN_NUMBER)}\n`);
+    appendFileSync(GITHUB_OUTPUT, `version=${nightlyVersion(version, mergedReleaseTags(), now, GITHUB_RUN_NUMBER)}\n`);
   } else {
     console.log("No new commits since the last nightly, or the six-hour gap has not elapsed.");
   }

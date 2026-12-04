@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { latestNightly, nightlyDue, nightlyVersion } from "./nightly-release.mjs";
+import { latestNightly, mergedReleaseTags, nightlyDue, nightlyVersion } from "./nightly-release.mjs";
 import { releaseAssetNames } from "./prepare-release-assets.mjs";
 import { ciVersion } from "./set-build-version.mjs";
 
@@ -38,4 +42,19 @@ test("the version follows stable, shares updater manifests and is stamped only f
   assert.throws(() => ciVersion("0.1.5", { ...env, GITHUB_RUN_NUMBER: "9" }), /match this run/);
   assert.throws(() => ciVersion("0.1.5", { ...env, EMC2_BUILD_REF: "refs/heads/main" }), /commit SHA/);
   assert.deepEqual(releaseAssetNames(version), releaseAssetNames("0.1.8").map(name => name.replace("0.1.8", version)));
+});
+
+test("the version counts only stable tags in the built commit's history", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "emc2-nightly-tags-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd: dir, encoding: "utf8" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "older");
+  git("tag", "v0.1.7");
+  git("commit", "-q", "--allow-empty", "-m", "newer");
+  git("tag", "v0.1.8");
+  git("checkout", "-q", "HEAD~1");
+  const tags = mergedReleaseTags(dir);
+  assert.deepEqual(tags, ["v0.1.7"]);
+  assert.equal(nightlyVersion("0.1.5", tags, now, "8"), "0.1.8-nightly.20261204.8");
 });
