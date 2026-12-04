@@ -40,7 +40,8 @@ function build() {
 // Run one Windows measurement or native input action with a time limit.
 async function windows(action, client, args = []) {
   const { stdout } = await runCommand("powershell.exe", [
-    "-NoLogo", "-NoProfile", "-NonInteractive", "-File", path.join(home, "windows.ps1"),
+    "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", path.join(home, "windows.ps1"),
     "-Action", action, "-Client", String(client.pid), ...args,
   ], { windowsHide: true, timeout: 30_000 });
   return stdout.trim();
