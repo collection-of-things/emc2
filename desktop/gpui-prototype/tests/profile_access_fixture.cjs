@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
-const { existsSync, readFileSync } = require("node:fs");
+const { readFileSync, statSync } = require("node:fs");
 const path = require("node:path");
 
 const preferences = {
@@ -18,6 +18,7 @@ async function store(mode, profile) {
   process.env.MAIL_DATA_DIR = path.join(profile, "mail");
   process.env.MAIL_CONFIG_PATH = path.join(profile, "settings.env");
   process.env.MAIL_DESKTOP_TOKEN = randomBytes(32).toString("hex");
+  assertStore(profile);
   const { all, closeStore, put } = await import("../../../server/store.ts");
   try {
     if (mode === "seed-account") {
@@ -56,14 +57,29 @@ async function store(mode, profile) {
   }
 }
 
+function assertStore(profile) {
+  assert(statSync(path.join(profile, "mail", "mail.sqlite"), { throwIfNoEntry: false })?.isFile(),
+    "Electron did not create the database in the requested profile");
+}
+
+function useProfile(app) {
+  const switchPrefix = "--user-data-dir=";
+  const profile = process.argv.find(arg => arg.startsWith(switchPrefix))?.slice(switchPrefix.length);
+  assert(path.isAbsolute(profile ?? ""));
+  assert.equal(app.commandLine.getSwitchValue("user-data-dir"), profile);
+  app.setPath("userData", profile);
+  app.setPath("sessionData", profile);
+  assert.equal(app.getPath("userData"), profile);
+  return profile;
+}
+
 async function hold() {
   const { app, safeStorage } = require("electron");
-  const profile = app.commandLine.getSwitchValue("user-data-dir");
-  assert(path.isAbsolute(profile));
-  assert(existsSync(path.join(profile, "mail", "mail.sqlite")));
-  app.setPath("userData", profile);
-  assert(app.requestSingleInstanceLock());
+  const profile = useProfile(app);
+  app.setName("Emc²");
+  assert(app.requestSingleInstanceLock(), "Electron fixture could not acquire its singleton lock");
   await app.whenReady();
+  assertStore(profile);
   assert(safeStorage.isEncryptionAvailable());
   const key = safeStorage.decryptString(readFileSync(path.join(profile, "mail", "key.protected")));
   const mode = process.argv.includes("--verify-preview-draft") ? "verify-draft"
@@ -80,7 +96,7 @@ async function hold() {
   process.stdout.write(`PROFILE_LOCKED ${createHash("sha256").update(key).digest("hex")}\n`);
   process.stdin.resume();
   process.stdin.on("end", () => app.quit());
-  setTimeout(() => app.exit(2), 15000).unref();
+  setTimeout(() => app.exit(2), 60000).unref();
 }
 
 async function checkPreview(mode, executable) {
@@ -116,19 +132,40 @@ async function checkPreview(mode, executable) {
 }
 
 async function main() {
-  if (process.versions.electron) return hold();
+  if (process.versions.electron) {
+    if (!process.argv.includes("--check-startup")) return hold();
+    const { app } = require("electron");
+    useProfile(app);
+    app.setAppPath(path.resolve(__dirname, "../../.."));
+    const requestLock = app.requestSingleInstanceLock.bind(app);
+    app.requestSingleInstanceLock = (...args) => {
+      const acquired = requestLock(...args);
+      if (!acquired) process.stdout.write("PROFILE_LOCK_REFUSED\n");
+      return acquired;
+    };
+    require(app.getAppPath());
+    return;
+  }
   const [, , mode, argument, profileArg] = process.argv;
   if (["seed", "read", "seed-account", "verify-draft"].includes(mode)) return store(mode, argument);
   if (mode === "launch-preview" || mode === "launch-preview-busy") return checkPreview(mode, argument);
   assert.equal(mode, "startup");
   assert(["refused", "opened"].includes(argument));
   assert(profileArg?.startsWith("--user-data-dir="));
-  const result = spawnSync(require("electron"), [".", "--check-startup", profileArg], {
+  const profile = profileArg.slice("--user-data-dir=".length);
+  assert(path.isAbsolute(profile));
+  const result = spawnSync(require("electron"), [__filename, "--check-startup", profileArg], {
     encoding: "utf8", timeout: 60000, windowsHide: true,
   });
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  const opened = result.stdout.split(/\r?\n/).some(line => line.includes('"startup":"passed"'));
-  assert.equal(opened, argument === "opened", result.stdout);
+  const lines = result.stdout.split(/\r?\n/);
+  const receipt = lines.find(line => line.startsWith('{"startup":"passed"'));
+  assert.equal(lines.includes("PROFILE_LOCK_REFUSED"), argument === "refused", result.stdout);
+  assert.equal(Boolean(receipt), argument === "opened", result.stdout);
+  if (argument === "opened") {
+    assert.equal(JSON.parse(receipt).database, "opened");
+    assertStore(profile);
+  }
 }
 
 main().catch(error => {

@@ -81,11 +81,12 @@ Run the Windows checks from the prototype directory:
 ```powershell
 cargo check --locked
 cargo test --locked
-cargo test --locked --test profile_access -- --ignored --nocapture
+cargo test --locked --test profile_access -- --ignored --nocapture --test-threads=1
 ```
 
 The last command needs `npm ci` and `npm run build` from the repository root
-and a Windows desktop session. It runs the production Electron startup check
+and a Windows desktop session. It runs serially because Electron and the
+profile preview both use loopback port 32145. It runs the production Electron startup check
 with a fresh temporary `--user-data-dir`, verifies lock exclusion in both
 directions, compares the resolved key with Electron's key without printing
 either, reads an encrypted synthetic record through the Node API, checks that

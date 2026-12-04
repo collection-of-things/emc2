@@ -1707,6 +1707,8 @@ singleton lock. Pass `--profile` to opt into the current Windows user's
 existing Emc² store with Electron closed. The service reads connection settings
 without migrating or cleaning them; the default preview remains synthetic.
 See [ADR 0152](adr/0152-windows-preview-profile-access.md) for the format and lock contract.
+Run the ignored Windows acceptance cases serially; their disposable profiles
+are separate, but their production startup checks both bind port 32145.
 
 ## Send outcomes
 
