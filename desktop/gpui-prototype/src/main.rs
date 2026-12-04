@@ -1943,7 +1943,7 @@ impl Inbox {
     }
 
     /// Shows the current body or a loading or empty state.
-    fn reader(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn reader(&mut self, list_width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match (self.open, &self.snapshot) {
             (Some(row), Some(snapshot)) => {
                 let message = &snapshot.messages[self.rows[row]];
@@ -2073,6 +2073,10 @@ impl Inbox {
                 .child("Open a message to read it here."),
         };
         let inline = self.compose_inline().then(|| self.compose_pane(window, cx));
+        let inline_width = (window.viewport_size().width
+            - list_width
+            - px(theme::SIDEBAR_WIDTH + theme::SPLITTER_WIDTH + 2. * theme::READER_INSET))
+        .clamp(px(0.), px(theme::READER_MEASURE));
         div().flex_1().min_w_0().min_h_0().bg(rgb(PANE)).child(
             div()
                 .id("reader")
@@ -2088,8 +2092,9 @@ impl Inbox {
                 .when_some(inline, |reader, inline| {
                     reader.child(
                         div()
-                            .w_full()
-                            .max_w(px(theme::READER_MEASURE))
+                            .w(inline_width)
+                            .max_w_full()
+                            .min_w_0()
                             .flex_none()
                             .child(inline),
                     )
@@ -2226,7 +2231,7 @@ impl Render for Inbox {
                     .child(self.mail_controls(true, cx))
                     .child(self.reader_navigation(cx));
             }
-            reader.child(self.reader(window, cx))
+            reader.child(self.reader(list_width, window, cx))
         } else {
             div()
         };
