@@ -9,6 +9,13 @@ Inbox categories and the Inbox and Drafts counts use the existing snapshot.
 New message floats above the list; Drafts opens saved drafts and Outbox for
 all accounts in the same card. Rows show the account address or a numbered
 label in Privacy. The Sync icon lives beside the account count and sync status.
+The top bar keeps history beside cached-mail search with its `/` shortcut hint,
+then Commands and Filters, with Privacy and Images at the right. The preview
+does not expose Electron's application updater; Sync refreshes mail, not the
+app.
+The reader's action and navigation rows, message-header Pin and Reply icons,
+and bottom Reply and Forward buttons use the toolbar's rounded hover, accent
+focus, and tooltip treatment with high-contrast control outlines.
 Date groups and reader timestamps are hidden in Privacy, and the reader
 masks recipient addresses. Trash opens a separate confirmation; Tab stays
 inside it and Escape cancels.
@@ -20,8 +27,32 @@ visible when the list switches to taller cards.
 
 ## GPUI preview compose and Outbox
 
-Use **New message** or `c` to write a plain-text synthetic message.
-The three fields use GPUI's platform text input for typing and IME, with
+The controls preview searches cached mail with `/`. `Ctrl+K` opens Commands,
+including selected-email actions with shortcut hints and disabled reasons.
+The native preview uses the
+same service as Electron for batch actions, pins and forwards. Select all
+selects at most 200 visible messages. The compose card supports attachment
+uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
+[ADR 0157](adr/0157-native-preview-mail-controls.md) for scope and differences.
+Active search reruns when the mail cursor changes. During the undo delay,
+**Undo send** in the compose status or on the matching Outbox row removes
+the pending entry and restores the draft without replacing unsaved edits.
+The synthetic service dispatches scheduled sends without network access.
+Send later offers tomorrow or Monday at 9 AM and a custom local date and
+time (YYYY-MM-DDTHH:MM). Undo delay defaults to 10 seconds and the dropdown
+can set Off, 5 seconds, 10 seconds or 30 seconds. Replies start below the open message
+and can expand into a window; forwards and new messages float over the list.
+The native composer stores styles as text ranges, updates them through text
+edits and IME, and generates the paired HTML and plain body when saving.
+Reopening a draft rebuilds editable ranges; an unchanged body keeps its
+original saved representation. Blank lines around quotes and lists survive
+that round trip. Editing linked text updates its destination or removes the
+link if the new text is not an allowed URL.
+Quotes and lists render a gutter beside the editable text; the markers are
+not included in selection, clipboard or IME offsets.
+
+Use **New message** or `c` to write a synthetic message.
+The fields use GPUI's platform text input for typing and IME, with
 grapheme-aware selection and caret movement. Save draft and Send wait
 for the focused field's IME composition to end. Leaving a field with an open
 Windows IME commits the marked text and cancels the IME session. The window

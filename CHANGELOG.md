@@ -21,16 +21,30 @@ unversioned history without treating it as a release record.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
 - The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
 - The native Graphite preview adds icon navigation and Privacy/Image controls, full-width date-grouped mail, reader metadata and icon actions, a floating composer, and a keyboard-accessible Trash confirmation.
+- The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 - Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
 
 ### Changed
+
+- Refined the GPUI preview toolbar and sidebar logo, increased control contrast, and kept mail sync in the sidebar footer.
+- Matched the GPUI reader actions to the toolbar with high-contrast outlines, rounded hover states, focus rings, and tooltips.
+
+- The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
 
 - New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar.
 - The landing page names GitHub as the single source repository: the header, footer, download note and FAQ no longer mention or link git.cafe.
 
 ### Fixed
 
+- GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
+
+- Commands in the GPUI preview lets typed text reach its search field, and the undo-delay dropdown includes 30 seconds.
+
+- The GPUI preview refreshes active searches when cached mail changes, quotes formatted mail, and no longer carries discard confirmation between drafts. Successive formatting preserves earlier styles, and synthetic scheduled sends dispatch when due. Undo send returns a queued message to Drafts before submission.
+- The GPUI composer keeps styles through text edits and draft reopen, and adjacent quotes save with a single line break.
+- The GPUI composer preserves blank lines around quotes and lists and updates link destinations when the URL text changes.
+- Pasting text that ends with a newline over the last list item in the GPUI composer no longer adds an empty item.
 - GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
 - GPUI Drafts now shows saved drafts and Outbox entries across all accounts, labelled by account.
 

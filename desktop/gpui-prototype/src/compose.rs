@@ -1,10 +1,38 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Content {
     pub to: Vec<String>,
     pub subject: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cc: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bcc: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_reply_to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub filename: String,
+    pub content_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -21,20 +49,11 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub fn is_plain(&self) -> bool {
-        !self.extra.keys().any(|key| {
-            matches!(
-                key.as_str(),
-                "cc" | "bcc"
-                    | "html"
-                    | "attachments"
-                    | "inReplyTo"
-                    | "threadId"
-                    | "references"
-                    | "invitation"
-                    | "calendarContext"
-            )
-        })
+    pub fn is_supported(&self) -> bool {
+        !self
+            .extra
+            .keys()
+            .any(|key| matches!(key.as_str(), "invitation" | "calendarContext"))
     }
 }
 
@@ -65,6 +84,20 @@ pub struct Outbox {
     pub source_draft_id: String,
     pub state: Delivery,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub due_at: u64,
+    #[serde(default)]
+    pub review: bool,
+    pub scheduled_for: Option<u64>,
+}
+
+impl Outbox {
+    pub fn can_undo_send(&self, now: u64) -> bool {
+        self.state == Delivery::Pending
+            && !self.review
+            && self.scheduled_for.is_none()
+            && self.due_at > now
+    }
 }
 
 pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static str> {
@@ -90,6 +123,23 @@ pub fn draft_outbox_status(draft: &Draft, outbox: &[Outbox]) -> Option<&'static 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn undo_is_only_available_during_the_unscheduled_send_delay() {
+        let entry = |state, review, scheduled_for| {
+            serde_json::from_value::<Outbox>(json!({
+                "id": "send", "accountId": "account", "sourceDraftId": "draft",
+                "state": state, "review": review, "scheduledFor": scheduled_for, "dueAt": 5000,
+            }))
+            .unwrap()
+        };
+        let pending = entry("pending", false, None);
+        assert!(pending.can_undo_send(4999));
+        assert!(!pending.can_undo_send(5000));
+        assert!(!entry("pending", true, None).can_undo_send(4999));
+        assert!(!entry("pending", false, Some(5000)).can_undo_send(4999));
+        assert!(!entry("submitting", false, None).can_undo_send(4999));
+    }
 
     #[test]
     fn draft_listing_loads_each_account_and_preserves_its_identity() {
@@ -145,6 +195,7 @@ mod tests {
 #[derive(Deserialize)]
 pub(crate) struct QueueReceipt {
     pub queued: bool,
+    pub entry: Outbox,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -182,6 +233,8 @@ pub(crate) struct Enqueue<'a> {
     pub source_draft_id: &'a str,
     pub source_revision: u64,
     pub payload: Payload<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule_at: Option<u64>,
 }
 
 #[derive(Serialize)]

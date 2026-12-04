@@ -1,7 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { composeMarkup, validComposeMarkup, plainComposeHtml, changeComposeText, COMPOSE_HTML_LIMIT } from "../shared/compose-content";
 
+test("native formatting fixtures use the same HTML and text as composeMarkup", () => {
+  const fixtures = JSON.parse(readFileSync(new URL("../desktop/gpui-prototype/compose-markup-fixtures.json", import.meta.url), "utf8"));
+  for (const [name, fixture] of Object.entries(fixtures) as [string, { html: string; body: string }][]) {
+    assert.deepEqual(composeMarkup(fixture.html), fixture, name);
+  }
+});
 test("outbound formatting has a canonical safe subset and faithful text alternative", () => {
   const content = composeMarkup('<p><b>Hello</b> <i>team</i> <u>today</u></p><ul><li>First</li><li>Second</li></ul><blockquote>Quoted</blockquote><a href="https://example.com/">Details</a>');
   assert.equal(content.html, '<p><strong>Hello</strong> <em>team</em> <u>today</u></p><ul><li>First</li><li>Second</li></ul><blockquote>Quoted</blockquote><a href="https://example.com/">Details</a>');

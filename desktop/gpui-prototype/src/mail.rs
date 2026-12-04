@@ -87,16 +87,42 @@ pub struct Summary {
     pub account_id: String,
     pub content_version: String,
     pub sender: String,
+    pub address: Option<String>,
+    pub reply_to: Option<String>,
+    pub message_id: Option<String>,
+    pub thread_id: Option<String>,
+    pub references: Option<Vec<String>>,
     pub to: Option<String>,
     pub subject: String,
     pub preview: String,
     pub date: u64,
     pub unread: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub relevance: u8,
     pub archived: bool,
     pub snoozed_until: Option<u64>,
     pub direction: Option<String>,
     pub inbox_tab: String,
     pub handled: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct SearchResult {
+    matches: Vec<SearchMatch>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum SearchMatch {
+    #[serde(rename_all = "camelCase")]
+    Mail {
+        id: String,
+        account_id: String,
+    },
+    Draft,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,6 +201,9 @@ impl MailView {
     }
 
     pub fn allows(self, mail: &Summary, action: MailAction, now: u64) -> bool {
+        if matches!(action, MailAction::Pin | MailAction::Unpin) {
+            return mail.pinned == matches!(action, MailAction::Unpin);
+        }
         if mail.direction.as_deref() == Some("sent") {
             return matches!(action, MailAction::Trash);
         }
@@ -187,6 +216,7 @@ impl MailView {
             MailAction::Read => mail.unread,
             MailAction::Unread => !mail.unread,
             MailAction::Trash => true,
+            MailAction::Pin | MailAction::Unpin => unreachable!(),
         }
     }
 }
@@ -201,6 +231,8 @@ pub enum MailAction {
     Snooze { until: u64 },
     Unsnooze,
     Trash,
+    Pin,
+    Unpin,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -224,7 +256,7 @@ struct BatchResult {
 
 #[derive(Serialize)]
 struct BatchAction<'a> {
-    items: [BatchItem<'a>; 1],
+    items: Vec<BatchItem<'a>>,
     operation: MailAction,
 }
 
@@ -244,6 +276,49 @@ struct BatchItemResult {
 }
 
 impl MailApi {
+    pub fn batch(
+        &self,
+        csrf: &str,
+        targets: &[(String, String)],
+        operation: MailAction,
+    ) -> Result<usize> {
+        let response: BatchResult = self.write(
+            "POST",
+            "messages/batch",
+            csrf,
+            &BatchAction {
+                items: targets
+                    .iter()
+                    .map(|(id, account_id)| BatchItem { id, account_id })
+                    .collect(),
+                operation,
+            },
+        )?;
+        let done = response
+            .results
+            .into_iter()
+            .filter(|entry| entry.status == "done")
+            .map(|entry| (entry.id, entry.account_id))
+            .collect::<HashSet<_>>();
+        Ok(targets
+            .iter()
+            .filter(|identity| done.contains(*identity))
+            .count())
+    }
+    pub fn search(&self, query: &str) -> Result<HashSet<(String, String)>> {
+        let result: SearchResult = self.get("messages/search", &[("query", query)])?;
+        if let Some(error) = result.error {
+            return Err(error.into());
+        }
+        Ok(result
+            .matches
+            .into_iter()
+            .filter_map(|entry| match entry {
+                SearchMatch::Mail { id, account_id } => Some((account_id, id)),
+                SearchMatch::Draft => None,
+            })
+            .collect())
+    }
     pub fn drafts(&self, accounts: &[String]) -> Result<Vec<crate::compose::DraftSummary>> {
         crate::compose::collect_drafts(accounts, |account| {
             self.get(&draft_route(account, None)?, &[])
@@ -275,7 +350,12 @@ impl MailApi {
         }
     }
 
-    pub fn queue_draft(&self, csrf: &str, draft: &crate::compose::Draft) -> Result<()> {
+    pub fn queue_draft(
+        &self,
+        csrf: &str,
+        draft: &crate::compose::Draft,
+        schedule_at: Option<u64>,
+    ) -> Result<crate::compose::Outbox> {
         let receipt: crate::compose::QueueReceipt = self.write(
             "POST",
             "send",
@@ -283,6 +363,7 @@ impl MailApi {
             &crate::compose::Enqueue {
                 source_draft_id: &draft.id,
                 source_revision: draft.revision,
+                schedule_at,
                 payload: crate::compose::Payload {
                     account_id: &draft.account_id,
                     content: &draft.content,
@@ -290,14 +371,98 @@ impl MailApi {
             },
         )?;
         if receipt.queued {
-            Ok(())
+            Ok(receipt.entry)
         } else {
             Err("Queue acknowledgement missing.".into())
         }
     }
 
+    pub fn forward(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.write(
+            "POST",
+            &format!("{}/forward", message_route(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+
+    pub fn delete_draft(
+        &self,
+        csrf: &str,
+        draft: &crate::compose::Draft,
+    ) -> Result<serde_json::Value> {
+        self.write(
+            "DELETE",
+            &draft_route(&draft.account_id, Some(&draft.id))?,
+            csrf,
+            &serde_json::json!({"revision": draft.revision}),
+        )
+    }
+
+    pub fn preferences(&self) -> Result<serde_json::Value> {
+        self.get("compose-preferences", &[])
+    }
+
+    pub fn reschedule(&self, csrf: &str, id: &str, at: u64) -> Result<serde_json::Value> {
+        self.write(
+            "POST",
+            &format!("outbox/{}/reschedule", segment(id)?),
+            csrf,
+            &serde_json::json!({"at": at}),
+        )
+    }
+
+    pub fn upload(
+        &self,
+        csrf: &str,
+        account: &str,
+        path: &std::path::Path,
+        remaining: u64,
+    ) -> Result<crate::compose::Attachment> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        if !file.metadata()?.is_file() || size > remaining {
+            return Err("Attachments must be regular files and total at most 25 MiB.".into());
+        }
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Unsupported filename.")?;
+        let mut bytes = Vec::new();
+        file.take(size + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != size {
+            return Err("The selected file changed while it was being read.".into());
+        }
+        Ok(self
+            .client
+            .post(format!(
+                "http://127.0.0.1:{}/api/accounts/{}/attachments",
+                self.port,
+                segment(account)?
+            ))
+            .header("X-Desktop-Token", &self.token)
+            .header("X-CSRF-Token", csrf)
+            .header("Content-Type", "application/octet-stream")
+            .query("filename", filename)
+            .query("contentType", attachment_type(path))
+            .send(&bytes[..])?
+            .body_mut()
+            .with_config()
+            .limit(8192)
+            .read_json()?)
+    }
+
     pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
         self.get("outbox", &[])
+    }
+    pub fn undo_send(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.write(
+            "POST",
+            &format!("outbox/{id}/edit"),
+            csrf,
+            &serde_json::json!({}),
+        )
     }
     pub fn act(
         &self,
@@ -306,7 +471,10 @@ impl MailApi {
         account_id: &str,
         action: MailAction,
     ) -> Result<ActionReceipt> {
-        if matches!(action, MailAction::Snooze { .. } | MailAction::Unsnooze) {
+        if matches!(
+            action,
+            MailAction::Snooze { .. } | MailAction::Unsnooze | MailAction::Pin | MailAction::Unpin
+        ) {
             return self.write("PATCH", &message_route(id)?, csrf, &action);
         }
         let response: BatchResult = self.write(
@@ -314,7 +482,7 @@ impl MailApi {
             "messages/batch",
             csrf,
             &BatchAction {
-                items: [BatchItem { id, account_id }],
+                items: vec![BatchItem { id, account_id }],
                 operation: action,
             },
         )?;
@@ -508,6 +676,26 @@ impl MailApi {
             .with_config()
             .limit(12 * 1024 * 1024)
             .read_json()?)
+    }
+}
+
+fn attachment_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
     }
 }
 
