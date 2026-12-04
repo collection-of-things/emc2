@@ -7,7 +7,14 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Mutex, MutexGuard},
 };
+
+// Both acceptance cases launch Electron's production startup check on port 32145.
+fn acceptance_run() -> MutexGuard<'static, ()> {
+    static ACCEPTANCE: Mutex<()> = Mutex::new(());
+    ACCEPTANCE.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 fn command(program: impl AsRef<std::ffi::OsStr>, repo: &Path) -> Command {
     let mut child = Command::new(program);
@@ -36,6 +43,7 @@ fn profile_arg(profile: &Path) -> std::ffi::OsString {
 
 fn startup(repo: &Path, fixture: &Path, profile: &Path, expected: &str) {
     let output = command("node.exe", repo)
+        .env("APPDATA", profile.parent().unwrap())
         .arg(fixture)
         .args(["startup", expected])
         .arg(profile_arg(profile))
@@ -46,6 +54,13 @@ fn startup(repo: &Path, fixture: &Path, profile: &Path, expected: &str) {
         "Electron startup check ({expected}): {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+fn marker(stdout: impl io::Read, prefix: &str) -> Option<String> {
+    BufReader::new(stdout)
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix(prefix).map(str::to_owned))
 }
 
 fn checksums(profile: &Path) -> Vec<Option<[u8; 32]>> {
@@ -68,26 +83,25 @@ fn checksums(profile: &Path) -> Vec<Option<[u8; 32]>> {
 #[test]
 #[ignore = "requires npm ci, npm run build, and a Windows desktop session"]
 fn electron_profile_round_trip() {
+    let _run = acceptance_run();
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo = crate_dir.join("../..");
     let fixture = crate_dir.join("tests/profile_access_fixture.cjs");
-    let profile = tempfile::tempdir().unwrap();
-    let path = profile.path();
+    let appdata = tempfile::tempdir().unwrap();
+    let path = &appdata.path().join("Emc²");
+    fs::create_dir(path).unwrap();
     startup(&repo, &fixture, path, "opened");
     println!("Electron created and opened the isolated encrypted profile.");
 
     let mut electron = command(repo.join("node_modules/electron/dist/electron.exe"), &repo)
+        .env("APPDATA", appdata.path())
         .arg(&fixture)
         .arg(profile_arg(path))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let stdout = BufReader::new(electron.stdout.take().unwrap());
-    let expected_digest = stdout
-        .lines()
-        .map_while(Result::ok)
-        .find_map(|line| line.strip_prefix("PROFILE_LOCKED ").map(str::to_owned));
+    let expected_digest = marker(electron.stdout.take().unwrap(), "PROFILE_LOCKED ");
     let exclusion = expected_digest.as_ref().map(|_| ProfileLock::acquire(path));
     drop(electron.stdin.take());
     assert!(
@@ -95,7 +109,11 @@ fn electron_profile_round_trip() {
         "Electron fixture did not exit cleanly"
     );
     let expected_digest = expected_digest.expect("Electron fixture not ready");
-    assert!(matches!(exclusion, Some(Err(ProfileError::InUse))));
+    match exclusion {
+        Some(Err(ProfileError::InUse)) => {}
+        Some(Err(error)) => panic!("Expected singleton lock refusal, got: {error}"),
+        _ => panic!("Rust acquired the singleton lock while Electron held it"),
+    }
     println!("Rust refused the profile while Electron held its singleton lock.");
 
     let lock = ProfileLock::acquire(path).unwrap();
@@ -182,11 +200,13 @@ fn electron_profile_round_trip() {
 #[test]
 #[ignore = "requires npm ci, npm run build, and a Windows desktop session"]
 fn opt_in_service_shares_electrons_disposable_profile() {
+    let _run = acceptance_run();
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/profile_access_fixture.cjs");
     let appdata = tempfile::tempdir().unwrap();
     let profile = appdata.path().join("Emc²");
+    fs::create_dir(&profile).unwrap();
     startup(&repo, &fixture, &profile, "opened");
     let mut electron = command(repo.join("node_modules/electron/dist/electron.exe"), &repo)
         .env("APPDATA", appdata.path())
@@ -197,10 +217,14 @@ fn opt_in_service_shares_electrons_disposable_profile() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut electron_stdout = BufReader::new(electron.stdout.take().unwrap());
-    let mut ready = String::new();
-    electron_stdout.read_line(&mut ready).unwrap();
-    assert!(ready.starts_with("PROFILE_LOCKED "));
+    let ready = marker(electron.stdout.take().unwrap(), "PROFILE_LOCKED ");
+    if ready.is_none() {
+        drop(electron.stdin.take());
+        panic!(
+            "Electron fixture not ready (exit: {})",
+            electron.wait().unwrap()
+        );
+    }
     let broker = env!("CARGO_BIN_EXE_emc2-gpui-prototype");
     let response = command("node.exe", &repo)
         .env("APPDATA", appdata.path())
@@ -212,7 +236,8 @@ fn opt_in_service_shares_electrons_disposable_profile() {
     assert!(electron.wait().unwrap().success());
     assert!(
         response.status.success(),
-        "GPUI accepted Electron's locked profile"
+        "GPUI did not report Electron's profile as locked: {}",
+        String::from_utf8_lossy(&response.stderr)
     );
 
     fs::write(
@@ -221,6 +246,7 @@ fn opt_in_service_shares_electrons_disposable_profile() {
     )
     .unwrap();
     let before = checksums(&profile);
+    assert!(before[..4].iter().all(Option::is_some));
     let mut preview = command("node.exe", &repo)
         .env("APPDATA", appdata.path())
         .arg(&fixture)
@@ -229,15 +255,18 @@ fn opt_in_service_shares_electrons_disposable_profile() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    ready.clear();
-    BufReader::new(preview.stdout.take().unwrap())
-        .read_line(&mut ready)
-        .unwrap();
+    let ready = marker(preview.stdout.take().unwrap(), "PREVIEW_DRAFT_SAVED");
+    if ready.as_deref() != Some("") {
+        drop(preview.stdin.take());
+        panic!(
+            "GPUI fixture did not save the draft (exit: {})",
+            preview.wait().unwrap()
+        );
+    }
     let locked = matches!(ProfileLock::acquire(&profile), Err(ProfileError::InUse));
     startup(&repo, &fixture, &profile, "refused");
     drop(preview.stdin.take());
     assert!(preview.wait().unwrap().success());
-    assert_eq!(ready.trim(), "PREVIEW_DRAFT_SAVED");
     assert!(locked);
     assert_eq!(checksums(&profile)[..3], before[..3]);
     println!(
