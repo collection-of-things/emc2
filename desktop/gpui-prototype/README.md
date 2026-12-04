@@ -118,7 +118,9 @@ The tray test needs `npm ci`, a logged-in Windows desktop with Explorer and
 port 32145 free for a dummy Electron listener. It uses a synthetic profile,
 checks that its service starts on a different port, checks the authenticated
 listener stays online when the frontend process exits, checks second-launch
-handoff, and waits for the tray and service to stop. For a manual tray check,
+handoff, and waits for the tray and service to stop. The fixture puts the
+synthetic profile in its own temporary directory and requests tray shutdown
+before cleanup if an assertion fails. For a manual tray check,
 start without `--profile`, open from the tray, close the window, confirm
 `emc2-gpui-prototype.exe` exits in Task Manager, reopen from the tray and use
 **Quit**. Then check that `emc2-preview-tray.exe` and its Node service exited.

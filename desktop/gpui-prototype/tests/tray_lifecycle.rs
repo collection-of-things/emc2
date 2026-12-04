@@ -70,6 +70,21 @@ struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let tray = tray_window();
+            let mut pid = 0;
+            if !tray.is_null()
+                && unsafe { GetWindowThreadProcessId(tray, &mut pid) } != 0
+                && pid == self.0.id()
+                && unsafe { PostMessageW(tray, WM_CLOSE, 0, 0) } != 0
+            {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    if matches!(self.0.try_wait(), Ok(Some(_))) {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
@@ -114,9 +129,12 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
         process.envs(env::vars_os().filter(|(name, _)| {
             matches!(
                 name.to_string_lossy().to_ascii_uppercase().as_str(),
-                "PATH" | "SYSTEMROOT" | "WINDIR" | "COMSPEC" | "TEMP" | "TMP" | "USERPROFILE"
+                "PATH" | "SYSTEMROOT" | "WINDIR" | "COMSPEC" | "USERPROFILE"
             )
         }));
+        process
+            .env("TEMP", disposable.path())
+            .env("TMP", disposable.path());
         Process(
             process
                 .args([
@@ -182,7 +200,10 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
     until("closed frontend process did not exit", || {
         (unsafe { WaitForSingleObject(first.handle, 0) } == WAIT_OBJECT_0).then_some(())
     });
-    assert!(protected_listener(address), "the service stopped with the window");
+    assert!(
+        protected_listener(address),
+        "the service stopped with the window"
+    );
 
     let mut reopen = launch(Stdio::null());
     assert!(
@@ -205,4 +226,7 @@ fn synthetic_tray_hides_reopens_hands_off_and_stops_service() {
     );
     assert!(frontend_window().is_none());
     assert!(TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err());
+    disposable
+        .close()
+        .expect("remove the disposable tray profile");
 }
