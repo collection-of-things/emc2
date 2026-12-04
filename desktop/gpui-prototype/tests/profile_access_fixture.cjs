@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { createHash, randomBytes } = require("node:crypto");
+const { once } = require("node:events");
 const { readFileSync, statSync } = require("node:fs");
+const { createServer } = require("node:net");
 const path = require("node:path");
 
 const preferences = {
@@ -93,10 +95,27 @@ async function hold() {
     app.quit();
     return;
   }
+  const releasePipe = process.env.EMC2_FIXTURE_RELEASE_PIPE;
+  assert(releasePipe, "Missing Electron fixture release pipe");
+  const releaseLine = "RELEASE_PROFILE\n";
+  const release = createServer(socket => {
+    let received = "";
+    socket.setEncoding("utf8");
+    socket.on("error", () => socket.destroy());
+    socket.on("data", chunk => {
+      received += chunk;
+      if (received === releaseLine) {
+        socket.destroy();
+        release.close();
+        app.quit();
+      } else if (!releaseLine.startsWith(received)) {
+        socket.destroy();
+      }
+    });
+  });
+  release.listen(releasePipe);
+  await once(release, "listening");
   process.stdout.write(`PROFILE_LOCKED ${createHash("sha256").update(key).digest("hex")}\n`);
-  process.stdin.resume();
-  process.stdin.on("end", () => app.quit());
-  setTimeout(() => app.exit(2), 60000).unref();
 }
 
 async function checkPreview(mode, executable) {

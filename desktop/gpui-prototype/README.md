@@ -94,6 +94,9 @@ missing or damaged key material leaves file hashes unchanged, and reopens the
 profile in Electron. It also starts the opt-in service against a disposable
 `APPDATA`, saves a synthetic draft through the GPUI API, checks the three
 protected settings files byte-for-byte, and reads back the draft under Electron.
+The Electron fixture releases its lock only on a command over a dedicated
+pipe. The test checks that Electron is alive and still holds the lock before
+and after the GPUI refusal.
 Do not run it against an existing user profile.
 
 ## Windows result

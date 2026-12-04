@@ -5,8 +5,9 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Mutex, MutexGuard},
 };
 
@@ -63,6 +64,75 @@ fn marker(stdout: impl io::Read, prefix: &str) -> Option<String> {
         .find_map(|line| line.strip_prefix(prefix).map(str::to_owned))
 }
 
+struct ElectronLockHolder {
+    child: Child,
+    release_pipe: PathBuf,
+}
+
+impl ElectronLockHolder {
+    fn start(repo: &Path, fixture: &Path, profile: &Path, seed_account: bool) -> (Self, String) {
+        let appdata = profile.parent().unwrap();
+        let release_pipe = PathBuf::from(format!(
+            r"\\.\pipe\emc2-profile-fixture-{}-{}",
+            std::process::id(),
+            appdata.file_name().unwrap().to_string_lossy()
+        ));
+        let mut electron = command(repo.join("node_modules/electron/dist/electron.exe"), repo);
+        electron
+            .env("APPDATA", appdata)
+            .env("EMC2_FIXTURE_RELEASE_PIPE", &release_pipe)
+            .arg(fixture)
+            .arg(profile_arg(profile))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        if seed_account {
+            electron.arg("--seed-preview-account");
+        }
+        let mut holder = Self {
+            child: electron.spawn().unwrap(),
+            release_pipe,
+        };
+        let digest = marker(holder.child.stdout.as_mut().unwrap(), "PROFILE_LOCKED ")
+            .expect("Electron fixture not ready");
+        (holder, digest)
+    }
+
+    fn assert_holds(&mut self, profile: &Path, phase: &str) {
+        assert_eq!(
+            self.child.try_wait().unwrap(),
+            None,
+            "Electron fixture exited {phase}"
+        );
+        match ProfileLock::acquire(profile) {
+            Err(ProfileError::InUse) => {}
+            Err(error) => panic!("Expected singleton lock refusal {phase}, got: {error}"),
+            Ok(_) => panic!("Rust acquired the singleton lock {phase} while Electron was alive"),
+        }
+    }
+
+    fn release(mut self) {
+        let mut pipe = fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&self.release_pipe)
+            .unwrap();
+        pipe.write_all(b"RELEASE_PROFILE\n").unwrap();
+        assert!(
+            self.child.wait().unwrap().success(),
+            "Electron fixture did not exit cleanly"
+        );
+    }
+}
+
+impl Drop for ElectronLockHolder {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 fn checksums(profile: &Path) -> Vec<Option<[u8; 32]>> {
     [
         "mail/key.protected",
@@ -93,27 +163,9 @@ fn electron_profile_round_trip() {
     startup(&repo, &fixture, path, "opened");
     println!("Electron created and opened the isolated encrypted profile.");
 
-    let mut electron = command(repo.join("node_modules/electron/dist/electron.exe"), &repo)
-        .env("APPDATA", appdata.path())
-        .arg(&fixture)
-        .arg(profile_arg(path))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let expected_digest = marker(electron.stdout.take().unwrap(), "PROFILE_LOCKED ");
-    let exclusion = expected_digest.as_ref().map(|_| ProfileLock::acquire(path));
-    drop(electron.stdin.take());
-    assert!(
-        electron.wait().unwrap().success(),
-        "Electron fixture did not exit cleanly"
-    );
-    let expected_digest = expected_digest.expect("Electron fixture not ready");
-    match exclusion {
-        Some(Err(ProfileError::InUse)) => {}
-        Some(Err(error)) => panic!("Expected singleton lock refusal, got: {error}"),
-        _ => panic!("Rust acquired the singleton lock while Electron held it"),
-    }
+    let (mut electron, expected_digest) = ElectronLockHolder::start(&repo, &fixture, path, false);
+    electron.assert_holds(path, "before release");
+    electron.release();
     println!("Rust refused the profile while Electron held its singleton lock.");
 
     let lock = ProfileLock::acquire(path).unwrap();
@@ -208,32 +260,17 @@ fn opt_in_service_shares_electrons_disposable_profile() {
     let profile = appdata.path().join("Emc²");
     fs::create_dir(&profile).unwrap();
     startup(&repo, &fixture, &profile, "opened");
-    let mut electron = command(repo.join("node_modules/electron/dist/electron.exe"), &repo)
-        .env("APPDATA", appdata.path())
-        .arg(&fixture)
-        .arg(profile_arg(&profile))
-        .arg("--seed-preview-account")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let ready = marker(electron.stdout.take().unwrap(), "PROFILE_LOCKED ");
-    if ready.is_none() {
-        drop(electron.stdin.take());
-        panic!(
-            "Electron fixture not ready (exit: {})",
-            electron.wait().unwrap()
-        );
-    }
+    let (mut electron, _) = ElectronLockHolder::start(&repo, &fixture, &profile, true);
     let broker = env!("CARGO_BIN_EXE_emc2-gpui-prototype");
+    electron.assert_holds(&profile, "before the broker call");
     let response = command("node.exe", &repo)
         .env("APPDATA", appdata.path())
         .arg(&fixture)
         .args(["launch-preview-busy", broker])
         .output()
         .unwrap();
-    drop(electron.stdin.take());
-    assert!(electron.wait().unwrap().success());
+    electron.assert_holds(&profile, "after the broker call");
+    electron.release();
     assert!(
         response.status.success(),
         "GPUI did not report Electron's profile as locked: {}",
