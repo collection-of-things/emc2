@@ -33,7 +33,6 @@ pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const TAB_HEIGHT: f32 = 38.;
-#[cfg(windows)]
 pub const CAPTION_WIDTH: f32 = 46.;
 #[cfg(any(windows, test))]
 pub const CAPTION_INK: u32 = 0xffffff;

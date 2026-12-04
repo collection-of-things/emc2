@@ -1700,12 +1700,15 @@ impl Inbox {
             })
     }
 
-    fn workspace_toolbar(&self, _window: &Window, cx: &mut Context<Self>) -> Div {
-        let bar = div()
+    fn workspace_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        div()
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
             .pl_4()
             .when(!cfg!(windows), |bar| bar.pr_4())
+            .when(cfg!(windows), |bar| {
+                bar.pr(px(theme::CAPTION_WIDTH * 3. + 8.))
+            })
             .flex()
             .items_center()
             .gap_2()
@@ -1768,34 +1771,37 @@ impl Inbox {
                         }),
                     ),
                 )
-            });
-        #[cfg(windows)]
-        let bar = bar.child(
-            div()
-                .h_full()
-                .flex_none()
-                .flex()
-                .child(caption_button(
-                    "caption-min",
-                    "caption-minimize",
-                    WindowControlArea::Min,
-                ))
-                .child(caption_button(
-                    "caption-max",
-                    if _window.is_maximized() {
-                        "caption-restore"
-                    } else {
-                        "caption-maximize"
-                    },
-                    WindowControlArea::Max,
-                ))
-                .child(caption_button(
-                    "caption-close",
-                    "close",
-                    WindowControlArea::Close,
-                )),
-        );
-        bar
+            })
+    }
+
+    #[cfg(windows)]
+    fn window_caption(window: &Window) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .h(px(theme::HEADER_HEIGHT - 1.))
+            .bg(rgb(PANE))
+            .flex()
+            .child(caption_button(
+                "caption-min",
+                "caption-minimize",
+                WindowControlArea::Min,
+            ))
+            .child(caption_button(
+                "caption-max",
+                if window.is_maximized() {
+                    "caption-restore"
+                } else {
+                    "caption-maximize"
+                },
+                WindowControlArea::Max,
+            ))
+            .child(caption_button(
+                "caption-close",
+                "close",
+                WindowControlArea::Close,
+            ))
     }
 
     fn inbox_tabs(&self, cx: &mut Context<Self>) -> Div {
@@ -2430,7 +2436,7 @@ impl Render for Inbox {
             div()
         };
 
-        div()
+        let root = div()
             .id("inbox")
             .relative()
             .track_focus(&self.focus)
@@ -2470,7 +2476,7 @@ impl Render for Inbox {
                     .flex()
                     .flex_col()
                     .bg(rgb(PANE))
-                    .child(self.workspace_toolbar(window, cx))
+                    .child(self.workspace_toolbar(cx))
                     .when(self.preview, |workspace| {
                         workspace.children(self.search_feedback(cx))
                     })
@@ -2515,7 +2521,10 @@ impl Render for Inbox {
             })
             .when(self.commands.visible(), |root| {
                 root.child(self.command_palette(cx))
-            })
+            });
+        #[cfg(windows)]
+        let root = root.child(Self::window_caption(window));
+        root
     }
 }
 
