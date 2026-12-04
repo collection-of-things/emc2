@@ -138,34 +138,69 @@ impl Inbox {
         buttons
     }
 
-    pub fn reader_reply_actions(&self, cx: &mut Context<Self>) -> Div {
+    pub fn reader_reply_actions(&self, sender: &str, cx: &mut Context<Self>) -> Div {
+        let reply = self.reply_available(false);
+        let forward = self.reply_available(true);
         div()
             .flex()
             .gap_2()
-            .when(self.reply_available(false), |row| {
-                row.child(reader_button("reply-under-body", "Reply").on_click(
-                    cx.listener(|inbox, _, window, cx| {
-                        inbox.compose_from_reader(false, window, cx)
-                    }),
-                ))
+            .when(reply || forward, |actions| actions.pt_2())
+            .when(reply, |actions| {
+                actions.child(
+                    Self::reader_reply_button(
+                        "reply-prompt",
+                        format!("Reply to {sender}…"),
+                        false,
+                        cx,
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .bg(rgb(theme::RAISED))
+                    .text_color(rgb(MUTED)),
+                )
             })
-            .when(self.reply_available(true), |row| {
-                row.child(reader_button("forward-under-body", "Forward").on_click(
-                    cx.listener(|inbox, _, window, cx| inbox.compose_from_reader(true, window, cx)),
-                ))
+            .when(forward, |actions| {
+                actions.child(
+                    Self::reader_reply_button("forward-under-body", "Forward".into(), true, cx)
+                        .flex_none(),
+                )
             })
+    }
+
+    fn reader_reply_button(
+        id: &'static str,
+        label: String,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        toolbar_button(id, "", if forward { "Forward" } else { "Reply" }, true)
+            .tab_index(0)
+            .h(px(theme::LIST_TOOLBAR_HEIGHT))
+            .px_3()
+            .gap_2()
+            .border_color(rgb(theme::CONTROL_BORDER))
+            .child(theme::icon(if forward { "forward" } else { "reply" }))
+            .child(
+                div()
+                    .min_w_0()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label),
+            )
+            .on_click(cx.listener(move |inbox, _, window, cx| {
+                inbox.compose_from_reader(forward, window, cx);
+            }))
     }
 
     pub fn reader_navigation(&self, cx: &mut Context<Self>) -> Div {
         let row = self.open.unwrap_or(0);
         div()
             .flex()
+            .flex_1()
+            .min_w_0()
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_3()
-            .border_b_1()
-            .border_color(rgb(RULE))
             .child(
                 reader_icon(
                     "reader-more",
@@ -273,7 +308,7 @@ impl Inbox {
             }))
     }
 
-    pub fn batch_bar(&self, cx: &mut Context<Self>) -> Div {
+    pub fn batch_bar(&self, show_single_actions: bool, cx: &mut Context<Self>) -> Div {
         let count = self.controls.checked.len();
         let all = count > 0
             && self.visible_batch().take(BATCH_LIMIT).all(|mail| {
@@ -281,88 +316,147 @@ impl Inbox {
                     .checked
                     .contains(&(mail.id.clone(), mail.account_id.clone()))
             });
+        let can_select = !self.rows.is_empty() && !self.action_pending;
         let mut bar = div()
             .flex()
             .flex_wrap()
+            .flex_none()
             .items_center()
-            .gap_1()
-            .px_3()
+            .gap_2()
+            .min_h(px(theme::LIST_TOOLBAR_HEIGHT))
+            .px(px(theme::ROW_INSET))
             .border_b_1()
             .border_color(rgb(RULE))
             .child(
-                filter_button(
-                    "bulk-select-all",
-                    if all {
-                        "☑ Select all"
-                    } else {
-                        "☐ Select all"
-                    },
-                )
-                .on_click(cx.listener(|inbox, _, _, cx| {
-                    if inbox.action_pending {
-                        return;
-                    }
-                    let visible = inbox
-                        .visible_batch()
-                        .take(BATCH_LIMIT + 1)
-                        .map(|mail| (mail.id.clone(), mail.account_id.clone()))
-                        .collect::<Vec<_>>();
-                    if visible
-                        .iter()
-                        .take(BATCH_LIMIT)
-                        .all(|id| inbox.controls.checked.contains(id))
-                    {
-                        inbox.controls.checked.clear();
-                    } else {
-                        inbox.controls.checked =
-                            visible.iter().take(BATCH_LIMIT).cloned().collect();
-                        if visible.len() > BATCH_LIMIT {
-                            inbox.status = Some("Selection limited to 200 messages.".into());
-                        }
-                    }
-                    cx.notify();
-                })),
+                control_base("bulk-select-all", "")
+                    .pl_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .size(px(18.))
+                            .flex_none()
+                            .border_1()
+                            .rounded(px(3.))
+                            .border_color(rgb(MUTED))
+                            .when(all, |box_control| {
+                                box_control
+                                    .bg(rgb(theme::ACCENT_WASH))
+                                    .child(theme::icon("check"))
+                            }),
+                    )
+                    .child("Select all")
+                    .when(!can_select, |button| {
+                        button
+                            .cursor_default()
+                            .text_color(rgb(theme::CONTROL_DISABLED))
+                    })
+                    .when(can_select, |button| {
+                        button
+                            .tab_index(0)
+                            .focus(|button| button.border_color(rgb(ACCENT)))
+                            .hover(|button| button.bg(theme::hover()))
+                            .on_click(cx.listener(|inbox, _, _, cx| {
+                                if inbox.action_pending {
+                                    return;
+                                }
+                                let visible = inbox
+                                    .visible_batch()
+                                    .take(BATCH_LIMIT + 1)
+                                    .map(|mail| (mail.id.clone(), mail.account_id.clone()))
+                                    .collect::<Vec<_>>();
+                                if visible
+                                    .iter()
+                                    .take(BATCH_LIMIT)
+                                    .all(|id| inbox.controls.checked.contains(id))
+                                {
+                                    inbox.controls.checked.clear();
+                                } else {
+                                    inbox.controls.checked =
+                                        visible.iter().take(BATCH_LIMIT).cloned().collect();
+                                    if visible.len() > BATCH_LIMIT {
+                                        inbox.status =
+                                            Some("Selection limited to 200 messages.".into());
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                    }),
             );
-        if count > 0 {
-            bar = bar.child(
-                div()
-                    .text_color(rgb(MUTED))
-                    .child(format!("{count} selected")),
-            );
-            for (id, label, action) in [
-                ("batch-done", "Done", MailAction::Archive),
-                ("batch-read", "Read", MailAction::Read),
-                (
-                    "batch-snooze",
-                    "Snooze",
-                    MailAction::Snooze {
-                        until: now_millis() + 3_600_000,
-                    },
-                ),
-                ("batch-trash", "Trash", MailAction::Trash),
-            ] {
-                if self.visible_batch().any(|mail| {
+        if count == 0 && show_single_actions && self.selected_mail().is_some() {
+            return bar.child(self.mail_controls(false, cx));
+        }
+        let mut actions = div().flex().items_center().gap_1();
+        for (id, icon, label, action) in [
+            ("batch-done", "done", "Done", MailAction::Archive),
+            ("batch-read", "read", "Mark read", MailAction::Read),
+            (
+                "batch-snooze",
+                "snooze",
+                "Snooze",
+                MailAction::Snooze {
+                    until: now_millis() + 3_600_000,
+                },
+            ),
+            ("batch-trash", "trash", "Move to Trash", MailAction::Trash),
+        ] {
+            let enabled = count > 0
+                && !self.action_pending
+                && self.visible_batch().any(|mail| {
                     self.controls
                         .checked
                         .contains(&(mail.id.clone(), mail.account_id.clone()))
                         && self.view.allows(mail, action, now_millis())
-                }) {
-                    bar = bar.child(filter_button(id, label).on_click(cx.listener(
-                        move |inbox, _, window, cx| {
-                            if matches!(action, MailAction::Trash) {
-                                if inbox.action_pending {
-                                    return;
-                                }
-                                inbox.controls.batch_trash = true;
-                                inbox.mail_control_focus[5].focus(window);
-                                cx.notify();
-                            } else {
-                                inbox.act_checked(action, cx);
+                });
+            let button = control_base(id, "")
+                .size(px(theme::ICON_CELL))
+                .p_0()
+                .justify_center()
+                .child(theme::icon(icon).text_color(rgb(if enabled {
+                    INK
+                } else {
+                    theme::CONTROL_DISABLED
+                })))
+                .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into());
+            actions = actions.child(if enabled {
+                button
+                    .tab_index(0)
+                    .focus(|button| button.border_color(rgb(ACCENT)))
+                    .hover(|button| button.bg(theme::hover()))
+                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                        if matches!(action, MailAction::Trash) {
+                            if inbox.action_pending {
+                                return;
                             }
-                        },
-                    )));
-                }
-            }
+                            inbox.controls.batch_trash = true;
+                            inbox.mail_control_focus[5].focus(window);
+                            cx.notify();
+                        } else {
+                            inbox.act_checked(action, cx);
+                        }
+                    }))
+            } else {
+                button.cursor_default()
+            });
+        }
+        bar = bar.child(actions);
+        if show_single_actions
+            && self.undo.is_some()
+            && !self.action_pending
+            && !self.sync_pending
+            && !self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.syncing)
+        {
+            bar = bar.child(self.undo_control(false, cx));
+        }
+        if count > 0 {
+            bar = bar.child(
+                div()
+                    .text_size(px(theme::META_SIZE))
+                    .text_color(rgb(MUTED))
+                    .child(format!("{count} selected")),
+            );
         }
         bar
     }
@@ -621,7 +715,13 @@ impl Inbox {
                     })),
                 )
                 .into_any_element(),
-            div().flex_1().into_any_element(),
+            div()
+                .flex_1()
+                .h_full()
+                .when(cfg!(windows), |space| {
+                    space.window_control_area(gpui::WindowControlArea::Drag)
+                })
+                .into_any_element(),
         ]
     }
 

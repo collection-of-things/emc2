@@ -44,15 +44,21 @@ preference. Unsupported formatting falls back to plain text when no supported
 content can be shown.
 
 The preview uses the dark Graphite shell with a branded rail and a shared
-Privacy/Images toolbar. The Inbox fills the workspace until a reader,
-or account form opens beside it. Tab through the Inbox categories,
+Privacy/Images toolbar. The Inbox fills the workspace until a reader
+or account form opens beside it. Full-width mail shows sender, subject and
+snippet in one line; the split inbox stacks them beside the reader. The list
+toolbar combines Select all and mail actions. The reader pairs a Reply to
+sender… prompt, which opens the existing inline composer, with a Forward button.
+On Windows, the app header contains the window controls in place of a separate
+title bar.
+Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
 control. **New message** opens the floating plain-text composer;
 **Drafts** opens saved drafts and Outbox status in the same card. **Send**
 queues delivery. Trash has a confirmation with Escape to cancel.
-Sync is at the bottom of the rail. For now, the Workspace labels and account
-list are informational; search, advanced filters and other Electron-only
-surfaces are not present in the preview.
+Sync is at the bottom of the rail. The Workspace labels and account list are
+informational. The toolbar searches cached mail and supplies the native
+preview's mail filters.
 
 ## Benchmark harness
 
