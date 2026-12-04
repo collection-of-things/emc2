@@ -220,7 +220,9 @@ mod tests {
             (PRIMARY_INK, PRIMARY),
             (PRIMARY_INK, PRIMARY_HOVER),
             (INK, RAISED),
+            (INK, PANE),
             (INK, CONTROL_HOVER),
+            (INK, ACCENT_WASH),
             (CONTROL_DISABLED, RAISED),
             (CONTROL_DISABLED, PANE),
             (MUTED, RAISED),
@@ -232,6 +234,9 @@ mod tests {
             (CONTROL_BORDER, PANE),
             (CONTROL_BORDER, RAISED),
             (CONTROL_BORDER, CONTROL_HOVER),
+            (CONTROL_BORDER, ACCENT_WASH),
+            (ACCENT, PANE),
+            (ACCENT, CONTROL_HOVER),
             (ACCENT, RAISED),
         ] {
             assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
