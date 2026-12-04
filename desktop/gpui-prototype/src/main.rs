@@ -179,6 +179,34 @@ fn icon_control(
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
 }
 
+fn toolbar_icon(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+    enabled: bool,
+) -> gpui::Stateful<Div> {
+    focused_control(id, "", focus)
+        .p_0()
+        .size(px(theme::ICON_CELL))
+        .flex_none()
+        .justify_center()
+        .child(theme::icon(icon).text_color(rgb(if enabled {
+            INK
+        } else {
+            theme::CONTROL_DISABLED
+        })))
+        .hover(move |button| {
+            if enabled {
+                button.bg(rgb(theme::CONTROL_HOVER))
+            } else {
+                button
+            }
+        })
+        .when(!enabled, |button| button.cursor_default())
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+}
+
 impl AccountForm {
     fn new() -> Self {
         Self {
@@ -1620,6 +1648,7 @@ impl Inbox {
             .flex()
             .items_center()
             .gap_2()
+            .bg(rgb(PANE))
             .border_b_1()
             .border_color(rgb(RULE))
             .when(self.preview, |bar| bar.children(self.header_controls(cx)))
@@ -1643,29 +1672,31 @@ impl Inbox {
                 )
             })
             .when(!self.automated, |bar| {
-                bar.children(
-                    [
-                        ("privacy-toggle", "eye", self.settings.privacy),
-                        ("image-toggle", "image", self.settings.images()),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (id, icon, enabled))| {
-                        let label = match (index, enabled) {
-                            (0, true) => "Privacy: on",
-                            (0, false) => "Privacy: off",
-                            (_, true) => "Images: on",
-                            (_, false) => "Images: off",
-                        };
-                        icon_control(id, icon, label, &self.reader_toggles[index])
-                            .when(if index == 0 { enabled } else { !enabled }, |button| {
-                                button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
-                            })
-                            .on_click(cx.listener(move |inbox, _, window, cx| {
-                                inbox.reader_toggles[index].focus(window);
-                                inbox.update_reader_settings(index == 0, cx);
-                            }))
-                    }),
+                bar.child(
+                    theme::toolbar_group().children(
+                        [
+                            ("privacy-toggle", "eye", self.settings.privacy),
+                            ("image-toggle", "image", self.settings.images()),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, icon, enabled))| {
+                            let label = match (index, enabled) {
+                                (0, true) => "Privacy: on",
+                                (0, false) => "Privacy: off",
+                                (_, true) => "Images: on",
+                                (_, false) => "Images: off",
+                            };
+                            toolbar_icon(id, icon, label, &self.reader_toggles[index], true)
+                                .when(if index == 0 { enabled } else { !enabled }, |button| {
+                                    button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
+                                })
+                                .on_click(cx.listener(move |inbox, _, window, cx| {
+                                    inbox.reader_toggles[index].focus(window);
+                                    inbox.update_reader_settings(index == 0, cx);
+                                }))
+                        }),
+                    ),
                 )
             })
     }
