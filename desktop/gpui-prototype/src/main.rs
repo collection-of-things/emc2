@@ -28,9 +28,9 @@ use emc2_gpui_prototype::{
 use gpui::WindowControlArea;
 use gpui::{
     App, Application, Bounds, ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight,
-    KeyDownEvent, MouseButton, Pixels, ScrollStrategy, Styled, TitlebarOptions,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*, px, relative,
-    rgb, size, uniform_list,
+    HighlightStyle, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollStrategy, Styled, StyledText,
+    TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*,
+    px, relative, rgb, size, uniform_list,
 };
 
 use theme::{ACCENT, FRAME, INK, MUTED, PANE, RULE, SELECTED};
@@ -204,6 +204,32 @@ fn toolbar_button(
         })
         .when(!enabled, |button| button.cursor_default())
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
+}
+
+/// Renders subject and preview as one text so GPUI ellipsizes the whole line.
+fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
+    let text = if preview.is_empty() {
+        subject.to_owned()
+    } else {
+        format!("{subject}  {preview}")
+    };
+    let subject_style = HighlightStyle {
+        color: Some(ink.into()),
+        font_weight: Some(if unread {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        }),
+        ..Default::default()
+    };
+    div()
+        .w_full()
+        .min_w_0()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(rgb(MUTED))
+        .child(StyledText::new(text).with_highlights([(0..subject.len(), subject_style)]))
 }
 
 fn toolbar_icon(
@@ -728,7 +754,12 @@ impl Inbox {
 
     fn mail_controls(&self, reader: bool, cx: &mut Context<Self>) -> Div {
         let action_icon = if reader { reader_icon } else { icon_control };
-        let mut bar = div().flex().flex_wrap().items_center().gap_1();
+        // Reader icons sit edge to edge so the toolbar fits READER_MIN.
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .when(!reader, |bar| bar.gap_1());
         if reader {
             bar = bar.child(
                 reader_icon(
@@ -2087,40 +2118,7 @@ impl Inbox {
                                 )
                             }),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .text_size(px(theme::LABEL_SIZE))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_color(ink)
-                                    .font_weight(if message.unread {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .child(subject),
-                            )
-                            .when(!preview.is_empty(), |line| {
-                                line.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .text_size(px(theme::PREVIEW_SIZE))
-                                        .text_color(rgb(MUTED))
-                                        .child(preview),
-                                )
-                            }),
-                    ),
+                    .child(subject_line(&subject, &preview, ink, message.unread)),
             )
         } else {
             row_element
@@ -2482,7 +2480,6 @@ impl Render for Inbox {
                     div()
                         .flex()
                         .items_center()
-                        .gap_1()
                         .flex_none()
                         .min_h(px(theme::LIST_TOOLBAR_HEIGHT))
                         .px(px(theme::ROW_INSET))
