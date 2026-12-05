@@ -177,6 +177,7 @@ pub const COMPOSE_QUOTE_PADDING: f32 = 12.;
 pub const COMPOSE_LIST_GAP: f32 = 6.;
 pub const COMPOSE_LIST_MARKER_MIN: f32 = 18.;
 pub const COMPOSE_LABEL_WIDTH: f32 = 74.;
+pub const COMPOSE_FIELD_GAP: f32 = 8.;
 pub const COMPOSE_WIDTH: f32 = 720.;
 pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
 pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;

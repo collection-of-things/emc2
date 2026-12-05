@@ -60,6 +60,12 @@ existing inline composer. The subject is 28px medium, body text is 15px/1.65,
 and metadata is 10px mono. Secondary controls are flat at rest, while primary
 actions remain filled. Inputs retain a functional boundary; keyboard focus
 uses a 2px accent ring with a 2px gap.
+The expanded From menu aligns with the input column and leaves clearance for
+the trigger's focus outline. Inline Reply reveals its final card after the
+initial draft/Outbox load, so its bottom corners and gutter are visible when
+the card fits the reader. Longer replies remain scrollable. These local fixes
+do not change the approved pane or control radii; see
+[ADR 0166](../../docs/adr/0166-gpui-local-layout-consistency.md).
 On Windows, the app header contains the window controls in place of a separate
 title bar.
 The sidebar and header share the Lumen frame around an inset, rounded mail

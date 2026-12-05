@@ -30,6 +30,7 @@ pub struct Composer {
     schedule: bool,
     discard: bool,
     reply_to: Option<(String, String)>,
+    reveal_reply_on_load: bool,
     expanded: bool,
 }
 
@@ -653,6 +654,7 @@ impl Inbox {
                 account,
                 last_field: 2,
                 reply_to: Some((mail.account_id.clone(), mail.id.clone())),
+                reveal_reply_on_load: true,
                 metadata: Content {
                     in_reply_to: mail.message_id.clone(),
                     thread_id: mail.thread_id.clone(),
@@ -676,7 +678,6 @@ impl Inbox {
                 cx.notify();
             });
             self.compose_inputs[2].read(cx).focus.focus(window);
-            self.reader_scroll.scroll_to_top_of_item(1);
             self.refresh_composer(cx);
         }
         cx.notify();
@@ -812,6 +813,12 @@ impl Inbox {
                 match outbox {
                     Ok(outbox) => form.outbox = outbox,
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
+                }
+                // Loading hides the footer actions. Reveal only after they
+                // return, so the final card fits with the reader's gutter.
+                let reveal_reply = std::mem::take(&mut form.reveal_reply_on_load);
+                if reveal_reply && inbox.compose_inline() {
+                    inbox.reader_scroll.scroll_to_top_of_item(1);
                 }
                 cx.notify();
             })
@@ -1314,12 +1321,12 @@ impl Inbox {
                         div()
                             .flex()
                             .flex_col()
-                            .gap_1()
+                            .gap(px(theme::COMPOSE_FIELD_GAP))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap(px(theme::COMPOSE_FIELD_GAP))
                                     .child(compose_label("From"))
                                     .child(
                                         focused_control(
@@ -1366,7 +1373,8 @@ impl Inbox {
                                                 .id(gpui::SharedString::from(format!(
                                                     "sender-account-{id}"
                                                 )))
-                                                .ml(px(theme::COMPOSE_LABEL_WIDTH))
+                                                .ml(px(theme::COMPOSE_LABEL_WIDTH
+                                                    + theme::COMPOSE_FIELD_GAP))
                                                 .px_2()
                                                 .py_1()
                                                 .border_1()
@@ -1442,7 +1450,7 @@ impl Inbox {
                             div()
                                 .mt_2()
                                 .flex()
-                                .gap_2()
+                                .gap(px(theme::COMPOSE_FIELD_GAP))
                                 .items_start()
                                 .child(compose_label(label).pt_2())
                                 .child(

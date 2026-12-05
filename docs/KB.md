@@ -45,6 +45,12 @@ Send later offers tomorrow or Monday at 9 AM and a custom local date and
 time (YYYY-MM-DDTHH:MM). Undo delay defaults to 10 seconds and the dropdown
 can set Off, 5 seconds, 10 seconds or 30 seconds. Replies start below the open message
 and can expand into a window; forwards and new messages float over the list.
+The expanded From menu aligns with the field column, including the label's
+8px gap, and leaves 8px between options and the trigger for focus outlines.
+Inline Reply scrolls into view once its initial draft/Outbox load finishes;
+that includes the footer actions and preserves the reader's bottom gutter
+when the card fits. Later refreshes do not repeat that initial reveal. See
+[ADR 0166](adr/0166-gpui-local-layout-consistency.md).
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.
 Reopening a draft rebuilds editable ranges; an unchanged body keeps its
