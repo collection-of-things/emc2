@@ -8,8 +8,21 @@ import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const home = fileURLToPath(new URL(".", import.meta.url));
-const systemEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-  /^(path|systemroot|windir|comspec|systemdrive|temp|tmp|home|userprofile)$/i.test(name)));
+function systemEnvironment(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) =>
+    /^(path|systemroot|windir|comspec|systemdrive|temp|tmp|home|userprofile)$/i.test(name)));
+}
+const systemEnv = systemEnvironment(process.env);
+
+export function previewTrayEnvironment(env, existing = false) {
+  const appearance = env.EMC2_GPUI_APPEARANCE;
+  return {
+    ...systemEnvironment(env),
+    ...(existing ? profileTrustEnvironment(env) : {}),
+    ...(appearance === "light" || appearance === "dark"
+      ? { EMC2_GPUI_APPEARANCE: appearance } : {}),
+  };
+}
 
 export function profileTrustEnvironment(env) {
   const trust = {};
@@ -103,7 +116,7 @@ async function launch() {
     process.execPath, home, path.join(release, "emc2-gpui-prototype.exe"),
     path.join(localData, "Emc2 GPUI Preview", "remote-images"),
     ...(existing ? [path.join(appData, "Emc²")] : []),
-  ], { env: existing ? { ...systemEnv, ...profileTrustEnvironment(process.env) } : systemEnv,
+  ], { env: previewTrayEnvironment(process.env, existing),
     detached: true, stdio: "ignore", windowsHide: true });
   await once(tray, "spawn");
   tray.unref();
