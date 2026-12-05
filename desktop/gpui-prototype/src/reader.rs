@@ -7,7 +7,7 @@ use gpui::{
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
-use crate::theme::{ACCENT, BODY_INK, MAIL_BODY_SIZE, MUTED, RAISED, RULE};
+use crate::theme::{self, MAIL_BODY_SIZE};
 pub type ImageCache = HashMap<String, Arc<RenderImage>>;
 
 pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
@@ -53,8 +53,8 @@ pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
             .flex()
             .flex_col()
             .text_size(px(MAIL_BODY_SIZE))
-            .line_height(relative(1.6))
-            .text_color(rgb(BODY_INK))
+            .line_height(relative(1.65))
+            .text_color(rgb(theme::palette().body_ink))
             .gap(px(13.))
             .children(blocks)
             .into_any_element(),
@@ -113,7 +113,7 @@ impl Line {
                 HighlightStyle {
                     font_weight: style.bold.then_some(FontWeight::BOLD),
                     font_style: style.italic.then_some(FontStyle::Italic),
-                    color: href.as_ref().map(|_| rgb(ACCENT).into()),
+                    color: href.as_ref().map(|_| rgb(theme::palette().accent).into()),
                     underline: href.map(|_| UnderlineStyle {
                         thickness: px(1.),
                         ..Default::default()
@@ -208,7 +208,7 @@ impl ReaderView<'_> {
                     } else if source.is_none() && !alt.is_empty() {
                         output.push(
                             div()
-                                .text_color(rgb(MUTED))
+                                .text_color(rgb(theme::palette().muted))
                                 .child(alt.clone())
                                 .into_any_element(),
                         );
@@ -239,7 +239,7 @@ impl ReaderView<'_> {
                                 self.finish_line(output, line);
                                 continue;
                             }
-                            "hr" => div().h(px(1.)).bg(rgb(RULE)),
+                            "hr" => div().h(px(1.)).bg(rgb(theme::palette().rule)),
                             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => div()
                                 .text_size(px(17.))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -249,13 +249,13 @@ impl ReaderView<'_> {
                             }
                             "blockquote" => div()
                                 .border_l_2()
-                                .border_color(rgb(RULE))
+                                .border_color(rgb(theme::palette().rule))
                                 .pl_3()
                                 .children(self.flow(children, style, pre)),
                             "pre" => div()
-                                .bg(rgb(RAISED))
+                                .bg(rgb(theme::palette().raised))
                                 .p_2()
-                                .font_family("Consolas")
+                                .font_family(theme::META_FONT)
                                 .children(self.flow(children, style, true)),
                             "ul" | "ol" => {
                                 let mut index = 0;
@@ -289,33 +289,37 @@ impl ReaderView<'_> {
                             }
                             "table" => div()
                                 .border_1()
-                                .border_color(rgb(RULE))
+                                .border_color(rgb(theme::palette().rule))
                                 .rounded_md()
                                 .children(self.flow(children, style, pre)),
                             "thead" | "tbody" | "tfoot" => {
                                 div().children(self.flow(children, style, pre))
                             }
-                            "tr" => div().flex().border_b_1().border_color(rgb(RULE)).children(
-                                children.iter().filter_map(|node| match node {
-                                    Node::Element { tag, children, .. }
-                                        if matches!(tag.as_str(), "td" | "th") =>
-                                    {
-                                        Some(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .px_3()
-                                                .py_2()
-                                                .when(tag == "th", |cell| {
-                                                    cell.bg(rgb(RAISED))
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                })
-                                                .children(self.flow(children, style, pre)),
-                                        )
+                            "tr" => div()
+                                .flex()
+                                .border_b_1()
+                                .border_color(rgb(theme::palette().rule))
+                                .children(children.iter().filter_map(|node| {
+                                    match node {
+                                        Node::Element { tag, children, .. }
+                                            if matches!(tag.as_str(), "td" | "th") =>
+                                        {
+                                            Some(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .px_3()
+                                                    .py_2()
+                                                    .when(tag == "th", |cell| {
+                                                        cell.bg(rgb(theme::palette().raised))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                    })
+                                                    .children(self.flow(children, style, pre)),
+                                            )
+                                        }
+                                        _ => None,
                                     }
-                                    _ => None,
-                                }),
-                            ),
+                                })),
                             _ => {
                                 self.visit(children, style, pre, output, line);
                                 continue;

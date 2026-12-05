@@ -36,6 +36,7 @@ unversioned history without treating it as a release record.
 
 ### Changed
 
+- The opt-in GPUI preview adopts Lumen light and dark appearances, bundled Host Grotesk and Geist Mono, a warmer inset shell, spacious avatar-free mail rows and soft controls. A sun/moon header control switches appearance for the current session; Electron remains the default app.
 - The opt-in GPUI preview adopts quieter, borderless reader tools, compact Reply and Forward buttons, neutral selections and two-line mail cards, keeping the message—not button outlines—at the center of the interface.
 - The GPUI preview makes the inbox easier to scan with a unified selection toolbar, distinct unread and selected rows, and a measured reading pane with compact inline reply actions.
 - The Windows GPUI preview puts minimize, maximize/restore, and close in the app header instead of a separate title bar.
