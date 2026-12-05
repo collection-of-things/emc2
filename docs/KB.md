@@ -58,7 +58,8 @@ retain the accent focus ring; minimums and editing behavior are unchanged. See
 [ADR 0167](adr/0167-gpui-quiet-message-focus.md).
 Only Message uses the reader's Host Grotesk, 15px text, 1.65 line height and
 body-ink color. Its neutral caret requests 500ms blink intervals while focused;
-native X11 software rendering can present these later than requested. Typing,
+native X11 software rendering can present these later than requested. Windows'
+no-blink preference keeps it steadily visible and cancels the blink task. Typing,
 navigation and clicking reset it to visible. Blur, privacy and disabled
 editing cancel its owned blink task. Other fields keep their typography and
 caret. Padding, corners and minimum height stay unchanged; wrapping follows

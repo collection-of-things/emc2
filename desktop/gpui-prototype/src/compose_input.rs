@@ -379,7 +379,13 @@ impl Render for ComposeInput {
         let private = self.private(cx);
         let mut highlights = Vec::new();
         let focused = self.focus.is_focused(window);
-        if self.index == 2 && focused && !private && self.editable(cx) {
+        // INFINITE means Windows' accessibility setting disables caret blinking.
+        #[cfg(windows)]
+        let blink_enabled =
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCaretBlinkTime() } != u32::MAX;
+        #[cfg(not(windows))]
+        let blink_enabled = true;
+        if self.index == 2 && focused && !private && self.editable(cx) && blink_enabled {
             if self.caret_blink.is_none() {
                 self.blink_caret(cx);
             }

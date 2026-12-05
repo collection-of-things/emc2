@@ -67,7 +67,8 @@ minimums and editing behavior are unchanged. See
 Only the Message editor matches the reader's Host Grotesk, 15px/1.65 and
 body-ink color. Its neutral caret requests 500ms blink intervals while focused
 and resets to visible on typing, navigation or click. Presentation can lag the
-timer on a busy renderer. Other fields keep their existing
+timer on a busy renderer. Windows' no-blink preference keeps the caret steady.
+Other fields keep their existing
 typography and caret. Padding, corners and minimum height are unchanged;
 text wraps according to its new metrics. See
 [ADR 0168](../../docs/adr/0168-gpui-message-writing-typography.md).
