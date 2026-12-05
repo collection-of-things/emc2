@@ -1376,11 +1376,7 @@ impl Inbox {
                                                     theme::palette().rule
                                                 }))
                                                 .tab_index(0)
-                                                .focus(|button| {
-                                                    button
-                                                        .bg(rgb(theme::palette().selected))
-                                                        .border_color(rgb(theme::palette().accent))
-                                                })
+                                                .focus(theme::focus_ring)
                                                 .child(label)
                                                 .on_click(cx.listener(
                                                     move |inbox, _, window, cx| {
@@ -1503,9 +1499,7 @@ impl Inbox {
                                         div()
                                             .id(("remove-compose-attachment", index))
                                             .tab_index(0)
-                                            .focus(|button| {
-                                                button.bg(rgb(theme::palette().selected))
-                                            })
+                                            .focus(theme::focus_ring)
                                             .child("Remove")
                                             .on_click(cx.listener(move |inbox, _, _, cx| {
                                                 if inbox.compose_editable()
@@ -1677,7 +1671,7 @@ impl Inbox {
                     .id(gpui::SharedString::from(format!("saved-draft-{id}")))
                     .py_1()
                     .tab_index(0)
-                    .focus(|button| button.bg(rgb(theme::palette().selected)))
+                    .focus(theme::focus_ring)
                     .cursor_pointer()
                     .child(format!("{label} · {account_label}"))
                     .on_click(cx.listener(move |inbox, _, window, cx| {
@@ -1774,7 +1768,7 @@ impl Inbox {
                                 div()
                                     .id(gpui::SharedString::from(format!("reschedule-outbox-{id}")))
                                     .tab_index(0)
-                                    .focus(|button| button.bg(rgb(theme::palette().selected)))
+                                    .focus(theme::focus_ring)
                                     .child("Reschedule in 1 hour")
                                     .on_click(cx.listener(move |inbox, _, _, cx| {
                                         inbox.reschedule_outbox(id.clone(), 3_600_000, cx)

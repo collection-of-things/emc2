@@ -945,7 +945,7 @@ impl Inbox {
             .bg(gpui::rgba(theme::BACKDROP)).flex().items_center().justify_center()
             .child(div().w(px(theme::TRASH_DIALOG_WIDTH)).max_w(relative(0.9))
                 .rounded(px(theme::DIALOG_RADIUS)).border_1().border_color(rgb(theme::palette().rule))
-                .bg(rgb(theme::palette().pane)).p_4().flex().flex_col().gap_3().shadow_lg()
+                .bg(rgb(theme::palette().pane)).p_4().flex().flex_col().gap_3().map(theme::menu_shadow)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Move to Trash"))
                 .child(div().text_color(rgb(theme::palette().muted)).child(
                     if self.batch_trash() {
