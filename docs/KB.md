@@ -3041,7 +3041,7 @@ before launching that mode. Sync progress and mail changes come from authenticat
 cursor refreshes; the benchmark does not poll after its initial load.
 
 The Lumen inbox uses 66px rows in both full-width and two-line split layouts.
-Soft category pills and rounded selection fills keep emphasis on mail;
+Soft category tabs and restrained selection fills keep emphasis on mail;
 list avatars are omitted, unread sender/subject weight remains, and the open
 row keeps an accent edge.
 Select all shares the list action bar. Reader icons are borderless at rest,
@@ -3050,8 +3050,12 @@ under the body. Subject, sender and body share a centered 620px column, with
 body text at 15px/1.65 and indentation to the sender name on wider readers.
 Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono.
 See [ADR 0163](adr/0163-gpui-lumen-design-system.md).
+Working panes and dialogs have 12px corners; controls, primary actions, tabs
+and selected rows use 4px. Nested dialog corners are concentric: the 8px
+edge-to-edge inset (1px border plus 7px padding) is subtracted from the outer
+radius, clamped to zero. See [ADR 0164](adr/0164-gpui-concentric-corners.md).
 The 228px sidebar and header share a warm frame around a mail
-viewport, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
+viewport with an 8px gap, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
 header contains the native caption controls and a drag area. See
 [ADR 0160](adr/0160-gpui-mail-list-and-reader-polish.md).
 

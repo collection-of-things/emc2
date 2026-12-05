@@ -127,9 +127,15 @@ pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
 
 pub const SIDEBAR_WIDTH: f32 = 228.;
 pub const HEADER_HEIGHT: f32 = 52.;
-pub const FRAME_GAP: f32 = 12.;
-pub const VIEWPORT_BORDER: f32 = 1.;
-pub const VIEWPORT_RADIUS: f32 = 20.;
+// Concentric nested corners share a center: inner = max(0, outer - inset).
+// The inset is measured edge to edge, including the surface's border.
+pub const SURFACE_RADIUS: f32 = 12.;
+pub const SURFACE_INSET: f32 = 8.;
+pub const SURFACE_BORDER: f32 = 1.;
+pub const SURFACE_PADDING: f32 = SURFACE_INSET - SURFACE_BORDER;
+pub const FRAME_GAP: f32 = SURFACE_INSET;
+pub const VIEWPORT_BORDER: f32 = SURFACE_BORDER;
+pub const VIEWPORT_RADIUS: f32 = SURFACE_RADIUS;
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
 pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
@@ -145,8 +151,9 @@ pub const CAPTION_RESIZE_INSET: f32 = 8.;
 pub const CAPTION_CLOSE_HOVER: u32 = 0xc42b1c;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
 pub const ROW_MARK_WIDTH: f32 = 2.;
-pub const CONTROL_RADIUS: f32 = 10.;
-pub const PRIMARY_RADIUS: f32 = 12.;
+pub const CONTROL_RADIUS: f32 = inner_radius(SURFACE_RADIUS, SURFACE_INSET);
+pub const PRIMARY_RADIUS: f32 = CONTROL_RADIUS;
+pub const BADGE_RADIUS: f32 = 2.;
 pub const BODY_SIZE: f32 = 13.;
 pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
@@ -176,11 +183,15 @@ pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
 pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;
 pub const COMPOSE_HEIGHT: f32 = 700.;
 pub const COMPOSE_MARGIN: f32 = 20.;
-pub const DIALOG_RADIUS: f32 = 20.;
+pub const DIALOG_RADIUS: f32 = SURFACE_RADIUS;
 pub const TRASH_DIALOG_WIDTH: f32 = 520.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_CELL: f32 = 32.;
 pub const BACKDROP: u32 = 0x000000a6;
+
+const fn inner_radius(outer: f32, inset: f32) -> f32 {
+    if outer > inset { outer - inset } else { 0. }
+}
 
 pub fn relative_date(date: u64, now: u64) -> String {
     let minutes = now.saturating_sub(date) / 60_000;
