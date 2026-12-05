@@ -54,8 +54,15 @@ when the card fits. Later refreshes do not repeat that initial reveal. See
 Only the message editor uses a quiet typing-focus treatment: its existing
 1px border changes to the muted neutral color, with the caret retained and
 no outer halo. Validation keeps its danger border. Other fields and controls
-retain the accent focus ring; sizes and editing behavior are unchanged. See
+retain the accent focus ring; minimums and editing behavior are unchanged. See
 [ADR 0167](adr/0167-gpui-quiet-message-focus.md).
+Only Message uses the reader's Host Grotesk, 15px text, 1.65 line height and
+body-ink color. Its neutral caret blinks every 500ms while focused; typing,
+navigation and clicking reset it to visible. Blur, privacy and disabled
+editing cancel its owned blink task. Other fields keep their typography and
+caret. Padding, corners and minimum height stay unchanged; wrapping follows
+the new text metrics. See
+[ADR 0168](adr/0168-gpui-message-writing-typography.md).
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.
 Reopening a draft rebuilds editable ranges; an unchanged body keeps its

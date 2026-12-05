@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use emc2_gpui_prototype::{
     compose_format::{EditorLine, Format, Gutter},
@@ -8,8 +8,9 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, FocusHandle, GlobalElementId, HighlightStyle,
     InspectorElementId, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, StyledText, TextLayout, UTF16Selection,
-    UnderlineStyle, WeakEntity, Window, actions, div, fill, point, prelude::*, px, rgb, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, StyledText, Task, TextLayout,
+    UTF16Selection, UnderlineStyle, WeakEntity, Window, actions, div, fill, point, prelude::*, px,
+    relative, rgb, size,
 };
 
 use crate::{Inbox, theme};
@@ -80,6 +81,8 @@ pub struct ComposeInput {
     pub field: ComposeText,
     layout: Option<TextGeometry>,
     dragging: bool,
+    caret_visible: bool,
+    caret_blink: Option<Task<()>>,
 }
 
 impl ComposeInput {
@@ -94,6 +97,8 @@ impl ComposeInput {
             field: ComposeText::default(),
             layout: None,
             dragging: false,
+            caret_visible: true,
+            caret_blink: None,
         }
     }
 
@@ -101,7 +106,34 @@ impl ComposeInput {
         self.field = text.into();
         self.layout = None;
         self.dragging = false;
+        self.reset_caret(cx);
         cx.notify();
+    }
+
+    fn blink_caret(&mut self, cx: &mut Context<Self>) {
+        self.caret_visible = true;
+        let executor = cx.background_executor().clone();
+        self.caret_blink = Some(cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(500)).await;
+                if this
+                    .update(cx, |input, cx| {
+                        input.caret_visible = !input.caret_visible;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn reset_caret(&mut self, cx: &mut Context<Self>) {
+        self.caret_visible = true;
+        if self.caret_blink.take().is_some() {
+            self.blink_caret(cx);
+        }
     }
 
     fn editable(&self, cx: &App) -> bool {
@@ -114,6 +146,8 @@ impl ComposeInput {
     }
 
     pub(super) fn blur(&mut self, _window: &Window, cx: &mut Context<Self>) {
+        self.caret_blink = None;
+        self.caret_visible = true;
         if self.field.is_composing() {
             #[cfg(windows)]
             {
@@ -160,12 +194,14 @@ impl ComposeInput {
             self.field
                 .replace(range, text, limit, self.index == 2, composition);
             self.layout = None;
+            self.reset_caret(cx);
             cx.notify();
         }
     }
 
     fn navigate(&mut self, movement: Movement, extend: bool, cx: &mut Context<Self>) {
         self.field.navigate(movement, extend);
+        self.reset_caret(cx);
         cx.notify();
     }
 
@@ -204,6 +240,7 @@ impl ComposeInput {
                 position.x = px(goal);
                 layout.index_for_position(position).unwrap_or(end)
             });
+        self.reset_caret(cx);
         cx.notify();
     }
 
@@ -214,6 +251,7 @@ impl ComposeInput {
             .index_at(event.position)
             .unwrap_or(self.field.text.len());
         self.field.place(index, event.modifiers.shift);
+        self.reset_caret(cx);
         cx.notify();
     }
 
@@ -341,6 +379,14 @@ impl Render for ComposeInput {
         let private = self.private(cx);
         let mut highlights = Vec::new();
         let focused = self.focus.is_focused(window);
+        if self.index == 2 && focused && !private && self.editable(cx) {
+            if self.caret_blink.is_none() {
+                self.blink_caret(cx);
+            }
+        } else {
+            self.caret_blink = None;
+            self.caret_visible = true;
+        }
         let selected = self.field.selection();
         if self.index == 2
             && !private
@@ -447,6 +493,13 @@ impl Render for ComposeInput {
                 theme::palette().control_border
             }))
             .bg(rgb(theme::palette().raised))
+            .when(self.index == 2, |input| {
+                input
+                    .font_family(theme::UI_FONT)
+                    .text_size(px(theme::MAIL_BODY_SIZE))
+                    .line_height(relative(1.65))
+                    .text_color(rgb(theme::palette().body_ink))
+            })
             .when(
                 matches!(self.index, 0 | 2)
                     && self.field.committed().trim().is_empty()
@@ -697,11 +750,16 @@ impl Element for InputSurface {
             );
             if !self.private
                 && input.field.selection().is_empty()
+                && (input.index != 2 || input.caret_visible)
                 && let Some((origin, height)) = self.layout.position_for_index(input.field.caret())
             {
                 window.paint_quad(fill(
                     Bounds::new(origin, size(px(1.5), height)),
-                    rgb(theme::palette().accent),
+                    rgb(if input.index == 2 {
+                        theme::palette().body_ink
+                    } else {
+                        theme::palette().accent
+                    }),
                 ));
             }
         }

@@ -61,9 +61,15 @@ and metadata is 10px mono. Secondary controls are flat at rest, while primary
 actions remain filled. Inputs retain a functional boundary. The message editor
 shows typing focus with its existing 1px border in a muted neutral color and
 the caret, without an outer halo. Other inputs and controls retain their 2px
-accent focus ring with a 2px gap. Validation borders remain visible; no field
-size or editing behavior changes. See
+accent focus ring with a 2px gap. Validation borders remain visible; field
+minimums and editing behavior are unchanged. See
 [ADR 0167](../../docs/adr/0167-gpui-quiet-message-focus.md).
+Only the Message editor matches the reader's Host Grotesk, 15px/1.65 and
+body-ink color. Its neutral caret blinks every 500ms while focused and resets
+to visible on typing, navigation or click. Other fields keep their existing
+typography and caret. Padding, corners and minimum height are unchanged;
+text wraps according to its new metrics. See
+[ADR 0168](../../docs/adr/0168-gpui-message-writing-typography.md).
 The expanded From menu aligns with the input column and leaves clearance for
 the trigger's focus outline. Inline Reply reveals its final card after the
 initial draft/Outbox load, so its bottom corners and gutter are visible when
