@@ -15,8 +15,8 @@ other interface changes.
 
 - Only the multiline Message editor uses the reader's Host Grotesk, 15px text,
   1.65 line height and body-ink color, in light and dark appearances.
-- Its caret uses neutral body ink and alternates visibility every 500ms while
-  focused. Editing, navigation and clicking reset it to visible. Blur, privacy,
+- Its caret uses neutral body ink and schedules each visibility toggle with a
+  500ms timer while focused. Editing, navigation and clicking reset it to visible. Blur, privacy,
   disabled editing and entity disposal stop its owned blink task.
 - Keep the quiet focus border, validation, editor minimum height, padding,
   corners and all other fields and controls unchanged. Text may wrap or occupy
@@ -27,3 +27,5 @@ other interface changes.
 Reply and New message share reading typography and a quieter writing caret.
 Text input, IME, selection, formatting and mail operations retain their existing
 paths. Native Windows rendering remains separately unverified.
+The timer requests a cadence, not a presentation deadline: native X11 software
+capture showed delayed callbacks and presentation, despite fast entity updates.
