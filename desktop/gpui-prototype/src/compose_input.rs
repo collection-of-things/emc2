@@ -441,7 +441,11 @@ impl Render for ComposeInput {
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(theme::palette().control_border))
+            .border_color(rgb(if self.index == 2 && focused {
+                theme::palette().muted
+            } else {
+                theme::palette().control_border
+            }))
             .bg(rgb(theme::palette().raised))
             .when(
                 matches!(self.index, 0 | 2)
@@ -466,7 +470,7 @@ impl Render for ComposeInput {
                     .bg(rgb(theme::palette().raised))
                     .hover(|field| field.bg(rgb(theme::palette().control_hover)))
             })
-            .focus(theme::focus_ring)
+            .when(self.index != 2, |input| input.focus(theme::focus_ring))
             .on_action(navigation!(Left, Left, false))
             .on_action(navigation!(Right, Right, false))
             .on_action(cx.listener(|input, _: &Up, _, cx| input.vertical(false, false, cx)))

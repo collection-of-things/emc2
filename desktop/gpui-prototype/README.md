@@ -58,8 +58,12 @@ at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
 and Forward buttons sit below the measured message body; Reply opens the
 existing inline composer. The subject is 28px medium, body text is 15px/1.65,
 and metadata is 10px mono. Secondary controls are flat at rest, while primary
-actions remain filled. Inputs retain a functional boundary; keyboard focus
-uses a 2px accent ring with a 2px gap.
+actions remain filled. Inputs retain a functional boundary. The message editor
+shows typing focus with its existing 1px border in a muted neutral color and
+the caret, without an outer halo. Other inputs and controls retain their 2px
+accent focus ring with a 2px gap. Validation borders remain visible; no field
+size or editing behavior changes. See
+[ADR 0167](../../docs/adr/0167-gpui-quiet-message-focus.md).
 The expanded From menu aligns with the input column and leaves clearance for
 the trigger's focus outline. Inline Reply reveals its final card after the
 initial draft/Outbox load, so its bottom corners and gutter are visible when

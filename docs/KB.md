@@ -51,6 +51,11 @@ Inline Reply scrolls into view once its initial draft/Outbox load finishes;
 that includes the footer actions and preserves the reader's bottom gutter
 when the card fits. Later refreshes do not repeat that initial reveal. See
 [ADR 0166](adr/0166-gpui-local-layout-consistency.md).
+Only the message editor uses a quiet typing-focus treatment: its existing
+1px border changes to the muted neutral color, with the caret retained and
+no outer halo. Validation keeps its danger border. Other fields and controls
+retain the accent focus ring; sizes and editing behavior are unchanged. See
+[ADR 0167](adr/0167-gpui-quiet-message-focus.md).
 The native composer stores styles as text ranges, updates them through text
 edits and IME, and generates the paired HTML and plain body when saving.
 Reopening a draft rebuilds editable ranges; an unchanged body keeps its
