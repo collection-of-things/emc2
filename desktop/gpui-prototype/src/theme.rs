@@ -420,17 +420,19 @@ pub fn hover() -> Hsla {
 /// A two-pixel focus ring separated from a control by a two-pixel surface gap.
 /// Shadows do not change layout or the virtual list's measured row height.
 pub fn focus_ring<T: Styled>(element: T) -> T {
+    // GPUI 0.2.2's shadow shader divides by the blur radius. A zero-radius
+    // shadow produces no pixels on native renderers, so keep a subpixel blur.
     element.shadow(vec![
         BoxShadow {
             color: rgb(palette().accent).into(),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
+            blur_radius: px(0.25),
             spread_radius: px(4.),
         },
         BoxShadow {
             color: rgb(palette().pane).into(),
             offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
+            blur_radius: px(0.25),
             spread_radius: px(2.),
         },
     ])

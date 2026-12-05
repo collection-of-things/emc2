@@ -1533,6 +1533,7 @@ impl Inbox {
             .min_h_0()
             .overflow_y_scroll()
             .px_3()
+            .pt_1()
             .pb_4();
         if ready {
             nav = nav.child(
