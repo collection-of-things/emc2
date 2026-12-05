@@ -3050,10 +3050,13 @@ under the body. Subject, sender and body share a centered 620px column, with
 body text at 15px/1.65 and indentation to the sender name on wider readers.
 Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono.
 See [ADR 0163](adr/0163-gpui-lumen-design-system.md).
-Working panes and dialogs have 12px corners; controls, primary actions, tabs
-and selected rows use 4px. Nested dialog corners are concentric: the 8px
-edge-to-edge inset (1px border plus 7px padding) is subtracted from the outer
-radius, clamped to zero. See [ADR 0164](adr/0164-gpui-concentric-corners.md).
+Only the inset mail pane uses the corner refinement: 12px outside, with its
+first category tab inset equally by 8px at the top and left, including the
+1px border and 7px padding. The tab's 4px radius is the outer radius minus
+that measured inset. Buttons/search fields retain 10px corners, primary
+actions 12px, and dialogs/composer 20px with 16px padding; none inherit mail-pane
+geometry. See [ADR 0165](adr/0165-gpui-mail-pane-corners-only.md), superseding
+the broader geometry changes in ADR 0164.
 The 228px sidebar and header share a warm frame around a mail
 viewport with an 8px gap, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
 header contains the native caption controls and a drag area. See

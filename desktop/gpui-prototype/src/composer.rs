@@ -1235,7 +1235,7 @@ impl Inbox {
             .border_1()
             .border_color(rgb(theme::palette().rule))
             .map(theme::menu_shadow)
-            .p(px(theme::SURFACE_PADDING))
+            .p_4()
             .child(
                 div()
                     .flex()
@@ -1524,7 +1524,7 @@ impl Inbox {
                                     div()
                                         .px_2()
                                         .py_1()
-                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .rounded_md()
                                         .border_1()
                                         .border_color(rgb(theme::palette().control_border))
                                         .text_color(rgb(theme::palette().control_disabled))
