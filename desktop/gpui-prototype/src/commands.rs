@@ -316,7 +316,12 @@ impl Inbox {
         let mut previous = "";
         for (index, (group, command)) in commands.into_iter().enumerate() {
             if group != previous {
-                list = list.child(div().px_2().text_color(rgb(MUTED)).child(group));
+                list = list.child(
+                    div()
+                        .px_2()
+                        .text_color(rgb(theme::palette().muted))
+                        .child(group),
+                );
                 previous = group;
             }
             list = list.child(
@@ -325,7 +330,9 @@ impl Inbox {
                     .px_2()
                     .py_1()
                     .rounded_md()
-                    .when(index == self.commands.active, |row| row.bg(rgb(SELECTED)))
+                    .when(index == self.commands.active, |row| {
+                        row.bg(rgb(theme::palette().selected))
+                    })
                     .when(command.disabled.is_none(), |row| {
                         row.cursor_pointer()
                             .on_click(cx.listener(move |inbox, _, window, cx| {
@@ -340,8 +347,12 @@ impl Inbox {
                             .child(command.key),
                     )
                     .when_some(command.disabled, |row, reason| {
-                        row.text_color(rgb(MUTED))
-                            .child(div().text_size(px(theme::META_SIZE)).child(reason))
+                        row.text_color(rgb(theme::palette().muted)).child(
+                            div()
+                                .font_family(theme::META_FONT)
+                                .text_size(px(theme::META_SIZE))
+                                .child(reason),
+                        )
                     }),
             );
         }
@@ -368,9 +379,9 @@ impl Inbox {
                     .p_4()
                     .rounded(px(theme::DIALOG_RADIUS))
                     .border_1()
-                    .border_color(rgb(RULE))
-                    .bg(rgb(PANE))
-                    .shadow_lg()
+                    .border_color(rgb(theme::palette().rule))
+                    .bg(rgb(theme::palette().pane))
+                    .map(theme::menu_shadow)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Commands"))
                     .child(self.commands.input.clone())
                     .child(list),

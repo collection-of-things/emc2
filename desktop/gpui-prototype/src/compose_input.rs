@@ -12,7 +12,7 @@ use gpui::{
     UnderlineStyle, WeakEntity, Window, actions, div, fill, point, prelude::*, px, rgb, size,
 };
 
-use crate::{ACCENT, Inbox, RULE, theme};
+use crate::{Inbox, theme};
 
 actions!(
     compose_input,
@@ -354,7 +354,7 @@ impl Render for ComposeInput {
                         Format::Italic => mark.font_style = Some(gpui::FontStyle::Italic),
                         Format::Underline | Format::Link => {
                             mark.underline = Some(UnderlineStyle {
-                                color: Some(rgb(ACCENT).into()),
+                                color: Some(rgb(theme::palette().accent).into()),
                                 thickness: px(1.),
                                 wavy: false,
                             })
@@ -371,7 +371,7 @@ impl Render for ComposeInput {
                     marked.clone(),
                     HighlightStyle {
                         underline: Some(UnderlineStyle {
-                            color: Some(rgb(ACCENT).into()),
+                            color: Some(rgb(theme::palette().accent).into()),
                             thickness: px(1.),
                             wavy: false,
                         }),
@@ -382,7 +382,7 @@ impl Render for ComposeInput {
                 highlights.push((
                     selected.clone(),
                     HighlightStyle {
-                        background_color: Some(rgb(theme::TEXT_SELECTION).into()),
+                        background_color: Some(rgb(theme::palette().text_selection).into()),
                         ..Default::default()
                     },
                 ));
@@ -441,8 +441,20 @@ impl Render for ComposeInput {
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(theme::CONTROL_BORDER))
-            .when(placeholder, |input| input.text_color(rgb(theme::MUTED)))
+            .border_color(rgb(theme::palette().control_border))
+            .bg(rgb(theme::palette().raised))
+            .when(
+                matches!(self.index, 0 | 2)
+                    && self.field.committed().trim().is_empty()
+                    && self
+                        .owner
+                        .upgrade()
+                        .is_some_and(|owner| owner.read(cx).compose_validation_failed()),
+                |field| field.border_color(rgb(theme::palette().danger)),
+            )
+            .when(placeholder, |input| {
+                input.text_color(rgb(theme::palette().muted))
+            })
             .when(self.index == Self::SEARCH, |input| {
                 input
                     .h(px(theme::HEADER_SEARCH_HEIGHT))
@@ -451,10 +463,10 @@ impl Render for ComposeInput {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .bg(rgb(theme::RAISED))
-                    .hover(|field| field.bg(rgb(theme::CONTROL_HOVER)))
+                    .bg(rgb(theme::palette().raised))
+                    .hover(|field| field.bg(rgb(theme::palette().control_hover)))
             })
-            .focus(|field| field.border_color(rgb(ACCENT)))
+            .focus(theme::focus_ring)
             .on_action(navigation!(Left, Left, false))
             .on_action(navigation!(Right, Right, false))
             .on_action(cx.listener(|input, _: &Up, _, cx| input.vertical(false, false, cx)))
@@ -499,16 +511,16 @@ impl Render for ComposeInput {
             .map(|input| {
                 if self.index == Self::SEARCH {
                     input
-                        .child(theme::icon("search").text_color(rgb(theme::MUTED)))
+                        .child(theme::icon("search").text_color(rgb(theme::palette().muted)))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(surface))
                         .child(
                             div()
                                 .flex_none()
                                 .px_1()
                                 .rounded_sm()
-                                .bg(rgb(theme::PANE))
+                                .bg(rgb(theme::palette().pane))
                                 .text_size(px(theme::PREVIEW_SIZE))
-                                .text_color(rgb(theme::MUTED))
+                                .text_color(rgb(theme::palette().muted))
                                 .child("/"),
                         )
                 } else {
@@ -587,7 +599,7 @@ fn block_text(
             Some(Gutter::Quote) => {
                 row = row
                     .border_l(px(theme::COMPOSE_QUOTE_BAR))
-                    .border_color(rgb(RULE))
+                    .border_color(rgb(theme::palette().rule))
                     .pl(px(theme::COMPOSE_QUOTE_PADDING));
             }
             Some(gutter @ (Gutter::Bullet | Gutter::Number(_))) => {
@@ -685,7 +697,7 @@ impl Element for InputSurface {
             {
                 window.paint_quad(fill(
                     Bounds::new(origin, size(px(1.5), height)),
-                    rgb(ACCENT),
+                    rgb(theme::palette().accent),
                 ));
             }
         }

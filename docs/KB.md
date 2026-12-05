@@ -2,8 +2,11 @@
 
 ## GPUI preview shell
 
-The native preview ports the Electron renderer's dark Graphite tokens in
-`desktop/gpui-prototype/src/theme.rs`. The rail keeps Workspace, Mail and
+The native preview uses shared Lumen light/dark tokens in
+`desktop/gpui-prototype/src/theme.rs`, with bundled Host Grotesk and Geist Mono.
+It starts in the system appearance; the header sun/moon control switches modes
+for the current session. `EMC2_GPUI_APPEARANCE=light|dark` overrides the starting
+mode for reproducible captures. The rail keeps Workspace, Mail and
 Accounts in that order; unavailable Workspace views are labels, not controls.
 Inbox categories and the Inbox and Drafts counts use the existing snapshot.
 New message floats above the list; Drafts opens saved drafts and Outbox for
@@ -14,8 +17,8 @@ then Commands and Filters, with Privacy and Images at the right. The preview
 does not expose Electron's application updater; Sync refreshes mail, not the
 app.
 The reader's action and navigation rows, message-header Pin and Reply icons,
-and bottom Reply and Forward buttons use the toolbar's rounded hover, accent
-focus, and tooltip treatment with high-contrast control outlines.
+and bottom Reply and Forward buttons use flat controls, rounded soft hover,
+accent focus rings, and tooltips. Inputs retain functional boundaries.
 Date groups and reader timestamps are hidden in Privacy, and the reader
 masks recipient addresses. Trash opens a separate confirmation; Tab stays
 inside it and Escape cancels.
@@ -3037,15 +3040,17 @@ tray binds an ephemeral loopback port and sends it to each window. Only
 before launching that mode. Sync progress and mail changes come from authenticated
 cursor refreshes; the benchmark does not poll after its initial load.
 
-The Graphite inbox uses 40px single-line rows at full width and 54px two-line
-cards in split view. Neutral category pills and selection fills keep emphasis
-on mail; unread dots badge the avatar and the open row keeps an accent edge.
+The Lumen inbox uses 66px rows in both full-width and two-line split layouts.
+Soft category pills and rounded selection fills keep emphasis on mail;
+list avatars are omitted, unread sender/subject weight remains, and the open
+row keeps an accent edge.
 Select all shares the list action bar. Reader icons are borderless at rest,
 with neutral hover and accent focus; compact Reply and Forward buttons sit
 under the body. Subject, sender and body share a centered 620px column, with
-body text at 15px/1.6 and indentation to the sender name on wider readers.
-See [ADR 0162](adr/0162-gpui-quiet-control-grammar.md).
-The sidebar and header share the Graphite frame around an inset mail
+body text at 15px/1.65 and indentation to the sender name on wider readers.
+Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono.
+See [ADR 0163](adr/0163-gpui-lumen-design-system.md).
+The 228px sidebar and header share a warm frame around a mail
 viewport, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
 header contains the native caption controls and a drag area. See
 [ADR 0160](adr/0160-gpui-mail-list-and-reader-polish.md).

@@ -13,6 +13,7 @@ pub struct Composer {
     busy: bool,
     blocked: bool,
     status: String,
+    validation_failed: bool,
     last_field: usize,
     from_open: bool,
     drafts_open: bool,
@@ -39,15 +40,14 @@ enum OutboxResolution {
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    compose_button_base(id, label).hover(|button| button.bg(rgb(theme::CONTROL_HOVER)))
+    compose_button_base(id, label).hover(|button| button.bg(rgb(theme::palette().control_hover)))
 }
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     control_base(id, label)
-        .text_color(rgb(theme::NAV_INK))
-        .border_color(rgb(theme::QUIET_BORDER))
+        .text_color(rgb(theme::palette().nav_ink))
         .tab_index(0)
-        .focus(|button| button.border_color(rgb(ACCENT)))
+        .focus(theme::focus_ring)
 }
 
 impl Composer {
@@ -126,6 +126,12 @@ impl Composer {
 }
 
 impl Inbox {
+    pub(super) fn compose_validation_failed(&self) -> bool {
+        self.composer
+            .as_ref()
+            .is_some_and(|form| form.validation_failed)
+    }
+
     fn format_body(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         if !self.compose_editable() || self.compose_is_composing(window, cx) {
             return;
@@ -522,9 +528,11 @@ impl Inbox {
             .rev()
             .find(|entry| entry.can_undo_send(now_millis()))?;
         let id = entry.id.clone();
-        Some(compose_button("undo-send", "Undo send").on_click(
-            cx.listener(move |inbox, _, window, cx| inbox.edit_outbox(id.clone(), false, window, cx)),
-        ))
+        Some(
+            compose_button("undo-send", "Undo send").on_click(cx.listener(
+                move |inbox, _, window, cx| inbox.edit_outbox(id.clone(), false, window, cx),
+            )),
+        )
     }
 
     pub fn compose_minimized(&self) -> bool {
@@ -917,10 +925,12 @@ impl Inbox {
         }
         let saved_body = (body.committed().to_owned(), body.committed_styles().clone());
         if queue && (content.to.is_empty() || content.body.is_empty()) {
+            form.validation_failed = true;
             form.status = "Add a recipient and message before sending.".into();
             cx.notify();
             return;
         }
+        form.validation_failed = false;
         let account = form.account.clone();
         let draft = form.draft.clone();
         let api = self.api.clone();
@@ -1086,7 +1096,8 @@ impl Inbox {
         .enumerate()
         {
             if index == 3 || index == 4 {
-                formatting = formatting.child(div().w(px(1.)).h(px(16.)).bg(rgb(RULE)));
+                formatting =
+                    formatting.child(div().w(px(1.)).h(px(16.)).bg(rgb(theme::palette().rule)));
             }
             formatting = formatting.child(compose_icon(id, icon, label).on_click(
                 cx.listener(move |inbox, _, window, cx| inbox.format_body(format, window, cx)),
@@ -1220,10 +1231,10 @@ impl Inbox {
                     .max_h(px(theme::COMPOSE_HEIGHT))
             })
             .rounded(px(theme::DIALOG_RADIUS))
-            .bg(rgb(theme::RAISED))
+            .bg(rgb(theme::palette().raised))
             .border_1()
-            .border_color(rgb(RULE))
-            .shadow_lg()
+            .border_color(rgb(theme::palette().rule))
+            .map(theme::menu_shadow)
             .p_4()
             .child(
                 div()
@@ -1234,7 +1245,7 @@ impl Inbox {
                     .pb_2()
                     .mb_2()
                     .border_b_1()
-                    .border_color(rgb(RULE))
+                    .border_color(rgb(theme::palette().rule))
                     .child(if form.drafts_open {
                         "Drafts"
                     } else if form.reply_to.is_some() {
@@ -1360,15 +1371,15 @@ impl Inbox {
                                                 .py_1()
                                                 .border_1()
                                                 .border_color(rgb(if id == form.account {
-                                                    ACCENT
+                                                    theme::palette().accent
                                                 } else {
-                                                    RULE
+                                                    theme::palette().rule
                                                 }))
                                                 .tab_index(0)
                                                 .focus(|button| {
                                                     button
-                                                        .bg(rgb(SELECTED))
-                                                        .border_color(rgb(ACCENT))
+                                                        .bg(rgb(theme::palette().selected))
+                                                        .border_color(rgb(theme::palette().accent))
                                                 })
                                                 .child(label)
                                                 .on_click(cx.listener(
@@ -1492,7 +1503,9 @@ impl Inbox {
                                         div()
                                             .id(("remove-compose-attachment", index))
                                             .tab_index(0)
-                                            .focus(|button| button.bg(rgb(SELECTED)))
+                                            .focus(|button| {
+                                                button.bg(rgb(theme::palette().selected))
+                                            })
                                             .child("Remove")
                                             .on_click(cx.listener(move |inbox, _, _, cx| {
                                                 if inbox.compose_editable()
@@ -1519,8 +1532,8 @@ impl Inbox {
                                         .py_1()
                                         .rounded_md()
                                         .border_1()
-                                        .border_color(rgb(theme::CONTROL_BORDER))
-                                        .text_color(rgb(theme::CONTROL_DISABLED))
+                                        .border_color(rgb(theme::palette().control_border))
+                                        .text_color(rgb(theme::palette().control_disabled))
                                         .child(label)
                                 }))
                             })
@@ -1541,10 +1554,11 @@ impl Inbox {
                                             "Send"
                                         },
                                     ))
-                                    .bg(rgb(theme::PRIMARY))
-                                    .text_color(rgb(theme::PRIMARY_INK))
-                                    .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
-                                    .focus(|button| button.border_color(rgb(INK)))
+                                    .h(px(36.))
+                                    .bg(rgb(theme::palette().primary))
+                                    .text_color(rgb(theme::palette().primary_ink))
+                                    .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                                    .focus(theme::focus_ring)
                                     .on_click(cx.listener(
                                         |inbox, _, window, cx| {
                                             inbox.submit_compose(window, cx);
@@ -1631,11 +1645,16 @@ impl Inbox {
                 compose_button("return-to-composer", "Back to message")
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             )
-            .child(div().mt_2().text_color(rgb(MUTED)).child(if form.busy {
-                "Working…".into()
-            } else {
-                form.status.clone()
-            }));
+            .child(
+                div()
+                    .mt_2()
+                    .text_color(rgb(theme::palette().muted))
+                    .child(if form.busy {
+                        "Working…".into()
+                    } else {
+                        form.status.clone()
+                    }),
+            );
         panel = panel.child(
             div()
                 .mt_4()
@@ -1658,7 +1677,7 @@ impl Inbox {
                     .id(gpui::SharedString::from(format!("saved-draft-{id}")))
                     .py_1()
                     .tab_index(0)
-                    .focus(|button| button.bg(rgb(SELECTED)))
+                    .focus(|button| button.bg(rgb(theme::palette().selected)))
                     .cursor_pointer()
                     .child(format!("{label} · {account_label}"))
                     .on_click(cx.listener(move |inbox, _, window, cx| {
@@ -1684,11 +1703,16 @@ impl Inbox {
                         entry.id.chars().take(8).collect::<String>(),
                         self.compose_account_label(&entry.account_id)
                     ))
-                    .when_some(entry.draft_identity(&form.drafts, privacy), |row, identity| {
-                        row.child(div().child(identity))
-                    })
+                    .when_some(
+                        entry.draft_identity(&form.drafts, privacy),
+                        |row, identity| row.child(div().child(identity)),
+                    )
                     .when_some(entry.warning.as_ref(), |row, warning| {
-                        row.child(div().text_color(rgb(MUTED)).child(warning.clone()))
+                        row.child(
+                            div()
+                                .text_color(rgb(theme::palette().warning))
+                                .child(warning.clone()),
+                        )
                     })
                     .when(entry.can_undo_send(now_millis()) && !form.busy, |row| {
                         row.child(
@@ -1750,7 +1774,7 @@ impl Inbox {
                                 div()
                                     .id(gpui::SharedString::from(format!("reschedule-outbox-{id}")))
                                     .tab_index(0)
-                                    .focus(|button| button.bg(rgb(SELECTED)))
+                                    .focus(|button| button.bg(rgb(theme::palette().selected)))
                                     .child("Reschedule in 1 hour")
                                     .on_click(cx.listener(move |inbox, _, _, cx| {
                                         inbox.reschedule_outbox(id.clone(), 3_600_000, cx)
@@ -1795,7 +1819,7 @@ fn compose_label(label: &'static str) -> Div {
         .w(px(theme::COMPOSE_LABEL_WIDTH))
         .flex_none()
         .text_size(px(theme::LABEL_SIZE))
-        .text_color(rgb(MUTED))
+        .text_color(rgb(theme::palette().muted))
         .child(label)
 }
 
@@ -1807,6 +1831,6 @@ mod tests {
     fn compose_buttons_register_hover_once() {
         let _ = compose_button("save-draft", "Save draft");
         let _ = compose_button_base("queue-draft", "Send")
-            .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)));
+            .hover(|button| button.bg(rgb(theme::palette().primary_hover)));
     }
 }

@@ -43,19 +43,28 @@ off in each Privacy session; turning them on there does not change the saved
 preference. Unsupported formatting falls back to plain text when no supported
 content can be shown.
 
-The preview uses the dark Graphite shell with a branded rail and a shared
-Privacy/Images toolbar. The Inbox fills the workspace until a reader
+The preview uses the warm Lumen shell with a branded rail and a shared
+Privacy/Images toolbar. It starts in the system appearance; the header sun/moon
+control switches modes for this preview session. For reproducible captures,
+set `EMC2_GPUI_APPEARANCE` to `light` or `dark` before launch. Host Grotesk and
+Geist Mono are embedded with their SIL Open Font Licenses; no font download or
+installation is required. The Inbox fills the workspace until a reader
 or account form opens beside it. Full-width mail shows sender, subject and
-snippet in one 40px row; the split inbox uses 54px two-line cards. Categories
-and selected mail use neutral fills, and unread dots badge the sender avatar.
+snippet in one 66px row; the split inbox uses 66px two-line cards. Categories
+and selected mail use rounded tinted fills; list avatars are omitted, with
+stronger unread sender/subject weights retained.
 The list toolbar combines Select all and mail actions. Reader icons are quiet
 at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
 and Forward buttons sit below the measured message body; Reply opens the
-existing inline composer. The subject is 20px, and body text is 15px/1.6.
+existing inline composer. The subject is 28px medium, body text is 15px/1.65,
+and metadata is 10px mono. Secondary controls are flat at rest, while primary
+actions remain filled. Inputs retain a functional boundary; keyboard focus
+uses a 2px accent ring with a 2px gap.
 On Windows, the app header contains the window controls in place of a separate
 title bar.
-The sidebar and header share the Graphite frame around an inset, rounded mail
-viewport.
+The sidebar and header share the Lumen frame around an inset, rounded mail
+viewport with a 12px inset and 20px radius. The rail is 228px wide with 34px
+navigation rows. See [ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md).
 Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
 control. **New message** opens the floating plain-text composer;
