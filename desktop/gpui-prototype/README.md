@@ -63,8 +63,14 @@ uses a 2px accent ring with a 2px gap.
 On Windows, the app header contains the window controls in place of a separate
 title bar.
 The sidebar and header share the Lumen frame around an inset, rounded mail
-viewport with a 12px inset and 20px radius. The rail is 228px wide with 34px
-navigation rows. See [ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md).
+viewport with an 8px inset and 12px radius. Buttons, fields, tabs and selected
+rows use a restrained 4px radius. Nested dialog controls use concentric
+corners: inner radius = max(0, outer radius − edge-to-edge inset).
+The 8px dialog inset includes its 1px border and 7px padding, so a 12px
+outer corner surrounds a 4px control; focus rings fit within that gap.
+The rail is 228px wide with 34px navigation rows. See
+[ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md) and the geometry
+refinement in [ADR 0164](../../docs/adr/0164-gpui-concentric-corners.md).
 Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
 control. **New message** opens the floating plain-text composer;
