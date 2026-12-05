@@ -11,8 +11,28 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { profileTrustEnvironment, startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+import { previewTrayEnvironment, profileTrustEnvironment, startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
 import { waitForTrayStop } from "../desktop/gpui-prototype/service-control.mjs";
+
+test("the preview tray forwards only valid appearance overrides in both launch modes", () => {
+  for (const existing of [false, true]) {
+    for (const appearance of ["light", "dark", "invalid", "", undefined]) {
+      const actual = previewTrayEnvironment({
+        PATH: "fixture-bin",
+        EMC2_GPUI_APPEARANCE: appearance,
+        NODE_USE_SYSTEM_CA: "1",
+        NODE_OPTIONS: "--require fixture.js",
+        MAIL_DATA_KEY: "not-inherited",
+        MAIL_DESKTOP_TOKEN: "not-inherited",
+      }, existing);
+      assert.deepEqual(actual, {
+        PATH: "fixture-bin",
+        ...(existing ? { NODE_USE_SYSTEM_CA: "1" } : {}),
+        ...(["light", "dark"].includes(appearance) ? { EMC2_GPUI_APPEARANCE: appearance } : {}),
+      });
+    }
+  }
+});
 
 test("the profile launcher forwards custom CA trust without inheriting unrelated variables", () => {
   assert.deepEqual(profileTrustEnvironment({

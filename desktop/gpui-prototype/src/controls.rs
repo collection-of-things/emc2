@@ -171,8 +171,7 @@ impl Inbox {
             .h(px(theme::ICON_CELL))
             .px_3()
             .gap_2()
-            .border_color(rgb(theme::QUIET_BORDER))
-            .text_color(rgb(theme::NAV_INK))
+            .text_color(rgb(theme::palette().nav_ink))
             .child(theme::icon(if forward { "forward" } else { "reply" }))
             .child(
                 div()
@@ -282,11 +281,11 @@ impl Inbox {
             .flex_none()
             .border_1()
             .rounded(px(3.))
-            .border_color(rgb(MUTED))
-            .focus(|button| button.border_color(rgb(ACCENT)))
+            .border_color(rgb(theme::palette().muted))
+            .focus(theme::focus_ring)
             .when(checked, |button| {
                 button
-                    .bg(rgb(theme::ACCENT_WASH))
+                    .bg(rgb(theme::palette().accent_wash))
                     .child(theme::icon("check"))
             })
             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -323,7 +322,7 @@ impl Inbox {
             .min_h(px(theme::LIST_TOOLBAR_HEIGHT))
             .px(px(theme::ROW_INSET))
             .border_b_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(theme::palette().rule))
             .child(
                 control_base("bulk-select-all", "")
                     .pl_0()
@@ -334,10 +333,10 @@ impl Inbox {
                             .flex_none()
                             .border_1()
                             .rounded(px(3.))
-                            .border_color(rgb(MUTED))
+                            .border_color(rgb(theme::palette().muted))
                             .when(all, |box_control| {
                                 box_control
-                                    .bg(rgb(theme::ACCENT_WASH))
+                                    .bg(rgb(theme::palette().accent_wash))
                                     .child(theme::icon("check"))
                             }),
                     )
@@ -345,12 +344,12 @@ impl Inbox {
                     .when(!can_select, |button| {
                         button
                             .cursor_default()
-                            .text_color(rgb(theme::CONTROL_DISABLED))
+                            .text_color(rgb(theme::palette().control_disabled))
                     })
                     .when(can_select, |button| {
                         button
                             .tab_index(0)
-                            .focus(|button| button.border_color(rgb(ACCENT)))
+                            .focus(theme::focus_ring)
                             .hover(|button| button.bg(theme::hover()))
                             .on_click(cx.listener(|inbox, _, _, cx| {
                                 if inbox.action_pending {
@@ -409,15 +408,15 @@ impl Inbox {
                 .p_0()
                 .justify_center()
                 .child(theme::icon(icon).text_color(rgb(if enabled {
-                    theme::NAV_INK
+                    theme::palette().nav_ink
                 } else {
-                    theme::CONTROL_DISABLED
+                    theme::palette().control_disabled
                 })))
                 .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into());
             actions = actions.child(if enabled {
                 button
                     .tab_index(0)
-                    .focus(|button| button.border_color(rgb(ACCENT)))
+                    .focus(theme::focus_ring)
                     .hover(|button| button.bg(theme::hover()))
                     .on_click(cx.listener(move |inbox, _, window, cx| {
                         if matches!(action, MailAction::Trash) {
@@ -450,8 +449,9 @@ impl Inbox {
         if count > 0 {
             bar = bar.child(
                 div()
+                    .font_family(theme::META_FONT)
                     .text_size(px(theme::META_SIZE))
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(theme::palette().muted))
                     .child(format!("{count} selected")),
             );
         }
@@ -745,7 +745,7 @@ impl Inbox {
                 div()
                     .px_4()
                     .py_2()
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(theme::palette().muted))
                     .child(error.clone()),
             );
         } else if !self.controls.query.is_empty() && self.controls.matches.is_none() {
@@ -753,7 +753,7 @@ impl Inbox {
                 div()
                     .px_4()
                     .py_2()
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(theme::palette().muted))
                     .child("Searching…"),
             );
         }
@@ -766,7 +766,7 @@ impl Inbox {
                     .flex_wrap()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(RULE))
+                    .border_color(rgb(theme::palette().rule))
                     .child(
                         filter_button(
                             "unread-filter",
@@ -848,12 +848,9 @@ impl Inbox {
 fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     toolbar_button(id, label, label, true)
         .tab_index(0)
-        .border_color(rgb(theme::QUIET_BORDER))
-        .text_color(rgb(theme::NAV_INK))
+        .text_color(rgb(theme::palette().nav_ink))
 }
 
 fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control(id, label)
-        .tab_index(0)
-        .focus(|button| button.border_color(rgb(ACCENT)))
+    control(id, label).tab_index(0).focus(theme::focus_ring)
 }

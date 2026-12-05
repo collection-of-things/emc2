@@ -33,8 +33,6 @@ use gpui::{
     px, relative, rgb, size, uniform_list,
 };
 
-use theme::{ACCENT, FRAME, INK, MUTED, PANE, RULE, SELECTED};
-
 /// Owns one read-only inbox, its cursor, and at most one open message.
 struct Inbox {
     api: MailApi,
@@ -54,6 +52,7 @@ struct Inbox {
     body_error: Option<String>,
     focus: FocusHandle,
     reader_toggles: [FocusHandle; 2],
+    appearance_focus: FocusHandle,
     mail_control_focus: [FocusHandle; 8],
     account_fields: [FocusHandle; 7],
     account_buttons: [FocusHandle; 5],
@@ -97,7 +96,11 @@ struct AccountForm {
 }
 
 fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control_base(id, label).hover(|button| button.bg(rgb(SELECTED)).text_color(rgb(INK)))
+    control_base(id, label).hover(|button| {
+        button
+            .bg(rgb(theme::palette().selected))
+            .text_color(rgb(theme::palette().ink))
+    })
 }
 
 fn control_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -129,7 +132,7 @@ fn focused_control(
 ) -> gpui::Stateful<Div> {
     control(id, label)
         .track_focus(focus)
-        .focus(|button| button.border_color(rgb(ACCENT)))
+        .focus(theme::focus_ring)
 }
 
 fn rail_heading(label: &'static str) -> Div {
@@ -138,23 +141,28 @@ fn rail_heading(label: &'static str) -> Div {
         .flex()
         .items_center()
         .px_2()
+        .font_family(theme::META_FONT)
         .text_size(px(theme::META_SIZE))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(MUTED))
+        .text_color(rgb(theme::palette().muted))
         .child(label)
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    rail_row(id, icon, label).hover(|row| row.bg(rgb(SELECTED)))
+    rail_row(id, icon, label).hover(|row| row.bg(rgb(theme::palette().selected)))
 }
 
 fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    theme::mark(control_base(id, ""))
+    control_base(id, "")
         .w_full()
         .h(px(theme::NAV_HEIGHT))
-        .text_color(rgb(theme::NAV_INK))
+        .text_color(rgb(theme::palette().nav_ink))
         .gap_2()
-        .child(theme::icon(icon))
+        .child(theme::icon(icon).text_color(rgb(if id == "compose" {
+            theme::palette().primary_ink
+        } else {
+            theme::palette().muted
+        })))
         .child(div().flex_1().child(label))
 }
 
@@ -166,11 +174,11 @@ impl Render for ControlTooltip {
             .px_2()
             .py_1()
             .rounded(px(theme::CONTROL_RADIUS))
-            .bg(rgb(theme::RAISED))
-            .text_color(rgb(INK))
+            .bg(rgb(theme::palette().raised))
+            .text_color(rgb(theme::palette().ink))
             .text_size(px(theme::PREVIEW_SIZE))
             .border_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(theme::palette().quiet_border))
             .child(self.0)
     }
 }
@@ -186,7 +194,7 @@ fn icon_control(
         .size(px(theme::ICON_CELL))
         .flex_none()
         .justify_center()
-        .text_color(rgb(MUTED))
+        .text_color(rgb(theme::palette().muted))
         .child(theme::icon(icon))
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
 }
@@ -198,9 +206,13 @@ fn toolbar_button(
     enabled: bool,
 ) -> gpui::Stateful<Div> {
     control_base(id, label)
-        .focus(|button| button.border_color(rgb(ACCENT)))
+        .focus(theme::focus_ring)
         .when(enabled, |button| {
-            button.hover(|style| style.bg(rgb(theme::CONTROL_HOVER)).text_color(rgb(INK)))
+            button.hover(|style| {
+                style
+                    .bg(rgb(theme::palette().control_hover))
+                    .text_color(rgb(theme::palette().ink))
+            })
         })
         .when(!enabled, |button| button.cursor_default())
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
@@ -217,7 +229,7 @@ fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
         format!("{subject}  {preview}")
     };
     let preview_style = HighlightStyle {
-        color: Some(rgb(MUTED).into()),
+        color: Some(rgb(theme::palette().muted).into()),
         font_weight: Some(FontWeight::NORMAL),
         ..Default::default()
     };
@@ -250,9 +262,9 @@ fn toolbar_icon(
         focus,
         enabled,
         if enabled {
-            theme::NAV_INK
+            theme::palette().nav_ink
         } else {
-            theme::CONTROL_DISABLED
+            theme::palette().control_disabled
         },
     )
 }
@@ -270,9 +282,15 @@ fn toolbar_toggle(
         label,
         focus,
         true,
-        if active { ACCENT } else { theme::NAV_INK },
+        if active {
+            theme::palette().accent
+        } else {
+            theme::palette().nav_ink
+        },
     )
-    .when(active, |button| button.bg(rgb(theme::ACCENT_WASH)))
+    .when(active, |button| {
+        button.bg(rgb(theme::palette().accent_wash))
+    })
 }
 
 fn toolbar_icon_with_color(
@@ -311,6 +329,7 @@ fn caption_button(
     let close = matches!(area, WindowControlArea::Close);
     div()
         .id(id)
+        .group(id)
         .occlude()
         .window_control_area(area)
         .w(px(theme::CAPTION_WIDTH))
@@ -323,13 +342,20 @@ fn caption_button(
             button.bg(rgb(if close {
                 theme::CAPTION_CLOSE_HOVER
             } else {
-                theme::CONTROL_HOVER
+                theme::palette().control_hover
             }))
         })
         .child(
             theme::icon(icon)
                 .size(px(16.))
-                .text_color(rgb(theme::CAPTION_INK)),
+                .text_color(rgb(theme::palette().ink))
+                .group_hover(id, move |icon| {
+                    icon.text_color(rgb(if close {
+                        0xffffff
+                    } else {
+                        theme::palette().ink
+                    }))
+                }),
         )
 }
 
@@ -345,6 +371,15 @@ impl AccountForm {
 impl Inbox {
     /// Opens the window immediately and loads the real API snapshot off the UI thread.
     fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let dark = match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
+            Ok("dark") => true,
+            Ok("light") => false,
+            _ => matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            ),
+        };
+        theme::set_dark(dark);
         #[cfg(windows)]
         {
             use raw_window_handle::HasWindowHandle;
@@ -478,6 +513,7 @@ impl Inbox {
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
+            appearance_focus: cx.focus_handle().tab_stop(true),
             mail_control_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             account_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             account_buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
@@ -782,11 +818,13 @@ impl Inbox {
         }
         if let Some(snapshot) = &self.snapshot {
             if self.action_pending || snapshot.syncing || self.sync_pending {
-                return bar.text_color(rgb(MUTED)).child(if self.action_pending {
-                    "Saving mail action…"
-                } else {
-                    "Syncing…"
-                });
+                return bar
+                    .text_color(rgb(theme::palette().muted))
+                    .child(if self.action_pending {
+                        "Saving mail action…"
+                    } else {
+                        "Syncing…"
+                    });
             }
             if let Some(mail) = self.selected_mail() {
                 let actions = [
@@ -906,10 +944,10 @@ impl Inbox {
         div().id("trash-overlay").absolute().inset_0().occlude()
             .bg(gpui::rgba(theme::BACKDROP)).flex().items_center().justify_center()
             .child(div().w(px(theme::TRASH_DIALOG_WIDTH)).max_w(relative(0.9))
-                .rounded(px(theme::DIALOG_RADIUS)).border_1().border_color(rgb(RULE))
-                .bg(rgb(PANE)).p_4().flex().flex_col().gap_3().shadow_lg()
+                .rounded(px(theme::DIALOG_RADIUS)).border_1().border_color(rgb(theme::palette().rule))
+                .bg(rgb(theme::palette().pane)).p_4().flex().flex_col().gap_3().map(theme::menu_shadow)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Move to Trash"))
-                .child(div().text_color(rgb(MUTED)).child(
+                .child(div().text_color(rgb(theme::palette().muted)).child(
                     if self.batch_trash() {
                         "Move the selected emails to their provider’s Trash? This does not permanently delete them."
                     } else {
@@ -920,7 +958,7 @@ impl Inbox {
                     .child(focused_control("cancel-trash", "Cancel", &self.mail_control_focus[5])
                         .on_click(cx.listener(|inbox, _, window, cx| inbox.dismiss_trash(window, cx))))
                     .child(focused_control("confirm-trash", "Move to Trash", &self.mail_control_focus[4])
-                        .text_color(rgb(theme::DANGER))
+                        .text_color(rgb(theme::palette().danger))
                         .on_click(cx.listener(|inbox, event: &ClickEvent, window, cx| {
                             if event.click_count() == 1 {
                                 if inbox.batch_trash() {
@@ -1092,10 +1130,12 @@ impl Inbox {
                             .min_h(px(32.))
                             .px_2()
                             .py_1()
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .bg(rgb(theme::palette().raised))
                             .border_1()
                             .track_focus(&self.account_fields[i])
-                            .border_color(rgb(RULE))
-                            .focus(|field| field.border_color(rgb(ACCENT)))
+                            .border_color(rgb(theme::palette().control_border))
+                            .focus(theme::focus_ring)
                             .child(value)
                             .on_click(cx.listener(move |inbox, _, window, cx| {
                                 if let Some(form) = &mut inbox.setup {
@@ -1493,17 +1533,19 @@ impl Inbox {
             .min_h_0()
             .overflow_y_scroll()
             .px_3()
+            .pt_1()
             .pb_4();
         if ready {
             nav = nav.child(
                 rail_row("compose", "add", "New message")
                     .tab_index(0)
-                    .h(px(38.))
-                    .bg(rgb(theme::PRIMARY))
-                    .text_color(rgb(theme::PRIMARY_INK))
+                    .h(px(40.))
+                    .rounded(px(theme::PRIMARY_RADIUS))
+                    .bg(rgb(theme::palette().primary))
+                    .text_color(rgb(theme::palette().primary_ink))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
-                    .focus(|button| button.border_color(rgb(INK)))
+                    .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                    .focus(theme::focus_ring)
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             );
         }
@@ -1525,8 +1567,8 @@ impl Inbox {
                         .gap_2()
                         .px_2()
                         .text_size(px(theme::LABEL_SIZE))
-                        .text_color(rgb(MUTED))
-                        .child(theme::icon(icon).text_color(rgb(MUTED)))
+                        .text_color(rgb(theme::palette().muted))
+                        .child(theme::icon(icon).text_color(rgb(theme::palette().muted)))
                         .child(label)
                 }),
             ),
@@ -1540,17 +1582,19 @@ impl Inbox {
                         .when_some(inbox_count, |row, count| {
                             row.child(
                                 div()
-                                    .text_color(rgb(MUTED))
+                                    .text_color(rgb(theme::palette().muted))
+                                    .font_family(theme::META_FONT)
                                     .text_size(px(theme::META_SIZE))
                                     .child(count.to_string()),
                             )
                         })
                         .when(self.view.inbox_tab().is_some(), |row| {
-                            row.bg(rgb(SELECTED)).text_color(rgb(INK))
+                            row.bg(rgb(theme::palette().nav_selected))
+                                .text_color(rgb(theme::palette().ink))
                         })
                         .when(self.preview, |row| {
                             row.tab_index(0)
-                                .focus(|row| row.border_color(rgb(ACCENT)))
+                                .focus(theme::focus_ring)
                                 .on_click(cx.listener(|inbox, _, window, cx| {
                                     if inbox.view.inbox_tab().is_none() {
                                         inbox.switch_view(MailView::Primary, cx);
@@ -1565,18 +1609,20 @@ impl Inbox {
                     mail.child(
                         rail_control("drafts-outbox", "drafts", "Drafts")
                             .when(self.drafts_visible(), |row| {
-                                row.bg(rgb(SELECTED)).text_color(rgb(INK))
+                                row.bg(rgb(theme::palette().nav_selected))
+                                    .text_color(rgb(theme::palette().ink))
                             })
                             .when_some(draft_count, |row, count| {
                                 row.child(
                                     div()
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(theme::palette().muted))
+                                        .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
                                         .child(count.to_string()),
                                 )
                             })
                             .tab_index(0)
-                            .focus(|row| row.border_color(rgb(ACCENT)))
+                            .focus(theme::focus_ring)
                             .on_click(
                                 cx.listener(|inbox, _, window, cx| inbox.show_drafts(window, cx)),
                             ),
@@ -1592,9 +1638,10 @@ impl Inbox {
                         .map(|(view, icon)| {
                             rail_control(view.label(), icon, view.label())
                                 .tab_index(0)
-                                .focus(|row| row.border_color(rgb(ACCENT)))
+                                .focus(theme::focus_ring)
                                 .when(self.view == view, |row| {
-                                    row.bg(rgb(SELECTED)).text_color(rgb(INK))
+                                    row.bg(rgb(theme::palette().nav_selected))
+                                        .text_color(rgb(theme::palette().ink))
                                 })
                                 .on_click(cx.listener(move |inbox, event, window, cx| {
                                     inbox.activate_mail_view(view, event, window, cx);
@@ -1615,8 +1662,8 @@ impl Inbox {
                         .px_2()
                         .h(px(theme::NAV_HEIGHT))
                         .text_size(px(theme::LABEL_SIZE))
-                        .text_color(rgb(theme::NAV_INK))
-                        .child(theme::icon("accounts").text_color(rgb(MUTED)))
+                        .text_color(rgb(theme::palette().nav_ink))
+                        .child(theme::icon("accounts").text_color(rgb(theme::palette().muted)))
                         .child("All accounts"),
                 )
                 .children(accounts.iter().enumerate().map(|(index, account)| {
@@ -1632,7 +1679,7 @@ impl Inbox {
                         .items_center()
                         .gap_2()
                         .text_size(px(theme::LABEL_SIZE))
-                        .text_color(rgb(theme::NAV_INK))
+                        .text_color(rgb(theme::palette().nav_ink))
                         .child(theme::avatar(
                             label.chars().next().unwrap_or(' ').to_string(),
                             index,
@@ -1658,8 +1705,9 @@ impl Inbox {
                                     |row, status| {
                                         row.child(
                                             div()
+                                                .font_family(theme::META_FONT)
                                                 .text_size(px(theme::META_SIZE))
-                                                .text_color(rgb(MUTED))
+                                                .text_color(rgb(theme::palette().muted))
                                                 .child(status.to_owned()),
                                         )
                                     },
@@ -1670,7 +1718,7 @@ impl Inbox {
                     group.child(
                         rail_control("account-add", "add", "Add account")
                             .track_focus(&self.account_buttons[0])
-                            .focus(|button| button.border_color(rgb(ACCENT)))
+                            .focus(theme::focus_ring)
                             .on_click(cx.listener(|inbox, _, window, cx| {
                                 if !inbox.setup_pending && inbox.composer.is_none() {
                                     inbox.setup = Some(AccountForm::new());
@@ -1709,7 +1757,7 @@ impl Inbox {
                         .px_4()
                         .pb_2()
                         .text_size(px(theme::PREVIEW_SIZE))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(theme::palette().muted))
                         .child(status.clone()),
                 )
             })
@@ -1732,11 +1780,11 @@ impl Inbox {
                         .flex_none()
                         .px(px(theme::ROW_INSET))
                         .border_t_1()
-                        .border_color(rgb(RULE))
+                        .border_color(rgb(theme::palette().rule))
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(theme::icon("accounts").text_color(rgb(MUTED)))
+                        .child(theme::icon("accounts").text_color(rgb(theme::palette().muted)))
                         .child(
                             div()
                                 .flex_1()
@@ -1749,8 +1797,9 @@ impl Inbox {
                                 )
                                 .child(
                                     div()
+                                        .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(theme::palette().muted))
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .child(format!(
@@ -1816,42 +1865,63 @@ impl Inbox {
             .when(self.preference_error, |bar| {
                 bar.child(
                     div()
+                        .font_family(theme::META_FONT)
                         .text_size(px(theme::META_SIZE))
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(theme::palette().muted))
                         .child("Image preference could not be saved."),
                 )
             })
             .when(!self.automated, |bar| {
                 bar.child(
-                    theme::toolbar_group().children(
-                        [
-                            ("privacy-toggle", "eye", self.settings.privacy),
-                            ("image-toggle", "image", self.settings.images()),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (id, icon, enabled))| {
-                            let label = match (index, enabled) {
-                                (0, true) => "Privacy: on",
-                                (0, false) => "Privacy: off",
-                                (_, true) => "Images: on",
-                                (_, false) => "Images: off",
-                            };
-                            toolbar_toggle(
-                                id,
-                                icon,
-                                label,
-                                &self.reader_toggles[index],
-                                if index == 0 { enabled } else { !enabled },
+                    theme::toolbar_group()
+                        .child(
+                            icon_control(
+                                "appearance-toggle",
+                                if theme::is_dark() { "sun" } else { "moon" },
+                                if theme::is_dark() {
+                                    "Switch to Lumen light"
+                                } else {
+                                    "Switch to Lumen dark"
+                                },
+                                &self.appearance_focus,
                             )
                             .on_click(cx.listener(
-                                move |inbox, _, window, cx| {
-                                    inbox.reader_toggles[index].focus(window);
-                                    inbox.update_reader_settings(index == 0, cx);
+                                |inbox, _, window, cx| {
+                                    inbox.appearance_focus.focus(window);
+                                    theme::set_dark(!theme::is_dark());
+                                    cx.refresh_windows();
                                 },
-                            ))
-                        }),
-                    ),
+                            )),
+                        )
+                        .children(
+                            [
+                                ("privacy-toggle", "eye", self.settings.privacy),
+                                ("image-toggle", "image", self.settings.images()),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (id, icon, enabled))| {
+                                let label = match (index, enabled) {
+                                    (0, true) => "Privacy: on",
+                                    (0, false) => "Privacy: off",
+                                    (_, true) => "Images: on",
+                                    (_, false) => "Images: off",
+                                };
+                                toolbar_toggle(
+                                    id,
+                                    icon,
+                                    label,
+                                    &self.reader_toggles[index],
+                                    if index == 0 { enabled } else { !enabled },
+                                )
+                                .on_click(cx.listener(
+                                    move |inbox, _, window, cx| {
+                                        inbox.reader_toggles[index].focus(window);
+                                        inbox.update_reader_settings(index == 0, cx);
+                                    },
+                                ))
+                            }),
+                        ),
                 )
             })
     }
@@ -1863,7 +1933,7 @@ impl Inbox {
             .top_0()
             .right_0()
             .h(px(theme::HEADER_HEIGHT))
-            .bg(rgb(FRAME))
+            .bg(rgb(theme::palette().frame))
             .flex()
             .child(caption_button(
                 "caption-min",
@@ -1900,13 +1970,13 @@ impl Inbox {
             }
         }
         div()
-            .px(px(theme::ROW_INSET))
+            .px(px(theme::VIEWPORT_PADDING))
             .flex_none()
             .flex()
             .flex_wrap()
             .gap_1()
             .border_b_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(theme::palette().rule))
             .children(
                 MailView::INBOX
                     .into_iter()
@@ -1917,20 +1987,20 @@ impl Inbox {
                             .id(view.label())
                             .relative()
                             .h(px(theme::TAB_HEIGHT))
-                            .my_1()
+                            .my(px(theme::VIEWPORT_PADDING))
                             .px(px(10.))
-                            .rounded(px(theme::CONTROL_RADIUS))
+                            .rounded(px(theme::VIEWPORT_TAB_RADIUS))
                             .flex()
                             .items_center()
                             .gap_1()
                             .text_size(px(theme::LABEL_SIZE))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(theme::palette().muted))
                             .border_1()
                             .border_color(gpui::transparent_black())
                             .when(self.view == view, |tab| {
-                                tab.text_color(rgb(INK))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .bg(rgb(SELECTED))
+                                tab.text_color(rgb(theme::palette().ink))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .bg(rgb(theme::palette().selected))
                             })
                             .child(
                                 theme::icon(
@@ -1944,7 +2014,13 @@ impl Inbox {
                                     ][index],
                                 )
                                 .size(px(14.))
-                                .text_color(rgb(theme::CATEGORY_INK[index])),
+                                .text_color(rgb(
+                                    if self.view == view {
+                                        theme::palette().accent
+                                    } else {
+                                        theme::palette().muted
+                                    },
+                                )),
                             )
                             .child(view.label())
                             .when(counts[index] > 0, |tab| {
@@ -1952,9 +2028,10 @@ impl Inbox {
                                     div()
                                         .px(px(5.))
                                         .rounded_full()
-                                        .bg(rgb(theme::RAISED))
+                                        .bg(rgb(theme::palette().raised))
+                                        .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(theme::palette().muted))
                                         .child(counts[index].to_string()),
                                 )
                             })
@@ -1962,7 +2039,7 @@ impl Inbox {
                                 tab.tab_index(0)
                                     .cursor_pointer()
                                     .hover(|tab| tab.bg(theme::hover()))
-                                    .focus(|tab| tab.border_color(rgb(ACCENT)))
+                                    .focus(theme::focus_ring)
                                     .on_click(cx.listener(move |inbox, event, window, cx| {
                                         inbox.activate_mail_view(view, event, window, cx);
                                     }))
@@ -1990,15 +2067,6 @@ impl Inbox {
         } else {
             message.sender.clone()
         };
-        let initial = sender.chars().next().unwrap_or(' ').to_string();
-        let account_index = self
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .accounts
-            .iter()
-            .position(|account| account.id == message.account_id)
-            .unwrap_or(0);
         let date = (!hidden).then(|| theme::relative_date(message.date, now_millis()));
         let subject = if hidden {
             "••••••••".into()
@@ -2017,10 +2085,15 @@ impl Inbox {
         } else {
             FontWeight::NORMAL
         };
-        let ink = rgb(if message.unread { INK } else { theme::READ_INK });
+        let ink = rgb(if message.unread {
+            theme::palette().ink
+        } else {
+            theme::palette().read_ink
+        });
         let row_element = div()
             .id(("message", row))
             .relative()
+            .rounded(px(theme::CONTROL_RADIUS))
             .w_full()
             .h(px(if split {
                 theme::ROW_HEIGHT
@@ -2035,17 +2108,18 @@ impl Inbox {
             .when(!selected && !open, |this| {
                 this.hover(|this| this.bg(theme::hover()))
             })
-            .when(selected, |this| this.bg(rgb(SELECTED)))
-            .when(open, |this| this.bg(rgb(SELECTED)))
+            .when(selected, |this| this.bg(rgb(theme::palette().selected)))
+            .when(open, |this| this.bg(rgb(theme::palette().selected)))
             .when(open || (selected && list_focused), |this| {
                 this.child(
                     div()
                         .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
+                        .left(px(4.))
+                        .top(px(20.))
+                        .bottom(px(20.))
+                        .rounded_full()
                         .w(px(theme::ROW_MARK_WIDTH))
-                        .bg(rgb(ACCENT)),
+                        .bg(rgb(theme::palette().accent)),
                 )
             })
             .on_click(cx.listener(move |inbox, event: &ClickEvent, window, cx| {
@@ -2063,32 +2137,7 @@ impl Inbox {
             }))
             .when(self.preview, |row_element| {
                 row_element.child(self.checkbox(row, message, cx))
-            })
-            .child(
-                theme::avatar(
-                    initial,
-                    account_index,
-                    if split {
-                        theme::AVATAR_SIZE
-                    } else {
-                        theme::COMPACT_AVATAR_SIZE
-                    },
-                )
-                .relative()
-                .when(message.unread, |avatar| {
-                    avatar.child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .right_0()
-                            .size(px(8.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgb(PANE))
-                            .bg(rgb(ACCENT)),
-                    )
-                }),
-            );
+            });
         if split {
             row_element.child(
                 div()
@@ -2116,8 +2165,9 @@ impl Inbox {
                                 line.child(
                                     div()
                                         .flex_none()
+                                        .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(theme::palette().muted))
                                         .child(date),
                                 )
                             }),
@@ -2165,7 +2215,7 @@ impl Inbox {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .text_size(px(theme::PREVIEW_SIZE))
-                                    .text_color(rgb(MUTED))
+                                    .text_color(rgb(theme::palette().muted))
                                     .child(preview),
                             )
                         }),
@@ -2174,7 +2224,8 @@ impl Inbox {
                     row.child(
                         div()
                             .flex_none()
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(theme::palette().muted))
+                            .font_family(theme::META_FONT)
                             .text_size(px(theme::META_SIZE))
                             .child(date),
                     )
@@ -2217,7 +2268,7 @@ impl Inbox {
                                 .min_w_0()
                                 .text_size(px(theme::SUBJECT_SIZE))
                                 .line_height(relative(1.25))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
                         ),
                     )
@@ -2255,7 +2306,7 @@ impl Inbox {
                                             )
                                             .child(
                                                 div()
-                                                    .text_color(rgb(MUTED))
+                                                    .text_color(rgb(theme::palette().muted))
                                                     .text_size(px(theme::PREVIEW_SIZE))
                                                     .child(body.address.clone()),
                                             ),
@@ -2265,7 +2316,8 @@ impl Inbox {
                                         |column, to| {
                                             column.child(
                                                 div()
-                                                    .text_color(rgb(MUTED))
+                                                    .text_color(rgb(theme::palette().muted))
+                                                    .font_family(theme::META_FONT)
                                                     .text_size(px(theme::META_SIZE))
                                                     .child(if self.settings.privacy {
                                                         "To ••••••••".to_owned()
@@ -2291,8 +2343,9 @@ impl Inbox {
                                             div()
                                                 .flex_none()
                                                 .mr_1()
+                                                .font_family(theme::META_FONT)
                                                 .text_size(px(theme::META_SIZE))
-                                                .text_color(rgb(MUTED))
+                                                .text_color(rgb(theme::palette().muted))
                                                 .child(mail_date::full_date(message.date)),
                                         )
                                     })
@@ -2321,7 +2374,7 @@ impl Inbox {
                     })
             }
             _ => div()
-                .text_color(rgb(MUTED))
+                .text_color(rgb(theme::palette().muted))
                 .child("Open a message to read it here."),
         };
         let inline = self.compose_inline().then(|| self.compose_pane(window, cx));
@@ -2388,7 +2441,7 @@ impl Render for Inbox {
                         .px_4()
                         .py_2()
                         .border_b_1()
-                        .border_color(rgb(RULE))
+                        .border_color(rgb(theme::palette().rule))
                         .child(self.view.label()),
                 )
             })
@@ -2409,7 +2462,7 @@ impl Render for Inbox {
                     return this.child(
                         div()
                             .p_4()
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(theme::palette().muted))
                             .child("No messages in this view."),
                     );
                 }
@@ -2436,9 +2489,10 @@ impl Render for Inbox {
                                         .pb(px(8.))
                                         .px(px(theme::ROW_INSET))
                                         .border_b_1()
-                                        .border_color(rgb(RULE))
+                                        .border_color(rgb(theme::palette().rule))
+                                        .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(theme::palette().muted))
                                         .child(mail_date::group_label(day, today))
                                         .into_any_element(),
                                 })
@@ -2446,6 +2500,7 @@ impl Render for Inbox {
                         }),
                     )
                     .track_scroll(self.scroll.clone())
+                    .px(px(8.))
                     .flex_1()
                     .min_h_0(),
                 )
@@ -2456,7 +2511,7 @@ impl Render for Inbox {
             .h_full()
             .flex_none()
             .border_l_1()
-            .border_color(rgb(RULE))
+            .border_color(rgb(theme::palette().rule))
             .hover(|this| this.bg(theme::hover()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
@@ -2475,8 +2530,9 @@ impl Render for Inbox {
                         div()
                             .px_4()
                             .pt_1()
+                            .font_family(theme::META_FONT)
                             .text_size(px(theme::META_SIZE))
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(theme::palette().muted))
                             .child("Actions apply to the highlighted message"),
                     );
                 }
@@ -2488,7 +2544,7 @@ impl Render for Inbox {
                         .min_h(px(theme::LIST_TOOLBAR_HEIGHT))
                         .px(px(theme::ROW_INSET))
                         .border_b_1()
-                        .border_color(rgb(RULE))
+                        .border_color(rgb(theme::palette().rule))
                         .child(self.mail_controls(true, cx).flex_none())
                         .child(self.reader_navigation(cx)),
                 );
@@ -2504,10 +2560,11 @@ impl Render for Inbox {
             .track_focus(&self.focus)
             .size_full()
             .flex()
-            .bg(rgb(FRAME))
-            .text_color(rgb(INK))
+            .bg(rgb(theme::palette().frame))
+            .text_color(rgb(theme::palette().ink))
             .text_size(px(theme::BODY_SIZE))
-            .font_family("Segoe UI")
+            .font_family(theme::UI_FONT)
+            .line_height(relative(19. / theme::BODY_SIZE))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_up(
                 MouseButton::Left,
@@ -2546,9 +2603,9 @@ impl Render for Inbox {
                             .min_h_0()
                             .m(px(theme::FRAME_GAP))
                             .border_1()
-                            .border_color(rgb(theme::VIEWPORT_EDGE))
+                            .border_color(rgb(theme::palette().viewport_edge))
                             .rounded(px(theme::VIEWPORT_RADIUS))
-                            .bg(rgb(PANE))
+                            .bg(rgb(theme::palette().pane))
                             .overflow_hidden()
                             .flex()
                             .flex_col()
@@ -2634,6 +2691,7 @@ fn main() {
     Application::new()
         .with_assets(theme::Assets)
         .run(move |cx: &mut App| {
+            theme::load_fonts(cx).expect("load bundled Lumen typefaces");
             compose_input::bind_keys(cx);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
