@@ -219,6 +219,8 @@ article.message {
   color: var(--text-3);
   font-size: calc(12px * var(--text-scale, 1));
 }
+.reader-auto-label { display: inline-flex; align-items: center; gap: 4px; }
+.reader-auto-label .icon { width: 24px; height: 24px; flex-shrink: 0; }
 .message-images .message-body { margin-top: 12px; }
 .message-return, .message-placement { margin: 0 0 12px; color: var(--text-2); font-size: calc(12px * var(--text-scale, 1)); }
 /* :has cannot see into the shadow tree of styled mail, so the frame counts. */

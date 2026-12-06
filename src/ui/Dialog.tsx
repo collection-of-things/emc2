@@ -40,6 +40,8 @@ export function Dialog({
       const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(dialog => !dialog.closest("[inert]"));
       if (dialogs.at(-1) !== ref.current) return;
       const target = e.target instanceof window.Node ? e.target : document.activeElement;
+      if ((e.key === "Escape" || e.key === "Tab") && target instanceof HTMLElement &&
+        ref.current?.contains(target) && target.closest('[role="menu"]')) return;
       if (e.key === "Escape" && (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
       if (e.key === "Escape" && toolbarAccess && target instanceof HTMLElement && target.closest("[data-escape-owner]")) return;
       if (e.key === "Escape" && (!toolbarAccess || ref.current?.contains(target))) {

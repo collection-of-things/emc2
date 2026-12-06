@@ -254,12 +254,6 @@
 .rule-row .link:hover {
   color: var(--danger);
 }
-.rule-row .auto-label-actions {
-  flex: 2;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px 12px;
-}
 .setup {
   margin-top: 12px;
 }

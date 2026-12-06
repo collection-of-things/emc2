@@ -1212,9 +1212,25 @@ test("Auto Labels require a fresh preview and open their matched mail from Setti
     await app.click(app.button("Preview matches"));
     await app.click(editor.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
     await app.click(app.button("Save Auto Label"));
+    const more = app.button("More actions for Alpha match");
+    const row = more.closest(".rule-row")!;
+    assert.deepEqual([...row.querySelectorAll("button")], [app.button("View mail"), more]);
+    await app.click(more);
+    const menu = app.container.querySelector('[role="menu"][aria-label="Actions for Alpha match"]')!;
+    assert.deepEqual([...menu.querySelectorAll('[role="menuitem"]')].map(item => item.textContent),
+      ["Edit", "Pause", "Move up", "Move down", "Preview cached mail", "Remove"]);
+    assert.equal(menu.querySelector<HTMLButtonElement>("button:nth-child(3)")!.disabled, true);
+    assert.equal(menu.querySelector<HTMLButtonElement>("button:nth-child(4)")!.disabled, true);
+    await act(async () => app.window.document.activeElement!.dispatchEvent(
+      new app.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+    assert.equal(app.window.document.activeElement, more);
     await app.click(app.button("View mail"));
     assert.equal(app.container.querySelector(".settings"), null);
     assert.deepEqual([...app.container.querySelectorAll(".row")].map(row => row.id), ["mail-a:1"]);
+    await app.open("a:1");
+    assert.match(app.container.querySelector(".reader-labels .row-label")!.textContent!, /Alpha match/);
+    assert.ok(app.button("Remove Alpha match from this email").classList.contains("icon"));
   } finally { await app.close(); }
 });
 
@@ -1227,7 +1243,9 @@ test("Auto Label runs show the reader's local date format and a button for undo"
   try {
     await app.click(app.button("Settings"));
     await app.click(app.button("Sorting and Teach"));
-    const row = app.container.querySelector('[aria-label="Recent Auto Label runs"] .rule-row')!;
+    const group = app.container.querySelector('[aria-labelledby="auto-label-runs-heading"].settings-group')!;
+    assert.equal(group.previousElementSibling?.textContent, "Recent runs");
+    const row = group.querySelector(".rule-row")!;
     const time = row.querySelector("time")!;
     assert.equal(time.dateTime, at.toISOString());
     assert.equal(time.textContent, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));

@@ -11,7 +11,7 @@ import { InvitationPanel } from "../work/InvitationActions";
 import { ReaderContent } from "./MessageContent";
 import { mailBodyKey, useMailBody } from "../mail-body";
 import { UnsubscribeAction } from "./UnsubscribeAction";
-import { More, Reply, Star } from "../ui/icons";
+import { Close, More, Reply, Star } from "../ui/icons";
 import { readerDate, tabName } from "./format";
 
 function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
@@ -123,9 +123,10 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
         {state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
         {autoLabels.length > 0 && <div className="message-labels">
           <span className="reader-labels" aria-label="Auto Labels">
-            {autoLabels.map(label => <span className="reader-label" key={label.id}><Redact text={label.name} />
-              {canCorrect && onRemoveAutoLabel && <> <button type="button" className="button" aria-label={`Remove ${label.name} from this email`} disabled={mutationBusy}
-                onClick={() => onRemoveAutoLabel(label.id)}>Remove from this email</button></>}
+            {autoLabels.map(label => <span className="row-label reader-auto-label" key={label.id}>
+              <Redact text={label.name} />
+              {canCorrect && onRemoveAutoLabel && <button type="button" className="icon" aria-label={`Remove ${label.name} from this email`}
+                title="Remove from this email" disabled={mutationBusy} onClick={() => onRemoveAutoLabel(label.id)}><Close size={14} /></button>}
             </span>)}
           </span>
         </div>}
