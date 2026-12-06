@@ -28,10 +28,11 @@ over the area right of the sidebar, so it read as off centre in the window.
   behind the window). The frame around the mail pane (sidebar, header and the
   8px gap) is the Lumen frame colour at 80% opacity, so the desktop shows
   through softly. The mail pane, reader, dialogs and composer stay opaque.
-  The app always draws that 80% frame itself; the caption buttons draw no
-  background of their own. The acrylic is also given the frame colour as its
-  tint, for GPUI's resize borders outside the client area, because Windows
-  can accept that tint without showing it.
+  The caption buttons draw no background of their own. GPUI leaves a resize
+  border outside the client area on the left, right and bottom, which would
+  show bare acrylic, so a window subclass moves those borders into the client
+  area (the frame tint covers them) and keeps them as resize handles. A
+  maximised window keeps GPUI's insets.
 - The frame stays opaque when Windows' Transparency effects setting is off,
   and on other platforms.
 

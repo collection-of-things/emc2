@@ -399,6 +399,9 @@ impl Inbox {
             use raw_window_handle::HasWindowHandle;
             if let Ok(handle) = window.window_handle() {
                 emc2_gpui_prototype::windows_ime::install_ime_on_key(handle);
+                if theme::translucent() {
+                    emc2_gpui_prototype::windows_frame::extend_client_area(handle);
+                }
             }
         }
         let focus = cx.focus_handle().tab_stop(true);
@@ -2603,8 +2606,6 @@ impl Render for Inbox {
             div()
         };
 
-        #[cfg(windows)]
-        theme::tint_acrylic(window);
         let root = div()
             .id("inbox")
             .relative()
