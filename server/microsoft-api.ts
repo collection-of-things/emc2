@@ -206,9 +206,14 @@ async function tokenRequest(body: URLSearchParams, tenantId?: string, signal?: A
   if (!response.ok) {
     const oauthCode = typeof data.error === "string" ? data.error : undefined;
     const message = microsoftOAuthError(oauthCode, data.error_description, data.suberror);
-    const normalizedCode = oauthCode === "invalid_grant" || oauthCode === "interaction_required" || oauthCode === "invalid_token"
-      ? "invalid_grant"
-      : response.status === 401 ? "AUTH_REJECTED" : oauthCode || "HTTP_ERROR";
+    const normalizedCode =
+      oauthCode === "invalid_grant" ||
+      oauthCode === "interaction_required" ||
+      oauthCode === "consent_required" ||
+      oauthCode === "login_required" ||
+      oauthCode === "invalid_token"
+        ? "invalid_grant"
+        : response.status === 401 ? "AUTH_REJECTED" : oauthCode || "HTTP_ERROR";
     throw new MicrosoftApiError(message, {
       status: response.status,
       code: normalizedCode,

@@ -378,6 +378,18 @@ test("Microsoft sync supports pagination, partial failures, token refresh/rotati
     (error: unknown) => error instanceof SyncError && error.failure.kind === "auth" && error.failure.code === "invalid_grant" && /Reconnect with Microsoft/i.test(error.message),
   );
 
+  // 5. Consent-required refresh response also maps to auth SyncError so Settings offers reconnect
+  microsoftApi.fetch = async (url) => {
+    if (url.includes("/oauth2/v2.0/token")) {
+      return jsonResponse({ error: "consent_required", error_description: "AADSTS65001: user or admin has not consented" }, 400);
+    }
+    return jsonResponse({}, 401);
+  };
+  await assert.rejects(
+    () => providers.microsoft.list(get("account", account.id)!, new Map()),
+    (error: unknown) => error instanceof SyncError && error.failure.kind === "auth" && error.failure.code === "invalid_grant" && /Reconnect with Microsoft/i.test(error.message),
+  );
+
   remove("account", account.id);
 });
 
