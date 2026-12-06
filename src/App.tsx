@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { correspondents, inboxDecision, inboxTabs, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
+import { correspondents, inboxDecision, inboxTabs, isCorrespondent, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
 import type { Commitment, SentCoverage } from "../shared/workspace";
 import type { Draft, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../shared/mail-features";
@@ -707,7 +707,11 @@ export function App() {
   const decisionFor = (mail: Mail): InboxDecision => {
     const summaryDecision = "inboxDecision" in mail ? mail.inboxDecision : undefined;
     const decision = summaryDecision ?? inboxDecision(mail, state.rules);
-    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules, !!decision.matchedUserTeach);
+    const teachId = decision.matchedUserTeachId;
+    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules, !!teachId);
+    if (teachId && tab !== "primary" && mail.direction !== "sent" && isCorrespondent(known, mail)) {
+      return { tab, source: "teach", detail: teachId };
+    }
     return tab === decision.tab ? decision : { tab, source: tab === "primary" ? "correspondent" : "pattern" };
   };
   const decisions = useMemo(() => new Map(state.messages.map((mail) => [mail.id, decisionFor(mail)])),

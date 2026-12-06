@@ -11,7 +11,7 @@ export const inboxTabs = [
   { id: "updates", label: "Updates" },
 ] as const;
 export type InboxTab = (typeof inboxTabs)[number]["id"];
-export type InboxDecision = { tab: InboxTab; source: "manual" | "teach" | "correspondent" | "protected" | "auto-label" | "gmail" | "sorting" | "pattern" | "default"; detail?: string; matchedUserTeach?: true };
+export type InboxDecision = { tab: InboxTab; source: "manual" | "teach" | "correspondent" | "protected" | "auto-label" | "gmail" | "sorting" | "pattern" | "default"; detail?: string; matchedUserTeachId?: string };
 
 type InboxRule = RuleMatch & Pick<Rule, "category">;
 
@@ -125,7 +125,7 @@ export function inboxDecision(mail: Classified, rules: InboxRule[] = []): InboxD
   if (mail.inboxTabOverride) return { tab: mail.inboxTabOverride, source: "manual" };
   const rule = matchingRule(mail, rules);
   const decision = classifyInbox(mail, rule);
-  return decision.tab !== "primary" && rule && !rule.agentId ? { ...decision, matchedUserTeach: true } : decision;
+  return decision.tab !== "primary" && rule?.id && !rule.agentId ? { ...decision, matchedUserTeachId: rule.id } : decision;
 }
 
 function classifyInbox(mail: Classified, rule?: InboxRule): InboxDecision {

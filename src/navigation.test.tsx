@@ -1197,14 +1197,14 @@ test("an expanded conversation email explains its own placement without becoming
   } finally { await app.close(); }
 });
 
-test("a body-matched user Teach rule permits sorting a known correspondent's newsletter from its summary", async () => {
+for (const known of [true, false]) test(`a body-matched Sort by type Teach rule explains newsletter placement for a ${known ? "known" : "new"} sender`, async () => {
   const app = await mount(false, state => {
     const [newsletter, unmatched, sent] = state.messages;
-    Object.assign(newsletter, { subject: "Weekly newsletter", body: "private-interest", preview: "Truncated", category: "other" });
+    Object.assign(newsletter, { subject: "Weekly newsletter", body: "zephyrmint", preview: "Truncated", category: "other" });
     Object.assign(unmatched, { subject: "Monthly newsletter", body: "Ordinary update", category: "other" });
-    Object.assign(sent, { accountId: newsletter.accountId, to: newsletter.address, direction: "sent" });
-    state.rules = [{ id: "user", sender: newsletter.address, accountId: newsletter.accountId, instruction: "Sort by type", category: "other", relevance: 2,
-      condition: { field: "body", contains: "private-interest" } }];
+    Object.assign(sent, { accountId: newsletter.accountId, to: known ? newsletter.address : "someone-else@example.test", direction: "sent" });
+    state.rules = [{ id: "user", sender: newsletter.address, accountId: newsletter.accountId, instruction: "Ana newsletter body match", category: "other", relevance: 2,
+      condition: { field: "body", contains: "zephyrmint" } }];
     for (const mail of [newsletter, unmatched]) {
       Object.assign(mail, mailSummary(mail, state.rules));
       Reflect.deleteProperty(mail, "body");
@@ -1213,11 +1213,13 @@ test("a body-matched user Teach rule permits sorting a known correspondent's new
   try {
     await app.click(app.button("Inbox"));
     const rows = [...app.container.querySelectorAll(".row")].map(row => row.id);
-    assert.ok(rows.includes("mail-a:2"), "an unmatched newsletter remains in Primary");
+    assert.equal(rows.includes("mail-a:2"), known, "only correspondent protection keeps the unmatched newsletter in Primary");
     assert.ok(!rows.includes("mail-a:1"), "the body-matched newsletter is not in Primary");
     await app.click(app.button("Newsletters"));
     await app.open("a:1");
-    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, /Inbox placement: Newsletters · Sender or subject matched newsletters patterns/);
+    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, known
+      ? /Inbox placement: Newsletters · Sender Teach rule: Ana newsletter body match/
+      : /Inbox placement: Newsletters · Sender or subject matched newsletters patterns/);
   } finally { await app.close(); }
 });
 

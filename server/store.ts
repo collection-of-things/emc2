@@ -135,7 +135,7 @@ export function sameMailSummary(incoming: Partial<Mail>, summary: MailSummary): 
   }
   return true;
 }
-const mailSummaryVersion = 3;
+const mailSummaryVersion = 4;
 type StoredMailSummary = { version: typeof mailSummaryVersion; sourceDigest: string; rulesDigest: string; summary: MailSummary };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const ruleDigest = (rules: Rule[]) => digest(JSON.stringify([...rules].sort((a, b) => a.id.localeCompare(b.id))));

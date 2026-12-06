@@ -879,7 +879,8 @@ backup.
 [Inbox decisions and corrections](adr/0202-inbox-decisions-and-corrections.md)
 shows the same placement decision in the reader and Inbox, including for
 expanded conversation messages. A matching user Teach rule can let known
-correspondent mail sort by type even when the rule depends on the full body.
+correspondent mail sort by type even when the rule depends on the full body;
+when it bypasses correspondent protection, the reader names that rule.
 Removing an Auto Label from one email persists an exception on that message;
 it does not teach a rule. In Sorting and Teach, pause affects future evaluations, priority
 orders routing within each account, and a search exception vetoes a match.
