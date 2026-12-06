@@ -199,3 +199,59 @@
 .compose-context-body { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; padding-top: 16px; }
 .compose-form.dragging-files { outline: 2px dashed var(--accent); outline-offset: 6px; background: var(--selected); }
 @media (max-width: 800px) { .compose-reply-layout { grid-template-columns: 1fr; } .compose-context { max-height: 25dvh; border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 12px; } }
+.folder-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: min(420px, 80vw);
+}
+.folder-options {
+  max-height: 360px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.folder-options li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.folder-option {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  text-align: start;
+}
+.folder-option:hover:not(:disabled) { background: var(--hover); }
+.folder-option:disabled { color: var(--text-3); }
+.folder-option > svg { flex-shrink: 0; color: var(--text-3); }
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-role, .folder-reason {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-size: calc(12px * var(--text-scale, 1));
+}
+.folder-favorite {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  color: var(--text-3);
+}
+.folder-favorite[aria-pressed="true"] { color: var(--link); }
+.folder-favorite[aria-pressed="true"] svg { fill: currentColor; }
+.folder-favorite:hover:not(:disabled) { background: var(--hover); }

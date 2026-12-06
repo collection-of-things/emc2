@@ -62,7 +62,7 @@ test("browser update navigation is tab-local, validated and consumed only once",
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: dom });
   const { rememberBrowserUpdateLocation, takeBrowserUpdateLocation } = await import("./navigation");
-  const location = { page: "mail", view: "inbox", tab: "social", settingsSection: "interaction", accountFilter: "synthetic", labelFilter: "all", query: "synthetic search", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: "synthetic-mail", opened: true } as const;
+  const location = { page: "mail", view: "inbox", tab: "social", settingsSection: "interaction", accountFilter: "synthetic", labelFilter: "all", folder: "", query: "synthetic search", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: "synthetic-mail", opened: true } as const;
   try {
     rememberBrowserUpdateLocation(location);
     const restored = takeBrowserUpdateLocation();

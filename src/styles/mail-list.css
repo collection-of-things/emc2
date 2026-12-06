@@ -503,3 +503,9 @@
   .list { --row-gutter: calc(var(--row-inset) + 16px * var(--text-scale, 1) + 10px); }
   .mail-row > .mail-select { left: var(--row-inset, 16px); }
 }
+.folder-status {
+  padding: 6px 14px;
+  color: var(--text-2);
+  font-size: calc(12.5px * var(--text-scale, 1));
+}
+.folder-status p { display: inline; margin: 0; }

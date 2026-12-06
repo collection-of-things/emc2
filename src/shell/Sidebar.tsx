@@ -5,7 +5,9 @@ import { accountLabel } from "../mail-ui";
 import { ProviderIcon } from "../mail/Avatar";
 import { relative, sidebarViews, viewNames, type View } from "../mail/format";
 import { SlidingNav } from "../ui/SlidingNav";
-import { ChevronDown, Compose, Mail as MailIcon, MailStack, Plus, Settings } from "../ui/icons";
+import { ChevronDown, Compose, Folder, Mail as MailIcon, MailStack, Plus, Settings } from "../ui/icons";
+import { Redact } from "../ui/Privacy";
+import type { FolderFavorite } from "../folders";
 import { captionDoubleClick, type Corner } from "./PaneHeader";
 import { TrafficLights } from "../ui/TrafficLights";
 
@@ -70,6 +72,8 @@ export function Sidebar({
     syncing: boolean;
     lastSync: number | null;
     onSync: () => void;
+    // Pinned folders of the filtered IMAP account.
+    folders?: { accountId: string; favorites: FolderFavorite[]; active: string; onOpen: (path: string) => void; onBrowse: () => void };
   };
   sections: {
     onClose: () => void;
@@ -166,6 +170,18 @@ export function Sidebar({
                 onClick={() => mail.onAccountSettings?.(account.id)}>
                 <i className="error-dot" aria-hidden="true" />
               </button>}
+              {mail.folders?.accountId === account.id && <div className="sidebar-folders" role="group" aria-label="Folders">
+                {mail.folders.favorites.map((folder) => (
+                  <button key={folder.path} type="button" title={folder.path} disabled={mail.blocked}
+                    className={mail.folders!.active === folder.path ? "active" : undefined} aria-current={mail.folders!.active === folder.path ? "page" : undefined}
+                    onClick={() => mail.folders!.onOpen(folder.path)}>
+                    <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={folder.name} /></span>
+                  </button>
+                ))}
+                <button type="button" className="sidebar-folders-browse" disabled={mail.blocked} onClick={mail.folders.onBrowse}>
+                  <Folder color="currentColor" size={14} /><span className="sidebar-name">Folders…</span>
+                </button>
+              </div>}
               </Fragment>
             ))}
             {!folded.has("accounts") && (

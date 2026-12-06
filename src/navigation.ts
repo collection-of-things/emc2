@@ -9,6 +9,8 @@ export type MailLocation = {
   settingsSection: SettingsSection;
   accountFilter: string;
   labelFilter: string;
+  // An IMAP folder path of the filtered account, or "" outside a folder.
+  folder: string;
   query: string;
   readFilter: "all" | "unread";
   relevanceFilter: "all" | "1" | "2" | "3";
@@ -34,23 +36,25 @@ export function takeBrowserUpdateLocation(): Partial<MailLocation> {
       !inboxTabs.some(tab => tab.id === location.tab) ||
       !["all", "unread"].includes(location.readFilter) || !["all", "1", "2", "3"].includes(location.relevanceFilter) ||
       !["newest", "oldest", "relevance"].includes(location.sort) || typeof location.opened !== "boolean" ||
-      !["accountFilter", "labelFilter", "query"].every(key => typeof location[key] === "string" && location[key].length <= 4000) ||
+      !["accountFilter", "labelFilter", "folder", "query"].every(key => typeof location[key] === "string" && location[key].length <= 4000) ||
       !(location.selectedId === null || typeof location.selectedId === "string")) return {};
-    const { view, tab, accountFilter, labelFilter, query, readFilter, relevanceFilter, sort, selectedId, opened } = location;
-    return { view, tab, accountFilter, labelFilter, query, readFilter, relevanceFilter, sort, selectedId, opened };
+    const { view, tab, accountFilter, labelFilter, folder, query, readFilter, relevanceFilter, sort, selectedId, opened } = location;
+    return { view, tab, accountFilter, labelFilter, folder, query, readFilter, relevanceFilter, sort, selectedId, opened };
   } catch { return {}; }
 }
 
 export function useMailNavigation() {
   const [location, update] = useState<MailLocation>(() => ({
-    page: "mail", view: "attention", tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
+    page: "mail", view: "attention", tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", folder: "", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
     ...takeBrowserUpdateLocation(),
   }));
   // Menu history stays in memory. Reader selection is not a visit.
   const history = useRef({ entries: [location], index: 0, editingSearch: false, reader: null as MailLocation | null });
   const visit = (patch: Partial<MailLocation>, search = false) => {
-    const next = { ...location, ...patch };
-    const menuKeys = ["page", "settingsSection", "view", "tab", "accountFilter", "labelFilter", "query", "readFilter", "relevanceFilter", "sort"] as const;
+    // A folder belongs to one account and view; leaving either leaves the folder.
+    const leavesFolder = !("folder" in patch) && (("view" in patch && patch.view !== location.view) || ("accountFilter" in patch && patch.accountFilter !== location.accountFilter) || patch.page === "settings");
+    const next = { ...location, ...(leavesFolder ? { folder: "" } : {}), ...patch };
+    const menuKeys = ["page", "settingsSection", "view", "tab", "accountFilter", "labelFilter", "folder", "query", "readFilter", "relevanceFilter", "sort"] as const;
     if (menuKeys.every((key) => next[key] === location[key])) {
       update(next);
       return;
