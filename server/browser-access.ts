@@ -218,7 +218,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
   });
   router.use((req, res, next) => {
     // MCP has its own bearer gate. OAuth return still requires its one-use state.
-    if (password && (req.path === "/mcp" || req.path.startsWith("/mcp/") || (req.method === "GET" && req.path === "/api/oauth/google/callback"))) return next();
+    if (password && (req.path === "/mcp" || req.path.startsWith("/mcp/") || (req.method === "GET" && (req.path === "/api/oauth/google/callback" || req.path === "/api/oauth/microsoft/callback")))) return next();
     if (authenticated(req)) return next();
     if (req.path === "/api" || req.path.startsWith("/api/"))
       return res.status(401).json({ error: "Unlock Emc² at /auth to access this inbox." });
