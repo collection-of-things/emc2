@@ -755,7 +755,7 @@ export function App() {
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
   const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
+    [state.messages, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
