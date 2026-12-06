@@ -456,7 +456,7 @@ export const providers: Record<
     // Changes read state for many messages in one provider round trip. Returns
     // the ids it left untouched for the single-message path.
     updateFlags: (a: StoredAccount, mails: Mail[], action: "read" | "unread") => Promise<string[]>;
-    send: (a: StoredAccount, input: SendInput) => Promise<void>;
+    send: (a: StoredAccount, input: SendInput, messageId?: string) => Promise<void>;
   }
 > & { gmail: { thread: (a: StoredAccount, threadId: string) => Promise<Incoming[]> } } = {
   gmail: {
@@ -687,10 +687,11 @@ export const providers: Record<
       });
       return [];
     },
-    async send(a, input) {
+    async send(a, input, messageId) {
       input = sendSchema.parse(input);
-      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input, messageId);
       const message = new MailComposer({
+        messageId,
         from: a.email,
         to: input.to,
         cc: input.cc,
@@ -1427,10 +1428,11 @@ function imapProvider() {
       }
       return [...untouched];
     },
-    async send(a: StoredAccount, input: SendInput) {
+    async send(a: StoredAccount, input: SendInput, messageId?: string) {
       input = sendSchema.parse(input);
-      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input, messageId);
       const raw = await new MailComposer({
+        messageId,
         from: a.email,
         to: input.to,
         cc: input.cc,
@@ -1562,13 +1564,14 @@ async function saveSentCopy(a: StoredAccount, raw: Buffer, warnings: string[] = 
 // Referenced envelopes are spooled as encrypted chunks, measured, then replayed.
 // The SMTP transport passes envelope.size to its connection, which rejects an
 // advertised SIZE overflow before MAIL FROM on that same connection.
-async function sendReferenced(a: StoredAccount, input: SendInput) {
+async function sendReferenced(a: StoredAccount, input: SendInput, messageId?: string) {
   let admitted = false;
   return attachmentWork(async () => {
     admitted = true;
     const { uploadBytes, eraseUpload, account } = await import("./store.js");
     const keepBcc = a.provider === "gmail" || a.provider === "microsoft";
     const message = new MailComposer({
+      messageId,
       from: a.email, to: input.to, cc: input.cc, ...(keepBcc ? { bcc: input.bcc } : {}),
       subject: input.subject, text: input.body, html: input.html,
       inReplyTo: input.inReplyTo, references: input.references || input.inReplyTo,

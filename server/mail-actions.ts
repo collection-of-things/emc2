@@ -161,7 +161,7 @@ function saveProviderChange(id: string, action: "read" | "unread" | "inbox" | "a
   return updated;
 }
 
-export async function sendMail(value: unknown, beforeExecution?: () => void) {
+export async function sendMail(value: unknown, beforeExecution?: () => void, messageId?: string) {
   return trackMailWork(async () => {
     const input = sendSchema.parse(value);
     const a = account(input.accountId);
@@ -174,7 +174,7 @@ export async function sendMail(value: unknown, beforeExecution?: () => void) {
       catch { return "Email was sent, but attachment cleanup failed. Do not resend."; }
     };
     try {
-      await providers[a.provider].send(a, input);
+      await providers[a.provider].send(a, input, messageId);
     } catch (error) {
       if (error instanceof SentCopyError) {
         rememberRecipients(input);

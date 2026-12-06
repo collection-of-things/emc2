@@ -1,5 +1,7 @@
 import { Notice, useFeedbackState } from "../ui/Toasts";
 import { ScheduleTime } from "./ScheduleTime";
+import { ReminderTime } from "../mail/ReplyReminders";
+import { defaultReminderAt, replyReminderDefaults, type ReplyReminderPreferences } from "../../shared/reply-reminders";
 import { followUpPreset } from "../../shared/follow-up-presets";
 import { ATTACHMENT_BYTES, ATTACHMENT_COUNT, attachmentSize } from "../../shared/attachments";
 import { RichBody } from "./RichBody";
@@ -133,6 +135,7 @@ export function ComposePanel({
   inline = false,
   onPopOut,
   initialScheduleAt,
+  reminderPreferences = replyReminderDefaults,
 }: {
   draft: Compose;
   source?: Mail;
@@ -140,6 +143,7 @@ export function ComposePanel({
   inline?: boolean;
   onPopOut?: (scheduleAt?: number) => void;
   initialScheduleAt?: number;
+  reminderPreferences?: ReplyReminderPreferences;
   api?: Api;
   setDraft: (value: Compose) => void;
   accounts: Account[];
@@ -369,6 +373,12 @@ export function ComposePanel({
         )}
         </div>
         <div className="compose-footer">
+          {draft.replyReminderAt !== undefined && <fieldset className="schedule-time" disabled={busy || loadingFiles}>
+            <legend>Remind me if no reply</legend>
+            <p>Starts only after sending. Replies are checked against synced mail.</p>
+            <ReminderTime at={draft.replyReminderAt} after={Math.max(Date.now(), scheduleAt || 0)} preferences={reminderPreferences}
+              onChange={at => setDraft({ ...draft, replyReminderAt: at })} />
+          </fieldset>}
           {scheduleAt !== undefined && <ScheduleTime at={scheduleAt} onChange={setScheduleAt} disabled={busy || loadingFiles} />}
           {progress.phase === "error" && (
             <div className="draft-recovery-actions">
@@ -381,6 +391,9 @@ export function ComposePanel({
               {busy ? "Please wait" : scheduleAt === undefined ? "Send" : "Schedule send"}
             </button>
             <button type="button" className="compose-schedule" disabled={busy || loadingFiles} onClick={() => setScheduleAt(scheduleAt === undefined ? followUpPreset("tomorrow", Date.now()) : undefined)}>{scheduleAt === undefined ? "Send later" : "Cancel scheduling"}</button>
+            <button type="button" className="compose-schedule" disabled={busy || loadingFiles} onClick={() => setDraft({ ...draft,
+              replyReminderAt: draft.replyReminderAt === undefined ? defaultReminderAt(Math.max(Date.now(), scheduleAt || 0), reminderPreferences) : undefined,
+            })}>{draft.replyReminderAt === undefined ? "Remind me if no reply" : "Cancel reminder"}</button>
             <p className={`compose-save-status${progress.phase === "error" ? " save-error" : ""}`} role="status">{progress.message}</p>
             <button type="button" className="compose-keep" disabled={busy || loadingFiles} onClick={onClose}>Keep draft</button>
             <button type="button" className="compose-discard" title="Delete draft" aria-label="Delete draft" disabled={busy || loadingFiles} onClick={() => {

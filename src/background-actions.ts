@@ -6,7 +6,7 @@ import type { Perform } from "./api";
 export type ActionScope =
   | { kind: "account"; accountId: string }
   | { kind: "accounts" }
-  | { kind: "settings"; section: "connection" | "backup" | "sorting" | "privacy" | "branding" | "mcp" | "compose" }
+  | { kind: "settings"; section: "connection" | "backup" | "sorting" | "privacy" | "branding" | "mcp" | "compose" | "reply-reminders" }
   | { kind: "connect" };
 export type ScopedPerform = (scope: ActionScope, ...args: Parameters<Perform>) => ReturnType<Perform>;
 

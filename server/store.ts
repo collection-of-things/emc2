@@ -47,6 +47,8 @@ function decrypt(value: string): unknown {
   );
 }
 export type Records = {
+  replyReminder: import("../shared/reply-reminders.js").ReplyReminder;
+  replyReminderPreferences: import("../shared/reply-reminders.js").ReplyReminderPreferences;
   savedView: import("../shared/saved-views.js").SavedView;
   phoneCredential: import("../shared/phone-access.js").PhoneCredential;
   phoneAccess: import("../shared/phone-access.js").PhoneAccessRecord;
@@ -284,6 +286,9 @@ export async function readConversationMail(sourceIds: readonly string[]): Promis
     const selected = conversationMembers(sources, [...rows.values()].map(row => row.summary));
     return scanMail(selected.map(mail => mail.id), mail => mail);
   });
+}
+export async function withMailSummaries<T>(visit: (summaries: Iterable<MailSummary>) => T): Promise<T> {
+  return captureMailRows(rows => visit(Array.from(rows.values(), row => row.summary)));
 }
 // Sync needs mailbox identity up front, but full bodies only for its current batch.
 export async function syncMailCache(accountId: string) {

@@ -5,6 +5,7 @@ import { LocalMailUndoConflict, updateLocalMail } from "./local-mail-undo.js";
 import { phonePasskeys } from "./phone-passkeys.js";
 import { phoneAccess, mountPhoneAccess } from "./phone-access.js";
 import { Outbox, outboxStatuses } from "./outbox.js";
+import { reminderAtSchema, reminderPreferencesSchema, replyReminders, requireReminderTime, upsertReminder } from "./reply-reminders.js";
 import { mountWorkspaceBackup } from "./workspace-backup.js";
 import { downloadProviderAttachment } from "./attachment-download.js";
 import { attachmentWork, storeAttachmentBytes } from "./attachment-bytes.js";
@@ -162,6 +163,7 @@ app.use("/api", (req, res, next) => {
     !req.path.startsWith("/contacts") &&
     !req.path.startsWith("/send") &&
     !req.path.startsWith("/outbox") &&
+    !req.path.startsWith("/reply-reminders") &&
     req.path !== "/mcp" &&
     req.path !== "/storage/compact" &&
     req.path !== "/privacy-words" &&
@@ -301,6 +303,7 @@ function stateStatus(req: express.Request, includeArrivals = true): BootstrapRes
     jevConfigured: !!process.env.TYPESAFE_API_KEY,
     jevProvider: jevProviderOf(process.env.TYPESAFE_PROVIDER),
     inboxAutopilot: all("inboxAutopilot")[0] ?? inboxAutopilotDefaults,
+    replyReminderPreferences: get("replyReminderPreferences", "preferences"),
     lastSync: all("meta")[0]?.lastSync || null,
     syncing,
   };
@@ -322,7 +325,9 @@ app.get("/api/state", async (req, res) => {
     }, controller.signal);
     if (res.destroyed) return;
     const { messages, ...mailStatus } = changes;
-    await writeStateResponse(req, res, { ...status, ...mailStatus }, messages, controller.signal);
+    const reminders = mailIsQuiesced() ? all("replyReminder") : await replyReminders();
+    if (res.destroyed) return;
+    await writeStateResponse(req, res, { ...status, ...mailStatus, replyReminders: reminders }, messages, controller.signal);
   } catch (error) {
     if (!controller.signal.aborted) {
       if (res.headersSent) res.destroy(error as Error);
@@ -938,6 +943,7 @@ app.delete("/api/accounts/:id", (req, res) => {
     removeAccountAttachments(req.params.id);
     removeAccountContacts(req.params.id);
     remove("coverage", req.params.id);
+    for (const reminder of all("replyReminder")) if (reminder.source.accountId === req.params.id) remove("replyReminder", reminder.id);
     removeGoogleCalendar(req.params.id);
     for (const offer of all("calendarOffer")) if (offer.accountId === req.params.id) remove("calendarOffer", offer.id);
     for (const operation of all("calendarOperation")) if (operation.accountId === req.params.id) remove("calendarOperation", operation.id);
@@ -1307,6 +1313,36 @@ app.post("/api/messages/:id/inbox-tab", mailRequest(async (req, res) => {
   desktopEvents.emit("mail-changed");
   res.json({ ok: true });
 }));
+const reminderTimeInput = z.object({ at: reminderAtSchema }).strict();
+app.put("/api/reply-reminders/preferences", (req, res) => {
+  const preferences = reminderPreferencesSchema.parse(req.body);
+  put("replyReminderPreferences", "preferences", preferences);
+  desktopEvents.emit("mail-changed");
+  res.json(preferences);
+});
+app.put("/api/reply-reminders/sent/:id", (req, res) => {
+  const mail = get("mail", req.params.id);
+  if (!mail || mail.direction !== "sent") return res.status(404).json({ error: "Sent message not found." });
+  const { at } = reminderTimeInput.parse(req.body);
+  requireReminderTime(at);
+  const reminder = upsertReminder(mail, mail.subject, at);
+  desktopEvents.emit("mail-changed");
+  res.json(reminder);
+});
+app.patch("/api/reply-reminders/:id", (req, res) => {
+  const reminder = get("replyReminder", z.uuid().parse(req.params.id));
+  if (!reminder || reminder.reply) return res.status(404).json({ error: "Outstanding reminder not found." });
+  const { at } = reminderTimeInput.parse(req.body);
+  requireReminderTime(at);
+  put("replyReminder", reminder.id, { ...reminder, dueAt: at });
+  desktopEvents.emit("mail-changed");
+  res.json({ ok: true });
+});
+app.delete("/api/reply-reminders/:id", (req, res) => {
+  remove("replyReminder", z.uuid().parse(req.params.id));
+  desktopEvents.emit("mail-changed");
+  res.json({ ok: true });
+});
 app.post("/api/send", (req, res) => {
   res.status(202).json({ queued: true, entry: outbox.enqueue(req.body) });
 });

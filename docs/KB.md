@@ -1768,6 +1768,20 @@ Settings, Notifications customizes floating in-app arrivals and action confirmat
 
 Snooze confirms the selected local return date and time. Return to inbox, Archive and Trash also produce success confirmations. Success follows the confirmed action, before refreshing the cache. A subsequent refresh failure reports the confirmed result with a separate refresh warning, rather than suggesting the action failed or should be repeated. Mounted synthetic action and notification tests cover these outcomes; physical input, native appearance and live-provider delivery are separate proof.
 
+### No-reply reminders
+
+Use **Remind me if no reply** while composing or in the Sent reader. Compose
+keeps the date with the saved draft, but only an acknowledged send activates
+the reminder. In **Waiting**, open the cached Sent message to write a
+follow-up or edit or cancel the reminder. Due dates and clearing evidence are
+local and survive restarting. **Settings → Follow-up reminders** sets the
+default time for new reminders and optionally rolls weekend dates to Monday.
+
+The service checks only cached, account-scoped thread or reply-header evidence.
+It saves the observed reply and shows its sender and time, even if the cached
+reply is later unavailable. Incomplete sync and missing thread evidence are
+not evidence that the mailbox has no reply. See [ADR 0204](adr/0204-local-no-reply-reminders.md).
+
 Focused source checks are `node --import tsx --test server/mail-features.test.ts src/mail-search.test.tsx src/command-palette.test.tsx src/compose-preferences.test.tsx src/toasts.test.tsx src/mail-actions.test.tsx src/mail-state.test.tsx`. They cover synthetic HTTP/storage, restart persistence, component controls and mounted App selection/pin/arrival behavior. They do not prove native physical input, provider delivery or installed-app behavior. Full application checks remain `npm test` and `npm run build`.
 
 ### Desktop startup

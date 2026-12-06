@@ -163,7 +163,8 @@ test("tracking saves from one explicit status choice without editing a form or m
     assert.equal(ui.workspace.commitments[0].sourceMailId, "mail-a");
     assert.equal(ui.container.querySelector('[role="dialog"][aria-label="Track work"]'), null);
     assert.equal(ui.requests.some(call => call.url === "/messages/mail-a" && call.method === "PATCH"), false);
-    await ui.openQuick("mail-a", false); await ui.click(ui.button("Waiting"));
+    await ui.openQuick("mail-a", false);
+    await ui.click(ui.button("Waiting", ui.container.querySelector('[role="dialog"][aria-label="Track work"]')!));
     assert.equal(ui.workspace.commitments.length, 1);
     assert.equal(ui.workspace.commitments[0].status, "waiting");
   } finally { await ui.close(); }

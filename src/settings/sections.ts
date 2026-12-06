@@ -8,6 +8,7 @@ export const settingsSections = [
   { id: "connection", label: "Google and connections", description: "Set up Google sign-in, Microsoft sign-in and optional sorting providers on this computer.", Icon: Plug },
   { id: "sorting", label: "Sorting and Teach", description: "Review the rules you taught Emc² to organize your mail.", Icon: Sort },
   { id: "compose", label: "Templates and signatures", description: "Reuse message text and add a sign-off to your emails.", Icon: Compose },
+  { id: "reply-reminders", label: "Follow-up reminders", description: "Set the default time and days for no-reply reminders.", Icon: Bell },
   { id: "notifications", label: "Notifications", description: "Manage account alert policies, quiet hours and how notices appear.", Icon: Bell },
   { id: "interaction", label: "Keyboard and mouse", description: "Choose how mail opens and customize your keyboard shortcuts.", Icon: Keyboard },
   { id: "privacy", label: "Privacy", description: "Choose which names stay hidden or visible when personal information is hidden.", Icon: EyeOff },
@@ -19,7 +20,7 @@ export type SettingsSection = (typeof settingsSections)[number]["id"];
 
 export const settingsGroupNames = ["Connections", "Mail", "Assistants", "Preferences", "System"] as const;
 export function settingsGroup(id: SettingsSection) {
-  if (["sorting", "compose", "branding"].includes(id)) return "Mail";
+  if (["sorting", "compose", "branding", "reply-reminders"].includes(id)) return "Mail";
   if (["appearance", "notifications", "interaction", "privacy"].includes(id)) return "Preferences";
   if (id === "mcp") return "Assistants";
   if (id === "about") return "System";
