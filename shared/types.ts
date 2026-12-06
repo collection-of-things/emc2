@@ -292,6 +292,7 @@ export type State<T = Mail> = {
   autoLabelRuns?: import("./auto-labels").AutoLabelRun[];
   rules: Rule[];
   googleConfigured: boolean;
+  googleSignInOnDesktopOnly?: true;
   googleClientId: string | null;
   jevConfigured: boolean;
   jevProvider: JevProvider;

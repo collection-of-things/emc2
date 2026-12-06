@@ -245,7 +245,7 @@ export function SettingsPage({
           )}
           <h2>Connect account</h2>
           <div className="settings-group">
-            <ProviderChoices api={api} googleConfigured={state.googleConfigured} busy={busy} onChoose={onConnectAccount} />
+            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} busy={busy} onChoose={onConnectAccount} />
           </div>
         </section>}
         {section === "compose" && onComposePreferences && <section>
@@ -295,7 +295,9 @@ export function SettingsPage({
             <EmptyState compact icon={<Sort size={17} />} title="No sender rules yet." body={<>Press <kbd>m</kbd> on any email to teach Emc² how to sort that sender.</>} />
           )}
         </section>}
-        {section === "connection" && <section>
+        {section === "connection" && <section>{state.googleSignInOnDesktopOnly
+          ? <p className="note">Google sign-in setup and sorting keys are available on the desktop.</p>
+          :
           <details className="settings-group settings-details">
             <summary>Google setup and sorting keys</summary>
             <p className="note">
@@ -358,7 +360,7 @@ export function SettingsPage({
               jevConfigured={state.jevConfigured}
               jevProvider={state.jevProvider}
             />
-          </details>
+          </details>}
         </section>}
         {section === "appearance" && <section>
           <AppearanceSettings density={density} onDensity={onDensity} frameInset={frameInset} onFrameInset={onFrameInset} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />

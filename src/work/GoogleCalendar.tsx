@@ -26,6 +26,7 @@ export function GoogleCalendar({ state, calendar, api, months, accountFilter }: 
     {incomplete && <p className="work-meta" role="status">Google Calendar coverage is incomplete for this range. Cached events may be stale.</p>}
 
     <p className="work-meta">Optional read sync. First Sync uses up to 20 Google-selected calendars. Choose Sync for each month. Synced events are read-only.</p>
+    {state.googleSignInOnDesktopOnly && <p className="work-meta">Google Calendar sign-in is available on the desktop.</p>}
     {error && <Notice text={error} />}
     {accounts.map((account) => {
       const value = calendar.google.find((item) => item.accountId === account.id);
@@ -33,11 +34,13 @@ export function GoogleCalendar({ state, calendar, api, months, accountFilter }: 
       const selectedIds = value?.selectedIds || value?.calendars.filter((item) => item.selected).map((item) => item.id) || [];
       return <section key={account.id} aria-label={`Google Calendar account ${state.accounts.indexOf(account) + 1}`}>
         <div className="work-toolbar"><strong><Redact text={accountLabel(account, state.accounts.indexOf(account), privacy)} /></strong><span role="status">{states[status]}</span>
-          {state.googleConfigured && <button type="button" onClick={() => { setError(""); void startGoogleSignIn(api, { calendar: true, accountId: account.id }).catch(() => setError("Google sign-in could not start. Refresh and try again.")); }}>{status === "not-connected" ? "Connect Google Calendar" : "Reconnect Google Calendar"}</button>}
+          {state.googleConfigured && !state.googleSignInOnDesktopOnly && <button type="button" onClick={() => { setError(""); void startGoogleSignIn(api, { calendar: true, accountId: account.id }).catch(() => setError("Google sign-in could not start. Refresh and try again.")); }}>{status === "not-connected" ? "Connect Google Calendar" : "Reconnect Google Calendar"}</button>}
         </div>
-        {!state.googleConfigured && <p className="work-meta">Save your Google client ID and secret in Settings, Google and connections.</p>}
-        {status === "api-disabled" && <p role="alert">Enable Google Calendar API in your Google Cloud project, then reconnect Google Calendar.</p>}
-        {status === "needs-consent" && <p className="work-meta">Reconnect and grant both calendar permissions. Gmail reconnect can remove calendar access.</p>}
+        {!state.googleSignInOnDesktopOnly && <>
+          {!state.googleConfigured && <p className="work-meta">Save your Google client ID and secret in Settings, Google and connections.</p>}
+          {status === "api-disabled" && <p role="alert">Enable Google Calendar API in your Google Cloud project, then reconnect Google Calendar.</p>}
+          {status === "needs-consent" && <p className="work-meta">Reconnect and grant both calendar permissions. Gmail reconnect can remove calendar access.</p>}
+        </>}
         {months.map(month => {
           const coverage = calendar.coverage.find(value => value.month === month);
           const monthStatus = coverage?.google.find(value => value.accountId === account.id);

@@ -92,6 +92,10 @@ test("desktop phone ingress shares mail and draft writes but requires separate a
   const inbox = await call(phonePort, remote, "/api/state", { Cookie: `__Host-emc2_browser_session=${"b".repeat(64)}; ${cookie}` });
   assert.equal(inbox.status, 200);
   assert.deepEqual(JSON.parse(inbox.text).messages, JSON.parse((await call(port, local, "/api/state", desktop)).text).messages);
+  for (const route of ["/api/bootstrap", "/api/state"]) {
+    assert.equal(JSON.parse((await call(phonePort, remote, route, phone)).text).googleSignInOnDesktopOnly, true);
+    assert.equal(JSON.parse((await call(port, local, route, desktop)).text).googleSignInOnDesktopOnly, undefined);
+  }
   assert.equal(JSON.parse(inbox.text).messages[0].subject, "Synthetic inbox message");
   const { csrf } = JSON.parse(session.text);
   const desktopWrite = { ...desktop, "X-CSRF-Token": csrf };

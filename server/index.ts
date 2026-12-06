@@ -274,7 +274,7 @@ mountUnsubscribe(app);
 mountRemoteImage(app);
 mountProviderSearch(app, () => desktopEvents.emit("mail-changed"));
 mountImapFolders(app, () => desktopEvents.emit("mail-changed"), assertNotSyncing);
-function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
+function stateStatus(req: express.Request, includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
   return {
     draftCount: count("draft"),
     draftToken: draftChangeToken(),
@@ -291,6 +291,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
+    ...(desktopPhoneRequests.has(req) ? { googleSignInOnDesktopOnly: true } : {}),
     jevConfigured: !!process.env.TYPESAFE_API_KEY,
     jevProvider: jevProviderOf(process.env.TYPESAFE_PROVIDER),
     inboxAutopilot: all("inboxAutopilot")[0] ?? inboxAutopilotDefaults,
@@ -300,7 +301,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
 }
 app.get("/api/csrf", (_req, res) => res.json({ csrf }));
 // Status deliberately avoids the mail index, bodies and arrival validation scans.
-app.get("/api/bootstrap", (_req, res) => res.json(stateStatus(false)));
+app.get("/api/bootstrap", (req, res) => res.json(stateStatus(req, false)));
 app.get("/api/state", async (req, res) => {
   if (res.destroyed) return;
   const controller = new AbortController();
@@ -311,7 +312,7 @@ app.get("/api/state", async (req, res) => {
     const changes = await mailSummaryChanges(typeof req.query.mailCursor === "string" ? req.query.mailCursor : undefined, () => {
       // Capture status at the same boundary as the encrypted mail view, before decoding yields.
       mailArrivals = mailArrivals.filter((arrival) => hasRecord("mail", arrival.mail.id));
-      status = stateStatus();
+      status = stateStatus(req);
     }, controller.signal);
     if (res.destroyed) return;
     const { messages, ...mailStatus } = changes;

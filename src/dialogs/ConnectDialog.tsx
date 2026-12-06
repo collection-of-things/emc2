@@ -10,9 +10,10 @@ import { startGoogleSignIn, type Api } from "../api";
 
 export type ImapProvider = Exclude<Provider, "gmail">;
 
-export function ProviderChoices({ api, googleConfigured, busy, onChoose }: {
+export function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, busy, onChoose }: {
   api: Api;
   googleConfigured: boolean;
+  googleSignInOnDesktopOnly?: true;
   busy: boolean;
   onChoose: (provider: ImapProvider) => void;
 }) {
@@ -32,7 +33,7 @@ export function ProviderChoices({ api, googleConfigured, busy, onChoose }: {
           <ProviderIcon provider="gmail" />
           <strong>Gmail</strong>
           <span>Gmail and Workspace</span>
-          {busy ? <span>Wait for the current action</span> : (
+          {googleSignInOnDesktopOnly ? <span>Google sign-in is available on the desktop.</span> : busy ? <span>Wait for the current action</span> : (
             <button className="action" disabled={starting} onClick={() => void google()}>
               Continue with Google <ArrowRight color="currentColor" size={11} />
             </button>
