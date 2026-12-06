@@ -359,7 +359,7 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
         throw new Error("Restore must not call a provider");
       })]));
     const target = { ...source, id: "inbox:new", name: "Destination Work" };
-    const cached = { ...message, id: `${target.id}:${message.remoteId}`, accountId: target.id,
+    const cached = { ...message, id: `${target.id}:19:8`, accountId: target.id,
       inboxTabOverride: undefined, autoLabels: undefined, autoLabelsPending: undefined };
     store.put("account", target.id, { ...target, credentials: { ...target.credentials, imapHost: "other.example.test" } });
     store.put("mail", cached.id, cached);
@@ -390,10 +390,14 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
     assert.equal(missingMessage.inboxSkipped.message, 1);
     assert.equal(store.get("autoLabel", label.id), undefined, "preview is read only");
     store.put("mail", cached.id, cached);
+    const duplicate = { ...cached, id: `${target.id}:${message.remoteId}` };
+    store.put("mail", duplicate.id, duplicate);
+    assert.equal(backup.mergeBackup(opened).inboxSkipped.message, 1, "duplicate provider identities are ambiguous");
+    store.remove("mail", duplicate.id);
 
     const result = backup.mergeBackup(opened, true);
     assert.equal(result.added.autoLabel, 2);
-    assert.equal(result.added.inboxTabOverride, 1);
+    assert.equal(result.added.inboxTabOverride, 1, "restore the current provider UID even when the cached row kept its old ID");
     const restoredLabel = store.get("autoLabel", label.id)!;
     assert.equal(autoLabelMatcher([label], [source]).local({ ...message, subject: "Updates" }).length, 1);
     assert.equal(autoLabelMatcher([restoredLabel], [target]).local({ ...cached, subject: "Updates" }).length, 1,

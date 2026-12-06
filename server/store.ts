@@ -423,6 +423,28 @@ export function workspaceMailBackup() {
   }
   return { flags: [...flags.values()], overrides };
 }
+export function workspaceMailIdentityLookup(requested: Iterable<Pick<Mail, "accountId" | "remoteId">>) {
+  const matches = new Map<string, Map<string, string | null | undefined>>();
+  for (const { accountId, remoteId } of requested) {
+    const account = matches.get(accountId) ?? new Map();
+    account.set(remoteId, undefined);
+    matches.set(accountId, account);
+  }
+  if (matches.size) {
+    const select = "SELECT m.id, COALESCE(s.value,m.value) AS value, s.value IS NOT NULL AS summarized FROM records m LEFT JOIN records s ON s.kind='mailSummary' AND s.id=m.id WHERE m.kind='mail'";
+    for (const row of db.prepare(select).iterate()) {
+      const value = decrypt(String(row.value)) as StoredMailSummary | Mail;
+      const mail = row.summarized ? (value as StoredMailSummary).summary : value as Mail;
+      const account = matches.get(mail.accountId);
+      if (account?.has(mail.remoteId)) account.set(mail.remoteId, account.get(mail.remoteId) === undefined ? String(row.id) : null);
+    }
+  }
+  return (accountId: string, remoteId: string) => {
+    const id = matches.get(accountId)?.get(remoteId);
+    const mail = id ? get("mail", id) : undefined;
+    return mail && mail.id === id && mail.accountId === accountId && mail.remoteId === remoteId ? mail : undefined;
+  };
+}
 export function count(kind: keyof Records): number {
   return (db.prepare("SELECT COUNT(*) AS total FROM records WHERE kind = ?").get(kind) as { total: number }).total;
 }

@@ -24,10 +24,11 @@ write. Older apps cannot import backups containing the new records.
   encrypted payload. Never use a bare local account ID as a fallback. Unmapped
   inbox records are skipped. Missing mappings for other workspace records
   still block import as before.
-- Apply a correction only to a cached message in that account with the exact
-  provider message ID. For IMAP, that ID includes UIDVALIDITY and UID. Do not
-  guess by subject, sender or other headers, queue a missing correction, or
-  write anything to the provider.
+- Apply a correction only to one cached message in that account with the
+  exact provider message ID, independent of the local row ID. For IMAP, the
+  provider ID includes UIDVALIDITY and UID. Skip missing or ambiguous
+  matches. Do not guess by subject, sender or other headers, queue a
+  missing correction, or write anything to the provider.
 - Keep the destination's existing tab override, including an explicit reset
   to sorting rules. A reset is not itself exported as a correction. For Auto
   Labels, an existing ID or case-insensitive name in the matched account

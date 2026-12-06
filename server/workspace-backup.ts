@@ -3,7 +3,7 @@ import packageInfo from "../package.json" with { type: "json" };
 import { trackMailWork } from "./mail-actions.js";
 import type express from "express";
 import { z } from "zod";
-import { all, get, put, transaction, workspaceMailBackup, backupUploadContent, restoreBackupUpload, type Records, type StoredAccount } from "./store.js";
+import { all, get, put, transaction, workspaceMailBackup, workspaceMailIdentityLookup, backupUploadContent, restoreBackupUpload, type Records, type StoredAccount } from "./store.js";
 import { contentSchema, MAX_DRAFTS_PER_ACCOUNT } from "./drafts.js";
 import { canonicalBase64Size } from "./mime-limits.js";
 import { attachmentMetadataSchema } from "./providers.js";
@@ -236,14 +236,13 @@ function prepare(payload: Payload) {
     if (isInboxKind(row.kind)) {
       const match = inboxMapping.get(v.accountId);
       const accountId = match && inboxTargets.get(match.target.id) === 1 ? match.target.id : undefined;
-      const id = accountId && row.kind === "inboxTabOverride" ? `${accountId}:${row.id.slice(v.accountId.length + 1)}` : row.id;
       let unresolvedFilter = false;
       if (accountId && match && row.kind === "autoLabel" && v.match.kind === "filter") {
         const query = remapOwnAccountSearch(v.match.query, match.source, match.target);
         if (query === null || query.length > 500) unresolvedFilter = true;
         else v.match.query = query;
       }
-      return { ...row, id, value: { ...v, id, accountId }, unresolvedFilter };
+      return { ...row, value: { ...v, accountId }, unresolvedFilter };
     }
     if (typeof v.accountId === "string") v.accountId = mapAccount(v.accountId);
     if (v.accountIds) v.accountIds = v.accountIds.map(mapAccount);
@@ -294,6 +293,8 @@ export function mergeBackup(payload: Payload, commit = false): BackupPreview {
       labelsByAccount.set(accountId, labels);
     };
     for (const label of all("autoLabel")) reserveLabel(label);
+    const findOverrideMail = workspaceMailIdentityLookup(records.flatMap(({ kind, value }) =>
+      kind === "inboxTabOverride" && value.accountId ? [{ accountId: value.accountId, remoteId: value.remoteId }] : []));
     for (const row of records) {
       if (isInboxKind(row.kind)) {
         const skip = (reason: keyof BackupPreview["inboxSkipped"]) => {
@@ -310,11 +311,8 @@ export function mergeBackup(payload: Payload, commit = false): BackupPreview {
           reserveLabel(label);
           if (commit) put("autoLabel", label.id, label);
         } else {
-          const canonicalId = `${row.value.accountId}:${row.value.remoteId}`;
-          const candidates = [...new Set([row.id, canonicalId])].map(id => get("mail", id)).filter(
-            mail => mail?.accountId === row.value.accountId && mail?.remoteId === row.value.remoteId);
-          if (candidates.length !== 1) { skip("message"); continue; }
-          const mail = candidates[0]!;
+          const mail = findOverrideMail(row.value.accountId, row.value.remoteId);
+          if (!mail) { skip("message"); continue; }
           if (mail.inboxTabOverride !== undefined || overrides.has(mail.id)) { skip("local"); continue; }
           overrides.add(mail.id);
           if (commit) put("mail", mail.id, { ...mail, inboxTabOverride: row.value.tab });
