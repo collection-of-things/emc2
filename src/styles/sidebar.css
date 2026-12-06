@@ -347,3 +347,12 @@
   height: calc(14px * var(--text-scale, 1));
 }
 .sidebar-folders .sidebar-folders-browse { color: var(--text-3); }
+/* The open folder is the mailbox, so it takes the mailbox fill, not the
+   account scope's tick. */
+.sidebar-accounts .sidebar-folders button.active {
+  color: var(--accent-soft-ink);
+  background: var(--accent-soft);
+  box-shadow: none;
+  border-radius: var(--radius-control);
+}
+.sidebar-accounts .sidebar-folders button.active > svg { color: var(--accent-soft-ink); }

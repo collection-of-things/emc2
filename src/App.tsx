@@ -1700,7 +1700,7 @@ export function App() {
           </main>
         ) : (
           <div className={`mail-view${fullReader ? " full-reading" : ""}`} data-reader-toolbar={appearance.readerToolbar} inert={!!compose && !inlineReply}>
-              <h1 className="pane-title visually-hidden">{viewNames[view]}</h1>
+              <h1 className="pane-title visually-hidden">{folder ? <Redact text={folderTitle} /> : viewNames[view]}</h1>
               {(view === "sent" || view === "all") && <PaneHeader className="main-head mail-view-head" corner={null} maximized={maximized}>
                 {fullReader ? null : <div className="rail-select" ref={setRailSelect} />}
                 <span className="view-summary">{loaded ? `${filtered.length} cached ${filtered.length === 1 ? "message" : "messages"}${query.trim() && search.typos ? " · No exact match, showing close spellings" : ""}` : "Loading cached mail"}</span>

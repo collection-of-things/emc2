@@ -4414,3 +4414,22 @@ for (const fails of [false, true]) test(`background rename ${fails ? "failure" :
     await app.close();
   }
 });
+
+test("an open pinned folder is the selected sidebar row, not All cached", async () => {
+  const app = await mount(false, (_state, storage) => storage.setItem("emc2.folder-favorites", JSON.stringify({ a: [{ path: "Personal/Projects", name: "Projects" }] })));
+  const folderRow = () => [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Folders"] button')]
+    .find((item) => item.textContent === "Projects")!;
+  const currentViews = () => [...app.container.querySelectorAll('[aria-label="Mail views"] button[aria-current="page"], [aria-label="Mail views"] button.active')];
+  try {
+    await app.click(app.account("first@example.com"));
+    await app.click(folderRow());
+    assert.equal(app.container.querySelector(".pane-title")?.textContent, "Projects");
+    assert.equal(folderRow().getAttribute("aria-current"), "page");
+    assert.deepEqual(currentViews(), [], "no mail view is selected beside the open folder");
+    await app.click(app.button("Inbox"));
+    assert.equal(folderRow().getAttribute("aria-current"), null);
+    assert.equal(currentViews()[0]?.textContent?.startsWith("Inbox"), true);
+  } finally {
+    await app.close();
+  }
+});
