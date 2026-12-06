@@ -189,7 +189,7 @@ export function mountAutoLabels(app: Express, changed: () => void) {
             return mail ? [{ mail, version: mailRecordVersion(id) }] : [];
           });
         const matches: AutoLabelPreview["matches"] = [];
-        const changes: AutoLabelPreview["matches"] = [];
+        const changes: NonNullable<AutoLabelPreview["changes"]> = [];
         const evidence: Evidence[] = [];
         const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(30000)]);
         for (const { mail, version } of sample) {
@@ -199,7 +199,7 @@ export function mountAutoLabels(app: Express, changed: () => void) {
           if (matched) {
             const item = { id: mail.id, subject: mail.subject };
             matches.push(item);
-            if (!mail.autoLabels?.some(match => match.id === label.id)) changes.push(item);
+            if (!mail.autoLabels?.some(match => match.id === label.id)) changes.push({ ...item, date: mail.date });
           }
         }
         const token = randomUUID();

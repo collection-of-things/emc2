@@ -18,7 +18,7 @@ export type AutoLabelPreview = {
   token: string;
   examined: number;
   matches: { id: string; subject: string }[];
-  changes?: { id: string; subject: string }[];
+  changes?: { id: string; subject: string; date: number }[];
 };
 
 export const autoLabelPreviewLimit = 10;

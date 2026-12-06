@@ -126,21 +126,6 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
       </div>;
     })}
     {ordered.length > 0 && <p className="note">Rules higher in an account’s order route first. Pausing stops future matches and keeps existing labels.</p>}
-    {bulk && <div className="settings-form" aria-label="Cached mail preview" aria-live="polite">
-      <h3>Cached mail preview · <Redact text={labelName(bulk.label.id)} /></h3>
-      <p>{bulk.preview.changes?.length ?? 0} emails will change. Checked {bulk.preview.examined} of up to {autoLabelPreviewLimit} recent Inbox emails for this rule’s account. No other email or provider state will change.</p>
-      {!!bulk.preview.changes?.length && <ul>{bulk.preview.changes.map((mail, index) => <li key={mail.id}>
-        {privacy ? `Email ${index + 1}` : <Redact text={mail.subject || "(no subject)"} />}
-      </li>)}</ul>}
-      <div className="form-actions">
-        <button type="button" className="button" disabled={!!busy} onClick={() => setBulk(undefined)}>Cancel preview</button>
-        <button type="button" className="button" disabled={!!busy || !bulk.preview.changes?.length} onClick={() => void perform("save", async signal => {
-          try { await api("/auto-labels", "POST", { token: bulk.preview.token, applyPreview: true }, signal); }
-          finally { setBulk(undefined); }
-          await refresh();
-        })}>Apply to previewed mail</button>
-      </div>
-    </div>}
     {editor && definition && match && <form className="settings-form" aria-label="Auto Label editor" onSubmit={event => {
       event.preventDefault();
       if (!preview || !ready) return;
@@ -208,6 +193,24 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
     </form>}
     {error && <Notice text={error} />}
   </div>
+    {bulk && <section aria-labelledby="cached-mail-preview-heading" aria-live="polite">
+      <h2 id="cached-mail-preview-heading">Cached mail preview</h2>
+      <p className="note"><Redact text={labelName(bulk.label.id)} /> · {bulk.preview.changes?.length ?? 0} emails will change. Checked {bulk.preview.examined} of up to {autoLabelPreviewLimit} recent Inbox emails for this rule’s account. No other email or provider state will change.</p>
+      <div className="settings-group">
+        {bulk.preview.changes?.map((mail, index) => <div className="rule-row" key={mail.id}>
+          <div><p>{privacy ? `Email ${index + 1}` : <Redact text={mail.subject || "(no subject)"} />}</p></div>
+          <span><time dateTime={new Date(mail.date).toISOString()}>{readerDate(mail.date)}</time></span>
+        </div>)}
+        <div className="settings-row">
+          <button type="button" className="button" disabled={!!busy} onClick={() => setBulk(undefined)}>Cancel preview</button>
+          <button type="button" className="button" disabled={!!busy || !bulk.preview.changes?.length} onClick={() => void perform("save", async signal => {
+            try { await api("/auto-labels", "POST", { token: bulk.preview.token, applyPreview: true }, signal); }
+            finally { setBulk(undefined); }
+            await refresh();
+          })}>Apply to previewed mail</button>
+        </div>
+      </div>
+    </section>}
     {!!runs.length && <>
       <h2 id="auto-label-runs-heading">Recent runs</h2>
       <section className="settings-group" aria-labelledby="auto-label-runs-heading">

@@ -1181,9 +1181,11 @@ test("Auto Labels require a fresh preview and open their matched mail from Setti
   let previews = 0;
   globalThis.fetch = async (input, options) => {
     if (String(input) === "/api/auto-labels/preview") {
-      const { definition } = JSON.parse(String(options?.body));
+      const { definition, bulk } = JSON.parse(String(options?.body));
       assert.equal(definition.accountId, "a");
       assert.deepEqual(definition.match, { kind: "filter", query: "subject:alpha" });
+      if (bulk) return Response.json({ token: "bulk", examined: 3, matches: [{ id: "a:1", subject: "Alpha" }, { id: "a:2", subject: "Beta" }],
+        changes: [{ id: "a:2", subject: "Beta", date: new Date(2020, 0, 14, 13, 45).getTime() }] });
       return Response.json({ token: `preview-${++previews}`, examined: 3, matches: [{ id: "a:1", subject: "Alpha" }] });
     }
     if (String(input) === "/api/auto-labels") {
@@ -1225,6 +1227,17 @@ test("Auto Labels require a fresh preview and open their matched mail from Setti
       new app.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     assert.equal(more.getAttribute("aria-expanded"), "false");
     assert.equal(app.window.document.activeElement, more);
+    await app.click(more);
+    await app.click(app.button("Preview cached mail"));
+    const bulk = app.container.querySelector('[aria-labelledby="cached-mail-preview-heading"]')!;
+    assert.match(bulk.querySelector(".note")!.textContent!, /Checked 3 of up to 10/);
+    const affected = bulk.querySelectorAll(".settings-group .rule-row");
+    assert.equal(affected.length, 1);
+    assert.equal(affected[0].querySelector("p")!.textContent, "Beta");
+    const date = new Date(2020, 0, 14, 13, 45);
+    assert.equal(affected[0].querySelector("time")!.dateTime, date.toISOString());
+    assert.equal(affected[0].querySelector("time")!.textContent, date.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+    await app.click(app.button("Cancel preview"));
     await app.click(app.button("View mail"));
     assert.equal(app.container.querySelector(".settings"), null);
     assert.deepEqual([...app.container.querySelectorAll(".row")].map(row => row.id), ["mail-a:1"]);

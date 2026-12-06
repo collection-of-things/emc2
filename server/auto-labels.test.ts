@@ -165,6 +165,7 @@ test("Inbox moves and Auto Labels stay local, account scoped and correct across 
   };
   const stale = await bulk(secondRule);
   assert.deepEqual(stale.changes?.map(item => item.id), [newsletter.id]);
+  assert.deepEqual(stale.changes?.[0], { id: newsletter.id, subject: newsletter.subject, date: newsletter.date });
   assert.equal((await control(secondRule, "up", 2)).status, 200);
   assert.equal((await save(stale.token)).status, 409);
   assert.equal((await save((await bulk(secondRule)).token)).status, 200);
