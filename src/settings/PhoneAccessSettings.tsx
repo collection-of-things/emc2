@@ -32,7 +32,7 @@ export function PhoneAccessSettings({ api, desktop = false, onCopied }: { api: A
       setError("Phone access could not be confirmed. Refresh to check its status on the host.");
     } finally { setBusy(false); }
   };
-  return <section aria-busy={busy}>
+  return <><section aria-busy={busy}>
     <h2>Private browser access</h2>
     {desktop && <p className="note">Open this desktop inbox and its saved drafts from a paired phone. Keep Emc² running; quitting makes the inbox unavailable until you reopen it.</p>}
     <details className="settings-help"><summary>Connection help</summary><ol className="note">
@@ -40,25 +40,28 @@ export function PhoneAccessSettings({ api, desktop = false, onCopied }: { api: A
       <li>Enable phone access here, then choose Connect phone.</li>
       <li>Scan the QR from another screen, or open the setup link on your phone.</li>
       <li>Compare the code, approve here and save the passkey on your phone.</li>
+      <li>Open invitations within two minutes, then approve and save the passkey within ten minutes.</li>
     </ol></details>
-    <p role="status">{busy ? "Checking phone access…" : status?.message}</p>
+    <div className="settings-group">
+    <p className="settings-row" role="status">{busy ? "Checking phone access…" : status?.message}</p>
     {error && <Notice text={error} />}
-    {status?.url && status.state === "ready" && !busy && <div className="settings-group">
-      <div className="mcp-copy"><div><strong>Private HTTPS address</strong><p>{privacy ? "Address hidden while Privacy is on." : <a href={status.url} target="_blank" rel="noreferrer">{status.url}</a>}</p></div>
-        {!privacy && <button type="button" onClick={() => {
+    {status?.url && status.state === "ready" && !busy &&
+      <div className="settings-row"><div><strong>Private HTTPS address</strong><p>{privacy ? "Address hidden while Privacy is on." : <a href={status.url} target="_blank" rel="noreferrer">{status.url}</a>}</p></div>
+        {!privacy && <button type="button" className="button" onClick={() => {
           void navigator.clipboard.writeText(status.url!).then(() => onCopied("Phone address copied."))
             .catch(() => setError("Could not copy the address. Select it and copy manually."));
         }}>Copy URL</button>}
-      </div>
-    </div>}
-    <div className="section-head">
-      <button type="button" disabled={busy} onClick={() => void update()}>Refresh</button>
-      {status?.supported && status.canManage && <button type="button" disabled={busy || (!status.hasRoute && status.state !== "off")}
+      </div>}
+    <div className="settings-row">
+      <button type="button" className="button" disabled={busy} onClick={() => void update()}>Refresh</button>
+      {status?.supported && status.canManage && <button type="button" className="button" disabled={busy || (!status.hasRoute && status.state !== "off")}
         onClick={() => void update(status.hasRoute ? "disable" : "enable")}>
         {status.hasRoute ? "Disable phone access" : "Enable phone access"}
       </button>}
     </div>
-    {status?.supported && status.canManage && <PhonePairingSettings api={api} canPair={status.state === "ready"} />}
+    </div>
     {status?.supported && !status.canManage && !busy && <p className="note">Manage this route from Settings on the host.</p>}
-  </section>;
+  </section>
+  {status?.supported && status.canManage && <PhonePairingSettings api={api} canPair={status.state === "ready"} />}
+  </>;
 }

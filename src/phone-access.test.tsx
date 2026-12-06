@@ -89,6 +89,8 @@ test("localhost can revoke paired phones while the route is off or unavailable",
       await render(<PhoneAccessSettings api={api} onCopied={() => {}} />);
       const remove = [...document.querySelectorAll("button")].find((node) => node.textContent === "Remove Phone 1");
       assert.ok(remove, `Remove must remain available while ${state}`);
+      assert.equal(document.querySelectorAll("summary").length, 1);
+      assert.ok([...document.querySelectorAll("button")].every(button => button.classList.contains("button")));
       assert.equal(remove.disabled, false);
       const connect = [...document.querySelectorAll("button")].find((node) => node.textContent === "Connect phone");
       assert.ok(connect); assert.equal(connect.disabled, true);

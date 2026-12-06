@@ -39,28 +39,30 @@ export function PhonePairingSettings({ api, canPair }: { api: Api; canPair: bool
   const pairing = canPair ? value.pairing : undefined;
   return <section aria-busy={busy}>
     <h2>Paired phones</h2>
-    <details className="settings-help"><summary>Connection help</summary><p className="note">Scan the QR from another screen, or open the setup link on the device you want to connect. Compare the code and approve on this host. Your phone saves a passkey for future unlocks with its screen lock. Open invitations within two minutes. After opening, you have ten minutes to approve and save the passkey.</p></details>
     {error && <Notice text={error} />}
     {!canPair && <p className="note">Enable and verify the private route before connecting another phone. You can still remove paired phones here.</p>}
-    {!pairing && <button type="button" disabled={busy || !canPair || value.devices.length >= 8} onClick={() => void change("connect")}>Connect phone</button>}
     {pairing && <div className="settings-group">
       <p role="status">{pairing.phase === "waiting" ? "Scan the QR or open the setup link on your phone." : pairing.phase === "claimed" ? "Compare this code with your phone before approving." : pairing.phase === "approved" ? "Approved. Save the passkey on your phone." : "Phone connected. Use its passkey to unlock."}</p>
       {privacy ? <p>Pairing details hidden while Privacy is on.</p> : <>
         {pairing.phase === "waiting" && pairing.qr && <img src={pairing.qr} width="240" height="240" alt="Scan to connect this phone" />}
         {pairing.phase === "waiting" && pairing.url && <div className="settings-row">
           <a href={pairing.url} target="_blank" rel="noreferrer">Open setup link</a>
-          <button type="button" onClick={() => {
+          <button type="button" className="button" onClick={() => {
             void navigator.clipboard.writeText(pairing.url!).catch(() => setError("Could not copy. Open the setup link instead."));
           }}>Copy setup link</button>
         </div>}
         {pairing.code && pairing.phase !== "complete" && <p>Matching code: <strong>{pairing.code}</strong></p>}
-        {pairing.phase === "claimed" && <button type="button" disabled={busy} onClick={() => void change("approve", pairing.id)}>Approve matching phone</button>}
+        {pairing.phase === "claimed" && <button type="button" className="button" disabled={busy} onClick={() => void change("approve", pairing.id)}>Approve matching phone</button>}
       </>}
-      <button type="button" disabled={busy} onClick={() => void change("cancel", pairing.id)}>{pairing.phase === "complete" ? "Done" : "Cancel pairing"}</button>
+      <button type="button" className="button" disabled={busy} onClick={() => void change("cancel", pairing.id)}>{pairing.phase === "complete" ? "Done" : "Cancel pairing"}</button>
     </div>}
     <div className="settings-group">{value.devices.length ? value.devices.map((device) => <div className="settings-row" key={device.id}>
-      <span>{device.name}</span><button type="button" disabled={busy} onClick={() => void change("revoke", device.id)}>Remove {device.name}</button>
-    </div>) : <p className="note">No phones paired.</p>}</div>
-    <button type="button" disabled={busy} onClick={() => { setError(""); void load(); }}>Refresh phones</button>
+      <span>{device.name}</span><button type="button" className="button" disabled={busy} onClick={() => void change("revoke", device.id)}>Remove {device.name}</button>
+    </div>) : <p className="settings-row">No phones paired.</p>}
+      <div className="settings-row">
+        <button type="button" className="button" disabled={busy} onClick={() => { setError(""); void load(); }}>Refresh phones</button>
+        {!pairing && <button type="button" className="button" disabled={busy || !canPair || value.devices.length >= 8} onClick={() => void change("connect")}>Connect phone</button>}
+      </div>
+    </div>
   </section>;
 }
