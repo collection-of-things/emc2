@@ -2540,8 +2540,6 @@ impl Render for Inbox {
                                         .items_end()
                                         .pb(px(8.))
                                         .px(px(theme::ROW_INSET))
-                                        .border_b_1()
-                                        .border_color(rgb(theme::palette().rule))
                                         .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
                                         .text_color(rgb(theme::palette().muted))

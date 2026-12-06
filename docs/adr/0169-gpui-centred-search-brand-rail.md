@@ -23,7 +23,8 @@ and all other controls stay as they are.
 - The reader's full date uses 12px Host Grotesk in muted ink instead of 10px
   Geist Mono.
 - Sidebar headings and mail-list date groups use uppercase Geist Mono labels,
-  as on the brand kit's typography board. Accounts show a small category dot
+  as on the brand kit's typography board. Date groups drop their full-width
+  rule, which collided with the rounded selected row. Accounts show a small category dot
   instead of a letter avatar, zero counts are hidden, and the footer is one
   status line with a sync dot.
 - Workspace, Mail and Accounts keep their order, rail width and row height.
