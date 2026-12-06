@@ -29,7 +29,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { BrandingSection } from "./BrandingSection";
 import { PrivacySettings } from "./PrivacySettings";
-import { ConfigurationForm } from "./ConnectionForm";
+import { ConfigurationForm, MicrosoftConfigurationForm } from "./ConnectionForm";
 import { InteractionSettings } from "./InteractionSettings";
 import { InboxAutopilotSettings } from "./InboxAutopilotSettings";
 import { PhoneAccessSettings } from "./PhoneAccessSettings";
@@ -194,7 +194,7 @@ export function SettingsPage({
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>
-                {a.provider === "microsoft" && state.microsoftConfigured && (a.error || a.syncFailure) && (
+                {a.provider === "microsoft" && state.microsoftConfigured && (a.error || a.syncFailure) ? (
                   <button
                     type="button"
                     className="link"
@@ -203,17 +203,18 @@ export function SettingsPage({
                   >
                     Reconnect with Microsoft
                   </button>
+                ) : (
+                  <button
+                    className="link"
+                    disabled={busy || accountBusy(a.id) || !!a.syncStatus}
+                    onClick={() => void perform({ kind: "account", accountId: a.id }, async () => {
+                      const result = await api<{ status: "queued" | "running" }>(`/accounts/${encodeURIComponent(a.id)}/reconnect`, "POST");
+                      onNotice(result.status === "running" ? "Connection retry running. Check this account's status for the result." : "Connection retry queued. Check this account's status for the result.");
+                    })}
+                  >
+                    Retry connection
+                  </button>
                 )}
-                <button
-                  className="link"
-                  disabled={busy || accountBusy(a.id) || !!a.syncStatus}
-                  onClick={() => void perform({ kind: "account", accountId: a.id }, async () => {
-                    const result = await api<{ status: "queued" | "running" }>(`/accounts/${encodeURIComponent(a.id)}/reconnect`, "POST");
-                    onNotice(result.status === "running" ? "Connection retry running. Check this account's status for the result." : "Connection retry queued. Check this account's status for the result.");
-                  })}
-                >
-                  Retry connection
-                </button>
                 <button
                   className="link"
                   disabled={busy || accountBusy(a.id)}
@@ -361,6 +362,23 @@ export function SettingsPage({
                 </p>
               </div>
             )}
+            <ConfigurationForm
+              api={api}
+              perform={inSection("connection")}
+              busy={pending("connection") || mailWorkPending}
+              googleConfigured={state.googleConfigured}
+              googleClientId={state.googleClientId}
+              jevConfigured={state.jevConfigured}
+              jevProvider={state.jevProvider}
+            />
+          </details>}
+          <details className="settings-group settings-details">
+            <summary>Microsoft setup (Outlook and Microsoft 365)</summary>
+            <p className="note">
+              {state.microsoftConfigured
+                ? "Microsoft sign-in setup is saved. Connect an account under Accounts."
+                : "Microsoft sign-in needs an app registration in Microsoft Entra for personal Outlook and Microsoft 365 accounts."}
+            </p>
             {!state.microsoftConfigured && (
               <div className="setup">
                 <ol>
@@ -399,19 +417,15 @@ export function SettingsPage({
                 </p>
               </div>
             )}
-            <ConfigurationForm
+            <MicrosoftConfigurationForm
               api={api}
               perform={inSection("connection")}
               busy={pending("connection") || mailWorkPending}
-              googleConfigured={state.googleConfigured}
-              googleClientId={state.googleClientId}
               microsoftConfigured={state.microsoftConfigured}
               microsoftClientId={state.microsoftClientId}
               microsoftTenantId={state.microsoftTenantId}
-              jevConfigured={state.jevConfigured}
-              jevProvider={state.jevProvider}
             />
-          </details>}
+          </details>
         </section>}
         {section === "appearance" && <section>
           <AppearanceSettings density={density} onDensity={onDensity} frameInset={frameInset} onFrameInset={onFrameInset} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />

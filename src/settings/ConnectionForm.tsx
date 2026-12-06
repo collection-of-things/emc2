@@ -21,9 +21,6 @@ export function ConfigurationForm({
   busy,
   googleConfigured,
   googleClientId,
-  microsoftConfigured = false,
-  microsoftClientId = null,
-  microsoftTenantId = null,
   jevConfigured,
   jevProvider,
 }: {
@@ -32,9 +29,6 @@ export function ConfigurationForm({
   busy: boolean;
   googleConfigured: boolean;
   googleClientId: string | null;
-  microsoftConfigured?: boolean;
-  microsoftClientId?: string | null;
-  microsoftTenantId?: string | null;
   jevConfigured: boolean;
   jevProvider: JevProvider;
 }) {
@@ -51,9 +45,6 @@ export function ConfigurationForm({
           await api("/config", "POST", {
             googleClientId: data.get("googleClientId") || undefined,
             googleClientSecret: data.get("googleClientSecret") || undefined,
-            microsoftClientId: data.get("microsoftClientId") || undefined,
-            microsoftClientSecret: data.get("microsoftClientSecret") || undefined,
-            microsoftTenantId: data.get("microsoftTenantId") || undefined,
             jevApiKey: data.get("jevApiKey") || undefined,
             jevProvider: provider,
           });
@@ -88,6 +79,69 @@ export function ConfigurationForm({
         />
       </label>
       <StoredValue present={googleConfigured} />
+      <div className="settings-provider-choice">
+        <span id={providerId}>Decision model provider</span>
+        <Segmented labelledBy={providerId} value={provider} disabled={() => busy} onChange={setProvider}
+          choices={(Object.keys(jevProviders) as JevProvider[]).map((id) => ({ id, label: jevProviders[id].name }))} />
+      </div>
+      <label>
+        {jevProviders[provider].name} API key
+        <input
+          name="jevApiKey"
+          type="password"
+          autoComplete="new-password"
+          placeholder={
+            jevConfigured && provider === jevProvider
+              ? "Leave blank to keep the saved key"
+              : jevProviders[provider].console
+          }
+        />
+      </label>
+      {jevConfigured && provider !== jevProvider
+        ? <p className="stored">Changing providers clears the saved key.</p>
+        : <StoredValue present={jevConfigured} />}
+      <div className="form-actions">
+        <span>Stored on this computer.</span>
+        <button className="button" disabled={busy}>
+          Save settings
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function MicrosoftConfigurationForm({
+  api,
+  perform,
+  busy,
+  microsoftConfigured = false,
+  microsoftClientId = null,
+  microsoftTenantId = null,
+}: {
+  api: Api;
+  perform: Perform;
+  busy: boolean;
+  microsoftConfigured?: boolean;
+  microsoftClientId?: string | null;
+  microsoftTenantId?: string | null;
+}) {
+  return (
+    <form
+      className="settings-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const data = new FormData(form);
+        void perform(async () => {
+          await api("/config", "POST", {
+            microsoftClientId: data.get("microsoftClientId") || undefined,
+            microsoftClientSecret: data.get("microsoftClientSecret") || undefined,
+            microsoftTenantId: data.get("microsoftTenantId") || undefined,
+          });
+          form.reset();
+        }, "Microsoft connection settings saved.");
+      }}
+    >
       <label>
         Microsoft OAuth client ID
         <input
@@ -127,31 +181,10 @@ export function ConfigurationForm({
         />
       </label>
       <StoredValue present={!!microsoftTenantId} value={microsoftTenantId ?? undefined} />
-      <div className="settings-provider-choice">
-        <span id={providerId}>Decision model provider</span>
-        <Segmented labelledBy={providerId} value={provider} disabled={() => busy} onChange={setProvider}
-          choices={(Object.keys(jevProviders) as JevProvider[]).map((id) => ({ id, label: jevProviders[id].name }))} />
-      </div>
-      <label>
-        {jevProviders[provider].name} API key
-        <input
-          name="jevApiKey"
-          type="password"
-          autoComplete="new-password"
-          placeholder={
-            jevConfigured && provider === jevProvider
-              ? "Leave blank to keep the saved key"
-              : jevProviders[provider].console
-          }
-        />
-      </label>
-      {jevConfigured && provider !== jevProvider
-        ? <p className="stored">Changing providers clears the saved key.</p>
-        : <StoredValue present={jevConfigured} />}
       <div className="form-actions">
         <span>Stored on this computer.</span>
         <button className="button" disabled={busy}>
-          Save settings
+          Save Microsoft settings
         </button>
       </div>
     </form>
