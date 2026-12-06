@@ -12,18 +12,18 @@ const result = (over: Partial<ProviderSearchResult>): ProviderSearchResult =>
   ({ accountId: "a", source: "gmail", limit: 100, examined: 0, imported: 0, complete: true, narrowed: [], ...over });
 
 test("provider search coverage names the source, scope and remaining matches", () => {
-  assert.equal(providerSearchCoverage(result({})), "Gmail search: no matches.");
-  assert.equal(providerSearchCoverage(result({ examined: 1, imported: 1 })), "Gmail search: all 1 match, 1 new.");
-  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 5 })), "Gmail search: all 5 matches, 5 new.");
-  assert.equal(providerSearchCoverage(result({ examined: 100, imported: 12, complete: false })), "Gmail search, first 100 matches, 12 new. More remain on the server.");
-  assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["archive", "sent"] })), "IMAP search of Archive and Sent: all 3 matches, 3 new.");
-  assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["all"] })), "IMAP search of All Mail: all 3 matches, 3 new.");
-  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 5, narrowed: ["account:", "is:pinned"] })), "Gmail search: all 5 matches, 5 new. Applied after import: account:, is:pinned.");
+  assert.equal(providerSearchCoverage(result({})), "Searched older mail in Gmail: no matches.");
+  assert.equal(providerSearchCoverage(result({ examined: 1, imported: 1 })), "Searched older mail in Gmail: 1 match, 1 new.");
+  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 5 })), "Searched older mail in Gmail: 5 matches, 5 new.");
+  assert.equal(providerSearchCoverage(result({ examined: 100, imported: 12, complete: false })), "Searched older mail in Gmail: the first 100 matches, 12 new. More remain on the server.");
+  assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["archive", "sent"] })), "Searched older mail in Archive and Sent: 3 matches, 3 new.");
+  assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["all"] })), "Searched older mail in All Mail: 3 matches, 3 new.");
+  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 5, narrowed: ["account:", "is:pinned"] })), "Searched older mail in Gmail: 5 matches, 5 new. Account and pinned filters were checked on this device.");
   const dates = { oldest: Date.UTC(2019, 4, 2, 23), newest: Date.UTC(2024, 0, 9) };
-  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 2, dates })), "Gmail search: all 5 matches, 2 new, dated 2019-05-02 to 2024-01-09.");
-  assert.equal(providerSearchCoverage(result({ examined: 1, imported: 0, dates: { oldest: dates.newest, newest: dates.newest + 1000 } })), "Gmail search: all 1 match, 0 new, dated 2024-01-09.");
+  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 2, dates })), "Searched older mail in Gmail: 5 matches, 2 new, dated 2019-05-02 to 2024-01-09.");
+  assert.equal(providerSearchCoverage(result({ examined: 1, imported: 0, dates: { oldest: dates.newest, newest: dates.newest + 1000 } })), "Searched older mail in Gmail: 1 match, none new, dated 2024-01-09.");
   assert.equal(providerSearchCoverage(result({ source: "imap", mailboxes: ["archive", "sent"], examined: 100, imported: 4, complete: false, dates, narrowed: ["has:attachment", "filename:"] })),
-    "IMAP search of Archive and Sent, first 100 matches, 4 new, dated 2019-05-02 to 2024-01-09. More remain on the server. Applied after import: has:attachment, filename:.");
+    "Searched older mail in Archive and Sent: the first 100 matches, 4 new, dated 2019-05-02 to 2024-01-09. More remain on the server. Attachment and file name filters were checked on this device.");
 });
 
 async function fixture() {
@@ -58,7 +58,7 @@ test("older mail search asks the provider only on activation and reports coverag
     assert.deepEqual(requests[0].body, { query: "needle" });
     assert.match(ui.container.querySelector('[role="status"]')!.textContent!, /Searching Personal/);
     await act(async () => requests[0].resolve(result({ source: "imap", examined: 4, imported: 4, mailboxes: ["archive", "sent"] })));
-    assert.equal(ui.container.querySelector('[role="status"]')!.textContent, "IMAP search of Archive and Sent: all 4 matches, 4 new.");
+    assert.equal(ui.container.querySelector('[role="status"]')!.textContent, "Searched older mail in Archive and Sent: 4 matches, 4 new.");
     assert.equal(reloads, 1, "imported mail reloads when no desktop mail-changed bridge exists");
 
     await act(async () => ui.root.render(

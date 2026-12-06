@@ -238,9 +238,10 @@ more matches. The result line says how many it found, how many were new, the
 dates they span and whether more remain on the server. Gmail applies
 `has:attachment` and `filename:` itself, matching whole words of a name, so
 part of a word can find fewer older messages than the same search on this
-device. IMAP has no attachment search: Emc² searches the other terms and lists
-`has:attachment` and `filename:` under Applied after import. An IMAP search of
-only attachment terms asks you to add a word, sender, subject or date.
+device. IMAP has no attachment search: Emc² searches the other terms and the
+result line says the attachment and file name filters were checked on this
+device. An IMAP search of only attachment terms asks you to add a word,
+sender, subject or date.
 
 ### Save a view
 

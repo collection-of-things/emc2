@@ -30,8 +30,8 @@ Provider mapping:
 
 | Cached term | Gmail | IMAP |
 | --- | --- | --- |
-| `has:attachment` | `has:attachment` | not sent; named under "Applied after import" |
-| `filename:` | `filename:"…"` | not sent; named under "Applied after import" |
+| `has:attachment` | `has:attachment` | not sent; named as checked on this device |
+| `filename:` | `filename:"…"` | not sent; named as checked on this device |
 
 IMAP SEARCH (RFC 3501) has no attachment or filename key, and matching on
 `Content-Disposition` headers would download every part header. An IMAP query
@@ -43,8 +43,9 @@ imported mail is re-filtered locally as before.
 
 The provider result gains an optional `dates: { oldest, newest }` spanning every
 examined match with a known date, cached or new. The coverage line shows it as
-UTC days, for example
-`Gmail search, first 100 matches, 12 new, dated 2019-05-02 to 2024-01-09. More remain on the server.`
+UTC days. The line is also reworded in plain language, replacing the ADR 0081
+copy, and names device-only filters instead of operator syntax, for example
+`Searched older mail in Archive and Sent: the first 100 matches, 4 new, dated 2019-05-02 to 2024-01-09. More remain on the server. Attachment and file name filters were checked on this device.`
 
 ## Verification
 
