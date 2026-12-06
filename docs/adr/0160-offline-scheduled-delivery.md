@@ -1,4 +1,4 @@
-# ADR 0151: Scheduled delivery while the Emc² host is offline
+# ADR 0160: Scheduled delivery while the Emc² host is offline
 
 Date: 2026-12-06
 Status: Proposed; no runtime change or live provider verification.
