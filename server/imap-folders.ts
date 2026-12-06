@@ -197,7 +197,8 @@ export async function browseImapFolder({ accountId, path, signal }: { accountId:
 // Move one Inbox or folder email to another folder of the same account. Only
 // MOVE is used: a COPY + Deleted + EXPUNGE fallback can expunge unrelated mail.
 // Returns the destination identity when the server reports it (UIDPLUS).
-export async function moveImapMail(a: StoredAccount, m: Mail, destination: string): Promise<{ path: string; uidValidity: string; uid: number } | undefined> {
+type MovedIdentity = { path: string; uidValidity: string; uid: number; inbox?: Incoming };
+export async function moveImapMail(a: StoredAccount, m: Mail, destination: string): Promise<MovedIdentity | undefined> {
   if (m.direction === "sent" || m.remoteId.startsWith("sent:")) throw new Error("Sent email cannot be moved here. Move it in your provider.");
   const inbox = /^(\d+):([1-9]\d*)$/.exec(m.remoteId);
   const source = m.mailbox ? { path: m.mailbox.path, validity: m.mailbox.uidValidity, uid: m.mailbox.uid }
@@ -205,7 +206,7 @@ export async function moveImapMail(a: StoredAccount, m: Mail, destination: strin
   if (!source || !validUid(source.uid)) throw new Error("This email has no confirmed folder. Open its folder, then move it.");
   if (m.archived && !m.messageId) throw new Error("This email has no Message-ID. Move it in your provider.");
   let confirmed = false;
-  return withImap(a, async (client) => {
+  return withImap(a, async (client): Promise<MovedIdentity | undefined> => {
     const rev2 = client.enabled.has("IMAP4REV2") || (client.capabilities.has("IMAP4rev2") && !client.capabilities.has("IMAP4rev1"));
     if (!client.capabilities.has("MOVE") && !rev2) throw new Error("This server does not support safe moves. Move this email in your provider.");
     const { folders } = await listed(client);
@@ -213,6 +214,7 @@ export async function moveImapMail(a: StoredAccount, m: Mail, destination: strin
     if (!target) throw new Error("This folder is no longer available. Refresh the folder list.");
     if (!target.destination) throw new Error("Mail cannot be moved to this folder here.");
     if (target.path === source.path || (isInbox(target.path) && isInbox(source.path))) throw new Error("This email is already in that folder.");
+    let identity: MovedIdentity | undefined;
     const lock = await imapOperation(client, () => client.getMailboxLock(source.path));
     try {
       const box = client.mailbox;
@@ -228,17 +230,33 @@ export async function moveImapMail(a: StoredAccount, m: Mail, destination: strin
       if (!moved) throw new Error("The move was not confirmed. Check the folder in your provider before trying again.");
       confirmed = true;
       const uid = moved.uidMap?.get(source.uid);
-      return validUid(uid) && /^[1-9]\d*$/.test(String(moved.uidValidity)) ? { path: target.path, uidValidity: String(moved.uidValidity), uid } : undefined;
+      if (validUid(uid) && /^[1-9]\d*$/.test(String(moved.uidValidity))) identity = { path: target.path, uidValidity: String(moved.uidValidity), uid };
     } finally {
       try { lock.release(); }
       catch (error) { if (!confirmed) throw error; }
     }
+    if (!identity || !isInbox(identity.path)) return identity;
+    // Read the email under its Inbox identity so local state can move with it.
+    try { return { ...identity, inbox: await readInboxMail(client, a, identity, m.messageId) }; }
+    catch { return identity; }
   }, undefined, () => confirmed);
 }
 
-// A confirmed move rebinds the cached email to its destination folder. Without
-// the new identifiers, or when it went to Inbox, the cached copy is removed and
-// the next browse or Inbox sync imports it.
+async function readInboxMail(client: ImapFlow, a: StoredAccount, identity: MovedIdentity, messageId?: string) {
+  const lock = await imapOperation(client, () => client.getMailboxLock("INBOX", { readOnly: true }));
+  try {
+    if (String(client.mailbox && client.mailbox.uidValidity) !== identity.uidValidity) return undefined;
+    const item = await imapOperation(client, () => client.fetchOne(String(identity.uid), { uid: true, source: imapSourceQuery, flags: true }, { uid: true }));
+    if (!item || item.uid !== identity.uid || !item.source || !item.flags) return undefined;
+    const inbox = await syncOperation(a.provider, "parse", () => parse(a, `${identity.uidValidity}:${identity.uid}`, item.source!, !item.flags!.has("\\Seen")));
+    return !messageId || inbox.messageId === messageId ? inbox : undefined;
+  } finally { lock.release(); }
+}
+
+// A confirmed move rebinds the cached email to its destination folder. Inbox
+// keys mail and attachment IDs by the Inbox UID, so a move there stores the
+// email read under that identity with its local state. Without the new
+// identifiers the cached copy is removed and the next browse or sync imports it.
 export function moveMessage(id: string, destination: string, beforeExecution?: () => void) {
   return runMailWork(async () => {
     beforeExecution?.();
@@ -247,8 +265,17 @@ export function moveMessage(id: string, destination: string, beforeExecution?: (
     const identity = await moveImapMail(a, m, destination);
     const latest = get("mail", id);
     if (!latest) return { moved: true, mail: undefined };
-    // Inbox sync keys mail and attachment IDs by the Inbox UID, so an email
-    // moved to Inbox is imported again there instead of being renamed here.
+    if (identity?.inbox) {
+      const { inbox } = identity;
+      const saved: Mail = {
+        ...(get("mail", inbox.id) ?? inbox), category: latest.category, relevance: latest.relevance, reason: latest.reason,
+        archived: false, snoozedUntil: latest.snoozedUntil || null,
+        ...(latest.pinned ? { pinned: true } : {}), ...(latest.handled ? { handled: latest.handled } : {}),
+      };
+      remove("mail", id);
+      put("mail", inbox.id, saved);
+      return { moved: true, mail: saved };
+    }
     if (!identity || isInbox(identity.path)) { remove("mail", id); return { moved: true, mail: undefined }; }
     const updated: Mail = { ...latest, mailbox: identity, archived: true, labelIds: latest.labelIds?.filter((label) => label !== "INBOX") };
     put("mail", id, updated);

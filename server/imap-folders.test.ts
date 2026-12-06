@@ -47,9 +47,9 @@ function serve(t: TestContext, server: Server) {
     for (const m of chosen) yield query.envelope ? { seq: 0, uid: m.uid, size: m.size ?? 200, envelope: { messageId: m.messageId }, flags: new Set(m.seen ? ["\\Seen"] : []) }
       : { seq: 0, uid: m.uid, flags: new Set(m.seen ? ["\\Seen"] : []), source: source(m.messageId) };
   });
-  t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, uid: string) {
+  t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, uid: string, query: { source?: unknown }) {
     const m = current(this).messages.find((item) => item.uid === Number(uid));
-    return m && { seq: 0, uid: m.uid, headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`), flags: new Set(["\\Seen"]),
+    return m && { seq: 0, uid: m.uid, ...(query.source ? { source: source(m.messageId) } : {}), headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`), flags: new Set(["\\Seen"]),
       envelope: { messageId: m.messageId, subject: "Large synthetic", from: [{ name: "Sender", address: "sender@example.test" }], to: [{ address: "me@example.test" }] },
       bodyStructure: { type: "multipart/mixed", childNodes: [{ part: "2", type: "application/octet-stream", size: 12_000_000, encoding: "base64", dispositionParameters: { filename: "big.bin" } }] } };
   });
@@ -162,10 +162,16 @@ test("a confirmed move rebinds the cached email and a later browse keeps one cop
   assert.deepEqual(folderCopies("Kunden/Projekte"), ["<m1@example.test>", "<old@example.test>"]);
   assert.deepEqual(folderCopies("Privat/Projekte"), [], "the folder with the same name is a different destination");
 
-  // Inbox sync keys mail by its Inbox UID, so moving back leaves the import to it.
-  assert.deepEqual(await moveMessage("i:1:1", "INBOX"), { moved: true, mail: undefined });
+  // Moving back stores the email under its Inbox UID with its local state.
+  const handled: NonNullable<Mail["handled"]> = { at: 5, by: "you" };
+  put("mail", "i:1:1", { ...get("mail", "i:1:1")!, pinned: true, snoozedUntil: 9_000_000_000_000, handled, category: "important" });
+  const back = await moveMessage("i:1:1", "INBOX");
   assert.deepEqual(server.moves.at(-1), ["Kunden/Projekte", "INBOX"]);
   assert.equal(get("mail", "i:1:1"), undefined);
+  assert.equal(back.mail?.id, "i:1:2");
+  assert.deepEqual(get("mail", "i:1:2") && (({ remoteId, mailbox, archived, pinned, snoozedUntil, handled, category }) =>
+    ({ remoteId, mailbox, archived, pinned, snoozedUntil, handled, category }))(get("mail", "i:1:2")!),
+  { remoteId: "1:2", mailbox: undefined, archived: false, pinned: true, snoozedUntil: 9_000_000_000_000, handled, category: "important" });
 });
 
 test("failed, unsafe and uncertain moves report the outcome and keep the cached email", async (t) => {

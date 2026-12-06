@@ -23,7 +23,9 @@ cannot identify a role, and the same leaf name can appear under several parents.
   Junk, All mail, Flagged, Important) are not browsed here, and only ordinary
   folders plus Inbox are move destinations.
 - A move uses `MOVE` (or IMAP4rev2) after verifying UIDVALIDITY and Message-ID,
-  never COPY plus delete. Only a confirmed move changes the cache.
+  never COPY plus delete. Only a confirmed move changes the cache. A move to
+  Inbox stores the email under its new Inbox UID, keeping pin, snooze and
+  Handled state.
 - Favorites are a local renderer preference per account, shown under the
   account in the Accounts group without changing sidebar group order.
 
