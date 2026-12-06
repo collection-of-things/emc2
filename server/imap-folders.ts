@@ -111,10 +111,10 @@ export async function fetchImapFolder(a: StoredAccount, path: string, cached: Ca
       const present: number[] = [];
       const wanted: number[] = [];
       const oversized = new Set<number>();
-      const rebind: { id: string; uid: number }[] = [];
+      const rebind: { id: string; uid: number; unread: boolean }[] = [];
       let elsewhere = 0;
       signal?.throwIfAborted();
-      if (exists) for await (const item of imapFetch(client, `${Math.max(1, exists - imapFolderBrowseLimit + 1)}:*`, { uid: true, envelope: true, size: true })) {
+      if (exists) for await (const item of imapFetch(client, `${Math.max(1, exists - imapFolderBrowseLimit + 1)}:*`, { uid: true, envelope: true, size: true, flags: true })) {
         if (!validUid(item.uid) || present.includes(item.uid) || present.length >= imapFolderBrowseLimit)
           throw new Error("This folder changed while it was read. Try again.");
         present.push(item.uid);
@@ -122,7 +122,7 @@ export async function fetchImapFolder(a: StoredAccount, path: string, cached: Ca
         if (ids.has(`${a.id}:${remoteId(item.uid)}`) || bound.has(`${path}\n${validity}\n${item.uid}`)) continue;
         const copy = messageId ? byMessageId.get(messageId) : undefined;
         if (copy && unfiled(copy)) {
-          rebind.push({ id: copy.id, uid: item.uid });
+          rebind.push({ id: copy.id, uid: item.uid, unread: !item.flags?.has("\\Seen") });
           byMessageId.set(messageId!, { ...copy, mailbox: mailbox(item.uid) });
         } else if (copy) elsewhere++;
         else wanted.push(item.uid);
@@ -175,10 +175,10 @@ export async function browseImapFolder({ accountId, path, signal }: { accountId:
     }]);
     putBatch("mail", fresh);
     let filed = 0;
-    for (const { id, uid } of found.rebind) {
+    for (const { id, uid, unread } of found.rebind) {
       const latest = get("mail", id);
       if (!latest || latest.accountId !== a.id || !unfiled(latest)) continue;
-      put("mail", id, { ...latest, mailbox: { path, uidValidity: found.validity, uid } });
+      put("mail", id, { ...latest, unread, mailbox: { path, uidValidity: found.validity, uid } });
       filed++;
     }
     return { imported: fresh.length + filed, removed: stale.length };

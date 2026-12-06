@@ -43,7 +43,7 @@ function serve(t: TestContext, server: Server) {
     const messages = current(this).messages;
     const chosen = options?.uid ? range.split(",").map((uid) => messages.find((m) => m.uid === Number(uid))!).filter(Boolean)
       : messages.slice(Number(range.split(":")[0]) - 1);
-    for (const m of chosen) yield query.envelope ? { seq: 0, uid: m.uid, size: m.size ?? 200, envelope: { messageId: m.messageId } }
+    for (const m of chosen) yield query.envelope ? { seq: 0, uid: m.uid, size: m.size ?? 200, envelope: { messageId: m.messageId }, flags: new Set(m.seen ? ["\\Seen"] : []) }
       : { seq: 0, uid: m.uid, flags: new Set(m.seen ? ["\\Seen"] : []), source: source(m.messageId) };
   });
   t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, uid: string) {
@@ -220,10 +220,11 @@ test("browsing records where another client filed an Inbox email instead of skip
   const server = reset({ INBOX: box(1, []), Projects: box(5, ["m1", "m1"]) });
   serve(t, server);
   // Inbox sync archived the email without knowing its new folder.
-  put("mail", "i:1:1", { ...inboxMail(1, "m1"), archived: true, pinned: true });
+  put("mail", "i:1:1", { ...inboxMail(1, "m1"), archived: true, pinned: true, unread: true });
   const result = await browseImapFolder({ accountId: "i", path: "Projects", signal: controller() });
   assert.deepEqual([result.imported, result.elsewhere], [1, 1]);
-  assert.deepEqual([get("mail", "i:1:1")!.mailbox, get("mail", "i:1:1")!.pinned], [{ path: "Projects", uidValidity: "5", uid: 1 }, true]);
+  // The other client read it while filing it; the server flags win.
+  assert.deepEqual([get("mail", "i:1:1")!.mailbox, get("mail", "i:1:1")!.pinned, get("mail", "i:1:1")!.unread], [{ path: "Projects", uidValidity: "5", uid: 1 }, true, false]);
   assert.deepEqual(folderCopies("Projects"), ["<m1@example.test>"]);
 });
 
