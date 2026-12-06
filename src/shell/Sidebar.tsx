@@ -175,7 +175,7 @@ export function Sidebar({
                   <button key={folder.path} type="button" disabled={mail.blocked}
                     className={mail.folders!.active === folder.path ? "active" : undefined} aria-current={mail.folders!.active === folder.path ? "page" : undefined}
                     onClick={() => mail.folders!.onOpen(folder.path)}>
-                    <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={folder.name} /></span>
+                    <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={mail.folders!.favorites.some((other) => other !== folder && other.name === folder.name) ? folder.path : folder.name} /></span>
                   </button>
                 ))}
                 <button type="button" className="sidebar-folders-browse" disabled={mail.blocked} onClick={mail.folders.onBrowse}>
