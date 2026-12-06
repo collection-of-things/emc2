@@ -865,11 +865,13 @@ export function App() {
   const moveUnavailable = (mail: Mail) => mail.direction === "sent" ? "Not available for sent mail"
     : accountOf(mail)?.provider === "gmail" ? "Gmail accounts use labels"
     : mail.archived && !mail.mailbox ? "Open this email's folder, then move it" : undefined;
+  // A confirmed move changes the open folder, so its coverage line is checked again.
+  const [folderMoves, setFolderMoves] = useState(0);
   const moveToFolder = async (mail: Mail, target: ImapFolder) => {
     if (mailBusy(mail) || syncing || moveUnavailable(mail)) return;
     setFolderDialog(null);
     await performMail(mail, async () => {
-      try { await api(`/messages/${encodeURIComponent(mail.id)}/move`, "POST", { path: target.path }); }
+      try { await api(`/messages/${encodeURIComponent(mail.id)}/move`, "POST", { path: target.path }); setFolderMoves((count) => count + 1); }
       finally { void reload().catch(() => {}); }
     }, "Email moved.");
   };
@@ -1671,7 +1673,7 @@ export function App() {
             </PaneHeader>
             <div className="app-viewport">
             {(mailWorkPending || backgroundActions.pending) && <div className="bulk-progress" role="status">{bulkBatch.pending ? "Applying message actions…" : mailMutations.pending ? "Updating email…" : "Finishing action…"} You can keep using the app.</div>}
-            {folder && folderAccount && !settings && <FolderStatus api={api} accountId={folderAccount.id} path={folder} blocked={toolbarBlocked || syncing} reload={reload} />}
+            {folder && folderAccount && !settings && <FolderStatus api={api} accountId={folderAccount.id} path={folder} revision={folderMoves} blocked={toolbarBlocked || syncing} reload={reload} />}
             <div hidden={!searching || settings || nonMailView}>
               <Notice text={!settings && !nonMailView ? search.error || "" : ""} />
               <span id="mail-search-help" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{search.error || (search.pending ? "Searching cached mail and saved drafts…" : `${filtered.length} mail results${search.typos ? " with close spellings, no exact match" : ""}${showSearchDrafts ? `, ${search.drafts.filter(draft => accountFilter === "all" || draft.accountId === accountFilter).length} saved drafts` : ""}. ${mailSearchScope(navigation.location, state.accounts, activeLabel, privacy, showSearchDrafts, ambientPrivateNames)}`)}</span>

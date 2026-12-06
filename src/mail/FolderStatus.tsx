@@ -7,10 +7,11 @@ import { Notice } from "../ui/Toasts";
 type Run = { key: string } & ({ phase: "running" } | { phase: "done"; result: ImapFolderBrowse } | { phase: "failed"; message: string });
 
 // Opening a folder imports its newest emails once; Refresh checks again.
-export function FolderStatus({ api, accountId, path, blocked, reload }: {
+export function FolderStatus({ api, accountId, path, revision, blocked, reload }: {
   api: Api;
   accountId: string;
   path: string;
+  revision: number;
   blocked: boolean;
   reload: () => Promise<unknown>;
 }) {
@@ -31,7 +32,7 @@ export function FolderStatus({ api, accountId, path, blocked, reload }: {
       setRun({ key, phase: "failed", message: error instanceof Error && error.message ? error.message : "This folder could not be read. Cached mail is unchanged." });
     });
     return () => controller.abort();
-  }, [key, attempt]);
+  }, [key, attempt, revision]);
   const state = run?.key === key ? run : undefined;
   const refresh = <button type="button" className="button" disabled={blocked || state?.phase === "running"} onClick={() => setAttempt((value) => value + 1)}>Refresh folder</button>;
   return <div className="folder-status">
