@@ -58,7 +58,7 @@ export function FolderPicker({ api, accountId, mode, current, favorites, busy, o
             <button type="button" className="folder-option" disabled={busy || !!why} onClick={() => onPick(folder)}>
               <Folder color="currentColor" size={16} />
               <span className="folder-name"><Redact text={folder.name} />{context && <span className="folder-parent"> in <Redact text={context} /></span>}</span>
-              {folder.role && <span className="folder-role">{roleNames[folder.role]}</span>}
+              {folder.role && roleNames[folder.role]?.toLowerCase() !== folder.name.toLowerCase() && <span className="folder-role">{roleNames[folder.role]}</span>}
               {why && <span className="folder-reason">{why}</span>}
             </button>
             {onFavorite && folder.browsable && <button type="button" className="folder-favorite" aria-pressed={pinned} disabled={busy}
