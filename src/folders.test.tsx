@@ -20,6 +20,7 @@ test("folder browse coverage explains empty, bounded and resynced results", () =
   assert.equal(folderBrowseCoverage(base), "This folder is empty on the server.");
   assert.equal(folderBrowseCoverage({ ...base, total: 60, examined: 50, imported: 49, elsewhere: 1, complete: false }),
     "The newest 50 of 60 emails were checked; older ones stay on the server (limit 50). 49 imported. 1 already cached in another view is not repeated here.");
+  assert.equal(folderBrowseCoverage({ ...base, total: 1, examined: 1 }), "The only email in this folder was checked.");
   assert.equal(folderBrowseCoverage({ ...base, total: 2, examined: 2, removed: 2 }), "All 2 emails in this folder were checked. 2 no longer in this folder were removed from this device.");
 });
 

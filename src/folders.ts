@@ -49,7 +49,7 @@ export function folderTree(folders: ImapFolder[]) {
 
 export function folderBrowseCoverage(result: ImapFolderBrowse) {
   if (!result.total) return "This folder is empty on the server.";
-  const shown = result.complete ? `All ${result.total} emails in this folder were checked.`
+  const shown = result.complete ? (result.total === 1 ? "The only email in this folder was checked." : `All ${result.total} emails in this folder were checked.`)
     : `The newest ${result.examined} of ${result.total} emails were checked; older ones stay on the server (limit ${imapFolderBrowseLimit}).`;
   const notes = [
     result.imported ? `${result.imported} imported.` : "",
