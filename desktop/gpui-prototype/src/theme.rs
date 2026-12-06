@@ -153,16 +153,15 @@ fn windows_transparency_enabled() -> bool {
     status != 0 || value != 0
 }
 
-// The frame colour last applied to the acrylic, marked by whether it took.
+// The frame colour last sent to the acrylic, marked so black still counts.
 #[cfg(windows)]
 static ACRYLIC_TINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 #[cfg(windows)]
-const TINT_APPLIED: u32 = 1 << 24;
-#[cfg(windows)]
-const TINT_FAILED: u32 = 1 << 25;
+const TINT_SENT: u32 = 1 << 24;
 
-// Tints the acrylic itself, so the resize borders outside the client area
-// match the frame instead of showing untinted blur.
+// Tints the acrylic as well, for the resize borders outside the client area.
+// The client frame is still drawn by frame_fill, since Windows may accept the
+// tint without showing it.
 #[cfg(windows)]
 pub fn tint_acrylic(window: &gpui::Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -180,9 +179,8 @@ pub fn tint_acrylic(window: &gpui::Window) {
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return;
     };
-    let applied = set_acrylic_tint(handle.hwnd.get() as _, frame);
-    let mark = if applied { TINT_APPLIED } else { TINT_FAILED };
-    ACRYLIC_TINT.store(mark | frame, Ordering::Relaxed);
+    set_acrylic_tint(handle.hwnd.get() as _, frame);
+    ACRYLIC_TINT.store(TINT_SENT | frame, Ordering::Relaxed);
 }
 
 #[cfg(windows)]
@@ -239,14 +237,11 @@ fn set_acrylic_tint(hwnd: windows_sys::Win32::Foundation::HWND, frame: u32) -> b
 
 pub fn frame_fill() -> gpui::Rgba {
     let frame = palette().frame;
-    if !translucent() {
-        return rgb(frame);
+    if translucent() {
+        rgba(frame << 8 | FRAME_ALPHA)
+    } else {
+        rgb(frame)
     }
-    #[cfg(windows)]
-    if ACRYLIC_TINT.load(Ordering::Relaxed) & TINT_APPLIED != 0 {
-        return rgba(0);
-    }
-    rgba(frame << 8 | FRAME_ALPHA)
 }
 
 pub const UI_FONT: &str = "Host Grotesk";
