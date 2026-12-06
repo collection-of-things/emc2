@@ -43,14 +43,17 @@ export function takeBrowserUpdateLocation(): Partial<MailLocation> {
   } catch { return {}; }
 }
 
-export function useMailNavigation() {
+export function useMailNavigation(startInInbox = false) {
+  const [restored] = useState(takeBrowserUpdateLocation);
   const [location, update] = useState<MailLocation>(() => ({
-    page: "mail", view: "attention", tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", folder: "", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
-    ...takeBrowserUpdateLocation(),
+    page: "mail", view: startInInbox ? "inbox" : "actions", tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", folder: "", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
+    ...restored,
   }));
+  const startupPending = useRef(!restored.view);
   // Menu history stays in memory. Reader selection is not a visit.
   const history = useRef({ entries: [location], index: 0, editingSearch: false, reader: null as MailLocation | null });
   const visit = (patch: Partial<MailLocation>, search = false) => {
+    startupPending.current = false;
     // A folder belongs to one account and view; leaving either leaves the folder.
     const leavesFolder = !("folder" in patch) && (("view" in patch && patch.view !== location.view) || ("accountFilter" in patch && patch.accountFilter !== location.accountFilter) || patch.page === "settings");
     const next = { ...location, ...(leavesFolder ? { folder: "" } : {}), ...patch };
@@ -95,7 +98,16 @@ export function useMailNavigation() {
   };
   return {
     location, visit, travel,
+    initialize: (patch: Partial<MailLocation>) => {
+      if (!startupPending.current) return false;
+      startupPending.current = false;
+      const next = { ...location, ...patch };
+      history.current.entries[0] = next;
+      update(next);
+      return true;
+    },
     update: (next: SetStateAction<MailLocation>) => {
+      startupPending.current = false;
       history.current.reader = null;
       update(next);
     },

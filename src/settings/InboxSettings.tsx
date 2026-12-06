@@ -1,0 +1,74 @@
+import { useId } from "react";
+import type { Account } from "../../shared/types";
+import type { InboxPreferences } from "../inbox-preferences";
+import { accountLabel } from "../mail-ui";
+import type { SavedViewChoice } from "../saved-views";
+
+export type InboxSettingsProps = {
+  value: InboxPreferences;
+  onChange: (value: InboxPreferences) => void;
+  savedViews: SavedViewChoice[];
+  savedViewsStatus: "loading" | "ready" | "error";
+};
+
+export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, accounts, privacy }: InboxSettingsProps & {
+  accounts: Account[];
+  privacy: boolean;
+}) {
+  const hintId = useId();
+  const opening = value.startup.kind === "saved" ? value.startup.id : value.startup.kind;
+  const savedOptions = savedViews.filter(view => view.available || view.id === opening);
+  return <>
+    <section>
+      <h2>Startup</h2>
+      <div className="settings-group">
+        <label className="settings-row">
+          <span>Opening view</span>
+          <select value={opening} aria-describedby={hintId} onChange={event => {
+            const choice = event.target.value;
+            if (choice === "inbox" || choice === "today") onChange({ ...value, startup: { kind: choice } });
+            else if (savedViews.some(view => view.id === choice && view.available)) onChange({ ...value, startup: { kind: "saved", id: choice } });
+          }}>
+            <option value="inbox">Inbox</option>
+            <option value="today">Today</option>
+            {value.startup.kind === "saved" && !savedOptions.some(view => view.id === opening) &&
+              <option value={opening} disabled>{savedViewsStatus === "loading" ? "Loading saved view…" : "Unavailable saved view"}</option>}
+            {savedOptions.length > 0 && <optgroup label="Saved views">{savedOptions.map(view =>
+              <option key={view.id} value={view.id} disabled={!view.available}>{view.available ? view.label : `${view.label} (unavailable)`}</option>)}
+            </optgroup>}
+          </select>
+        </label>
+      </div>
+      <p className="note" id={hintId}>Applies the next time you open Emc² on this device. If the view is unavailable, Inbox opens instead.</p>
+    </section>
+    <section>
+      <h2>Pinned sidebar views</h2>
+      <p className="note">Pin saved views under Mail. Use “Edit pinned views” in the sidebar to move or remove them.</p>
+      {savedViewsStatus === "error" && <p className="note" role="status">Saved views could not be loaded. Reopen Inbox settings to try again.</p>}
+      {savedViewsStatus === "loading" && <p className="note" role="status">Loading saved views…</p>}
+      {savedViewsStatus === "ready" && !savedViews.length && <p className="note">Save a view from the mail toolbar to pin it here.</p>}
+      {!!savedViews.length && <div className="settings-group">
+        {savedViews.map(view => <label className="settings-row" key={view.id}>
+          <span>{view.label}{!view.available && " (unavailable)"}</span>
+          <input type="checkbox" checked={value.pinned.includes(view.id)} disabled={!view.available && !value.pinned.includes(view.id)}
+            aria-label={`Pin ${view.label} to sidebar`} onChange={event => onChange({
+              ...value, pinned: event.target.checked ? [...value.pinned, view.id] : value.pinned.filter(id => id !== view.id),
+            })} />
+        </label>)}
+      </div>}
+    </section>
+    <section>
+      <h2>Unified inbox</h2>
+      <p className="note">Choose which accounts appear in Inbox when All accounts is selected. You can still open each account on its own.</p>
+      {accounts.length ? <div className="settings-group">
+        {accounts.map((account, index) => <label className="settings-row" key={account.id}>
+          <span>{accountLabel(account, index, privacy, accounts)}</span>
+          <input type="checkbox" checked={!value.excludedAccounts.includes(account.id)} onChange={event => onChange({
+            ...value, excludedAccounts: event.target.checked
+              ? value.excludedAccounts.filter(id => id !== account.id) : [...value.excludedAccounts, account.id],
+          })} />
+        </label>)}
+      </div> : <p className="note">Connect an account to include it in the unified inbox.</p>}
+    </section>
+  </>;
+}

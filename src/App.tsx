@@ -5,6 +5,8 @@ import type { LocalMailUndo, LocalMailActionResponse } from "../shared/local-mai
 import { mailSearchScope, widenMailSearch } from "./mail-search-scope";
 import { SearchToolbar } from "./shell/SearchToolbar";
 import { useSavedViews, type SavedViewEdit } from "./saved-views";
+import { movePinnedView, readInboxPreferences, saveInboxPreferences, type InboxPreferences } from "./inbox-preferences";
+import type { SavedViewDefinition } from "../shared/saved-views";
 import { mailNotice } from "../shared/notifications";
 import { readNotifications, saveNotifications } from "./notifications";
 import {
@@ -109,7 +111,10 @@ export function App() {
   const [composeDraft, setComposeDraft] = useState<ComposePreferences>();
   const [composeSaving, setComposeSaving] = useState(false);
   const composeSaveLock = useRef(false);
-  const navigation = useMailNavigation();
+  const [inboxPreferences, setInboxPreferences] = useState(readInboxPreferences);
+  const startupView = useRef(inboxPreferences.startup).current;
+  const startupResolved = useRef(false);
+  const navigation = useMailNavigation(startupView.kind !== "today");
   const { page, settingsSection, view, tab, accountFilter, labelFilter, folder, selectedId, query, opened, readFilter, relevanceFilter, sort } = navigation.location;
   const setSelectedId = (selectedId: string | null) =>
     navigation.update((current) => ({ ...current, selectedId }));
@@ -396,6 +401,10 @@ export function App() {
   const [lastUndo, setLastUndo] = useState<LocalMailUndo | null>(null);
   const undoLock = useRef(false);
   const setNotice = useCallback((text: string) => { if (text) pushToast(text, "error"); }, [pushToast]);
+  const changeInboxPreferences = (value: InboxPreferences) => {
+    setInboxPreferences(value);
+    if (!saveInboxPreferences(value)) setNotice("Inbox settings could not be saved on this device. Your changes apply until Emc² closes.");
+  };
   const [outboxRefresh, setOutboxRefresh] = useState(0);
   const outboxNotice = useCallback((text: string, kind: "info" | "error" = "info") => pushToast(text, kind), [pushToast]);
   useEffect(() => {
@@ -766,9 +775,24 @@ export function App() {
   // Keep list sorting out of draft keystrokes, selection and unrelated toolbar
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
+<<<<<<< HEAD
   const filtered = useMemo(() => waitingView ? [] : filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
     [state.messages, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
+||||||| parent of 51924da (feat: add Inbox startup and pinned saved views)
+  const filtered = useMemo(() => waitingView ? [] : filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
+    [state.messages, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
+  const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
+=======
+  const inboxSource = useMemo(() => accountFilter === "all" && inboxPreferences.excludedAccounts.length
+    ? state.messages.filter(mail => !inboxPreferences.excludedAccounts.includes(mail.accountId)) : state.messages,
+    [state.messages, accountFilter, inboxPreferences.excludedAccounts]);
+  const listSource = view === "inbox" ? inboxSource : state.messages;
+  const accountForInboxMail = (mail: Mail) => inboxPreferences.excludedAccounts.includes(mail.accountId) ? mail.accountId : "all";
+  const filtered = useMemo(() => waitingView ? [] : filterMail(listSource, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
+    [listSource, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, tabs, search.matches, expiredSnooze]);
+  const emptyBeforeListControls = !filtered.length && !filterMail(listSource, {
+>>>>>>> 51924da (feat: add Inbox startup and pinned saved views)
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
   const selected = opened
@@ -789,7 +813,7 @@ export function App() {
   const inlineReply = !!(compose && hydratedReply.mail && !replyPoppedOut && replyHost?.closest(".mail-view"));
   const placeComposer = (panel: ReactNode) => inlineReply && replyHost ? createPortal(panel, replyHost) : panel;
   // Inbox total for the sidebar and unread counts for each category tab.
-  const inboxMail = state.messages.filter((m) => m.direction !== "sent" && !m.archived && !isSnoozed(m) && !m.handled &&
+  const inboxMail = inboxSource.filter((m) => m.direction !== "sent" && !m.archived && !isSnoozed(m) && !m.handled &&
     matchesLabel(m, activeLabel) && (accountFilter === "all" || accountFilter === m.accountId));
   const tabUnread = new Map<InboxTab, number>();
   const attentionCount = inboxMail.filter(mail => needsAttention(mail, tabOf(mail))).length;
@@ -921,10 +945,11 @@ export function App() {
     readerFocusPending.current = true;
     openMail(mail);
   };
-  const mailDestination = (mail: Mail): Partial<MailLocation> => ({
-    view: mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox", tab: tabOf(mail),
-    accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
-  });
+  const mailDestination = (mail: Mail): Partial<MailLocation> => {
+    const view = mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox";
+    return { view, tab: tabOf(mail), accountFilter: view === "inbox" ? accountForInboxMail(mail) : "all",
+      folder: "", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all" };
+  };
   const jumpTo = (mail: Mail) => openMail(mail, mailDestination(mail));
   const openReminderMail = (id: string) => {
     if (navigationBlocked) return;
@@ -946,8 +971,9 @@ export function App() {
     setNotificationTargets((ids) => ids.slice(1));
     const mail = state.messages.find((mail) => mail.id === id && state.accounts.some((account) => account.id === mail.accountId));
     if (!mail) { setNotice("The notified email is no longer available on this device."); return; }
-    navigation.visit({ page: "mail", view: mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox",
-      tab: tabOf(mail), accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
+    const destination = mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox";
+    navigation.visit({ page: "mail", view: destination,
+      tab: tabOf(mail), accountFilter: destination === "inbox" ? accountForInboxMail(mail) : "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
       selectedId: mail.id, opened: true });
     setSearching(false);
     readerFocusPending.current = true;
@@ -1022,7 +1048,7 @@ export function App() {
     if (selectedId === mail.id) setOpened(false);
   };
   const neighbours = opened && selected
-    ? filterMail(state.messages, navigation.location, activeLabel, now, selected.id, tabOf, search.matches) : filtered;
+    ? filterMail(listSource, navigation.location, activeLabel, now, selected.id, tabOf, search.matches) : filtered;
   const neighbourIndex = neighbours.findIndex((mail) => mail.id === selected?.id);
   const previousMail = neighbours[neighbourIndex - 1];
   const nextMail = neighbours[neighbourIndex + 1];
@@ -1557,13 +1583,50 @@ export function App() {
     : placeholderMailCommands.map(({ id, label, key }) => ({
         id: `mail-${id}`, label, group: "mail" as const, shortcut: key, disabled: true,
         disabledReason: "Select an email first", aliases: commandAliases[`mail-${id}`], run: () => undefined }));
+<<<<<<< HEAD
   const savedViews = useSavedViews({ api, active: ready && palette, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
     available: definition => (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
       (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
         (definition.accountFilter === "all" || definition.accountFilter === label.accountId))),
+||||||| parent of 51924da (feat: add Inbox startup and pinned saved views)
+  const savedViews = useSavedViews({ api, active: ready && palette, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
+    available: definition => (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
+      (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
+        (definition.accountFilter === "all" || definition.accountFilter === label.accountId))),
+=======
+  const inboxSettingsOpen = settings && settingsSection === "inbox";
+  const isSavedViewAvailable = (definition: SavedViewDefinition) =>
+    (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
+      (definition.labelFilter === "all" || state.labels.some(label => `${label.accountId}:${label.id}` === definition.labelFilter &&
+        (definition.accountFilter === "all" || definition.accountFilter === label.accountId)));
+  const savedViews = useSavedViews({ api, active: ready && (palette || inboxSettingsOpen || inboxPreferences.pinned.length > 0 || startupView.kind === "saved"),
+    refresh: palette || inboxSettingsOpen, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
+    available: isSavedViewAvailable,
+>>>>>>> 51924da (feat: add Inbox startup and pinned saved views)
     onOpen: definition => { setSearching(!!definition.query); navigate({ ...definition, page: "mail", selectedId: null, opened: false }); },
     onError: setNotice,
   });
+  useEffect(() => {
+    if (startupResolved.current || !loaded || startupView.kind !== "saved" || savedViews.status === "loading") return;
+    startupResolved.current = true;
+    const saved = savedViews.status === "ready" && savedViews.views.find(view => view.id === startupView.id);
+    if (saved && isSavedViewAvailable(saved.definition)) {
+      if (navigation.initialize(saved.definition)) setSearching(!!saved.definition.query);
+    } else if (navigation.initialize({ view: "inbox" })) {
+      setNotice(savedViews.status === "error" ? "Opened Inbox because saved views could not be loaded." : saved
+        ? "Opened Inbox because the startup view’s account or label is no longer available."
+        : "Opened Inbox because the saved startup view no longer exists.");
+    }
+  }, [loaded, startupView, savedViews.status, savedViews.views, isSavedViewAvailable, navigation, setNotice]);
+  const pinnedViews = inboxPreferences.pinned.flatMap(id => {
+    const choice = savedViews.choices.find(view => view.id === id);
+    return choice ? [choice] : savedViews.status === "ready" ? [{ id, label: "Unavailable saved view", available: false }] : [];
+  });
+  const activePin = pinnedViews.find(choice => {
+    const definition = savedViews.views.find(view => view.id === choice.id)?.definition;
+    return choice.available && definition && (Object.keys(definition) as (keyof SavedViewDefinition)[])
+      .every(key => definition[key] === navigation.location[key]);
+  })?.id;
   const commands: PaletteCommand[] = [
     ...savedViews.commands,
     { id: "undo-local", label: "Undo last action", group: "navigation", disabled: !lastUndo || composeBusy || syncing || toolbarBlocked || (!!lastUndo && mailBusy(lastUndo)),
@@ -1625,6 +1688,11 @@ export function App() {
             mail={{
               view,
               onView: (next) => fromSidebar(() => switchView(next)),
+              pinned: pinnedViews,
+              activePin,
+              onPinned: (id) => fromSidebar(() => savedViews.open(id)),
+              onMovePinned: (id, direction) => changeInboxPreferences({ ...inboxPreferences, pinned: movePinnedView(inboxPreferences.pinned, id, direction) }),
+              onUnpin: (id) => changeInboxPreferences({ ...inboxPreferences, pinned: inboxPreferences.pinned.filter(pinnedId => pinnedId !== id) }),
               inboxCount: loaded ? inboxMail.length : undefined,
               snoozedCount: loaded ? snoozedCount : undefined,
               waitingDueCount: loaded ? reminderDueCount : undefined,
@@ -1877,6 +1945,7 @@ export function App() {
                 const saved = await api<typeof value>("/reply-reminders/preferences", "PUT", value);
                 setState(current => ({ ...current, replyReminderPreferences: saved }));
               }, "Reminder defaults saved.")}
+              inbox={{ value: inboxPreferences, onChange: changeInboxPreferences, savedViews: savedViews.choices, savedViewsStatus: savedViews.status }}
               notifications={notifications}
               onNotifications={(value) => {
                 setNotifications(value);

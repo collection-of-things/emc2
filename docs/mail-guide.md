@@ -249,6 +249,11 @@ After searching or applying a mail filter, select **Save view** and enter a name
 Commands also offers **Save current view**. Use Commands to open, rename or delete
 a saved view.
 
+In **Settings → Inbox**, pick the opening view and pin saved views to the Mail
+section of the sidebar. Select **Edit pinned views** in the sidebar to move or
+unpin them. Use the unified inbox account checkboxes to keep secondary accounts
+out of Inbox's **All accounts** view without hiding their individual inboxes.
+
 Opening restores its query, account, mailbox, Inbox tab, filters and sort. Saved
 views stay in encrypted local storage and search the same cached mail and drafts.
 A view whose account or label was removed cannot open. Privacy mode hides view

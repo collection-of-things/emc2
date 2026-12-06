@@ -8,6 +8,7 @@ import { defaults } from "./interaction";
 import { readerDate } from "./mail/format";
 import { compileMailSearch } from "./mail-search";
 import { savedViewSchema, type SavedView } from "../shared/saved-views";
+import { inboxPreferencesKey, type InboxPreferences } from "./inbox-preferences";
 import type { Draft, Mail, State } from "../shared/types";
 import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme } from "./themes";
 import { inboxTabs } from "../shared/inbox-tabs";
@@ -92,7 +93,7 @@ test("window opacity applies immediately, persists and disables with transparenc
   } finally { await restarted.close(); }
 });
 
-async function mount(native = false, setup?: (state: State, storage: Storage) => void, bridge: Partial<NonNullable<Window["desktop"]>> | boolean = {}, fixtureDrafts: Draft[] = [], viewportWidth?: number, keepLocation = false) {
+async function mount(native = false, setup?: (state: State, storage: Storage) => void, bridge: Partial<NonNullable<Window["desktop"]>> | boolean = {}, fixtureDrafts: Draft[] = [], viewportWidth?: number, keepLocation = false, fixtureViews: SavedView[] = []) {
   const dom = new JSDOM("<!doctype html><div id='root'></div>", { url: "http://localhost/" });
   dom.window.HTMLElement.prototype.scrollTo = function (options?: ScrollToOptions | number, y?: number) {
     this.scrollTop = typeof options === "number" ? y || 0 : options?.top ?? this.scrollTop;
@@ -154,7 +155,7 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   const mutations: string[] = [];
   const mailActions: { id: string; action: string }[] = [];
   const requests: string[] = [];
-  let savedViews: SavedView[] = [];
+  let savedViews = [...fixtureViews];
   const notificationPolicies = new Map<string, AccountNotificationPolicy>();
   let policySaveWait: Promise<void> | undefined;
   let releasePolicySave: (() => void) | undefined;
@@ -1545,7 +1546,7 @@ test("Settings keeps mail navigation, uses a section rail and shows one section 
     const rail = app.container.querySelector('.settings-navigation')!;
     assert.deepEqual([...rail.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')),
       ["Connections", "Mail", "Assistants", "Preferences", "System"]);
-    assert.equal(new Set([...rail.querySelectorAll('button')].map(button => button.textContent)).size, 13,
+    assert.equal(new Set([...rail.querySelectorAll('button')].map(button => button.textContent)).size, 14,
       "each existing section remains reachable once");
     assert.match(app.container.querySelector(".settings-section-heading")!.textContent!, /Choose how mail opens/);
     const filter = rail.querySelector<HTMLInputElement>('.settings-filter input')!;
@@ -2462,7 +2463,8 @@ test("global search leaves Settings for cached mail and Commands navigates to wo
     assert.equal(app.container.querySelector('.pane-title')?.textContent, 'Projects');
     assert.equal(app.container.querySelector('.app-search-toolbar input'), search);
     await app.click(app.button('Settings'));
-    assert.ok(app.button('Inbox').closest('[inert]'));
+    const inbox = [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Mail views"] button')].find(button => button.textContent?.startsWith('Inbox'))!;
+    assert.ok(inbox.closest('[inert]'));
     await app.click(app.button('Close settings'));
     await app.click(app.button('Inbox'));
     assert.equal(app.container.querySelector('.settings'), null, 'explicit close restores persistent mail navigation');
@@ -3440,6 +3442,7 @@ test("phone Settings section picker switches panels without changing saved mail"
     assert.equal(picker.options.length, 13);
     assert.equal(Array.from(picker.options).some(option => option.value === "contacts"), false);
     assert.ok(Array.from(picker.options).some(option => option.value === "phone-access"));
+    assert.ok(Array.from(picker.options).some(option => option.value === "inbox"));
     const change = async (section: string) => {
       await act(async () => { picker.value = section; picker.dispatchEvent(new app.window.Event("change", { bubbles: true })); });
     };
@@ -3905,6 +3908,129 @@ test("saved view names and queries stay hidden in privacy mode", async () => {
     assert.ok(app.container.textContent?.includes("Open Saved view 1"));
     await app.key("Escape");
     assert.equal(search.value, "");
+  } finally { await app.close(); }
+});
+
+const startupViews = ["Private Alpha", "Private Gamma"].map((name, i) => savedViewSchema.parse({
+  name, id: `00000000-0000-4000-8000-00000000000${i + 1}`, revision: 1,
+  definition: {
+    view: "inbox", tab: "primary", accountFilter: i ? "b" : "a", labelFilter: "all",
+    query: i ? "subject:gamma" : "subject:alpha", readFilter: "unread", relevanceFilter: "all", sort: "oldest",
+  },
+}));
+
+const setSelect = async (app: Awaited<ReturnType<typeof mount>>, select: HTMLSelectElement, value: string) => {
+  await act(async () => { select.value = value; select.dispatchEvent(new app.window.Event("change", { bubbles: true })); });
+};
+
+test("Inbox settings persist a saved startup view as the initial history entry and explain deletion on restart", async () => {
+  const start = await mount(false, undefined, {}, [], undefined, true, startupViews);
+  let prefs = "";
+  try {
+    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "actions");
+    await start.click(start.button("Settings"));
+    await start.click(start.button("Inbox"));
+    const select = start.container.querySelector<HTMLSelectElement>(".settings-column select")!;
+    await setSelect(start, select, startupViews[0].id);
+    prefs = start.storage.getItem(inboxPreferencesKey)!;
+    assert.deepEqual(JSON.parse(prefs).startup, { kind: "saved", id: startupViews[0].id });
+    await start.click(start.button("Close settings"));
+    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "actions");
+  } finally { await start.close(); }
+  const restore = (_state: State, storage: Storage) => storage.setItem(inboxPreferencesKey, prefs);
+  const restarted = await mount(false, restore, {}, [], undefined, true, startupViews);
+  try {
+    assert.equal(restarted.activeAccount(), "first@example.com");
+    assert.equal(restarted.container.querySelector<HTMLInputElement>(".search input")!.value, "subject:alpha");
+    assert.equal(restarted.back().disabled, true, "startup does not add a visit from the default view");
+    await restarted.click(restarted.button("Today, 0 due follow-ups"));
+    await restarted.click(restarted.back());
+    assert.equal(restarted.container.querySelector<HTMLInputElement>(".search input")!.value, "subject:alpha");
+    await restarted.click(restarted.forward());
+    assert.equal(restarted.container.querySelector(".app")?.getAttribute("data-view"), "actions");
+    assert.deepEqual(restarted.mutations, []);
+  } finally { await restarted.close(); }
+  const deleted = await mount(false, restore, {}, [], undefined, true, [startupViews[1]]);
+  try {
+    assert.equal(deleted.container.querySelector(".app")?.getAttribute("data-view"), "inbox");
+    assert.match(deleted.container.textContent!, /Opened Inbox because the saved startup view no longer exists/);
+    await deleted.click(deleted.button("Settings"));
+    await deleted.click(deleted.button("Inbox"));
+    const select = deleted.container.querySelector<HTMLSelectElement>(".settings-column select")!;
+    assert.equal(select.selectedOptions[0].textContent, "Unavailable saved view");
+    await setSelect(deleted, select, "inbox");
+    assert.deepEqual(JSON.parse(deleted.storage.getItem(inboxPreferencesKey)!).startup, { kind: "inbox" });
+    prefs = deleted.storage.getItem(inboxPreferencesKey)!;
+  } finally { await deleted.close(); }
+  const inbox = await mount(false, restore, {}, [], undefined, true);
+  try {
+    assert.equal(inbox.container.querySelector(".app")?.getAttribute("data-view"), "inbox");
+    assert.equal(inbox.requests.includes("/api/saved-views"), false);
+  } finally { await inbox.close(); }
+});
+
+test("on the phone, masked saved pins can be opened, reordered and removed, and excluded inboxes remain selectable", async () => {
+  const app = await mount(false, (_state, storage) => storage.setItem("privacy", "on"), {}, [], 360, false, startupViews);
+  const drawer = () => app.container.querySelector(".mobile-sidebar-backdrop");
+  const openDrawer = () => app.click(app.button("Show sidebar"));
+  const pins = () => [...app.container.querySelectorAll('[aria-label="Mail views"] .sidebar-name')].map(item => item.textContent);
+  const gamma = () => app.container.querySelector('[id="mail-b:1"]');
+  try {
+    assert.ok(gamma());
+    await openDrawer();
+    await app.click(app.button("Settings"));
+    await setSelect(app, app.container.querySelector<HTMLSelectElement>(".settings-mobile-navigation select")!, "inbox");
+    const shown = app.container.querySelector(".settings-column")!;
+    assert.equal(shown.innerHTML.includes("Private Alpha"), false);
+    const check = (name: string) => shown.querySelector<HTMLInputElement>(`input[aria-label="Pin ${name} to sidebar"]`)!;
+    await app.click(check("Saved view 1"));
+    await app.click(check("Saved view 2"));
+    const accounts = [...shown.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:not([aria-label])')];
+    await app.click(accounts[1]);
+    await app.click(app.button("Close settings"));
+    await openDrawer();
+    assert.deepEqual(pins(), ["Saved view 1", "Saved view 2"]);
+    assert.equal(gamma(), null);
+    assert.equal(app.container.querySelector(".sidebar")!.innerHTML.includes("Private Gamma"), false);
+    await app.click(app.button("Edit pinned views"));
+    const up = app.button("Move Saved view 2 up");
+    await act(async () => up.focus());
+    await app.click(up);
+    assert.equal(app.window.document.activeElement, up, "reordering preserves focus on the moved view's control");
+    assert.deepEqual(pins(), ["Saved view 2", "Saved view 1"]);
+    assert.ok(drawer(), "editing does not dismiss the drawer");
+    await app.click(app.button("Done editing pins"));
+    await app.click(app.button("Saved view 2"));
+    assert.equal(drawer(), null, "opening a pin dismisses the drawer");
+    assert.ok(gamma(), "a pin scoped to the excluded account still finds its mail");
+    await app.click(app.back());
+    assert.equal(gamma(), null);
+    await openDrawer();
+    const accountsNav = app.accountButtons();
+    await app.click(accountsNav[2]);
+    assert.ok(gamma(), "the account also remains available directly");
+    await openDrawer();
+    await app.click(app.button("Edit pinned views"));
+    await app.click(app.button("Unpin Saved view 1"));
+    assert.deepEqual(pins(), ["Saved view 2"]);
+    const stored: InboxPreferences = JSON.parse(app.storage.getItem(inboxPreferencesKey)!);
+    assert.deepEqual(stored.pinned, [startupViews[1].id]);
+    assert.deepEqual(stored.excludedAccounts, ["b"]);
+    assert.deepEqual(app.mutations, []);
+  } finally { await app.close(); }
+});
+
+test("unified Inbox reader traversal excludes secondary accounts without hiding them in All cached", async () => {
+  const app = await mount(false, (_state, storage) => storage.setItem(inboxPreferencesKey, JSON.stringify({
+    startup: { kind: "inbox" }, pinned: [], excludedAccounts: ["b"],
+  })), {}, [], undefined, true);
+  try {
+    assert.equal(app.container.querySelector('[id="mail-b:1"]'), null);
+    await app.open("a:2");
+    assert.equal(app.button("Next email").disabled, true);
+    await app.click(app.button("Close email"));
+    await app.click(app.button("All cached"));
+    assert.ok(app.container.querySelector('[id="mail-b:1"]'));
   } finally { await app.close(); }
 });
 

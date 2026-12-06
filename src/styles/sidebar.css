@@ -272,6 +272,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.sidebar-group button.sidebar-edit-pins {
+  color: var(--text-3);
+  font-size: calc(12px * var(--text-scale, 1));
+}
+.sidebar-pin-controls {
+  display: flex;
+  gap: 2px;
+  padding-inline-start: 10px;
+}
+.sidebar-group .sidebar-pin-controls button {
+  justify-content: center;
+  padding: 0;
+  width: 32px;
+  min-width: 32px;
+}
+.sidebar-group .sidebar-pin-controls button[aria-disabled="true"] > svg { color: var(--disabled-ink); }
 /* Account digits stay in the accessible name; the help dialog lists them. */
 .sidebar kbd {
   display: none;
