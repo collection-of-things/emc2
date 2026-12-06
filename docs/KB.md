@@ -3069,9 +3069,10 @@ with neutral hover and accent focus; compact Reply and Forward buttons sit
 under the body. Subject, sender and body share a centered 620px column, with
 body text at 15px/1.65 and indentation to the sender name on wider readers.
 Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono, except
-the reader's full date, which uses 12px muted Host Grotesk. Header search is
-capped at 480px between equal-width title and control columns, so it stays
-centred. Light ink is brand Mass (#150510). Rail headings and list date groups
+the reader's full date, which uses 12px muted Host Grotesk. Header search sits
+between equal-width title and control columns, each reserving the trailing
+controls' width (plus the caption buttons on Windows). It is up to 480px and
+narrows to 180px before it moves off centre. Light ink is brand Mass (#150510). Rail headings and list date groups
 are uppercase Geist Mono; accounts use category dots, zero counts are hidden
 and the rail footer is a single sync line. See
 [ADR 0169](adr/0169-gpui-centred-search-brand-rail.md).

@@ -135,6 +135,18 @@ fn focused_control(
         .focus(theme::focus_ring)
 }
 
+// Equal sides grow together and shrink only after search reaches its minimum.
+fn header_side() -> Div {
+    let mut side = div()
+        .flex_grow()
+        .flex_basis(px(theme::HEADER_SIDE_WIDTH))
+        .h_full()
+        .flex()
+        .items_center();
+    side.style().flex_shrink = Some(0.001);
+    side
+}
+
 fn rail_heading(label: &'static str) -> Div {
     div()
         .h(px(theme::NAV_HEADING_HEIGHT))
@@ -1841,8 +1853,8 @@ impl Inbox {
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
             .pl_4()
-            .when(!cfg!(windows), |bar| bar.pr_4())
-            .when(cfg!(windows), |bar| {
+            .when(!cfg!(windows) || self.preview, |bar| bar.pr_4())
+            .when(cfg!(windows) && !self.preview, |bar| {
                 bar.pr(px(theme::CAPTION_WIDTH * 3. + 8.))
             })
             .flex()
@@ -1851,9 +1863,7 @@ impl Inbox {
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
                 bar.child(
-                    div()
-                        .flex_1()
-                        .flex_basis(px(0.))
+                    header_side()
                         .min_w_0()
                         .h_full()
                         .flex()
@@ -1866,15 +1876,13 @@ impl Inbox {
                 )
                 .child(search)
                 .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(px(0.))
-                        .h_full()
-                        .flex()
-                        .items_center()
+                    header_side()
                         .gap_2()
                         .children(trailing)
-                        .children(self.toolbar_settings(cx)),
+                        .children(self.toolbar_settings(cx))
+                        .when(cfg!(windows), |side| {
+                            side.child(div().flex_none().w(px(theme::CAPTION_SPACER)))
+                        }),
                 )
             })
             .when(!self.preview, |bar| {

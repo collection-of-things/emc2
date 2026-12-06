@@ -680,9 +680,8 @@ impl Inbox {
             })
             .into_any_element();
         let search = div()
-            .flex_1()
+            .flex_basis(px(theme::HEADER_SEARCH_WIDTH))
             .min_w(px(180.))
-            .max_w(px(theme::HEADER_SEARCH_WIDTH))
             .child(self.search_input.clone())
             .into_any_element();
         let trailing = vec![

@@ -138,6 +138,13 @@ pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
+// Both header sides reserve the trailing controls' width so search stays centred.
+pub const HEADER_SIDE_WIDTH: f32 = if cfg!(windows) {
+    264. + 8. + CAPTION_SPACER
+} else {
+    264.
+};
+pub const CAPTION_SPACER: f32 = CAPTION_WIDTH * 3. - 16.;
 pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
