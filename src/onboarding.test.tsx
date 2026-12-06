@@ -437,6 +437,20 @@ test("known Outlook addresses offer configured Microsoft OAuth and preserve the 
   assert.equal(container.querySelector('[role="dialog"]'), null);
 }));
 
+test("paired phones can continue to manual setup with an Outlook address without offering OAuth", async () => withDOM(async ({ container, render }) => {
+  const api = mockApp(undefined, true, { googleSignInOnDesktopOnly: true, microsoftConfigured: true });
+  await render(<App />);
+  await openSetup(container);
+  const email = "person@outlook.com";
+  await setEmail(emailField(container), email);
+  await act(async () => submit(container));
+  const dialog = element(container, '[role="dialog"]');
+  assert.doesNotMatch(dialog.textContent!, /Continue with (Google|Microsoft)|Sign in with Microsoft in your browser/);
+  await act(async () => buttonWithText(dialog, "Enter server settings").click());
+  assert.equal(emailField(container).value, email);
+  assert.ok(!api.calls.some(call => call.includes("/api/oauth/")));
+}));
+
 test("a known domain without a mailbox does not suggest a provider", async () => withDOM(async ({ container, render }) => {
   mockApp();
   await render(<App />);

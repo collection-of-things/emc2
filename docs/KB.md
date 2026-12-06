@@ -1468,7 +1468,9 @@ account. See [Apple's notarization requirements](https://developer.apple.com/doc
 
 The empty inbox and Settings open the same email-first connection dialog.
 Exact consumer domains and supported aliases suggest Gmail, iCloud Mail,
-Fastmail, Yahoo Mail or Outlook (when Microsoft sign-in is configured).
+Fastmail, Yahoo Mail or Outlook (when Microsoft sign-in is configured and
+OAuth is available). Paired phones do not offer Microsoft OAuth; an Outlook
+address continues to the provider chooser with manual setup available.
 Setup does not look up hosting for work or custom domains. The provider
 chooser is always available from the address step and
 carries the address into the chosen form, including manual IMAP/SMTP.

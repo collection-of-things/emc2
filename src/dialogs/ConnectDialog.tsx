@@ -56,10 +56,10 @@ function useConnectionEmail(email: string) {
   };
 }
 
-function AddressForm({ email, googleConfigured, microsoftConfigured, onStep }: {
+function AddressForm({ email, googleConfigured, microsoftSignInAvailable, onStep }: {
   email: string;
   googleConfigured: boolean;
-  microsoftConfigured?: boolean;
+  microsoftSignInAvailable: boolean;
   onStep: (step: AccountSetup) => void;
 }) {
   const address = useConnectionEmail(email);
@@ -72,7 +72,7 @@ function AddressForm({ email, googleConfigured, microsoftConfigured, onStep }: {
       const at = email.indexOf("@");
       const provider = at > 0 ? providerDomains.get(email.slice(at + 1).toLowerCase()) : undefined;
       if (provider === "gmail-imap" && googleConfigured) onStep({ page: "gmail", email });
-      else if (provider === "microsoft" && microsoftConfigured) onStep({ page: "microsoft", email });
+      else if (provider === "microsoft" && microsoftSignInAvailable) onStep({ page: "microsoft", email });
       else if (provider && provider !== "microsoft") onStep({ page: "credentials", email, provider, back: "address" });
       else onStep({ page: "choose", email });
     }}>
@@ -90,11 +90,11 @@ function AddressForm({ email, googleConfigured, microsoftConfigured, onStep }: {
   );
 }
 
-function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, microsoftConfigured, busy, only, onChoose }: {
+function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, microsoftSignInAvailable, busy, only, onChoose }: {
   api: Api;
   googleConfigured: boolean;
   googleSignInOnDesktopOnly?: true;
-  microsoftConfigured?: boolean;
+  microsoftSignInAvailable: boolean;
   busy: boolean;
   only?: SignInPage;
   onChoose: (provider: ImapProvider) => void;
@@ -131,7 +131,7 @@ function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, mic
         </div>
       )}
       {googleConfigured && googleError && <Notice text={googleError} />}
-      {only !== "gmail" && microsoftConfigured && (
+      {only !== "gmail" && microsoftSignInAvailable && (
         <div className="provider-row">
           <ProviderIcon provider="microsoft" />
           <strong>Outlook / Microsoft 365</strong>
@@ -143,7 +143,7 @@ function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, mic
           )}
         </div>
       )}
-      {microsoftConfigured && microsoftError && <Notice text={microsoftError} />}
+      {microsoftSignInAvailable && microsoftError && <Notice text={microsoftError} />}
       {(only === "microsoft" ? [] : only === "gmail" ? ["gmail-imap"] as const : ["gmail-imap", "icloud", "fastmail", "yahoo", "imap"] as const).map((provider) => (
         <div key={provider} className="provider-row">
           <ProviderIcon provider={provider} />
@@ -171,9 +171,11 @@ export function AccountSetupDialog({ setup, api, googleConfigured, googleSignInO
   restoreFocusTo?: HTMLElement | null;
 }) {
   const { page, email } = setup;
+  const oauthAllowed = !googleSignInOnDesktopOnly;
+  const microsoftSignInAvailable = oauthAllowed && !!microsoftConfigured;
   if (page === "credentials") return (
     <Dialog title={`Connect ${providerNames[setup.provider]}`} onClose={onClose} focusKey={page} restoreFocusTo={restoreFocusTo}>
-      <ConnectionForm provider={setup.provider} email={email} googleConfigured={googleConfigured && !googleSignInOnDesktopOnly} busy={busy} onConnect={onConnect}
+      <ConnectionForm provider={setup.provider} email={email} googleConfigured={googleConfigured && oauthAllowed} busy={busy} onConnect={onConnect}
         onBack={(address) => onStep({ page: setup.back, email: address })} />
     </Dialog>
   );
@@ -181,18 +183,18 @@ export function AccountSetupDialog({ setup, api, googleConfigured, googleSignInO
   return (
     <Dialog title="Connect account" onClose={onClose} focusKey={page} restoreFocusTo={restoreFocusTo}>
       {page === "address" ? (
-        <AddressForm email={email} googleConfigured={googleConfigured} microsoftConfigured={microsoftConfigured} onStep={onStep} />
+        <AddressForm email={email} googleConfigured={googleConfigured} microsoftSignInAvailable={microsoftSignInAvailable} onStep={onStep} />
       ) : (
         <>
           <p className="dialog-copy">{page === "gmail"
-            ? googleConfigured && !googleSignInOnDesktopOnly
+            ? googleConfigured && oauthAllowed
               ? "This looks like a Gmail address. Sign in with Google in your browser, or use a Google app password."
               : "This looks like a Gmail address. Use a Google app password to connect."
             : page === "microsoft"
               ? "This looks like an Outlook address. Sign in with Microsoft in your browser."
               : "Choose your email provider, or enter your IMAP and SMTP server settings."}</p>
           <ProviderChoices key={page} api={api} googleConfigured={googleConfigured} googleSignInOnDesktopOnly={googleSignInOnDesktopOnly}
-            microsoftConfigured={microsoftConfigured} busy={busy} only={page === "choose" ? undefined : page} onChoose={credentials} />
+            microsoftSignInAvailable={microsoftSignInAvailable} busy={busy} only={page === "choose" ? undefined : page} onChoose={credentials} />
           <div className="form-actions provider-actions">
             <button className="button" type="button" onClick={() => onStep({ page: "address", email })}>Back</button>
           </div>
