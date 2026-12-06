@@ -679,11 +679,12 @@ impl Inbox {
                 self.view.label()
             })
             .into_any_element();
-        let search = div()
+        let mut search = div()
             .flex_basis(px(theme::HEADER_SEARCH_WIDTH))
-            .min_w(px(180.))
-            .child(self.search_input.clone())
-            .into_any_element();
+            .min_w(px(180.));
+        // Search narrows to its minimum before the title side gives up space.
+        search.style().flex_shrink = Some(1000.);
+        let search = search.child(self.search_input.clone()).into_any_element();
         let trailing = vec![
             theme::toolbar_group()
                 .child(self.commands_button(cx))

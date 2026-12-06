@@ -136,7 +136,8 @@ fn focused_control(
 }
 
 // Equal sides grow together. Only the title side shrinks, after search reaches
-// its minimum, so the trailing controls are never clipped.
+// its minimum, so the trailing controls are never clipped. Shrink factors stay
+// at least 1 so flexbox distributes the whole deficit.
 fn header_side(shrink: f32) -> Div {
     let mut side = div()
         .flex_grow()
@@ -1864,7 +1865,7 @@ impl Inbox {
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
                 bar.child(
-                    header_side(0.001)
+                    header_side(1.)
                         .min_w_0()
                         .h_full()
                         .flex()
