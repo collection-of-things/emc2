@@ -720,7 +720,7 @@ export const providers: Record<
       z.number().int().min(1).max(100).parse(bound);
       const messages: Incoming[] = [];
       let nextUrl: string | undefined =
-        `/v1.0/me/mailFolders/sentitems/messages?$select=id,conversationId,isRead,receivedDateTime&$top=${Math.min(bound, 50)}&$orderby=receivedDateTime%20desc`;
+        `/v1.0/me/mailFolders/sentitems/messages?$select=id,conversationId,isRead,receivedDateTime,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments&$top=${Math.min(bound, 50)}&$orderby=receivedDateTime%20desc`;
       const pages = new Set<string>();
       while (nextUrl && messages.length < bound) {
         if (pages.has(nextUrl) || pages.size >= 100 || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
@@ -733,12 +733,16 @@ export const providers: Record<
         for (const item of items) {
           if (!item.id || messages.some((m) => m.remoteId === item.id))
             throw new Error("Sent email identity is unavailable.");
-          const raw = await syncOperation(a.provider, "read", () =>
-            microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit }),
-          );
-          const parsed = await syncOperation(a.provider, "parse", () =>
-            parse(a, item.id, raw, false, graphReceivedMs(item.receivedDateTime)),
-          );
+          let raw: Buffer | null;
+          try {
+            raw = await microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit });
+          } catch (error) {
+            if (oversizedRead(error)) raw = null;
+            else throw syncError(error, a.provider, "read");
+          }
+          const parsed = raw
+            ? await syncOperation(a.provider, "parse", () => parse(a, item.id, raw, false, graphReceivedMs(item.receivedDateTime)))
+            : await syncOperation(a.provider, "parse", () => recoverMicrosoftMetadata(a, item, { labelIds: ["SENT"], unread: false }));
           messages.push({
             ...parsed,
             direction: "sent",
@@ -766,7 +770,7 @@ export const providers: Record<
       const seen = new Set<string>();
       const pages = new Set<string>();
       let nextUrl: string | undefined =
-        `/v1.0/me/messages?${search ? `$search=${encodeURIComponent(search)}` : "$orderby=receivedDateTime%20desc"}&$select=id,conversationId,isRead,receivedDateTime,parentFolderId&$top=${Math.min(limit, 50)}`;
+        `/v1.0/me/messages?${search ? `$search=${encodeURIComponent(search)}` : "$orderby=receivedDateTime%20desc"}&$select=id,conversationId,isRead,receivedDateTime,parentFolderId,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments&$top=${Math.min(limit, 50)}`;
       while (nextUrl && items.length < limit) {
         if (pages.has(nextUrl) || pages.size >= limit || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
           throw new Error("Microsoft search exceeded its retrieval bound.");
@@ -791,18 +795,22 @@ export const providers: Record<
       for (let offset = 0; offset < missing.length; offset += 2) {
         messages.push(...await Promise.all(missing.slice(offset, offset + 2).map(async (item) => {
           signal.throwIfAborted();
-          const raw = await syncOperation(a.provider, "read", () =>
-            microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, {
-              signal,
-              maxBytes: rawMailLimit,
-            }),
-          );
-          const parsed = await syncOperation(a.provider, "parse", () =>
-            parse(a, item.id, raw, !item.isRead, graphReceivedMs(item.receivedDateTime)),
-          );
           const inInbox = Boolean(inboxFolder.id && item.parentFolderId === inboxFolder.id);
           const inSent = Boolean(sentFolder.id && item.parentFolderId === sentFolder.id);
           const labelIds = [...(inInbox ? ["INBOX"] : []), ...(inSent ? ["SENT"] : [])];
+          let raw: Buffer | null;
+          try {
+            raw = await microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, {
+              signal,
+              maxBytes: rawMailLimit,
+            });
+          } catch (error) {
+            if (oversizedRead(error)) raw = null;
+            else throw syncError(error, a.provider, "read");
+          }
+          const parsed = raw
+            ? await syncOperation(a.provider, "parse", () => parse(a, item.id, raw, !item.isRead, graphReceivedMs(item.receivedDateTime)))
+            : await syncOperation(a.provider, "parse", () => recoverMicrosoftMetadata(a, item, { signal, labelIds }));
           return {
             ...parsed,
             threadId: item.conversationId || undefined,
@@ -856,7 +864,7 @@ export const providers: Record<
             try {
               raw = await microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit });
             } catch (error) {
-              if (error instanceof Error && /byte limit|exceeded/i.test(error.message)) {
+              if (oversizedRead(error)) {
                 return syncOperation(a.provider, "parse", () => recoverMicrosoftMetadata(a, item));
               }
               throw syncError(error, a.provider, "read");
@@ -1699,12 +1707,17 @@ export async function recoverImapMetadata(a: StoredAccount, remoteId: string, me
     { name: "In-Reply-To", value: env?.inReplyTo }, { name: "References", value: Array.isArray(references) ? references.join(" ") : references },
     { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date || (received ? new Date(received).toUTCString() : undefined) }], files, !message.flags?.has("\\Seen"));
 }
-export async function recoverMicrosoftMetadata(a: StoredAccount, item: GraphMessageSummary) {
+export async function recoverMicrosoftMetadata(
+  a: StoredAccount,
+  item: GraphMessageSummary,
+  options: { signal?: AbortSignal; labelIds?: string[]; unread?: boolean } = {},
+) {
   const files: MailAttachment[] = [];
   if (item.hasAttachments) {
     const result = await microsoftGraphJson<{ value?: { id?: string; name?: string; contentType?: string; size?: number; isInline?: boolean }[] }>(
       a,
       `/v1.0/me/messages/${encodeURIComponent(item.id)}/attachments?$select=id,name,contentType,size,isInline&$top=128`,
+      { signal: options.signal },
     );
     for (const att of (result.value || []).slice(0, 128)) {
       if (!att.id || !att.name || att.isInline) continue;
@@ -1728,8 +1741,8 @@ export async function recoverMicrosoftMetadata(a: StoredAccount, item: GraphMess
     { name: "Date", value: item.receivedDateTime },
   ];
   return {
-    ...(await metadataIncoming(a, item.id, headers, files, !item.isRead, graphReceivedMs(item.receivedDateTime))),
+    ...(await metadataIncoming(a, item.id, headers, files, options.unread ?? !item.isRead, graphReceivedMs(item.receivedDateTime))),
     threadId: item.conversationId || undefined,
-    labelIds: ["INBOX"],
+    labelIds: options.labelIds ?? ["INBOX"],
   };
 }

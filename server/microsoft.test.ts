@@ -531,3 +531,86 @@ test("Microsoft send retains duplicate-protection behavior via Outbox", async ()
   remove("draft", draft2);
   remove("account", acc.id);
 });
+
+test("Microsoft Fetch Sent and search fall back to Graph metadata when a message exceeds rawMailLimit", async () => {
+  const acc: StoredAccount = {
+    id: `ms-oversized-${randomUUID().slice(0, 6)}`,
+    email: "oversized@contoso.test",
+    provider: "microsoft",
+    credentials: { refreshToken: "ref-oversized", accessToken: "token-oversized", accessTokenExpiresAt: Date.now() + 3600_000, tenantId: "common" },
+  };
+  put("account", acc.id, acc);
+  const { rawMailLimit } = await import("./mime-limits.js");
+
+  microsoftApi.fetch = async (url) => {
+    if (url.includes("/me/mailFolders/sentitems/messages")) {
+      return jsonResponse({
+        value: [{
+          id: "sent-big-1",
+          conversationId: "conv-big-sent",
+          isRead: true,
+          receivedDateTime: "2026-12-06T12:00:00Z",
+          internetMessageId: "<sent-big-1@contoso.test>",
+          from: { emailAddress: { name: "Sender", address: "oversized@contoso.test" } },
+          toRecipients: [{ emailAddress: { name: "Recipient", address: "recip@example.test" } }],
+          subject: "Huge Sent Deck",
+          hasAttachments: true,
+        }],
+      });
+    }
+    if (url.includes("/me/mailFolders/inbox?$select=id")) return jsonResponse({ id: "folder-inbox" });
+    if (url.includes("/me/mailFolders/sentitems?$select=id")) return jsonResponse({ id: "folder-sent" });
+    if (url.includes("/me/messages?")) {
+      return jsonResponse({
+        value: [{
+          id: "search-big-1",
+          conversationId: "conv-big-search",
+          isRead: false,
+          receivedDateTime: "2026-12-05T10:00:00Z",
+          parentFolderId: "folder-inbox",
+          internetMessageId: "<search-big-1@example.test>",
+          from: { emailAddress: { name: "Partner", address: "partner@example.test" } },
+          toRecipients: [{ emailAddress: { address: "oversized@contoso.test" } }],
+          subject: "Huge Search Attachment",
+          hasAttachments: true,
+        }],
+      });
+    }
+    if (url.endsWith("/$value")) {
+      return new Response("", { status: 200, headers: { "content-length": String(rawMailLimit + 1024) } });
+    }
+    if (url.includes("/attachments?")) {
+      return jsonResponse({
+        value: [{ id: "att-big", name: "deck.pdf", contentType: "application/pdf", size: 30_000_000, isInline: false }],
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  try {
+    const sent = await providers.microsoft.sent(acc, 10);
+    assert.equal(sent.messages.length, 1);
+    assert.equal(sent.messages[0].subject, "Huge Sent Deck");
+    assert.equal(sent.messages[0].direction, "sent");
+    assert.equal(sent.messages[0].unread, false);
+    assert.deepEqual(sent.messages[0].labelIds, ["SENT"]);
+    assert.deepEqual(sent.messages[0].attachments?.map((att) => att.filename), ["deck.pdf"]);
+
+    const { providerSearchPlan } = await import("../shared/mail-search.js");
+    const plan = providerSearchPlan("deck");
+    assert.ok(!("error" in plan));
+    const found = await providers.microsoft.search(acc, plan, {
+      limit: 10,
+      signal: new AbortController().signal,
+      known: () => false,
+    });
+    assert.equal(found.messages.length, 1);
+    assert.equal(found.messages[0].subject, "Huge Search Attachment");
+    assert.equal(found.messages[0].direction, "received");
+    assert.equal(found.messages[0].unread, true);
+    assert.deepEqual(found.messages[0].labelIds, ["INBOX"]);
+    assert.deepEqual(found.messages[0].attachments?.map((att) => att.filename), ["deck.pdf"]);
+  } finally {
+    remove("account", acc.id);
+  }
+});
