@@ -147,10 +147,13 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
     saved = await storeAttachmentBytes(a.id, file.filename, file.contentType, source, signal);
     if (!file.sizeIsEstimate && saved.size !== file.size) throw new Error("Attachment size changed.");
     if (file.sourceIndex !== undefined) {
-      const hashRemoteId = mail.id.startsWith(`${a.id}:`) ? mail.id.slice(a.id.length + 1) : mail.remoteId;
-      const hash = createHash("sha256").update(`${a.id}:${hashRemoteId}:${file.sourceIndex}:`);
-      for await (const bytes of uploadBytes(saved.id)) hash.update(bytes);
-      if (hash.digest("hex") !== file.id) throw new Error("Attachment identity changed.");
+      const originalRemoteId = mail.id.startsWith(`${a.id}:`) ? mail.id.slice(a.id.length + 1) : mail.remoteId;
+      const remoteIds = originalRemoteId === mail.remoteId ? [mail.remoteId] : [mail.remoteId, originalRemoteId];
+      const hashes = remoteIds.map((rid) => createHash("sha256").update(`${a.id}:${rid}:${file.sourceIndex}:`));
+      for await (const bytes of uploadBytes(saved.id)) {
+        for (const hash of hashes) hash.update(bytes);
+      }
+      if (!hashes.some((hash) => hash.digest("hex") === file.id)) throw new Error("Attachment identity changed.");
     }
     return saved;
   } catch (error) { if (saved) eraseUpload(saved.id); throw error; }
