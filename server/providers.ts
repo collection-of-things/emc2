@@ -1373,6 +1373,7 @@ export async function recoverImapMetadata(a: StoredAccount, remoteId: string, me
     ? (await parseMailSource(message.headers).catch(() => undefined))?.references : undefined;
   const addresses = (list: NonNullable<FetchMessageObject["envelope"]>["from"]) => (list || []).map(x => `${x.name || ""} <${x.address || ""}>`).join(", ");
   return metadataIncoming(a, remoteId, [{ name: "From", value: addresses(env?.from) }, { name: "To", value: addresses(env?.to) }, { name: "Cc", value: addresses(env?.cc) },
+    { name: "Reply-To", value: addresses(env?.replyTo) },
     { name: "In-Reply-To", value: env?.inReplyTo }, { name: "References", value: Array.isArray(references) ? references.join(" ") : references },
     { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date || (received ? new Date(received).toUTCString() : undefined) }], files, !message.flags?.has("\\Seen"));
 }

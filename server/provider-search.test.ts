@@ -190,7 +190,7 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
   t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, range: string) {
     fetches.push([this.mailbox ? this.mailbox.path : "", range, { bodyStructure: true }]);
     return { seq: Number(range), uid: Number(range), flags: new Set(["\\Seen"]),
-      envelope: { messageId: `<archive-${range}@example.test>`, subject: `Invoice ${range}`, from: [{ name: "Sender", address: "sender@example.test" }], date: new Date(Date.UTC(2026, 2, 3, 10)) },
+      envelope: { messageId: `<archive-${range}@example.test>`, subject: `Invoice ${range}`, from: [{ name: "Sender", address: "sender@example.test" }], replyTo: [{ name: "Desk", address: "desk@example.test" }], date: new Date(Date.UTC(2026, 2, 3, 10)) },
       bodyStructure: { type: "multipart/mixed", childNodes: [{ part: "2", type: "application/pdf", dispositionParameters: { filename: "scan.pdf" }, size: 400, encoding: "base64" }] } };
   });
   for (const method of ["messageFlagsAdd", "messageFlagsRemove", "messageFlagsSet", "messageMove", "messageDelete"] as const)
@@ -254,7 +254,7 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
       [["10,9", "envelope"], ["9", "bodyStructure"], ["10", "source"]], "the oversized source is never downloaded");
     const box = Buffer.from("Old mail").toString("base64url");
     const oversized = get("mail", `i:mailbox:${box}:9:9`)!;
-    assert.deepEqual([oversized.bodyUnavailable, oversized.attachments!.map((file) => file.filename), oversized.date], [true, ["scan.pdf"], Date.UTC(2026, 2, 3, 10)]);
+    assert.deepEqual([oversized.bodyUnavailable, oversized.attachments!.map((file) => file.filename), oversized.date, oversized.replyTo], [true, ["scan.pdf"], Date.UTC(2026, 2, 3, 10), "desk@example.test"]);
     assert.equal(get("mail", `i:mailbox:${box}:9:10`)!.date, Date.UTC(2018, 0, 1));
   });
 
