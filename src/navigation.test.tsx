@@ -1176,6 +1176,27 @@ test("the reader explains Inbox placement and opens the one-message correction",
   } finally { await app.close(); }
 });
 
+test("an expanded conversation email explains its own placement without becoming the action target", async () => {
+  const app = await mount(false, state => {
+    const [selected, sibling] = state.messages;
+    Object.assign(selected, { unread: false, threadId: "shared-thread" });
+    Object.assign(sibling, { unread: false, threadId: "shared-thread", category: "other", reason: "Newsletter" });
+  });
+  const request = globalThis.fetch;
+  globalThis.fetch = async (input, options) => String(input) === "/api/messages/a%3A1/conversation"
+    ? Response.json({ accountId: "a", messages: app.state.messages.slice(0, 2), gaps: [] }) : request(input, options);
+  try {
+    await app.click(app.button("Inbox"));
+    await app.open("a:1");
+    const sibling = app.container.querySelector('[data-message-id="a:2"]')!;
+    assert.equal(sibling.querySelector(".message-placement"), null);
+    await app.click(sibling.querySelector<HTMLButtonElement>(".conversation-toggle")!);
+    assert.match(sibling.querySelector(".message-placement")?.textContent ?? "", /Inbox placement: Newsletters · Sorting classification: Newsletter/);
+    assert.equal(sibling.querySelector(".message-placement button"), null, "correction still acts only on the selected email");
+    assert.ok(app.container.querySelector('[data-message-id="a:1"] .message-placement button'));
+  } finally { await app.close(); }
+});
+
 test("a body-matched user Teach rule permits sorting a known correspondent's newsletter from its summary", async () => {
   const app = await mount(false, state => {
     const [newsletter, unmatched, sent] = state.messages;

@@ -877,9 +877,11 @@ rules and assignments are stored on this device and excluded from workspace
 backup.
 
 [Inbox decisions and corrections](adr/0202-inbox-decisions-and-corrections.md)
-shows the same placement decision in the reader and Inbox. Removing an Auto
-Label from one email persists an exception on that message; it does not
-teach a rule. In Sorting and Teach, pause affects future evaluations, priority
+shows the same placement decision in the reader and Inbox, including for
+expanded conversation messages. A matching user Teach rule can let known
+correspondent mail sort by type even when the rule depends on the full body.
+Removing an Auto Label from one email persists an exception on that message;
+it does not teach a rule. In Sorting and Teach, pause affects future evaluations, priority
 orders routing within each account, and a search exception vetoes a match.
 Preview cached mail lists only the labels that would be newly added in the
 ten-message sample. The local recent runs list keeps the latest twelve runs

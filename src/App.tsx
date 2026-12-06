@@ -710,10 +710,10 @@ export function App() {
     const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules, !!decision.matchedUserTeach);
     return tab === decision.tab ? decision : { tab, source: tab === "primary" ? "correspondent" : "pattern" };
   };
-  const sortedTab = (mail: Mail) => decisionFor(mail).tab;
-  const tabs = useMemo(() => new Map(state.messages.map((mail) => [mail.id, sortedTab(mail)])),
+  const decisions = useMemo(() => new Map(state.messages.map((mail) => [mail.id, decisionFor(mail)])),
     [state.messages, state.rules, known]);
-  const tabOf = (mail: Mail) => tabs.get(mail.id) ?? sortedTab(mail);
+  const inboxPlacement = (mail: Mail) => decisions.get(mail.id) ?? decisionFor(mail);
+  const tabOf = (mail: Mail) => inboxPlacement(mail).tab;
   const search = useMailSearch(query, state.accounts, state.messages, api, state.draftToken);
   const searchAccount = accountFilter === "all" ? undefined : state.accounts.find((a) => a.id === accountFilter);
   const showSearchDrafts = !!query.trim() && (view === "all" || view === "drafts") &&
@@ -746,7 +746,7 @@ export function App() {
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
   const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, tabs, search.matches, expiredSnooze]);
+    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
@@ -1406,7 +1406,7 @@ export function App() {
       onReplyHost={setReplyHost}
       paper={paper}
       onLabels={() => setLabelMail(selected)}
-      decision={decisionFor(selected)}
+      decisionFor={inboxPlacement}
       onCorrectPlacement={() => setMoveTabMail(selected)}
       onRemoveAutoLabel={labelId => void performMail(selected, () => api(
         `/messages/${encodeURIComponent(selected.id)}/auto-label-exception`, "POST",

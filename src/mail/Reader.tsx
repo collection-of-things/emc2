@@ -32,9 +32,10 @@ function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?
  * An opened email: subject, then one sender line with the recipient beneath
  * and the date at the right, Gmail labels, and the body with its image consent.
  */
-function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, decision, onCorrectPlacement, onRemoveAutoLabel, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, fromMeta, paper }: {
+function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, decision, onCorrectPlacement, onRemoveAutoLabel, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, actionTarget = true, fromMeta, paper }: {
   mail: Mail;
   state?: State;
+  actionTarget?: boolean;
   provider?: Provider;
   labels: GmailLabel[];
   busy: boolean;
@@ -120,7 +121,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
           loadImages={(id) => api(`/messages/${encodeURIComponent(id)}/images`, "POST")} />}
         <footer className="reader-secondary-tools">
         {hydrated && <UnsubscribeAction key={`unsubscribe:${mailBodyKey(mail)}`} mail={hydrated} api={api} busy={mutationBusy} onOpenDraft={onOpenDraft} onReviewing={onReviewingUnsubscribe} />}
-        {state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
+        {actionTarget && state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
         {autoLabels.length > 0 && <div className="message-labels">
           <span className="reader-labels" aria-label="Auto Labels">
             {autoLabels.map(label => <span className="row-label reader-auto-label" key={label.id}>
@@ -160,8 +161,10 @@ function ReplyAllGlyph() {
 }
 
 // Only the selected message receives callbacks that close over the App action target.
-export function Reader(props: Parameters<typeof SingleReader>[0]) {
-  if (!props.onOpen || !props.onChanged) return <SingleReader {...props} />;
+export function Reader({ decisionFor, ...props }: Omit<Parameters<typeof SingleReader>[0], "actionTarget" | "decision"> & {
+  decisionFor?: (mail: Mail) => InboxDecision;
+}) {
+  if (!props.onOpen || !props.onChanged) return <SingleReader {...props} decision={decisionFor?.(props.mail)} />;
   return <ConversationReader key={JSON.stringify([props.mail.accountId, props.mail.id])}
     mail={props.mail} gmail={props.provider === "gmail"} api={props.api} busy={props.busy}
     onChanged={props.onChanged} onSelect={props.onOpen} onMenu={props.onMenu} onMenuKey={props.onMenuKey}
@@ -174,8 +177,8 @@ export function Reader(props: Parameters<typeof SingleReader>[0]) {
       onUnsnooze={mail.id === props.mail.id ? props.onUnsnooze : undefined}
       onUnhandle={mail.id === props.mail.id ? props.onUnhandle : undefined}
       onChangeTime={mail.id === props.mail.id ? props.onChangeTime : undefined}
-      state={mail.id === props.mail.id ? props.state : undefined}
-      decision={mail.id === props.mail.id ? props.decision : undefined}
+      actionTarget={mail.id === props.mail.id}
+      decision={decisionFor?.(mail)}
       onCorrectPlacement={mail.id === props.mail.id ? props.onCorrectPlacement : undefined}
       onRemoveAutoLabel={mail.id === props.mail.id ? props.onRemoveAutoLabel : undefined}
       fromMeta={fromMeta} />} />;
