@@ -1703,7 +1703,7 @@ export function App() {
                 {fullReader ? null : <div className="rail-select" ref={setRailSelect} />}
                 <span className="view-summary">{loaded ? `${filtered.length} cached ${filtered.length === 1 ? "message" : "messages"}${query.trim() && search.typos ? " · No exact match, showing close spellings" : ""}` : "Loading cached mail"}</span>
                 {!fullReader && <div className="rail-actions" ref={setRailActions} />}
-                {(view === "sent" || view === "all") && <div className="head-note"><button type="button" title={accountFilter === "all" ? "Fetch up to 50 Sent messages per account" : "Fetch up to 50 Sent messages"} disabled={composeBusy || !state.accounts.length || scopeBusy(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter })} onClick={() => {
+                {(view === "sent" || view === "all") && !folder && <div className="head-note"><button type="button" title={accountFilter === "all" ? "Fetch up to 50 Sent messages per account" : "Fetch up to 50 Sent messages"} disabled={composeBusy || !state.accounts.length || scopeBusy(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter })} onClick={() => {
                   const ids = accountFilter === "all" ? state.accounts.map(account => account.id) : [accountFilter];
                   void perform(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter }, async () => {
                     let failed = false;
