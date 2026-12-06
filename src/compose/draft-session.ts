@@ -89,7 +89,8 @@ export class DraftSession {
     const value = this.content;
     return Boolean(value.to.some(Boolean) || value.subject ||
       (value.body && !(this.opened && same(value, this.opened))) || value.inReplyTo ||
-      value.threadId || value.references?.length || value.cc?.length || value.bcc?.length || value.attachments?.length || value.sendUnknown);
+      value.threadId || value.references?.length || value.cc?.length || value.bcc?.length || value.attachments?.length ||
+      value.sendUnknown || value.replyReminderAt !== undefined);
   }
 
   get dirty(): boolean {
