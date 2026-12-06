@@ -12,7 +12,7 @@ import { ReaderContent } from "./MessageContent";
 import { mailBodyKey, useMailBody } from "../mail-body";
 import { UnsubscribeAction } from "./UnsubscribeAction";
 import { More, Reply, Star } from "../ui/icons";
-import { tabName } from "./format";
+import { readerDate, tabName } from "./format";
 
 function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
   switch (decision.source) {
@@ -26,17 +26,6 @@ function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?
     case "pattern": return `Sender or subject matched ${tabName(decision.tab).toLowerCase()} patterns`;
     case "default": return "No other category matched";
   }
-}
-
-// Today's mail shows its time, this year's its day and time, older mail the full date.
-function readerDate(date: number) {
-  const value = new Date(date);
-  const now = new Date();
-  const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  if (value.toDateString() === now.toDateString()) return value.toLocaleTimeString(undefined, time);
-  return value.toLocaleString(undefined, {
-    month: "short", day: "numeric", ...(value.getFullYear() === now.getFullYear() ? time : { year: "numeric" }),
-  });
 }
 
 /**
@@ -112,7 +101,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
           <strong>Inbox placement: {tabName(decision.tab)}</strong>
           {" · "}<Redact text={placementReason(decision, autoLabels.find(label => label.id === decision.detail)?.name,
             privacy ? undefined : state?.rules.find(rule => rule.id === decision.detail)?.instruction)} />
-          {canCorrect && onCorrectPlacement && <> · <button type="button" className="link" disabled={mutationBusy} onClick={onCorrectPlacement}>Correct placement</button></>}
+          {canCorrect && onCorrectPlacement && <> <button type="button" className="button" disabled={mutationBusy} onClick={onCorrectPlacement}>Correct placement</button></>}
         </div>}
         {mail.handled && <p className="message-return">
           Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : mail.handled.by === "autopilot" ? "by Inbox autopilot" : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
@@ -135,7 +124,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
         {autoLabels.length > 0 && <div className="message-labels">
           <span className="reader-labels" aria-label="Auto Labels">
             {autoLabels.map(label => <span className="reader-label" key={label.id}><Redact text={label.name} />
-              {canCorrect && onRemoveAutoLabel && <> · <button type="button" className="link" aria-label={`Remove ${label.name} from this email`} disabled={mutationBusy}
+              {canCorrect && onRemoveAutoLabel && <> <button type="button" className="button" aria-label={`Remove ${label.name} from this email`} disabled={mutationBusy}
                 onClick={() => onRemoveAutoLabel(label.id)}>Remove from this email</button></>}
             </span>)}
           </span>

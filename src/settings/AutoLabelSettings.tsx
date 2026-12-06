@@ -4,7 +4,7 @@ import { inboxTabs } from "../../shared/inbox-tabs";
 import type { Account } from "../../shared/types";
 import type { Api } from "../api";
 import { accountLabel } from "../mail-ui";
-import { tabName } from "../mail/format";
+import { readerDate, tabName } from "../mail/format";
 import { PrivateField } from "../ui/PrivateField";
 import { PrivacyContext, Redact } from "../ui/Privacy";
 import { Notice, useFeedbackState } from "../ui/Toasts";
@@ -95,12 +95,12 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
         <div><p><Redact text={displayName} /></p><span>{owner >= 0 ? `${accountLabel(accounts[owner], owner, privacy, accounts)} · ` : ""}
           Priority {position + 1} · {label.match.kind === "ai" ? "AI rule" : "Filter"}{label.tab && ` · ${tabName(label.tab)}`}{label.except && " · Has exception"}{label.paused && " · Paused"}</span></div>
         <div className="form-actions auto-label-actions">
-          {onView && <button type="button" className="link" disabled={!!busy} onClick={() => onView(label)}>View mail</button>}
-          <button type="button" className="link" disabled={!!busy} aria-label={`Edit ${displayName}`} onClick={() => open(label)}>Edit</button>
-          <button type="button" className="link" disabled={!!busy || !!editor} aria-label={`${label.paused ? "Resume" : "Pause"} ${displayName}`} onClick={() => control(label.paused ? "resume" : "pause")}>{label.paused ? "Resume" : "Pause"}</button>
-          <button type="button" className="link" disabled={!!busy || !!editor || position === 0} aria-label={`Move ${displayName} up`} onClick={() => control("up")}>Move up</button>
-          <button type="button" className="link" disabled={!!busy || !!editor || position === siblings.length - 1} aria-label={`Move ${displayName} down`} onClick={() => control("down")}>Move down</button>
-          <button type="button" className="link" disabled={!!busy || !!editor || label.paused || (label.match.kind === "ai" && !ai)}
+          {onView && <button type="button" className="button" disabled={!!busy} onClick={() => onView(label)}>View mail</button>}
+          <button type="button" className="button" disabled={!!busy} aria-label={`Edit ${displayName}`} onClick={() => open(label)}>Edit</button>
+          <button type="button" className="button" disabled={!!busy || !!editor} aria-label={`${label.paused ? "Resume" : "Pause"} ${displayName}`} onClick={() => control(label.paused ? "resume" : "pause")}>{label.paused ? "Resume" : "Pause"}</button>
+          <button type="button" className="button" disabled={!!busy || !!editor || position === 0} aria-label={`Move ${displayName} up`} onClick={() => control("up")}>Move up</button>
+          <button type="button" className="button" disabled={!!busy || !!editor || position === siblings.length - 1} aria-label={`Move ${displayName} down`} onClick={() => control("down")}>Move down</button>
+          <button type="button" className="button" disabled={!!busy || !!editor || label.paused || (label.match.kind === "ai" && !ai)}
             aria-label={`Preview cached mail for ${displayName}`} onClick={() => {
               setBulk(undefined);
               void perform("preview", async signal => {
@@ -110,7 +110,7 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
                 setBulk({ label, preview });
               });
             }}>Preview cached mail</button>
-          <button type="button" className="link" disabled={!!busy} aria-label={`Remove ${displayName}`} onClick={() => void perform("remove", async signal => {
+          <button type="button" className="button" disabled={!!busy} aria-label={`Remove ${displayName}`} onClick={() => void perform("remove", async signal => {
             await api(`/auto-labels/${label.id}`, "DELETE", { revision: label.revision }, signal);
             setBulk(undefined);
             if (editor?.previous?.id === label.id) { setEditor(undefined); clearPreview(); }
@@ -127,7 +127,7 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
         {privacy ? `Email ${index + 1}` : <Redact text={mail.subject || "(no subject)"} />}
       </li>)}</ul>}
       <div className="form-actions">
-        <button type="button" className="link" disabled={!!busy} onClick={() => setBulk(undefined)}>Cancel preview</button>
+        <button type="button" className="button" disabled={!!busy} onClick={() => setBulk(undefined)}>Cancel preview</button>
         <button type="button" className="button" disabled={!!busy || !bulk.preview.changes?.length} onClick={() => void perform("save", async signal => {
           try { await api("/auto-labels", "POST", { token: bulk.preview.token, applyPreview: true }, signal); }
           finally { setBulk(undefined); }
@@ -141,9 +141,9 @@ export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, 
         const owner = accounts.findIndex(account => account.id === run.accountId);
         return <div className="rule-row" key={run.id}>
           <div><p><Redact text={labelName(run.labelId)} /> · {run.count} {run.count === 1 ? "email" : "emails"}</p>
-            <span>{owner >= 0 && `${accountLabel(accounts[owner], owner, privacy, accounts)} · `}<time dateTime={new Date(run.at).toISOString()}>{new Date(run.at).toLocaleString()}</time></span>
+            <span>{owner >= 0 && `${accountLabel(accounts[owner], owner, privacy, accounts)} · `}<time dateTime={new Date(run.at).toISOString()}>{readerDate(run.at)}</time></span>
           </div>
-          {run.undoneAt ? <span>Undone</span> : <button className="link" type="button" disabled={!!busy || !!editor}
+          {run.undoneAt ? <span>Undone</span> : <button className="button" type="button" disabled={!!busy || !!editor}
             onClick={() => void perform("undo", async signal => {
               setBulk(undefined);
               await api(`/auto-label-runs/${run.id}/undo`, "POST", { accountId: run.accountId }, signal);

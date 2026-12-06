@@ -1218,6 +1218,23 @@ test("Auto Labels require a fresh preview and open their matched mail from Setti
   } finally { await app.close(); }
 });
 
+test("Auto Label runs show the reader's local date format and a button for undo", async () => {
+  const at = new Date();
+  at.setHours(13, 45, 37, 0);
+  const app = await mount(false, state => {
+    state.autoLabelRuns = [{ id: "run", labelId: "removed", accountId: "a", count: 2, at: +at }];
+  });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Sorting and Teach"));
+    const row = app.container.querySelector('[aria-label="Recent Auto Label runs"] .rule-row')!;
+    const time = row.querySelector("time")!;
+    assert.equal(time.dateTime, at.toISOString());
+    assert.equal(time.textContent, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+    assert.ok(app.button("Undo run").classList.contains("button"));
+  } finally { await app.close(); }
+});
+
 test("the rebuild account footer follows the filter, preserves privacy and opens existing settings", async () => {
   const app = await mount();
   try {
