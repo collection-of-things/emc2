@@ -1542,7 +1542,7 @@ test("Settings keeps mail navigation, uses a section rail and shows one section 
     assert.equal(settings.getAttribute("aria-label"), "Settings");
     await app.click(settings);
     assert.ok(app.container.querySelector('[aria-label="Mail views"]'), "mail navigation remains visible");
-    assert.equal(app.container.querySelectorAll(".settings-navigation button").length, 13);
+    assert.equal(app.container.querySelectorAll(".settings-navigation button").length, 14);
     const rail = app.container.querySelector('.settings-navigation')!;
     assert.deepEqual([...rail.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')),
       ["Connections", "Mail", "Assistants", "Preferences", "System"]);
@@ -3439,7 +3439,7 @@ test("phone Settings section picker switches panels without changing saved mail"
     await app.click(app.button("Settings"));
     const picker = app.container.querySelector<HTMLSelectElement>('select[aria-label="Settings section"]')!;
     assert.ok(picker);
-    assert.equal(picker.options.length, 13);
+    assert.equal(picker.options.length, 14);
     assert.equal(Array.from(picker.options).some(option => option.value === "contacts"), false);
     assert.ok(Array.from(picker.options).some(option => option.value === "phone-access"));
     assert.ok(Array.from(picker.options).some(option => option.value === "inbox"));
