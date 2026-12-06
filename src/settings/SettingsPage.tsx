@@ -173,7 +173,7 @@ export function SettingsPage({
       </nav>}
       <div className="settings-column" ref={scrollPane}>
         <header className="settings-section-heading"><h1>{current.label}</h1><p>{current.description}</p></header>
-        {section === "phone-access" && <PhoneAccessSettings api={api} onCopied={onCopied} />}
+        {section === "phone-access" && <PhoneAccessSettings api={api} desktop={!!window.desktop} onCopied={onCopied} />}
         {section === "interaction" && <section>
           <InteractionSettings value={interaction} onChange={onInteraction} />
         </section>}

@@ -87,6 +87,19 @@ test("restore verifies TLS before admission and a failed renewal revokes admissi
   assert.equal(f.gate.originFor({ headers: { host: `${dns}:8444` }, socket: {} } as any), undefined);
   f.service.close();
 });
+test("a failed removal keeps admission disabled even if the exact route still exists after restart", async () => {
+  const f = fixture();
+  await f.service.enable();
+  f.failRemove();
+  await assert.rejects(f.service.disable());
+  assert.equal(f.record()?.phase, "pending");
+  assert.equal((await f.service.status(true)).state, "error");
+  f.service.close();
+  try {
+    await f.service.start();
+    assert.equal(f.gate.phoneOrigin(), undefined);
+  } finally { f.service.close(); }
+});
 test("malformed saved ownership never invokes route removal", async () => {
   const f = fixture();
   f.setRecord({ origin: "invalid", httpsPort: 443, backendPort: 3002, phase: "pending" });

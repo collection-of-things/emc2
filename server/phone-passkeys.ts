@@ -26,6 +26,8 @@ export function phonePasskeys(options: {
   list: () => PhoneCredential[];
   save: (credential: PhoneCredential) => void;
   remove: (id: string) => void;
+  canManage?: Gate["canManage"];
+  allowHeadlessSetup?: boolean;
   now?: () => number;
   verifyRegistration?: typeof verifyRegistrationResponse;
   verifyAuthentication?: typeof verifyAuthenticationResponse;
@@ -57,7 +59,7 @@ export function phonePasskeys(options: {
     for (const [key, value] of ceremonies) if (value.expiresAt <= now() || value.origin !== gate.phoneOrigin() || value.epoch !== gate.phoneEpoch()) ceremonies.delete(key);
   };
   const host = (req: express.Request, write = false) => {
-    if (!gate.authenticated(req) || gate.originFor(req) !== gate.localOrigin || req.headers.host !== new URL(gate.localOrigin).host || (write && req.headers.origin !== gate.localOrigin)) throw new Error("host");
+    if (!(options.canManage || gate.canManage)(req, write)) throw new Error("host");
   };
   const snapshot = (): PhoneDevices => {
     const value = pending();
@@ -188,6 +190,7 @@ export function phonePasskeys(options: {
           switch (req.params.action) {
             case "setup-link":
             case "connect": {
+              if (req.params.action === "setup-link" && options.allowHeadlessSetup === false) throw new Error("action");
               const origin = gate.phoneOrigin();
               if (!origin || options.list().length >= 8) throw new Error("unavailable");
               const token = secret();

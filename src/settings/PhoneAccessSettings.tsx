@@ -5,7 +5,7 @@ import type { Api } from "../api";
 import { PhonePairingSettings } from "./PhonePairingSettings";
 import { PrivacyContext } from "../ui/Privacy";
 
-export function PhoneAccessSettings({ api, onCopied }: { api: Api; onCopied: (message: string) => void }) {
+export function PhoneAccessSettings({ api, desktop = false, onCopied }: { api: Api; desktop?: boolean; onCopied: (message: string) => void }) {
   const { on: privacy } = useContext(PrivacyContext);
   const [status, setStatus] = useState<PhoneAccessStatus>();
   const [busy, setBusy] = useState(true);
@@ -34,17 +34,13 @@ export function PhoneAccessSettings({ api, onCopied }: { api: Api; onCopied: (me
   };
   return <section aria-busy={busy}>
     <h2>Private browser access</h2>
+    {desktop && <p className="note">Open this desktop inbox and its saved drafts from a paired phone. Keep Emc² running; quitting makes the inbox unavailable until you reopen it.</p>}
     <details className="settings-help"><summary>Connection help</summary><ol className="note">
-      <li>Keep the browser host running and connect both devices to Tailscale.</li>
+      <li>Keep {desktop ? "Emc² on this computer" : "the browser host"} running and connect both devices to Tailscale.</li>
       <li>Enable phone access here, then choose Connect phone.</li>
       <li>Scan the QR from another screen, or open the setup link on your phone.</li>
       <li>Compare the code, approve here and save the passkey on your phone.</li>
     </ol></details>
-    {status && !status.supported && <div className="settings-group">
-      <h3>Start the browser host first</h3>
-      <p className="note">Phone access uses the protected browser host, not the desktop app. Start it using the Local browser access instructions in the README, then open its localhost address and unlock with your recovery passphrase. Return to Settings → Phone access there.</p>
-      <p className="note">The browser host has a separate encrypted profile. Your desktop accounts do not move automatically.</p>
-    </div>}
     <p role="status">{busy ? "Checking phone access…" : status?.message}</p>
     {error && <Notice text={error} />}
     {status?.url && status.state === "ready" && !busy && <div className="settings-group">
@@ -63,6 +59,6 @@ export function PhoneAccessSettings({ api, onCopied }: { api: Api; onCopied: (me
       </button>}
     </div>
     {status?.supported && status.canManage && <PhonePairingSettings api={api} canPair={status.state === "ready"} />}
-    {status?.supported && !status.canManage && !busy && <p className="note">Manage this route from the signed-in localhost browser on the host.</p>}
+    {status?.supported && !status.canManage && !busy && <p className="note">Manage this route from Settings on the host.</p>}
   </section>;
 }

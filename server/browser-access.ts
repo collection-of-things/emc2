@@ -54,8 +54,9 @@ const deviceCookieLifetime = 400 * 24 * 60 * 60_000;
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 type PairedBrowserStore = { list: () => PhoneCredential[]; save: (credential: PhoneCredential) => void };
 
-export function browserAccess(password: string, origin: string, now = Date.now) {
+export function browserAccess(password: string | undefined, origin: string, now = Date.now) {
   const router = express.Router();
+  const localHost = new URL(origin).host;
   let pairedBrowsers: PairedBrowserStore | undefined;
   let remoteOrigin: string | undefined;
   let remoteProofUntil = 0;
@@ -72,7 +73,8 @@ export function browserAccess(password: string, origin: string, now = Date.now) 
   const originFor = (req: express.Request) => {
     expireRemoteSession();
     if (remoteOrigin && now() < remoteProofUntil && req.headers.host === new URL(remoteOrigin).host) return remoteOrigin;
-    const hosts = [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`, new URL(origin).host];
+    if (!password) return;
+    const hosts = [`127.0.0.1:${req.socket.localPort}`, `localhost:${req.socket.localPort}`, localHost];
     return hosts.includes(req.headers.host || "") ? origin : undefined;
   };
   const cookie = (req: express.Request) => {
@@ -80,7 +82,7 @@ export function browserAccess(password: string, origin: string, now = Date.now) 
     return { name: secure ? "__Host-emc2_browser_session" : "emc2_browser_session", options: { httpOnly: true, sameSite: "strict" as const, path: "/", secure } };
   };
   const salt = randomBytes(32);
-  const passwordHash = scryptSync(password, salt, 32);
+  const passwordHash = password && scryptSync(password, salt, 32);
   let attempts = 0;
   let windowStart = now();
   const sessionFor = (req: express.Request) => {
@@ -106,6 +108,9 @@ export function browserAccess(password: string, origin: string, now = Date.now) 
     } else if (touch) current.session.touched = now();
     return true;
   };
+  const canManage = (req: express.Request, write = false) =>
+    !!password && req.headers.host === localHost && originFor(req) === origin &&
+    (!write || req.headers.origin === origin) && authenticated(req, false);
   const issueSession = (req: express.Request, res: express.Response, credentialId?: string) => {
     expireRemoteSession();
     const requestOrigin = originFor(req);
@@ -131,11 +136,11 @@ export function browserAccess(password: string, origin: string, now = Date.now) 
   };
   const authRouter = express.Router();
   const page = (res: express.Response, unlocked = false, error = "") => {
-    const local = originFor(res.req) === origin && res.req.headers.host === new URL(origin).host;
+    const local = originFor(res.req) === origin && res.req.headers.host === localHost;
     const title = unlocked ? "Emc² is unlocked" : "Unlock Emc²";
     return res.type("html").send(browserAuthPage(title, `<h1>${title}</h1>
 <p>${unlocked ? "Your inbox is ready on this browser." : local ? "Enter your host recovery passphrase to open your inbox and connect a phone." : "Use your passkey to open your inbox with your screen lock."}</p>
-${unlocked || local ? "" : '<button type="button" id="passkey-unlock">Unlock with passkey</button><p id="passkey-status" role="status" aria-live="polite"></p><button type="button" id="passkey-connect">Connect this device</button><details id="first-time"><summary>Connect a new device</summary><ol class="steps"><li>Connect this device to your Tailscale network.</li><li>On your host, open Settings → Phone access → Connect phone.</li><li>Scan the QR with your camera, or open the setup link on this device.</li><li>Compare the code, approve on the host, then save your passkey.</li></ol><p>Headless host? Run <code>npm run phone:link</code> in the host installation with its launch environment. Open the one-time link on your phone and save a passkey. No second host approval is needed.</p><p>Already connected? Use the same browser or password manager where you saved your passkey.</p></details>'}
+${unlocked || local ? "" : `<button type="button" id="passkey-unlock">Unlock with passkey</button><p id="passkey-status" role="status" aria-live="polite"></p><button type="button" id="passkey-connect">Connect this device</button><details id="first-time"><summary>Connect a new device</summary><ol class="steps"><li>Connect this device to your Tailscale network.</li><li>On your host, open Settings → Phone access → Connect phone.</li><li>Scan the QR with your camera, or open the setup link on this device.</li><li>Compare the code, approve on the host, then save your passkey.</li></ol>${password ? '<p>Headless host? Run <code>npm run phone:link</code> in the host installation with its launch environment. Open the one-time link on your phone and save a passkey. No second host approval is needed.</p>' : ''}<p>Already connected? Use the same browser or password manager where you saved your passkey.</p></details>`}
 ${error ? `<p role="alert">${error}</p>` : ""}
 ${unlocked || local ? `<form method="post" action="/auth/${unlocked ? "lock" : "login"}">
 ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="password">Recovery passphrase</label><input id="password" name="password" type="password" minlength="16" maxlength="256" autocomplete="current-password" required autofocus>'}
@@ -182,7 +187,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
     next();
   });
   router.post("/auth/login", (req, res, next) => {
-    if (originFor(req) !== origin || req.headers.host !== new URL(origin).host) return res.status(403).send("Use passkeys on the phone. Recovery sign-in is available only on localhost.");
+    if (!passwordHash || originFor(req) !== origin || req.headers.host !== localHost) return res.status(403).send("Use passkeys on the phone. Recovery sign-in is available only on localhost.");
     next();
   }, express.urlencoded({ extended: false, limit: "2kb", inflate: false }), (req, res) => {
     if (now() - windowStart >= 60_000) { attempts = 0; windowStart = now(); }
@@ -193,7 +198,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
     }
     attempts++;
     const supplied = req.body?.password;
-    if (typeof supplied !== "string" || supplied.length > 256 || !timingSafeEqual(scryptSync(supplied, salt, 32), passwordHash)) {
+    if (!passwordHash || typeof supplied !== "string" || supplied.length > 256 || !timingSafeEqual(scryptSync(supplied, salt, 32), passwordHash)) {
       res.status(401);
       return page(res, false, "Unable to unlock. Check your password.");
     }
@@ -213,7 +218,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
   });
   router.use((req, res, next) => {
     // MCP has its own bearer gate. OAuth return still requires its one-use state.
-    if (req.path === "/mcp" || req.path.startsWith("/mcp/") || (req.method === "GET" && req.path === "/api/oauth/google/callback")) return next();
+    if (password && (req.path === "/mcp" || req.path.startsWith("/mcp/") || (req.method === "GET" && req.path === "/api/oauth/google/callback"))) return next();
     if (authenticated(req)) return next();
     if (req.path === "/api" || req.path.startsWith("/api/"))
       return res.status(401).json({ error: "Unlock Emc² at /auth to access this inbox." });
@@ -225,7 +230,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
     res.status(400).type("text").send("Unable to process browser access request.");
   });
   return Object.assign(router, {
-    originFor, authRouter, authenticated, issueSession,
+    originFor, authRouter, authenticated, canManage, issueSession,
     trustPairedBrowsers(store: PairedBrowserStore) { pairedBrowsers = store; },
     phoneEpoch() { expireRemoteSession(); return remoteGeneration; },
     phoneOrigin() { expireRemoteSession(); return remoteOrigin && now() < remoteProofUntil ? remoteOrigin : undefined; },

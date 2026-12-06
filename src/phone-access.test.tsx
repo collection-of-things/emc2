@@ -98,3 +98,18 @@ test("localhost can revoke paired phones while the route is off or unavailable",
     } finally { if (previous) Object.defineProperty(globalThis, "confirm", previous); else Reflect.deleteProperty(globalThis, "confirm"); }
   });
 });
+
+test("desktop Phone access describes the current inbox and requires an explicit opt-in", async () => {
+  await withDOM(async ({ document, render }) => {
+    const calls: string[] = [];
+    const api: Api = async <T,>(route: string) => {
+      calls.push(route);
+      return { supported: true, state: "off", canManage: true, hasRoute: false, message: "Phone access is off." } as T;
+    };
+    await render(<PhoneAccessSettings api={api} desktop onCopied={() => {}} />);
+    assert.match(document.body.textContent!, /this desktop inbox and its saved drafts/);
+    assert.match(document.body.textContent!, /quitting makes the inbox unavailable/);
+    assert.ok([...document.querySelectorAll("button")].some(button => button.textContent === "Enable phone access" && !button.disabled));
+    assert.ok(!calls.includes("/phone-access/enable"));
+  });
+});
