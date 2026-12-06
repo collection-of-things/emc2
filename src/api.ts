@@ -9,6 +9,12 @@ export async function startGoogleSignIn(api: Api, options: { calendar?: boolean;
   window.location.assign(new URL(url, base).href);
 }
 
+export async function startMicrosoftSignIn(api: Api, options: { accountId?: string } = {}) {
+  const { url } = await api<{ url: string }>("/oauth/microsoft/start", "POST", options);
+  const base = new URL(window.desktop?.oauthUrl || "/", window.location.href);
+  window.location.assign(new URL(url, base).href);
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }

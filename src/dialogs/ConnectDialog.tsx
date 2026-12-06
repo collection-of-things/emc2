@@ -6,25 +6,34 @@ import { ProviderIcon } from "../mail/Avatar";
 import { Dialog } from "../ui/Dialog";
 import { Redact } from "../ui/Privacy";
 import { ArrowRight } from "../ui/icons";
-import { startGoogleSignIn, type Api } from "../api";
+import { startGoogleSignIn, startMicrosoftSignIn, type Api } from "../api";
 
-export type ImapProvider = Exclude<Provider, "gmail">;
+export type ImapProvider = Exclude<Provider, "gmail" | "microsoft">;
 
-export function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, busy, onChoose }: {
+export function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, microsoftConfigured = false, busy, onChoose }: {
   api: Api;
   googleConfigured: boolean;
   googleSignInOnDesktopOnly?: true;
+  microsoftConfigured?: boolean;
   busy: boolean;
   onChoose: (provider: ImapProvider) => void;
 }) {
   const [googleError, setGoogleError] = useState("");
-  const [starting, setStarting] = useState(false);
+  const [microsoftError, setMicrosoftError] = useState("");
+  const [starting, setStarting] = useState<"google" | "microsoft" | null>(null);
   const google = async () => {
     setGoogleError("");
-    setStarting(true);
+    setStarting("google");
     try { await startGoogleSignIn(api); }
     catch (error) { setGoogleError(error instanceof Error ? error.message : "Google sign-in could not start. Try again."); }
-    finally { setStarting(false); }
+    finally { setStarting(null); }
+  };
+  const microsoft = async () => {
+    setMicrosoftError("");
+    setStarting("microsoft");
+    try { await startMicrosoftSignIn(api); }
+    catch (error) { setMicrosoftError(error instanceof Error ? error.message : "Microsoft sign-in could not start. Try again."); }
+    finally { setStarting(null); }
   };
   return (
     <>
@@ -34,13 +43,26 @@ export function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOn
           <strong>Gmail</strong>
           <span>Gmail and Workspace</span>
           {googleSignInOnDesktopOnly ? <span>Google sign-in is available on the desktop.</span> : busy ? <span>Wait for the current action</span> : (
-            <button className="action" disabled={starting} onClick={() => void google()}>
+            <button className="action" disabled={starting !== null} onClick={() => void google()}>
               Continue with Google <ArrowRight color="currentColor" size={11} />
             </button>
           )}
         </div>
       )}
       {googleConfigured && googleError && <Notice text={googleError} />}
+      {microsoftConfigured && (
+        <div className="provider-row">
+          <ProviderIcon provider="microsoft" />
+          <strong>Outlook / Microsoft 365</strong>
+          <span>Personal Outlook and Microsoft 365</span>
+          {busy ? <span>Wait for the current action</span> : (
+            <button className="action" disabled={starting !== null} onClick={() => void microsoft()}>
+              Continue with Microsoft <ArrowRight color="currentColor" size={11} />
+            </button>
+          )}
+        </div>
+      )}
+      {microsoftConfigured && microsoftError && <Notice text={microsoftError} />}
       {(["gmail-imap", "icloud", "fastmail", "yahoo", "imap"] as const).map((provider) => (
         <div key={provider} className="provider-row">
           <ProviderIcon provider={provider} />

@@ -6,6 +6,7 @@ import { COMPOSE_HTML_LIMIT, validComposeMarkup } from "../shared/compose-conten
 import { parseUnsubscribe } from "../shared/unsubscribe.js";
 import { parseICalendar, generateICalendar } from "./ical.js";
 import { google } from "./google-api.js";
+import { isSafeGraphNextLink, microsoftGraphJson, microsoftGraphRequest } from "./microsoft-api.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { ImapFlow, type SearchObject, type FetchMessageObject, type MessageStructureObject } from "imapflow";
@@ -28,7 +29,9 @@ export class SyncError extends Error {
     const messages: Record<SyncFailure["kind"], string> = {
       auth: provider === "gmail"
         ? "Google sign-in was rejected. Continue with Google in Settings."
-        : "Authentication was rejected. Replace the app password in Settings.",
+        : provider === "microsoft"
+          ? "Microsoft sign-in was rejected or revoked. Reconnect with Microsoft in Settings."
+          : "Authentication was rejected. Replace the app password in Settings.",
       access: "Mailbox access was denied. Check provider permissions or administrator policy.",
       transient: "The provider or connection is temporarily unavailable. Retry connection later.",
       message: "An email could not be read. Retry connection to fetch it again.",
@@ -377,6 +380,61 @@ export function imapSearchGroups(plan: ProviderSearchPlan) {
   return { groups, narrowed };
 }
 
+export function microsoftSearchQuery(plan: ProviderSearchPlan) {
+  const narrowed: ProviderSearchResult["narrowed"] = [...plan.deviceOnly];
+  const day = 86400000;
+  const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const quote = (value: string) => `"${value.replace(/[\\"]/g, " ")}"`;
+  const parts = plan.terms.flatMap((term) => {
+    if (term.kind === "attachment" || term.kind === "filename") {
+      const name = term.kind === "attachment" ? "has:attachment" : "filename:";
+      if (!narrowed.includes(name)) narrowed.push(name);
+      return [];
+    }
+    if (term.kind === "read") return [term.read ? "isRead:true" : "isRead:false"];
+    if (term.kind === "date") {
+      return [term.edge === "after" ? `received>=${isoDay(term.at - day)}` : `received<=${isoDay(term.at + day)}`];
+    }
+    const value = quote(term.value);
+    if (term.field === "to") return [term.exclude ? `NOT (to:${value} OR cc:${value})` : `(to:${value} OR cc:${value})`];
+    if (term.field === "any") return [term.exclude ? `NOT ${value}` : value];
+    return [`${term.exclude ? "NOT " : ""}${term.field}:${value}`];
+  });
+  return { search: parts.length ? `"${parts.join(" ").replace(/"/g, '\\"')}"` : "", narrowed };
+}
+
+type GraphRecipient = { emailAddress?: { name?: string; address?: string } };
+type GraphMessageSummary = {
+  id: string;
+  conversationId?: string;
+  isRead?: boolean;
+  receivedDateTime?: string;
+  parentFolderId?: string;
+  internetMessageId?: string;
+  from?: GraphRecipient;
+  toRecipients?: GraphRecipient[];
+  ccRecipients?: GraphRecipient[];
+  replyTo?: GraphRecipient[];
+  subject?: string;
+  hasAttachments?: boolean;
+};
+type GraphMessagePage = { value?: GraphMessageSummary[]; "@odata.nextLink"?: string };
+
+function graphRecipients(list?: GraphRecipient | GraphRecipient[]): string {
+  const items = Array.isArray(list) ? list : list ? [list] : [];
+  return items
+    .map((item) => item.emailAddress)
+    .filter((addr): addr is { name?: string; address?: string } => Boolean(addr?.address))
+    .map((addr) => addr.name ? `${addr.name} <${addr.address}>` : addr.address!)
+    .join(", ");
+}
+
+function graphReceivedMs(value?: string): number | undefined {
+  if (!value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
 // All providers expose the same read, update and send operations to the client.
 export const providers: Record<
   Provider,
@@ -651,6 +709,253 @@ export const providers: Record<
           raw: raw.toString("base64url"),
           threadId: input.threadId,
         },
+      });
+    },
+  },
+  microsoft: {
+    async sent(a, bound) {
+      z.number().int().min(1).max(100).parse(bound);
+      const messages: Incoming[] = [];
+      let nextUrl: string | undefined =
+        `/v1.0/me/mailFolders/sentitems/messages?$select=id,conversationId,isRead,receivedDateTime&$top=${Math.min(bound, 50)}&$orderby=receivedDateTime%20desc`;
+      const pages = new Set<string>();
+      while (nextUrl && messages.length < bound) {
+        if (pages.has(nextUrl) || pages.size >= 100 || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
+          throw new Error("Sent listing exceeded its retrieval bound.");
+        pages.add(nextUrl);
+        const page = await syncOperation(a.provider, "list", () =>
+          microsoftGraphJson<GraphMessagePage>(a, nextUrl!),
+        );
+        const items = page.value || [];
+        for (const item of items) {
+          if (!item.id || messages.some((m) => m.remoteId === item.id))
+            throw new Error("Sent email identity is unavailable.");
+          const raw = await syncOperation(a.provider, "read", () =>
+            microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit }),
+          );
+          const parsed = await syncOperation(a.provider, "parse", () =>
+            parse(a, item.id, raw, false, graphReceivedMs(item.receivedDateTime)),
+          );
+          messages.push({
+            ...parsed,
+            direction: "sent",
+            threadId: item.conversationId || undefined,
+            labelIds: ["SENT"],
+          });
+          if (messages.length >= bound) break;
+        }
+        nextUrl = page["@odata.nextLink"] || undefined;
+      }
+      return { messages, truncated: Boolean(nextUrl) };
+    },
+    async search(a, plan, { limit, signal, known }) {
+      const { search, narrowed } = microsoftSearchQuery(plan);
+      signal.throwIfAborted();
+      const [inboxFolder, sentFolder] = await Promise.all([
+        syncOperation(a.provider, "list", () =>
+          microsoftGraphJson<{ id?: string }>(a, "/v1.0/me/mailFolders/inbox?$select=id", { signal }),
+        ).catch(() => ({ id: undefined })),
+        syncOperation(a.provider, "list", () =>
+          microsoftGraphJson<{ id?: string }>(a, "/v1.0/me/mailFolders/sentitems?$select=id", { signal }),
+        ).catch(() => ({ id: undefined })),
+      ]);
+      const items: GraphMessageSummary[] = [];
+      const seen = new Set<string>();
+      const pages = new Set<string>();
+      let nextUrl: string | undefined =
+        `/v1.0/me/messages?${search ? `$search=${encodeURIComponent(search)}` : "$orderby=receivedDateTime%20desc"}&$select=id,conversationId,isRead,receivedDateTime,parentFolderId&$top=${Math.min(limit, 50)}`;
+      while (nextUrl && items.length < limit) {
+        if (pages.has(nextUrl) || pages.size >= limit || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
+          throw new Error("Microsoft search exceeded its retrieval bound.");
+        pages.add(nextUrl);
+        signal.throwIfAborted();
+        const page = await syncOperation(a.provider, "list", () =>
+          microsoftGraphJson<GraphMessagePage>(a, nextUrl!, {
+            headers: { ConsistencyLevel: "eventual" },
+            signal,
+          }),
+        );
+        for (const item of page.value || []) {
+          if (!item.id || seen.has(item.id)) throw new Error("Microsoft search returned an unavailable email identity.");
+          seen.add(item.id);
+          items.push(item);
+          if (items.length >= limit) break;
+        }
+        nextUrl = page["@odata.nextLink"] || undefined;
+      }
+      const missing = items.filter((item) => !known(`${a.id}:${item.id}`));
+      const messages: Incoming[] = [];
+      for (let offset = 0; offset < missing.length; offset += 2) {
+        messages.push(...await Promise.all(missing.slice(offset, offset + 2).map(async (item) => {
+          signal.throwIfAborted();
+          const raw = await syncOperation(a.provider, "read", () =>
+            microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, {
+              signal,
+              maxBytes: rawMailLimit,
+            }),
+          );
+          const parsed = await syncOperation(a.provider, "parse", () =>
+            parse(a, item.id, raw, !item.isRead, graphReceivedMs(item.receivedDateTime)),
+          );
+          const inInbox = Boolean(inboxFolder.id && item.parentFolderId === inboxFolder.id);
+          const inSent = Boolean(sentFolder.id && item.parentFolderId === sentFolder.id);
+          const labelIds = [...(inInbox ? ["INBOX"] : []), ...(inSent ? ["SENT"] : [])];
+          return {
+            ...parsed,
+            threadId: item.conversationId || undefined,
+            labelIds,
+            direction: inSent && !inInbox ? "sent" as const : "received" as const,
+          };
+        })));
+      }
+      return { messages, examined: items.length, complete: !nextUrl, narrowed };
+    },
+    async list(a, cached, onBatch, _onWarning, _labels, retain = true) {
+      const messages: Incoming[] = [];
+      const seen = new Set<string>();
+      const pages = new Set<string>();
+      let nextUrl: string | undefined =
+        "/v1.0/me/mailFolders/inbox/messages?$select=id,conversationId,isRead,receivedDateTime,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments&$top=50&$orderby=receivedDateTime%20desc";
+      while (nextUrl) {
+        if (pages.has(nextUrl) || pages.size >= 100 || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
+          throw syncError(Object.assign(new Error("Inbox listing exceeded its retrieval bound."), { code: "INCOMPLETE_LIST" }), a.provider, "list");
+        pages.add(nextUrl);
+        const page = await syncOperation(a.provider, "list", () =>
+          microsoftGraphJson<GraphMessagePage>(a, nextUrl!),
+        );
+        const items = page.value || [];
+        const fresh: GraphMessageSummary[] = [];
+        const cachedBatch: SyncBatch[] = [];
+        for (const item of items) {
+          if (!item.id || seen.has(item.id)) continue;
+          seen.add(item.id);
+          const key = `${a.id}:${item.id}`;
+          const existing = cached.peek ? cached.peek(key) : cached.get(key);
+          if (existing) {
+            const unread = !item.isRead;
+            const threadId = item.conversationId || existing.threadId;
+            if (existing.unread !== unread || existing.threadId !== threadId) {
+              const updated = { ...cached.get(key)!, unread, ...(threadId ? { threadId } : {}) };
+              if (retain) messages.push(updated);
+              cachedBatch.push(updated);
+            } else {
+              if (retain) messages.push(existing as Incoming);
+              cachedBatch.push(existing);
+            }
+          } else {
+            fresh.push(item);
+          }
+        }
+        if (cachedBatch.length) onBatch?.(cachedBatch);
+        for (let offset = 0; offset < fresh.length; offset += 2) {
+          const settled = await Promise.allSettled(fresh.slice(offset, offset + 2).map(async (item): Promise<Incoming> => {
+            let raw: Buffer;
+            try {
+              raw = await syncOperation(a.provider, "read", () =>
+                microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit }),
+              );
+            } catch (error) {
+              if (error instanceof Error && /byte limit|exceeded/i.test(error.message)) {
+                return recoverMicrosoftMetadata(a, item);
+              }
+              throw error;
+            }
+            const parsed = await syncOperation(a.provider, "parse", () =>
+              parse(a, item.id, raw, !item.isRead, graphReceivedMs(item.receivedDateTime)),
+            );
+            return { ...parsed, threadId: item.conversationId || undefined, labelIds: ["INBOX"] };
+          }));
+          const ok = settled
+            .filter((entry): entry is PromiseFulfilledResult<Incoming> => entry.status === "fulfilled")
+            .map((entry) => entry.value);
+          if (ok.length) {
+            if (retain) messages.push(...ok);
+            onBatch?.(ok);
+          }
+          const failed = settled.find((entry): entry is PromiseRejectedResult => entry.status === "rejected");
+          if (failed) throw syncError(failed.reason, a.provider, "read");
+        }
+        nextUrl = page["@odata.nextLink"] || undefined;
+      }
+      return messages;
+    },
+    async images(a, m) {
+      return (await providers.microsoft.content(a, m)).images;
+    },
+    async content(a, m) {
+      const raw = await microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(m.remoteId)}/$value`, { maxBytes: rawMailLimit });
+      const parsed = await parse(a, m.remoteId, raw, m.unread);
+      return { html: parsed.html ?? null, images: parsed.images!, attachments: parsed.attachments, ...(parsed.invitation ? { invitation: parsed.invitation } : {}) };
+    },
+    async update(a, m, action) {
+      const id = encodeURIComponent(m.remoteId);
+      if (action === "read" || action === "unread") {
+        await microsoftGraphRequest(a, `/v1.0/me/messages/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isRead: action === "read" }),
+        });
+        return;
+      }
+      const destinationId = action === "archive" ? "archive" : action === "inbox" ? "inbox" : "deleteditems";
+      const moved = await microsoftGraphJson<{ id?: string }>(a, `/v1.0/me/messages/${id}/move`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ destinationId }),
+      });
+      if (moved?.id && moved.id !== m.remoteId && action !== "trash") {
+        return { remoteId: moved.id };
+      }
+    },
+    async updateFlags(a, mails, action) {
+      if (!mails.length) return [];
+      const untouched: string[] = [];
+      for (let offset = 0; offset < mails.length; offset += 20) {
+        const chunk = mails.slice(offset, offset + 20);
+        const result = await microsoftGraphJson<{ responses?: { id?: string; status?: number }[] }>(a, "/v1.0/$batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requests: chunk.map((m, index) => ({
+              id: String(index),
+              method: "PATCH",
+              url: `/me/messages/${encodeURIComponent(m.remoteId)}`,
+              headers: { "Content-Type": "application/json" },
+              body: { isRead: action === "read" },
+            })),
+          }),
+        });
+        const responses = new Map((result?.responses || []).map((entry) => [entry.id, entry.status]));
+        chunk.forEach((m, index) => {
+          const status = responses.get(String(index));
+          if (typeof status !== "number" || status < 200 || status >= 300) untouched.push(m.id);
+        });
+      }
+      return untouched;
+    },
+    async send(a, input) {
+      input = sendSchema.parse(input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      const message = new MailComposer({
+        from: a.email,
+        to: input.to,
+        cc: input.cc,
+        bcc: input.bcc,
+        subject: input.subject,
+        text: input.body,
+        html: input.html,
+        inReplyTo: input.inReplyTo,
+        references: input.references || input.inReplyTo,
+        icalEvent: await calendarMime(a, input),
+        attachments: input.attachments?.map((attachment) => ({ ...attachment, content: Buffer.from("content" in attachment ? attachment.content : "", "base64") })),
+      }).compile();
+      message.keepBcc = true;
+      const raw = await message.build();
+      await microsoftGraphRequest(a, "/v1.0/me/sendMail", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: raw.toString("base64"),
+        timeout: 60000,
       });
     },
   },
@@ -1253,13 +1558,14 @@ async function sendReferenced(a: StoredAccount, input: SendInput) {
   return attachmentWork(async () => {
     admitted = true;
     const { uploadBytes, eraseUpload, account } = await import("./store.js");
+    const keepBcc = a.provider === "gmail" || a.provider === "microsoft";
     const message = new MailComposer({
-      from: a.email, to: input.to, cc: input.cc, ...(a.provider === "gmail" ? { bcc: input.bcc } : {}),
+      from: a.email, to: input.to, cc: input.cc, ...(keepBcc ? { bcc: input.bcc } : {}),
       subject: input.subject, text: input.body, html: input.html,
       inReplyTo: input.inReplyTo, references: input.references || input.inReplyTo,
       icalEvent: await calendarMime(a, input), attachments: await mimeAttachments(a.id, input.attachments),
     }).compile();
-    message.keepBcc = a.provider === "gmail";
+    message.keepBcc = keepBcc;
     const signal = AbortSignal.timeout(60000);
     const source = message.createReadStream();
     const abort = () => source.destroy(new Error("Attachment preparation timed out."));
@@ -1281,6 +1587,21 @@ async function sendReferenced(a: StoredAccount, input: SendInput) {
             headers: { "Content-Type": "application/json" }, data, timeout: 60000, retry: false });
           accepted = true;
         } finally { data.destroy(); }
+      } else if (a.provider === "microsoft") {
+        // Microsoft Graph MIME sendMail accepts up to 4 MiB base64 payload (~3 MiB raw MIME).
+        if (Math.ceil(spool.size / 3) * 4 > 4 * 1024 * 1024)
+          throw new AttachmentPreflightError("Microsoft send supports messages up to 3 MiB with attachments.");
+        const chunks: Buffer[] = [];
+        for await (const chunk of uploadBytes(spool.id)) chunks.push(chunk);
+        const body = Buffer.concat(chunks).toString("base64");
+        submitted = true;
+        await microsoftGraphRequest(a, "/v1.0/me/sendMail", {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body,
+          timeout: 60000,
+        });
+        accepted = true;
       } else {
         const transport = smtp(a);
         const raw = Readable.from(uploadBytes(spool.id));
@@ -1376,4 +1697,38 @@ export async function recoverImapMetadata(a: StoredAccount, remoteId: string, me
     { name: "Reply-To", value: addresses(env?.replyTo) },
     { name: "In-Reply-To", value: env?.inReplyTo }, { name: "References", value: Array.isArray(references) ? references.join(" ") : references },
     { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date || (received ? new Date(received).toUTCString() : undefined) }], files, !message.flags?.has("\\Seen"));
+}
+export async function recoverMicrosoftMetadata(a: StoredAccount, item: GraphMessageSummary) {
+  const files: MailAttachment[] = [];
+  if (item.hasAttachments) {
+    const result = await microsoftGraphJson<{ value?: { id?: string; name?: string; contentType?: string; size?: number; isInline?: boolean }[] }>(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(item.id)}/attachments?$select=id,name,contentType,size,isInline&$top=128`,
+    );
+    for (const att of (result.value || []).slice(0, 128)) {
+      if (!att.id || !att.name || att.isInline) continue;
+      files.push({
+        id: createHash("sha256").update(`${a.id}:${item.id}:microsoft:${att.id}`).digest("hex"),
+        filename: att.name.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 255),
+        contentType: att.contentType || "application/octet-stream",
+        size: typeof att.size === "number" ? att.size : 0,
+        remotePart: att.id,
+        unavailable: true,
+      });
+    }
+  }
+  const headers = [
+    { name: "From", value: graphRecipients(item.from) },
+    { name: "To", value: graphRecipients(item.toRecipients) },
+    { name: "Cc", value: graphRecipients(item.ccRecipients) },
+    { name: "Reply-To", value: graphRecipients(item.replyTo) },
+    { name: "Subject", value: item.subject },
+    { name: "Message-ID", value: item.internetMessageId },
+    { name: "Date", value: item.receivedDateTime },
+  ];
+  return {
+    ...(await metadataIncoming(a, item.id, headers, files, !item.isRead, graphReceivedMs(item.receivedDateTime))),
+    threadId: item.conversationId || undefined,
+    labelIds: ["INBOX"],
+  };
 }

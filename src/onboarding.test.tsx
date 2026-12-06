@@ -37,7 +37,7 @@ const settings = (googleConfigured: boolean, desktop?: unknown, googleSignInOnDe
     }
   }
 };
-const form = (provider: Exclude<Provider, "gmail">, busy = false) => renderToStaticMarkup(
+const form = (provider: Exclude<Provider, "gmail" | "microsoft">, busy = false) => renderToStaticMarkup(
   <ConnectDialog provider={provider} busy={busy} onClose={() => {}} onConnect={async () => {}} />,
 );
 
@@ -392,3 +392,39 @@ test("fallback warning collapses across mail and Settings and remains reopenable
   assert.ok(container.querySelector('.list-pane .credential-fallback-notice[role="alert"]'));
   assert.ok(api.calls.every((call) => ["GET /api/bootstrap", "GET /api/state", "GET /api/workspace", "GET /api/outbox"].includes(call)), "No account or provider mutation");
 }));
+
+test("unconfigured Microsoft sign-in is not offered and shows Entra setup instructions", () => {
+  const html = settings(false);
+  assert.doesNotMatch(html, /<button class="action">Continue with Microsoft/);
+  assert.match(html, /Microsoft Entra/);
+  assert.match(html, /\/api\/oauth\/microsoft\/callback/);
+});
+
+test("configured Microsoft sign-in is offered and failed Microsoft account offers reconnect", () => {
+  const html = renderToStaticMarkup(
+    <SettingsPage
+      state={{
+        ...state,
+        microsoftConfigured: true,
+        microsoftClientId: "ms-client-id",
+        accounts: [{ id: "ms-1", email: "user@contoso.test", provider: "microsoft", error: "Token revoked" }],
+      }}
+      busy={false}
+      api={async <T,>() => ({} as T)}
+      perform={async () => {}}
+      onConnectAccount={() => {}}
+      onNotice={() => {}}
+      windowSide="left"
+      onWindowSide={() => {}}
+      interaction={defaults}
+      onInteraction={() => {}}
+      section="accounts"
+      appearance={defaultAppearance}
+      scheme="dark"
+      onAppearance={() => true}
+    />,
+  );
+  assert.match(html, /Continue with Microsoft/);
+  assert.match(html, /Reconnect with Microsoft/);
+  assert.ok(!html.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
+});

@@ -1937,7 +1937,7 @@ export function App() {
         {connecting === "choose" ? (
           <Dialog title="Connect account" onClose={() => setConnecting(null)}>
             <p className="dialog-copy">Choose your email provider.</p>
-            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} busy={composeBusy} onChoose={setConnecting} />
+            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} microsoftConfigured={state.microsoftConfigured} busy={composeBusy} onChoose={setConnecting} />
           </Dialog>
         ) : connecting && (
           <ConnectDialog

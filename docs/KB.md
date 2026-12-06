@@ -78,6 +78,14 @@ stays local and uses the existing single-message Undo receipt. Provider
 actions use account-bound batch results; an unknown result is shown without
 an automatic retry.
 
+## Native Outlook and Microsoft 365 sign-in
+
+Emc² supports personal Outlook (`consumers`), Microsoft 365 work or school (`organizations` or a specific tenant GUID/domain), or both (`common`, default) through Microsoft delegated OAuth (PKCE S256) and Microsoft Graph v1.0 mail operations (`server/microsoft-api.ts`, `providers.microsoft` in `server/providers.ts`, `/api/oauth/microsoft/*` in `server/index.ts`, and [ADR 0207](adr/0207-microsoft-outlook-oauth-and-graph.md)). Delegated scopes are `offline_access`, `openid`, `User.Read`, `Mail.ReadWrite`, and `Mail.Send`. Access and refresh tokens (including rotated refresh tokens and tenant ID) are stored in the existing encrypted `account` store (`server/store.ts`).
+
+OAuth cancellation, invalid/expired state, revocation (`invalid_grant`), Conditional Access (`AADSTS53003`/`AADSTS53000`), tenant restrictions (`AADSTS50020`), and admin-consent requirements (`AADSTS90094`/`consent_required`) map to fixed product messages without exposing credentials. Inbox sync follows validated `https://graph.microsoft.com/v1.0/` `@odata.nextLink` pagination and preserves partial batches before surfacing failures. Read/unread, batch read-state (`/$batch`), archive/inbox/trash moves, sent mail, search, attachment downloads, and send operate strictly on the target account and keep existing `Outbox` duplicate-protection behavior.
+
+Synthetic checks (`server/microsoft.test.ts`, `desktop/navigation.test.ts`, `src/onboarding.test.tsx`) use mocked OAuth and Microsoft Graph responses. Live personal Outlook and Microsoft 365 tenant sign-in, sync, and send require a separate authorized test-tenant check before claiming live-provider proof.
+
 ## Workspace save failures
 
 Explicit HTTP 4xx rejections keep the assistant access form editable and display the

@@ -8,6 +8,7 @@ import type { gmail_v1 } from "./google-api.js";
 import type { Mail, MailAttachment } from "../shared/types.js";
 import { ATTACHMENT_BYTES } from "../shared/attachments.js";
 import { gmail, gmailMetadataFields, imap, imapOperation } from "./providers.js";
+import { microsoftGraphJson, microsoftGraphRequest } from "./microsoft-api.js";
 import { type StoredAccount, uploadBytes, eraseUpload, account, get } from "./store.js";
 import { storeAttachmentBytes } from "./attachment-bytes.js";
 
@@ -85,6 +86,33 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
     const body = response.data as unknown as Readable;
     close = () => body.destroy();
     source = gmailAttachmentBytes(body, signal);
+  } else if (a.provider === "microsoft") {
+    const meta = await microsoftGraphJson<{ id?: string; internetMessageId?: string }>(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}?$select=id,internetMessageId`,
+      { signal },
+    );
+    if (meta.id !== mail.remoteId || (mail.messageId && meta.internetMessageId && meta.internetMessageId !== mail.messageId))
+      throw new Error("Email identity changed.");
+    const list = await microsoftGraphJson<{ value?: { id?: string; name?: string; size?: number }[] }>(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}/attachments?$select=id,name,size&$top=128`,
+      { signal },
+    );
+    const matches = (list.value || []).filter(
+      (att) =>
+        att.id &&
+        att.name?.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 255) === file.filename &&
+        (!file.remotePart || att.id === file.remotePart),
+    );
+    if (matches.length !== 1) throw new Error("Attachment part identity is ambiguous. Sync before downloading.");
+    assertDownloadIdentity(a, mail);
+    const bytes = await microsoftGraphRequest(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}/attachments/${encodeURIComponent(matches[0].id!)}/$value`,
+      { timeout: 60000, signal, maxBytes: ATTACHMENT_BYTES },
+    );
+    source = (async function* () { yield bytes; })();
   } else {
     const ids = /^(\d+):(\d+)$/.exec(mail.mailbox ? `${mail.mailbox.uidValidity}:${mail.mailbox.uid}` : mail.remoteId);
     if (!ids || (mail.archived && !mail.mailbox)) throw new Error("Mailbox identity unavailable. Sync before downloading.");

@@ -21,6 +21,9 @@ export function ConfigurationForm({
   busy,
   googleConfigured,
   googleClientId,
+  microsoftConfigured = false,
+  microsoftClientId = null,
+  microsoftTenantId = null,
   jevConfigured,
   jevProvider,
 }: {
@@ -29,6 +32,9 @@ export function ConfigurationForm({
   busy: boolean;
   googleConfigured: boolean;
   googleClientId: string | null;
+  microsoftConfigured?: boolean;
+  microsoftClientId?: string | null;
+  microsoftTenantId?: string | null;
   jevConfigured: boolean;
   jevProvider: JevProvider;
 }) {
@@ -45,6 +51,9 @@ export function ConfigurationForm({
           await api("/config", "POST", {
             googleClientId: data.get("googleClientId") || undefined,
             googleClientSecret: data.get("googleClientSecret") || undefined,
+            microsoftClientId: data.get("microsoftClientId") || undefined,
+            microsoftClientSecret: data.get("microsoftClientSecret") || undefined,
+            microsoftTenantId: data.get("microsoftTenantId") || undefined,
             jevApiKey: data.get("jevApiKey") || undefined,
             jevProvider: provider,
           });
@@ -79,6 +88,45 @@ export function ConfigurationForm({
         />
       </label>
       <StoredValue present={googleConfigured} />
+      <label>
+        Microsoft OAuth client ID
+        <input
+          name="microsoftClientId"
+          autoComplete="off"
+          placeholder={
+            microsoftClientId
+              ? "Leave blank to keep the saved ID"
+              : "Application (client) ID from Microsoft Entra"
+          }
+        />
+      </label>
+      <StoredValue present={!!microsoftClientId} value={microsoftClientId ?? undefined} />
+      <label>
+        Microsoft OAuth client secret (optional)
+        <input
+          name="microsoftClientSecret"
+          type="password"
+          autoComplete="new-password"
+          placeholder={
+            microsoftConfigured
+              ? "Leave blank to keep current secret or PKCE-only setup"
+              : "Optional for public desktop clients using PKCE"
+          }
+        />
+      </label>
+      <label>
+        Microsoft tenant (optional)
+        <input
+          name="microsoftTenantId"
+          autoComplete="off"
+          placeholder={
+            microsoftTenantId
+              ? "Leave blank to keep the saved tenant"
+              : "common (personal and work), organizations, consumers, or tenant ID"
+          }
+        />
+      </label>
+      <StoredValue present={!!microsoftTenantId} value={microsoftTenantId ?? undefined} />
       <div className="settings-provider-choice">
         <span id={providerId}>Decision model provider</span>
         <Segmented labelledBy={providerId} value={provider} disabled={() => busy} onChange={setProvider}
