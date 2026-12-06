@@ -3,6 +3,7 @@ import type { Account } from "../../shared/types";
 import type { InboxPreferences, InboxPreferencesChange } from "../inbox-preferences";
 import { accountLabel } from "../mail-ui";
 import type { SavedViewChoice } from "../saved-views";
+import { Dropdown } from "../ui/Dropdown";
 
 export type InboxSettingsProps = {
   value: InboxPreferences;
@@ -17,27 +18,23 @@ export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, a
 }) {
   const hintId = useId();
   const opening = value.startup.kind === "saved" ? value.startup.id : value.startup.kind;
-  const savedOptions = savedViews.filter(view => view.available || view.id === opening);
+  const savedOptions = savedViews.filter(view => view.available).map(view => ({ value: view.id, label: view.label }));
+  const unavailable = savedViews.find(view => view.id === opening);
   return <>
     <section>
       <h2>Startup</h2>
-      <div className="settings-group">
-        <label className="settings-row">
+      <div className="settings-group inbox-opening-view">
+        <div className="settings-row">
           <span>Opening view</span>
-          <select value={opening} aria-describedby={hintId} onChange={event => {
-            const choice = event.target.value;
-            if (choice === "inbox" || choice === "today") onChange(() => ({ startup: { kind: choice } }));
-            else if (savedViews.some(view => view.id === choice && view.available)) onChange(() => ({ startup: { kind: "saved", id: choice } }));
-          }}>
-            <option value="inbox">Inbox</option>
-            <option value="today">Today</option>
-            {value.startup.kind === "saved" && !savedOptions.some(view => view.id === opening) &&
-              <option value={opening} disabled>{savedViewsStatus === "loading" ? "Loading saved view…" : "Unavailable saved view"}</option>}
-            {savedOptions.length > 0 && <optgroup label="Saved views">{savedOptions.map(view =>
-              <option key={view.id} value={view.id} disabled={!view.available}>{view.available ? view.label : `${view.label} (unavailable)`}</option>)}
-            </optgroup>}
-          </select>
-        </label>
+          <Dropdown label="Opening view" describedBy={hintId} value={opening}
+            valueLabel={unavailable ? `${unavailable.label} (unavailable)` :
+              savedViewsStatus === "loading" ? "Loading saved view…" : "Unavailable saved view"}
+            options={[{ value: "inbox", label: "Inbox" }, { value: "today", label: "Today" }, ...savedOptions]}
+            onChange={choice => {
+              if (choice === "inbox" || choice === "today") onChange(() => ({ startup: { kind: choice } }));
+              else if (savedOptions.some(option => option.value === choice)) onChange(() => ({ startup: { kind: "saved", id: choice } }));
+            }} />
+        </div>
       </div>
       <p className="note" id={hintId}>Applies the next time you open Emc² on this device. If the view is unavailable, Inbox opens instead.</p>
     </section>

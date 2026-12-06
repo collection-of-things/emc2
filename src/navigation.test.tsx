@@ -3923,6 +3923,14 @@ const setSelect = async (app: Awaited<ReturnType<typeof mount>>, select: HTMLSel
   await act(async () => { select.value = value; select.dispatchEvent(new app.window.Event("change", { bubbles: true })); });
 };
 
+const chooseOpeningView = async (app: Awaited<ReturnType<typeof mount>>, label: string) => {
+  await app.click(app.button("Opening view"));
+  const option = [...app.container.querySelectorAll<HTMLElement>('.settings-column [role="option"]')]
+    .find(option => option.textContent === label);
+  assert.ok(option, `opening view option ${label}`);
+  await app.click(option);
+};
+
 test("Inbox settings persist a saved startup view as the initial history entry and explain deletion on restart", async () => {
   const start = await mount(false, undefined, {}, [], undefined, true, startupViews);
   let prefs = "";
@@ -3930,8 +3938,7 @@ test("Inbox settings persist a saved startup view as the initial history entry a
     assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "actions");
     await start.click(start.button("Settings"));
     await start.click(start.button("Inbox"));
-    const select = start.container.querySelector<HTMLSelectElement>(".settings-column select")!;
-    await setSelect(start, select, startupViews[0].id);
+    await chooseOpeningView(start, startupViews[0].name);
     prefs = start.storage.getItem(inboxPreferencesKey)!;
     assert.deepEqual(JSON.parse(prefs).startup, { kind: "saved", id: startupViews[0].id });
     await start.click(start.button("Close settings"));
@@ -3956,9 +3963,8 @@ test("Inbox settings persist a saved startup view as the initial history entry a
     assert.match(deleted.container.textContent!, /Opened Inbox because the saved startup view no longer exists/);
     await deleted.click(deleted.button("Settings"));
     await deleted.click(deleted.button("Inbox"));
-    const select = deleted.container.querySelector<HTMLSelectElement>(".settings-column select")!;
-    assert.equal(select.selectedOptions[0].textContent, "Unavailable saved view");
-    await setSelect(deleted, select, "inbox");
+    assert.equal(deleted.button("Opening view").textContent, "Unavailable saved view");
+    await chooseOpeningView(deleted, "Inbox");
     assert.deepEqual(JSON.parse(deleted.storage.getItem(inboxPreferencesKey)!).startup, { kind: "inbox" });
     prefs = deleted.storage.getItem(inboxPreferencesKey)!;
   } finally { await deleted.close(); }
@@ -4025,12 +4031,11 @@ test("changing the opening view preserves another tab's saved pins and account e
   try {
     await app.click(app.button("Settings"));
     await app.click(app.button("Inbox"));
-    const select = app.container.querySelector<HTMLSelectElement>(".settings-column select")!;
     const otherTab: InboxPreferences = {
       startup: { kind: "today" }, pinned: [startupViews[0].id], excludedAccounts: ["b"],
     };
     app.storage.setItem(inboxPreferencesKey, JSON.stringify(otherTab));
-    await setSelect(app, select, "inbox");
+    await chooseOpeningView(app, "Inbox");
     assert.deepEqual(JSON.parse(app.storage.getItem(inboxPreferencesKey)!), { ...otherTab, startup: { kind: "inbox" } });
   } finally { await app.close(); }
 });

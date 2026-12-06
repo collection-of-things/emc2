@@ -518,6 +518,9 @@
 .settings-agent-link small { display: block; margin-top: 4px; color: var(--text-2); font-size: calc(12px * var(--text-scale, 1)); font-weight: 400; }
 /* Groups are soft cards holding rows, with hairlines inset from both edges. */
 .settings .settings-group { background: color-mix(in srgb, var(--text) 3%, transparent); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.settings .inbox-opening-view { overflow: visible; }
+.inbox-opening-view .dropdown { width: min(55%, 16rem); }
+.inbox-opening-view .dropdown-menu { max-height: 240px; overflow-y: auto; }
 .settings .settings-group > * { margin-left: 16px; margin-right: 16px; }
 .settings-group .empty-state.compact { width: auto; }
 .settings .settings-group + .settings-group { margin-top: 20px; }
