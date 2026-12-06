@@ -851,14 +851,12 @@ export const providers: Record<
           const settled = await Promise.allSettled(fresh.slice(offset, offset + 2).map(async (item): Promise<Incoming> => {
             let raw: Buffer;
             try {
-              raw = await syncOperation(a.provider, "read", () =>
-                microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit }),
-              );
+              raw = await microsoftGraphRequest(a, `/v1.0/me/messages/${encodeURIComponent(item.id)}/$value`, { maxBytes: rawMailLimit });
             } catch (error) {
               if (error instanceof Error && /byte limit|exceeded/i.test(error.message)) {
-                return recoverMicrosoftMetadata(a, item);
+                return syncOperation(a.provider, "parse", () => recoverMicrosoftMetadata(a, item));
               }
-              throw error;
+              throw syncError(error, a.provider, "read");
             }
             const parsed = await syncOperation(a.provider, "parse", () =>
               parse(a, item.id, raw, !item.isRead, graphReceivedMs(item.receivedDateTime)),
