@@ -37,6 +37,7 @@ export function FolderPicker({ api, accountId, mode, current, favorites, busy, o
   if (load.phase === "failed") return <p className="note" role="alert">Folders are unavailable: {load.message}</p>;
   const query = filter.trim().toLocaleLowerCase();
   const rows = folderTree(load.list.folders).filter(({ folder }) => !query || folder.path.toLocaleLowerCase().includes(query));
+  const shown = new Set(rows.map(({ folder }) => folder.path));
   const isCurrent = (folder: ImapFolder) => folder.path === current || (folder.role === "inbox" && current?.toUpperCase() === "INBOX");
   const usable = (folder: ImapFolder) => mode === "move" ? folder.destination && !isCurrent(folder) : folder.browsable || folder.role === "inbox";
   const reason = (folder: ImapFolder) => !folder.selectable ? "Contains folders only"
@@ -51,10 +52,12 @@ export function FolderPicker({ api, accountId, mode, current, favorites, busy, o
         {rows.map(({ folder, depth }) => {
           const why = reason(folder);
           const pinned = favorites.some((item) => item.path === folder.path);
+          // Rows whose parent is filtered out or unlisted name it, so equal leaf names stay distinct.
+          const context = folder.parent && !shown.has(folder.parent) ? folder.parent : undefined;
           return <li key={folder.path} style={{ paddingInlineStart: `${depth * 16}px` }}>
             <button type="button" className="folder-option" disabled={busy || !!why} onClick={() => onPick(folder)}>
               <Folder color="currentColor" size={16} />
-              <span className="folder-name"><Redact text={folder.name} /></span>
+              <span className="folder-name"><Redact text={folder.name} />{context && <span className="folder-parent"> in <Redact text={context} /></span>}</span>
               {folder.role && <span className="folder-role">{roleNames[folder.role]}</span>}
               {why && <span className="folder-reason">{why}</span>}
             </button>

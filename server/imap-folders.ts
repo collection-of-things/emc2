@@ -25,7 +25,10 @@ export const folderPathSchema = z.string().min(1).max(1024).refine((path) => !/[
 // Roles come only from flags the server declares: ImapFlow's specialUse also
 // guesses from localized names. A flag on several folders names none of them.
 export function imapFolders(listed: ListResponse[]): ImapFolder[] {
-  const existing = listed.filter((folder) => folder.path && ![...folder.flags].some((flag) => flag.toLowerCase() === "\\nonexistent"));
+  // A \NonExistent parent of listed folders stays as a container (RFC 5258).
+  const gone = (folder: ListResponse) => [...folder.flags].some((flag) => flag.toLowerCase() === "\\nonexistent");
+  const parents = new Set(listed.map((folder) => folder.parentPath));
+  const existing = listed.filter((folder) => folder.path && (!gone(folder) || parents.has(folder.path)));
   const declared = (folder: ListResponse) => [...folder.flags].map((flag) => roleFlags[flag.toLowerCase()]).filter(Boolean);
   const counts = new Map<ImapFolderRole, number>();
   for (const folder of existing) for (const role of new Set(declared(folder))) counts.set(role, (counts.get(role) || 0) + 1);
@@ -33,7 +36,7 @@ export function imapFolders(listed: ListResponse[]): ImapFolder[] {
     const unique = declared(folder).filter((role) => counts.get(role) === 1);
     const role = isInbox(folder.path) ? "inbox" : unique.length === 1 ? unique[0] : undefined;
     const ambiguous = !isInbox(folder.path) && declared(folder).length > 0 && !role;
-    const selectable = ![...folder.flags].some((flag) => flag.toLowerCase() === "\\noselect");
+    const selectable = !gone(folder) && ![...folder.flags].some((flag) => flag.toLowerCase() === "\\noselect");
     return {
       path: folder.path,
       name: folder.name || folder.path,

@@ -81,6 +81,7 @@ test("folder roles come only from declared flags and paths stay the identity", (
     listed("INBOX", []), listed("Gesendet", [], "\\Sent"), listed("Entwürfe", ["\\Drafts"]), listed("Papierkorb", ["\\Trash"]),
     listed("Kunden", ["\\Noselect", "\\HasChildren"]), listed("Kunden/Projekte", []), listed("Privat/Projekte", []),
     listed("Alt", ["\\Archive"]), listed("Alt 2", ["\\Archive"]), listed("Gone", ["\\NonExistent"]),
+    listed("Clients", ["\\NonExistent", "\\HasChildren"]), listed("Clients/Projekte", []),
   ]);
   assert.deepEqual(folders.map(({ path, role, selectable, browsable, destination, parent }) => [path, role, parent, selectable, browsable, destination]), [
     ["INBOX", "inbox", undefined, true, false, true],
@@ -94,6 +95,9 @@ test("folder roles come only from declared flags and paths stay the identity", (
     // Two folders claiming Archive name neither, and neither is offered.
     ["Alt", undefined, undefined, true, false, false],
     ["Alt 2", undefined, undefined, true, false, false],
+    // A \NonExistent parent is kept as a container for its children.
+    ["Clients", undefined, undefined, false, false, false],
+    ["Clients/Projekte", undefined, "Clients", true, true, true],
   ]);
 });
 

@@ -239,6 +239,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.folder-parent { color: var(--text-3); }
 .folder-role, .folder-reason {
   flex-shrink: 0;
   color: var(--text-3);
