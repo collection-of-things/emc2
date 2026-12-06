@@ -143,7 +143,8 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
     saved = await storeAttachmentBytes(a.id, file.filename, file.contentType, source, signal);
     if (!file.sizeIsEstimate && saved.size !== file.size) throw new Error("Attachment size changed.");
     if (file.sourceIndex !== undefined) {
-      const hash = createHash("sha256").update(`${a.id}:${mail.remoteId}:${file.sourceIndex}:`);
+      const hashRemoteId = mail.id.startsWith(`${a.id}:`) ? mail.id.slice(a.id.length + 1) : mail.remoteId;
+      const hash = createHash("sha256").update(`${a.id}:${hashRemoteId}:${file.sourceIndex}:`);
       for await (const bytes of uploadBytes(saved.id)) hash.update(bytes);
       if (hash.digest("hex") !== file.id) throw new Error("Attachment identity changed.");
     }
