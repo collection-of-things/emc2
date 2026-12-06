@@ -225,6 +225,8 @@ export function App() {
   const [railActions, setRailActions] = useState<HTMLElement | null>(null);
   const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || folderDialog || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail || reminderEditor);
   const navigationBlocked = settings || !!compose || toolbarBlocked;
+  const excludedFromInbox = (location: Pick<MailLocation, "view" | "accountFilter">, mail: Mail) =>
+    location.view === "inbox" && location.accountFilter === "all" && inboxPreferences.excludedAccounts.includes(mail.accountId);
   const navigate = (patch: Partial<MailLocation>, search = false) => {
     if (toolbarBlocked) return false;
     if (compose) { leaveCompose({ type: "visit", patch, search }); return false; }
@@ -242,17 +244,18 @@ export function App() {
     navigation.travel(direction, (target) => {
       const accountExists = target.accountFilter === "all" ||
         state.accounts.some((account) => account.id === target.accountFilter);
-      const mailExists = state.messages.some((mail) => mail.id === target.selectedId &&
-        state.accounts.some((account) => account.id === mail.accountId));
-      const mail = state.messages.find((mail) => mail.id === target.selectedId);
-      if (target.opened && mailExists && mail) markRead(mail);
-      if (restoreFocus && target.opened !== opened) {
-        readerFocusPending.current = target.opened && mailExists;
-        listFocusPending.current = !target.opened && opened;
+      const mail = state.messages.find((mail) => mail.id === target.selectedId &&
+        state.accounts.some((account) => account.id === mail.accountId) &&
+        !excludedFromInbox({ ...target, accountFilter: accountExists ? target.accountFilter : "all" }, mail));
+      const opensReader = target.opened && !!mail;
+      if (opensReader && mail) markRead(mail);
+      if (restoreFocus && opensReader !== opened) {
+        readerFocusPending.current = opensReader;
+        listFocusPending.current = !opensReader;
       }
       setSearching(!!target.query);
       return { ...target, accountFilter: accountExists ? target.accountFilter : "all",
-        selectedId: mailExists ? target.selectedId : null, opened: target.opened && mailExists };
+        selectedId: mail ? target.selectedId : null, opened: opensReader };
     });
   };
   useEffect(() => {
@@ -795,9 +798,15 @@ export function App() {
 >>>>>>> 51924da (feat: add Inbox startup and pinned saved views)
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
+  const openMessage = opened ? state.messages.find((m) => m.id === selectedId &&
+    state.accounts.some((account) => account.id === m.accountId)) : undefined;
+  const readerExcluded = !!openMessage && excludedFromInbox(navigation.location, openMessage);
+  useEffect(() => {
+    if (readerExcluded) navigation.update(current => current.selectedId === selectedId
+      ? { ...current, selectedId: null, opened: false } : current);
+  }, [readerExcluded, selectedId, navigation]);
   const selected = opened
-    ? state.messages.find((m) => m.id === selectedId &&
-        state.accounts.some((account) => account.id === m.accountId))
+    ? readerExcluded ? undefined : openMessage
     : filtered.find((m) => m.id === selectedId) || filtered[0];
   const accountOf = (m: Mail) =>
     state.accounts.find((a) => a.id === m.accountId);

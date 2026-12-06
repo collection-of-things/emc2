@@ -4020,6 +4020,29 @@ test("on the phone, masked saved pins can be opened, reordered and removed, and 
   } finally { await app.close(); }
 });
 
+test("excluding an open email's account closes the unified Inbox reader even through Settings history", async () => {
+  const app = await mount();
+  try {
+    await app.open("b:1");
+    assert.equal(app.title(), "Gamma");
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Inbox"));
+    const account = [...app.container.querySelectorAll<HTMLInputElement>('.settings-column input[type="checkbox"]')][1];
+    await app.click(account);
+    await app.click(app.button("Close settings"));
+    assert.equal(app.title(), undefined);
+    assert.equal(app.container.querySelector('[id="mail-b:1"]'), null);
+    await app.click(app.back());
+    await app.click(app.back());
+    await app.click(app.back());
+    assert.equal(app.container.querySelector(".settings"), null);
+    assert.equal(app.title(), undefined);
+    await app.click(app.account("second@example.com"));
+    await app.open("b:1");
+    assert.equal(app.title(), "Gamma");
+  } finally { await app.close(); }
+});
+
 test("unified Inbox reader traversal excludes secondary accounts without hiding them in All cached", async () => {
   const app = await mount(false, (_state, storage) => storage.setItem(inboxPreferencesKey, JSON.stringify({
     startup: { kind: "inbox" }, pinned: [], excludedAccounts: ["b"],
