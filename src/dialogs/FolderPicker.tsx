@@ -52,14 +52,14 @@ export function FolderPicker({ api, accountId, mode, current, favorites, busy, o
           const why = reason(folder);
           const pinned = favorites.some((item) => item.path === folder.path);
           return <li key={folder.path} style={{ paddingInlineStart: `${depth * 16}px` }}>
-            <button type="button" className="folder-option" disabled={busy || !!why} title={folder.path} onClick={() => onPick(folder)}>
+            <button type="button" className="folder-option" disabled={busy || !!why} onClick={() => onPick(folder)}>
               <Folder color="currentColor" size={16} />
               <span className="folder-name"><Redact text={folder.name} /></span>
               {folder.role && <span className="folder-role">{roleNames[folder.role]}</span>}
               {why && <span className="folder-reason">{why}</span>}
             </button>
             {onFavorite && folder.browsable && <button type="button" className="folder-favorite" aria-pressed={pinned} disabled={busy}
-              aria-label={`${pinned ? "Unpin" : "Pin"} ${folder.path}`} title={pinned ? "Unpin from sidebar" : "Pin to sidebar"} onClick={() => onFavorite(folder)}>
+              aria-label={pinned ? "Unpin from sidebar" : "Pin to sidebar"} title={pinned ? "Unpin from sidebar" : "Pin to sidebar"} onClick={() => onFavorite(folder)}>
               <Star color="currentColor" size={14} />
             </button>}
           </li>;

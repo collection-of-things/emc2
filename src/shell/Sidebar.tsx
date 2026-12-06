@@ -172,7 +172,7 @@ export function Sidebar({
               </button>}
               {mail.folders?.accountId === account.id && <div className="sidebar-folders" role="group" aria-label="Folders">
                 {mail.folders.favorites.map((folder) => (
-                  <button key={folder.path} type="button" title={folder.path} disabled={mail.blocked}
+                  <button key={folder.path} type="button" disabled={mail.blocked}
                     className={mail.folders!.active === folder.path ? "active" : undefined} aria-current={mail.folders!.active === folder.path ? "page" : undefined}
                     onClick={() => mail.folders!.onOpen(folder.path)}>
                     <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={folder.name} /></span>

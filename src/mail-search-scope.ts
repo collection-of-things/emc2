@@ -7,7 +7,7 @@ import { collectPrivateNames, redactPrivateText } from "./privacy";
 export function mailSearchScope(location: MailLocation, accounts: Account[], label: MailLabel | undefined, privacy: boolean, includesDrafts: boolean, names: readonly string[] = collectPrivateNames(accounts)) {
   const index = accounts.findIndex(account => account.id === location.accountFilter);
   return [
-    location.folder ? `Cached folder ${location.folder}` : `Cached ${viewNames[location.view]}`,
+    location.folder ? `Cached folder ${privacy ? redactPrivateText(location.folder, names) : location.folder}` : `Cached ${viewNames[location.view]}`,
     location.accountFilter === "all" ? "All accounts" : index < 0 ? "Unavailable account" : accountLabel(accounts[index], index, privacy, accounts),
     location.readFilter === "unread" ? "Unread" : "All read states",
     location.relevanceFilter === "all" ? "All relevance" : `${({ "1": "Low", "2": "Medium", "3": "High" })[location.relevanceFilter]} relevance`,
