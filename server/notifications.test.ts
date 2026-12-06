@@ -32,7 +32,8 @@ test("a background sync reports new unread mail once per run", async (t) => {
   process.env.TYPESAFE_API_KEY = "";
   process.env.OPENAI_API_KEY = "";
   const { startServer } = await import("./index.js");
-  const { put } = await import("./store.js");
+  const { get, put, remove } = await import("./store.js");
+  const { runAgentAutomations } = await import("./agent-provider.js");
   const { providers } = await import("./providers.js");
   const { updateMessage } = await import("./mail-actions.js");
   const account = (id: string): StoredAccount => ({
@@ -246,6 +247,24 @@ test("a background sync reports new unread mail once per run", async (t) => {
       offline = true;
       assert.equal((await sync()).errors.length, 2);
       assert.equal((await snapshot()).unreadArrivals, 308);
+    });
+    await t.test("a muted arrival still reaches enabled reply automation", async () => {
+      const agentId = "synthetic-agent";
+      put("agent", agentId, { id: agentId, name: "Synthetic agent", accountIds: [second.id], tools: ["read_email", "propose_draft"], token: "synthetic-token", createdAt: 1 });
+      put("agentAutomation", agentId, { agentId, enabled: true, scope: "all", instruction: "", dailyLimit: 5, revision: "synthetic-revision" });
+      put("notificationPolicy", second.id, { ...defaultNotificationPolicy, mode: "off" });
+      offline = false;
+      inbox.push(mail(second, "muted-automation"));
+      const before = notifications.length;
+      try {
+        assert.deepEqual((await sync()).errors, []);
+        await runAgentAutomations([]);
+        assert.equal(notifications.length, before);
+        assert.equal(get("agentAutomation", agentId)?.lastResult, "Save a provider key to run automatically.");
+      } finally {
+        remove("agentAutomation", agentId);
+        remove("agent", agentId);
+      }
     });
   } finally {
     await new Promise<void>((resolve, reject) =>

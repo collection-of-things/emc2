@@ -241,8 +241,6 @@ mountCalendar(app);
 mountOffers(app);
 mountInvitations(app);
 mountAgentProvider(app, { changed: () => desktopEvents.emit("mail-changed") });
-// Assistants the user switched on prepare replies for new mail, for review only.
-desktopEvents.on("new-mail", (_count: number, messages: NotificationMail[]) => { void runAgentAutomations(messages.map((mail) => mail.id)); });
 mountContacts(app);
 mountSavedViews(app);
 mountAutoLabels(app, () => desktopEvents.emit("mail-changed"));
@@ -771,6 +769,7 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
     return syncRun;
   }
   const newUnread: NotificationMail[] = [];
+  const automationArrivals: string[] = [];
   syncRun = runMailWork(async () => {
     // Report syncing only once the run holds the mail queue, so a sync queued
     // behind other mail work does not disable mail actions while it waits.
@@ -786,7 +785,10 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
           const a = all("account").find((a) => a.id === id);
           if (!a) continue;
           activeAccounts.add(id);
-          active.set(id, syncAccount(a, errors, (messages) => { newUnread.push(...messages); })
+          active.set(id, syncAccount(a, errors, (messages, ids) => {
+            newUnread.push(...messages);
+            automationArrivals.push(...ids);
+          })
             .catch((error) => {
               const failure = syncError(error, a.provider, "sync");
               const message = `${a.email}: ${failure.message}`;
@@ -812,6 +814,7 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
       for (const mail of newUnread) mailArrivals.push({ sequence: ++unreadArrivals, mail });
       mailArrivals = mailArrivals.slice(-1000);
       desktopEvents.emit("mail-changed");
+      if (automationArrivals.length) void runAgentAutomations(automationArrivals);
       if (newUnread.length) desktopEvents.emit("new-mail", newUnread.length, newUnread);
     }
   });
@@ -821,7 +824,7 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
 async function syncAccount(
   a: StoredAccount,
   errors: string[],
-  onNewUnread: (messages: NotificationMail[]) => void,
+  onNewUnread: (messages: NotificationMail[], ids: string[]) => void,
 ) {
   const currentAccount = () => all("account").find((current) => sameImapAccount(current, a));
   const existing = await syncMailCache(a.id);
@@ -995,13 +998,15 @@ async function syncAccount(
       const policy = get("notificationPolicy", a.id) ?? defaultNotificationPolicy;
       const eligible = notificationEligibility(policy, Date.now());
       const currentRules = policy.mode === "attention" ? all("rule") : rules;
+      const ids: string[] = [];
       const arrived = [...fresh].flatMap((id) => {
         const mail = get("mail", id);
-        return mail?.accountId === a.id && mail.unread && !mail.handled && eligible(mail,
-          () => protectCorrespondent(inboxTab(mail, currentRules), mail, known, currentRules) === "primary")
+        if (mail?.accountId !== a.id || !mail.unread || mail.handled) return [];
+        ids.push(id);
+        return eligible(mail, () => protectCorrespondent(inboxTab(mail, currentRules), mail, known, currentRules) === "primary")
           ? [notificationMail(mail)] : [];
       });
-      if (arrived.length) onNewUnread(arrived);
+      if (ids.length) onNewUnread(arrived, ids);
     }
   }
   const current = currentAccount();
