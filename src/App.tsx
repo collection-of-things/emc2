@@ -913,13 +913,15 @@ export function App() {
     readerFocusPending.current = true;
     openMail(mail);
   };
-  const jumpTo = (mail: Mail, visit = false) => {
-    const destination: Partial<MailLocation> = {
-      view: mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox", tab: tabOf(mail),
-      accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
-    };
-    if (!visit) { openMail(mail, destination); return; }
-    if (navigationBlocked || !navigate({ ...destination, selectedId: mail.id, opened: true })) return;
+  const mailDestination = (mail: Mail): Partial<MailLocation> => ({
+    view: mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox", tab: tabOf(mail),
+    accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
+  });
+  const jumpTo = (mail: Mail) => openMail(mail, mailDestination(mail));
+  const openReminderMail = (id: string) => {
+    if (navigationBlocked) return;
+    const mail = state.messages.find(item => item.id === id);
+    if (!mail || !navigate({ ...mailDestination(mail), selectedId: mail.id, opened: true })) return;
     readerFocusPending.current = true;
     markRead(mail);
   };
@@ -1707,7 +1709,7 @@ export function App() {
             <WaitingView reminders={reminders.filter(item => accountFilter === "all" || item.source.accountId === accountFilter)}
               messages={state.messages} accounts={state.accounts} loaded={loaded} now={reminderNow}
               onEdit={item => setReminderEditor({ item })}
-              onOpen={id => { const mail = state.messages.find(mail => mail.id === id); if (mail) jumpTo(mail, true); }} />
+              onOpen={openReminderMail} />
           </main>
         ) : view === "drafts" ? (
           <main className="drafts-pane" inert={!!compose}>
