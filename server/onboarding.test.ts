@@ -20,6 +20,7 @@ test("account onboarding keeps transport identities and Gmail mailbox semantics"
   const connections: ImapFlow[] = [];
   const transports: object[] = [];
   let validationFailure = false;
+  let outgoingFailure = false;
   let folders = [{ path: "[Gmail]/All Mail", specialUse: "\\All" }];
   const moves: unknown[][] = [];
   const appends: unknown[][] = [];
@@ -46,9 +47,13 @@ test("account onboarding keeps transport identities and Gmail mailbox semantics"
   t.mock.method(ImapFlow.prototype, "append", async (...args: unknown[]) => appends.push(args));
   t.mock.method(nodemailer, "createTransport", (options: object) => {
     transports.push(options);
-    return { verify: async () => true, sendMail: async () => { sends++; return { accepted: ["recipient@example.com"], rejected: [] }; } };
+    return { verify: async () => {
+      if (outgoingFailure) throw new Error("synthetic SMTP authentication failure");
+      return true;
+    }, sendMail: async () => { sends++; return { accepted: ["recipient@example.com"], rejected: [] }; } };
   });
-  t.mock.method(google.auth.OAuth2.prototype, "getToken", async () => ({ tokens: { refresh_token: "synthetic-refresh" } }));
+  let googleScope = "https://www.googleapis.com/auth/gmail.modify";
+  t.mock.method(google.auth.OAuth2.prototype, "getToken", async () => ({ tokens: { refresh_token: "synthetic-refresh", scope: googleScope } }));
   let googleEmail = "user@workspace.example";
   t.mock.method(google, "gmail", () => ({ users: { getProfile: async () => ({ data: { emailAddress: googleEmail } }), labels: { list: async () => ({ data: { labels: [] } }) } } }), {});
   const { startServer } = await import("./index.js");
@@ -60,16 +65,38 @@ test("account onboarding keeps transport identities and Gmail mailbox semantics"
     assert.ok(address && typeof address === "object");
     const base = `http://127.0.0.1:${address.port}`;
     const headers = { "X-Desktop-Token": "synthetic-desktop-token", "Content-Type": "application/json" };
-    const state = await (await fetch(`${base}/api/state`, { headers })).json() as { csrf: string };
+    const getState = async () => (await (await fetch(`${base}/api/state`, { headers })).json()) as { csrf: string; googleConfigured: boolean };
+    const state = await getState();
     const mutationHeaders = { ...headers, "X-CSRF-Token": state.csrf };
     const connect = (input: object, h: HeadersInit = mutationHeaders) => fetch(`${base}/api/accounts/imap`, {
       method: "POST", headers: h, body: JSON.stringify(input),
     });
     const gmailInput = { provider: "gmail-imap", email: googleEmail, password: "abcd efgh ijkl mnop" };
 
-    await t.test("Gmail and Workspace use fixed TLS hosts and normalize only Google grouping spaces", async () => {
-      const result = await connect(gmailInput);
-      assert.equal(result.status, 200, await result.text());
+    await t.test("Google OAuth requires both client configuration values", async () => {
+      assert.equal(state.googleConfigured, true);
+      const secret = process.env.GOOGLE_CLIENT_SECRET!;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+      try {
+        assert.equal((await getState()).googleConfigured, false);
+        const launch = await fetch(`${base}/api/oauth/google/start`, { method: "POST", headers: mutationHeaders, body: "{}" });
+        assert.equal(launch.status, 400);
+        assert.match(await launch.text(), /Save your Google client ID and secret/);
+        assert.equal(all("account").length, 0);
+      } finally {
+        process.env.GOOGLE_CLIENT_SECRET = secret;
+      }
+    });
+
+    await t.test("Gmail and Workspace app passwords work without OAuth and use fixed TLS hosts", async () => {
+      const secret = process.env.GOOGLE_CLIENT_SECRET!;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+      try {
+        const result = await connect(gmailInput);
+        assert.equal(result.status, 200, await result.text());
+      } finally {
+        process.env.GOOGLE_CLIENT_SECRET = secret;
+      }
       const stored = all("account")[0];
       assert.equal(stored.provider, "gmail-imap");
       assert.equal(stored.credentials.password, "abcdefghijklmnop");
@@ -177,6 +204,37 @@ test("account onboarding keeps transport identities and Gmail mailbox semantics"
       validationFailure = false;
       assert.deepEqual(all("account").find((a) => a.id === before.id), before);
     });
+    await t.test("a new custom-domain account is saved only after incoming and outgoing checks pass", async () => {
+      const input = { provider: "imap", email: "person@office.example", password: "synthetic-password", imapHost: "imap.office.example", smtpHost: "smtp.office.example", imapPort: 1993, smtpPort: 587 };
+      const saved = () => all("account").find((a) => a.email === input.email);
+      const count = transports.length;
+      validationFailure = true;
+      try {
+        const rejected = await connect(input);
+        assert.equal(rejected.status, 400);
+        assert.match(await rejected.text(), /synthetic authentication failure/);
+        assert.equal(saved(), undefined);
+        assert.equal(transports.length, count);
+      } finally {
+        validationFailure = false;
+      }
+      outgoingFailure = true;
+      try {
+        const rejected = await connect(input);
+        assert.equal(rejected.status, 400);
+        assert.match(await rejected.text(), /synthetic SMTP authentication failure/);
+        assert.equal(saved(), undefined);
+      } finally {
+        outgoingFailure = false;
+      }
+      const result = await connect(input);
+      assert.equal(result.status, 200, await result.text());
+      assert.equal(saved()?.provider, "imap");
+      assert.equal(saved()?.credentials.imapHost, input.imapHost);
+      assert.equal(saved()?.credentials.imapPort, input.imapPort);
+      assert.equal(saved()?.credentials.smtpHost, input.smtpHost);
+      assert.equal(saved()?.credentials.smtpPort, input.smtpPort);
+    });
     await t.test("Gmail Done moves to special-use All Mail and fails closed when unavailable", async () => {
       const stored = all("account").find((a) => a.provider === "gmail-imap")!;
       const mail = all("mail")[0];
@@ -217,6 +275,40 @@ test("account onboarding keeps transport identities and Gmail mailbox semantics"
       assert.equal(stored.credentials.username || stored.email, input.email);
       assert.equal(stored.credentials.imapHost, "imap.gmail.com");
       assert.equal(stored.credentials.smtpHost, "smtp.gmail.com");
+    });
+    await t.test("iCloud uses the preset for a known address", async () => {
+      const email = "person@ME.COM";
+      const result = await connect({ provider: "icloud", email, password: "synthetic-password" });
+      assert.equal(result.status, 200, await result.text());
+      const stored = all("account").find((a) => a.email === email)!;
+      assert.equal(stored.credentials.username, email);
+      assert.equal(stored.credentials.imapHost, "imap.mail.me.com");
+      assert.equal(stored.credentials.imapPort, 993);
+      assert.equal(stored.credentials.smtpHost, "smtp.mail.me.com");
+      assert.equal(stored.credentials.smtpPort, 587);
+    });
+    await t.test("new Gmail OAuth accounts require read and send permission", async () => {
+      googleEmail = "person@gmail.com";
+      const finish = async () => {
+        const launch = await (await fetch(`${base}/api/oauth/google/start`, { method: "POST", headers: mutationHeaders, body: "{}" })).json() as { url: string };
+        const initial = await fetch(`${base}${launch.url}`, { redirect: "manual" });
+        const location = new URL(initial.headers.get("location")!);
+        const cookie = initial.headers.get("set-cookie")!.split(";")[0];
+        return fetch(`${base}/api/oauth/google/callback?code=synthetic&state=${location.searchParams.get("state")}`, {
+          headers: { Cookie: cookie }, redirect: "manual",
+        });
+      };
+      const saved = () => all("account").find((a) => a.email === googleEmail);
+      const granted = googleScope;
+      googleScope = "https://www.googleapis.com/auth/gmail.readonly";
+      const rejected = await finish();
+      assert.equal(rejected.status, 400);
+      assert.match(await rejected.text(), /both read and send access/);
+      assert.equal(saved(), undefined);
+      googleScope = granted;
+      const result = await finish();
+      assert.equal(result.status, 200, await result.text());
+      assert.equal(saved()?.provider, "gmail");
     });
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

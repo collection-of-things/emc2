@@ -11,6 +11,8 @@ export function Dialog({
   actions,
   closeLabel = "Close dialog",
   initialFocus,
+  focusKey,
+  restoreFocusTo,
   style,
 }: {
   title: string;
@@ -21,6 +23,8 @@ export function Dialog({
   actions?: ReactNode;
   closeLabel?: string;
   initialFocus?: "close";
+  focusKey?: string;
+  restoreFocusTo?: HTMLElement | null;
   style?: CSSProperties;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -31,11 +35,7 @@ export function Dialog({
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    (
-      (initialFocus === "close" ? null : ref.current?.querySelector<HTMLElement>("input:not(:disabled):not([data-private-field]), select:not(:disabled), textarea:not(:disabled):not([data-private-field])")) ||
-      ref.current?.querySelector<HTMLElement>("button:not(:disabled)")
-    )?.focus();
+    const previous = restoreFocusTo ?? (document.activeElement as HTMLElement | null);
     const handler = (e: KeyboardEvent) => {
       const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(dialog => !dialog.closest("[inert]"));
       if (dialogs.at(-1) !== ref.current) return;
@@ -80,6 +80,12 @@ export function Dialog({
       if (previous?.isConnected && !previous.closest("[inert]")) previous.focus();
     };
   }, []);
+  useEffect(() => {
+    (
+      (initialFocus === "close" ? null : ref.current?.querySelector<HTMLElement>("input:not(:disabled):not([data-private-field]), select:not(:disabled), textarea:not(:disabled):not([data-private-field])")) ||
+      ref.current?.querySelector<HTMLElement>("button:not(:disabled)")
+    )?.focus();
+  }, [focusKey, initialFocus]);
   return (
     <div className={toolbarAccess ? "dialog-backdrop compose-backdrop" : "dialog-backdrop"}
       role="dialog" aria-modal={toolbarAccess ? undefined : true} aria-label={title} data-dialog-panel={className} ref={ref}>

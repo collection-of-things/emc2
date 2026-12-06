@@ -18,7 +18,6 @@ import type { ThemePreview } from "../themes";
 import type { InteractionPreferences } from "../interaction";
 import { accountLabel } from "../mail-ui";
 import { redactPrivateText } from "../privacy";
-import { ProviderChoices, type ImapProvider } from "../dialogs/ConnectDialog";
 import { ProviderIcon } from "../mail/Avatar";
 import { relevanceNames, tabName } from "../mail/format";
 import { AboutVersion } from "./AboutVersion";
@@ -93,7 +92,7 @@ export function SettingsPage({
   api: Api;
   onMailSettingsChanged?: () => Promise<unknown>;
   onViewAutoLabel?: (label: AutoLabel) => void;
-  onConnectAccount: (provider: ImapProvider) => void;
+  onConnectAccount: () => void;
   onNotice: (text: string) => void;
   onCopied?: (text: string) => void;
   onError?: (text: string) => void;
@@ -262,10 +261,7 @@ export function SettingsPage({
           ) : (
             <EmptyState compact icon={<AtSign size={17} />} title="No accounts connected." body="Connect an account below to sync mail into Emc²." />
           )}
-          <h2>Connect account</h2>
-          <div className="settings-group">
-            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} microsoftConfigured={state.microsoftConfigured} busy={busy} onChoose={onConnectAccount} />
-          </div>
+          <button className="button" type="button" disabled={busy} onClick={onConnectAccount}>Connect account</button>
         </section>}
         {section === "compose" && onComposePreferences && <section>
           <ComposeSettings accounts={state.accounts} value={state.composePreferences ?? emptyComposePreferences}
@@ -412,7 +408,7 @@ export function SettingsPage({
                     </code>
                   </li>
                   <li>
-                    Save the application (client) ID below (and tenant if restricting to one organization), then use Continue with Microsoft under Accounts.
+                    Save the application (client) ID below (and tenant if restricting to one organization), then open Connect account under Accounts and choose Continue with Microsoft.
                   </li>
                 </ol>
                 <a
