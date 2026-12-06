@@ -146,7 +146,7 @@ export function App() {
     }
   }, [settings]);
   const setSettingsSection = (settingsSection: MailLocation["settingsSection"]) => navigate({ settingsSection });
-  const setLabelFilter = (labelFilter: string) => navigation.update(current => ({ ...current, labelFilter }));
+  const setLabelFilter = (labelFilter: string) => navigation.update(current => ({ ...current, labelFilter, savedViewId: undefined }));
   const [labelMail, setLabelMail] = useState<Mail | null>(null);
   const [folderDialog, setFolderDialog] = useState<{ mode: "browse"; accountId: string } | { mode: "move"; mail: Mail } | null>(null);
   const folderFavorites = useFolderFavorites();
@@ -256,7 +256,7 @@ export function App() {
       }
       setSearching(!!target.query);
       return { ...target, accountFilter: accountExists ? target.accountFilter : "all",
-        selectedId: mail ? target.selectedId : null, opened: opensReader };
+        savedViewId: accountExists ? target.savedViewId : undefined, selectedId: mail ? target.selectedId : null, opened: opensReader };
     });
   };
   useEffect(() => {
@@ -961,7 +961,7 @@ export function App() {
   const mailDestination = (mail: Mail): Partial<MailLocation> => {
     const view = mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox";
     return { view, tab: tabOf(mail), accountFilter: view === "inbox" ? accountForInboxMail(mail) : "all",
-      folder: "", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all" };
+      folder: "", savedViewId: undefined, labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all" };
   };
   const jumpTo = (mail: Mail) => openMail(mail, mailDestination(mail));
   const openReminderMail = (id: string) => {
@@ -1615,8 +1615,10 @@ export function App() {
   const savedViews = useSavedViews({ api, active: ready && (palette || inboxSettingsOpen || inboxPreferences.pinned.length > 0 || startupView.kind === "saved"),
     refresh: palette || inboxSettingsOpen, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
     available: isSavedViewAvailable,
->>>>>>> 51924da (feat: add Inbox startup and pinned saved views)
-    onOpen: definition => { setSearching(!!definition.query); navigate({ ...definition, page: "mail", selectedId: null, opened: false }); },
+    onOpen: ({ id, definition }) => {
+      setSearching(!!definition.query);
+      navigate({ ...definition, folder: "", savedViewId: id, page: "mail", selectedId: null, opened: false });
+    },
     onError: setNotice,
   });
   useEffect(() => {
@@ -1624,7 +1626,7 @@ export function App() {
     startupResolved.current = true;
     const saved = savedViews.status === "ready" && savedViews.views.find(view => view.id === startupView.id);
     if (saved && isSavedViewAvailable(saved.definition)) {
-      if (navigation.initialize(saved.definition)) setSearching(!!saved.definition.query);
+      if (navigation.initialize({ ...saved.definition, savedViewId: saved.id })) setSearching(!!saved.definition.query);
     } else if (navigation.initialize({ view: "inbox" })) {
       setNotice(savedViews.status === "error" ? "Opened Inbox because saved views could not be loaded." : saved
         ? "Opened Inbox because the startup view’s account or label is no longer available."
@@ -1635,11 +1637,7 @@ export function App() {
     const choice = savedViews.choices.find(view => view.id === id);
     return choice ? [choice] : savedViews.status === "ready" ? [{ id, label: "Unavailable saved view", available: false }] : [];
   });
-  const activePin = pinnedViews.find(choice => {
-    const definition = savedViews.views.find(view => view.id === choice.id)?.definition;
-    return choice.available && definition && (Object.keys(definition) as (keyof SavedViewDefinition)[])
-      .every(key => definition[key] === navigation.location[key]);
-  })?.id;
+  const activePin = pinnedViews.find(choice => choice.available && choice.id === navigation.location.savedViewId)?.id;
   const commands: PaletteCommand[] = [
     ...savedViews.commands,
     { id: "undo-local", label: "Undo last action", group: "navigation", disabled: !lastUndo || composeBusy || syncing || toolbarBlocked || (!!lastUndo && mailBusy(lastUndo)),

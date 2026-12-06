@@ -55,7 +55,7 @@ export function useSavedViews({ api, active, refresh, location, privacy, availab
   api: Api; active: boolean; location: MailLocation; privacy: boolean;
   refresh: boolean;
   available: (definition: SavedViewDefinition) => boolean;
-  onOpen: (definition: SavedViewDefinition) => void; onError: (message: string) => void;
+  onOpen: (view: SavedView) => void; onError: (message: string) => void;
   edit: SavedViewEdit | null; setEdit: (edit: SavedViewEdit | null) => void;
 }) {
   const [views, setViews] = useState<SavedView[]>([]);
@@ -81,7 +81,7 @@ export function useSavedViews({ api, active, refresh, location, privacy, availab
   }));
   const open = (id: string) => {
     const saved = views.find(view => view.id === id);
-    if (saved && available(saved.definition)) onOpen(saved.definition);
+    if (saved && available(saved.definition)) onOpen(saved);
     else onError("The saved view, account or label is no longer available.");
   };
   const commands: PaletteCommand[] = [

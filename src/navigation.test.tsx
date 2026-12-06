@@ -3975,6 +3975,56 @@ test("Inbox settings persist a saved startup view as the initial history entry a
   } finally { await inbox.close(); }
 });
 
+const unifiedPin = savedViewSchema.parse({
+  ...startupViews[0], name: "Combined Focus",
+  definition: { ...startupViews[0].definition, accountFilter: "all", query: "", readFilter: "all", sort: "newest" },
+});
+
+const activeMailRow = (app: Awaited<ReturnType<typeof mount>>) =>
+  app.container.querySelector('[aria-label="Mail views"] button[aria-current="page"]')?.textContent?.trim();
+const inboxSidebarButton = (app: Awaited<ReturnType<typeof mount>>) =>
+  [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Mail views"] button')].find(button => button.textContent?.startsWith("Inbox"))!;
+
+test("plain Inbox and an equivalent pinned view highlight only the destination opened", async () => {
+  const app = await mount(false, (_state, storage) => storage.setItem(inboxPreferencesKey, JSON.stringify({
+    startup: { kind: "today" }, pinned: [unifiedPin.id], excludedAccounts: [],
+  })), {}, [], undefined, true, [unifiedPin]);
+  const inbox = inboxSidebarButton(app);
+  const activeInbox = () => assert.equal(inbox.getAttribute("aria-current"), "page");
+  try {
+    assert.equal(activeMailRow(app), undefined);
+    await app.click(inbox);
+    activeInbox();
+    await app.click(app.button(unifiedPin.name));
+    assert.equal(activeMailRow(app), unifiedPin.name);
+    await app.click(inbox);
+    activeInbox();
+    await app.click(app.back());
+    assert.equal(activeMailRow(app), unifiedPin.name);
+    await app.click(app.back());
+    activeInbox();
+    await app.click(app.forward());
+    assert.equal(activeMailRow(app), unifiedPin.name);
+  } finally { await app.close(); }
+});
+
+test("only a saved startup view, not its Inbox fallback, highlights an equivalent pin", async () => {
+  const setup = (id: string) => (_state: State, storage: Storage) => storage.setItem(inboxPreferencesKey, JSON.stringify({
+    startup: { kind: "saved", id }, pinned: [unifiedPin.id], excludedAccounts: [],
+  }));
+  const saved = await mount(false, setup(unifiedPin.id), {}, [], undefined, true, [unifiedPin]);
+  try {
+    assert.equal(activeMailRow(saved), unifiedPin.name);
+    assert.equal(saved.back().disabled, true);
+  } finally { await saved.close(); }
+  const missing = await mount(false, setup(startupViews[1].id), {}, [], undefined, true, [unifiedPin]);
+  try {
+    assert.match(missing.container.textContent!, /Opened Inbox because the saved startup view no longer exists/);
+    assert.equal(inboxSidebarButton(missing).getAttribute("aria-current"), "page");
+    assert.equal(missing.back().disabled, true);
+  } finally { await missing.close(); }
+});
+
 test("on the phone, masked saved pins can be opened, reordered and removed, and excluded inboxes remain selectable", async () => {
   const app = await mount(false, (_state, storage) => storage.setItem("privacy", "on"), {}, [], 360, false, startupViews);
   const drawer = () => app.container.querySelector(".mobile-sidebar-backdrop");
@@ -4754,4 +4804,32 @@ test("an open pinned folder is the selected sidebar row, not All cached", async 
   } finally {
     await app.close();
   }
+});
+
+test("a pinned cached view and an open folder for the same account have distinct history entries", async () => {
+  const pin: SavedView = {
+    ...unifiedPin, name: "Cached projects", definition: { ...unifiedPin.definition, view: "all", accountFilter: "a" },
+  };
+  const app = await mount(false, (_state, storage) => {
+    storage.setItem(inboxPreferencesKey, JSON.stringify({ startup: { kind: "today" }, pinned: [pin.id], excludedAccounts: [] }));
+    storage.setItem("emc2.folder-favorites", JSON.stringify({ a: [{ path: "Personal/Projects", name: "Projects" }] }));
+  }, {}, [], undefined, true, [pin]);
+  const folderButton = () => [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Folders"] button')]
+    .find(item => item.textContent === "Projects")!;
+  const folder = () => app.container.querySelector<HTMLButtonElement>('[aria-label="Folders"] button[aria-current="page"]');
+  try {
+    await app.click(app.account("first@example.com"));
+    await app.click(folderButton());
+    assert.equal(folder()?.textContent, "Projects");
+    assert.equal(activeMailRow(app), undefined);
+    await app.click(app.button(pin.name));
+    assert.equal(folder(), null);
+    assert.equal(activeMailRow(app), pin.name);
+    await app.click(app.back());
+    assert.equal(folder()?.textContent, "Projects");
+    assert.equal(activeMailRow(app), undefined);
+    await app.click(app.forward());
+    assert.equal(folder(), null);
+    assert.equal(activeMailRow(app), pin.name);
+  } finally { await app.close(); }
 });
