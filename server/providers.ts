@@ -815,10 +815,10 @@ export const providers: Record<
       const seen = new Set<string>();
       const pages = new Set<string>();
       let nextUrl: string | undefined =
-        "/v1.0/me/mailFolders/inbox/messages?$select=id,conversationId,isRead,receivedDateTime,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments&$top=50&$orderby=receivedDateTime%20desc";
+        "/v1.0/me/mailFolders/inbox/messages?$select=id,conversationId,isRead,receivedDateTime,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments&$top=100&$orderby=receivedDateTime%20desc";
       while (nextUrl) {
-        if (pages.has(nextUrl) || pages.size >= 100 || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
-          throw syncError(Object.assign(new Error("Inbox listing exceeded its retrieval bound."), { code: "INCOMPLETE_LIST" }), a.provider, "list");
+        if (pages.has(nextUrl) || (!nextUrl.startsWith("/v1.0/") && !isSafeGraphNextLink(nextUrl)))
+          throw syncError(Object.assign(new Error("Inbox listing returned an invalid next page link."), { code: "INCOMPLETE_LIST" }), a.provider, "list");
         pages.add(nextUrl);
         const page = await syncOperation(a.provider, "list", () =>
           microsoftGraphJson<GraphMessagePage>(a, nextUrl!),
