@@ -84,6 +84,7 @@ test("folder roles come only from declared flags and paths stay the identity", (
     listed("Alt", ["\\Archive"]), listed("Alt 2", ["\\Archive"]), listed("Gone", ["\\NonExistent"]),
     listed("Clients", ["\\NonExistent", "\\HasChildren"]), listed("Clients/Projekte", []),
   ]);
+  assert.equal(folders[0].name, "Inbox", "Inbox shows its view name, not the protocol path");
   assert.deepEqual(folders.map(({ path, role, selectable, browsable, destination, parent }) => [path, role, parent, selectable, browsable, destination]), [
     ["INBOX", "inbox", undefined, true, false, true],
     // ImapFlow guesses Sent from the localized name; the server declared nothing.

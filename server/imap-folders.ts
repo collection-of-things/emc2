@@ -39,7 +39,7 @@ export function imapFolders(listed: ListResponse[]): ImapFolder[] {
     const selectable = !gone(folder) && ![...folder.flags].some((flag) => flag.toLowerCase() === "\\noselect");
     return {
       path: folder.path,
-      name: folder.name || folder.path,
+      name: isInbox(folder.path) ? "Inbox" : folder.name || folder.path,
       ...(folder.parentPath ? { parent: folder.parentPath } : {}),
       ...(role ? { role } : {}),
       selectable,
