@@ -1168,8 +1168,13 @@ test("the reader explains Inbox placement and opens the one-message correction",
   try {
     await app.click(app.button("Inbox"));
     await app.open("a:1");
-    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, /Inbox placement: Primary · No other category matched/);
-    await app.click(app.button("Correct placement"));
+    const placement = app.container.querySelector('[aria-label="Inbox placement"]')!;
+    assert.ok(placement.classList.contains("from-to"));
+    assert.equal(placement.querySelector("strong"), null);
+    assert.match(placement.textContent!, /In Primary because it didn’t fit another tab/);
+    const changeTab = app.button("Change tab");
+    assert.ok(changeTab.classList.contains("link"));
+    await app.click(changeTab);
     const dialog = app.container.querySelector('[role="dialog"][aria-label="Move to tab"]')!;
     assert.equal(dialog.querySelector('input[type="checkbox"]:checked'), null);
     assert.match(dialog.textContent!, /Only this email will move/);
@@ -1191,7 +1196,7 @@ test("an expanded conversation email explains its own placement without becoming
     const sibling = app.container.querySelector('[data-message-id="a:2"]')!;
     assert.equal(sibling.querySelector(".message-placement"), null);
     await app.click(sibling.querySelector<HTMLButtonElement>(".conversation-toggle")!);
-    assert.match(sibling.querySelector(".message-placement")?.textContent ?? "", /Inbox placement: Newsletters · Sorting classification: Newsletter/);
+    assert.match(sibling.querySelector(".message-placement")?.textContent ?? "", /In Newsletters because it looks like a newsletter/);
     assert.equal(sibling.querySelector(".message-placement button"), null, "correction still acts only on the selected email");
     assert.ok(app.container.querySelector('[data-message-id="a:1"] .message-placement button'));
   } finally { await app.close(); }
@@ -1218,8 +1223,8 @@ for (const known of [true, false]) test(`a body-matched Sort by type Teach rule 
     await app.click(app.button("Newsletters"));
     await app.open("a:1");
     assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, known
-      ? /Inbox placement: Newsletters · Sender Teach rule: Ana newsletter body match/
-      : /Inbox placement: Newsletters · Sender or subject matched newsletters patterns/);
+      ? /In Newsletters because of your Teach rule “Ana newsletter body match”/
+      : /In Newsletters because it looks like a newsletter/);
   } finally { await app.close(); }
 });
 

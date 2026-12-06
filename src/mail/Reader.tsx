@@ -15,17 +15,30 @@ import { Close, More, Reply, Star } from "../ui/icons";
 import { readerDate, tabName } from "./format";
 
 function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
+  const placement = `In ${tabName(decision.tab)}`;
   switch (decision.source) {
-    case "manual": return "You moved this email";
-    case "teach": return teachRule ? `Sender Teach rule: ${teachRule}` : "Sender Teach rule";
-    case "correspondent": return "You’ve written to this sender";
-    case "protected": return "Protected mail, such as a reply or security alert";
-    case "auto-label": return autoLabel ? `Auto Label: ${autoLabel}` : "Auto Label rule";
-    case "gmail": return `Gmail category: ${tabName(decision.tab)}`;
-    case "sorting": return `Sorting classification: ${decision.detail}`;
-    case "pattern": return `Sender or subject matched ${tabName(decision.tab).toLowerCase()} patterns`;
-    case "default": return "No other category matched";
+    case "manual": return `${placement} because you moved this email`;
+    case "teach": return teachRule ? `${placement} because of your Teach rule “${teachRule}”` : `${placement} because of a Teach rule`;
+    case "correspondent": return `${placement} because you’ve written to this sender`;
+    case "protected": return `${placement} so you don’t miss a reply or an important alert`;
+    case "auto-label": return autoLabel ? `${placement} because of your Auto Label “${autoLabel}”` : `${placement} because of an Auto Label`;
+    case "gmail": return `${placement} because of how Gmail categorized this email`;
+    case "sorting":
+      switch (decision.detail) {
+        case "Security alert": return `${placement} because it looks like a security alert`;
+        case "Needs a reply": return `${placement} because it looks like it needs a reply`;
+        case "Action needed": return `${placement} because it looks like it needs your attention`;
+        case "Scheduling": return `${placement} because it looks like scheduling mail`;
+        case "Newsletter or promotion": return `${placement} because it looks like a newsletter or promotion`;
+      }
+      break;
+    case "default": return `${placement} because it didn’t fit another tab`;
   }
+  const type = {
+    primary: "a personal email", social: "a social notification", promotions: "a promotion",
+    newsletters: "a newsletter", transactions: "a transaction", updates: "an automated alert",
+  }[decision.tab];
+  return `${placement} because it looks like ${type}`;
 }
 
 /**
@@ -98,11 +111,10 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
             <button type="button" className="icon" aria-label="More email actions" title="More" disabled={busy} onClick={(event) => onMenu(event, mail)}><More size={18} color="currentColor" /></button>
           </span>}
         </div>
-        {decision && !mail.archived && mail.direction !== "sent" && <div className="message-placement" role="group" aria-label="Inbox placement">
-          <strong>Inbox placement: {tabName(decision.tab)}</strong>
-          {" · "}<Redact text={placementReason(decision, autoLabels.find(label => label.id === decision.detail)?.name,
-            privacy ? undefined : state?.rules.find(rule => rule.id === decision.detail)?.instruction)} />
-          {canCorrect && onCorrectPlacement && <> <button type="button" className="button" disabled={mutationBusy} onClick={onCorrectPlacement}>Correct placement</button></>}
+        {decision && !mail.archived && mail.direction !== "sent" && <div className="message-placement from-to" role="group" aria-label="Inbox placement">
+          <span><Redact text={placementReason(decision, autoLabels.find(label => label.id === decision.detail)?.name,
+            privacy ? undefined : state?.rules.find(rule => rule.id === decision.detail)?.instruction)} /></span>
+          {canCorrect && onCorrectPlacement && <button type="button" className="link" disabled={mutationBusy} onClick={onCorrectPlacement}>Change tab</button>}
         </div>}
         {mail.handled && <p className="message-return">
           Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : mail.handled.by === "autopilot" ? "by Inbox autopilot" : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
