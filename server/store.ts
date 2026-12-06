@@ -135,7 +135,8 @@ export function sameMailSummary(incoming: Partial<Mail>, summary: MailSummary): 
   }
   return true;
 }
-type StoredMailSummary = { version: 2; sourceDigest: string; rulesDigest: string; summary: MailSummary };
+const mailSummaryVersion = 3;
+type StoredMailSummary = { version: typeof mailSummaryVersion; sourceDigest: string; rulesDigest: string; summary: MailSummary };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const ruleDigest = (rules: Rule[]) => digest(JSON.stringify([...rules].sort((a, b) => a.id.localeCompare(b.id))));
 // Retain metadata only. Full ciphertext and search documents live for one row scan.
@@ -204,10 +205,10 @@ async function ensureMailRows() {
           const source = String(row.value);
           const sourceDigest = digest(source);
           const saved = row.summary ? decrypt(String(row.summary)) as StoredMailSummary : undefined;
-          const valid = saved?.version === 2 && saved.sourceDigest === sourceDigest && saved.rulesDigest === rulesDigest && saved.summary.id === id;
+          const valid = saved?.version === mailSummaryVersion && saved.sourceDigest === sourceDigest && saved.rulesDigest === rulesDigest && saved.summary.id === id;
           const summary = valid ? saved.summary : mailSummary(decrypt(source) as Mail, rules);
           rows.set(id, { summary, revision: 0 });
-          if (!valid) repairs.push({ id, source, value: { version: 2, sourceDigest, rulesDigest, summary } });
+          if (!valid) repairs.push({ id, source, value: { version: mailSummaryVersion, sourceDigest, rulesDigest, summary } });
         }
         // Upgrade old caches in bounded transactions. A changed source always wins.
         if (repairs.length) transaction(() => {
@@ -503,7 +504,7 @@ export function put<K extends keyof Records>(
   const summary = kind === "mail" ? mailSummary(value as Mail, rules) : undefined;
   db.prepare("INSERT OR REPLACE INTO records VALUES (?,?,?)").run(kind, id, encrypted);
   if (kind === "mail") {
-    put("mailSummary", id, { version: 2, sourceDigest: digest(encrypted), rulesDigest: ruleDigest(rules), summary: summary! });
+    put("mailSummary", id, { version: mailSummaryVersion, sourceDigest: digest(encrypted), rulesDigest: ruleDigest(rules), summary: summary! });
     const row = { summary: summary! };
     if (pendingMail) pendingMail.set(id, row);
     else publishMail(id, row);

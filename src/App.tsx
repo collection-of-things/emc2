@@ -705,8 +705,9 @@ export function App() {
     m.snoozedUntil !== null && m.snoozedUntil > now;
   const known = useMemo(() => correspondents(state.messages), [state.messages]);
   const decisionFor = (mail: Mail): InboxDecision => {
-    const decision = ("inboxDecision" in mail && mail.inboxDecision) || inboxDecision(mail, state.rules);
-    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules);
+    const summaryDecision = "inboxDecision" in mail ? mail.inboxDecision : undefined;
+    const decision = summaryDecision ?? inboxDecision(mail, state.rules);
+    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules, !!decision.matchedUserTeach);
     return tab === decision.tab ? decision : { tab, source: tab === "primary" ? "correspondent" : "pattern" };
   };
   const sortedTab = (mail: Mail) => decisionFor(mail).tab;

@@ -11,7 +11,9 @@ export const inboxTabs = [
   { id: "updates", label: "Updates" },
 ] as const;
 export type InboxTab = (typeof inboxTabs)[number]["id"];
-export type InboxDecision = { tab: InboxTab; source: "manual" | "teach" | "correspondent" | "protected" | "auto-label" | "gmail" | "sorting" | "pattern" | "default"; detail?: string };
+export type InboxDecision = { tab: InboxTab; source: "manual" | "teach" | "correspondent" | "protected" | "auto-label" | "gmail" | "sorting" | "pattern" | "default"; detail?: string; matchedUserTeach?: true };
+
+type InboxRule = RuleMatch & Pick<Rule, "category">;
 
 type Classified = RuleMail & Pick<Mail, "sender" | "reason" | "labelIds" | "inboxTabOverride" | "autoLabels">;
 
@@ -112,16 +114,22 @@ export function isCorrespondent(known: Map<string, Set<string>>, mail: Pick<Mail
  * like. Only your own Teach rule can move them; assistant rules cannot.
  */
 export function protectCorrespondent(tab: InboxTab, mail: RuleMail & Pick<Mail, "accountId"> & Partial<Pick<Mail, "direction" | "inboxTabOverride">>,
-  known: Map<string, Set<string>>, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
+  known: Map<string, Set<string>>, rules: InboxRule[] = [], matchedUserTeach?: boolean): InboxTab {
   if (tab === "primary" || mail.inboxTabOverride || mail.direction === "sent" || !isCorrespondent(known, { accountId: mail.accountId ?? "", address: mail.address })) return tab;
+  if (matchedUserTeach !== undefined) return matchedUserTeach ? tab : "primary";
   const rule = matchingRule(mail, rules);
   return rule && !rule.agentId ? tab : "primary";
 }
 
-export function inboxDecision(mail: Classified, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxDecision {
+export function inboxDecision(mail: Classified, rules: InboxRule[] = []): InboxDecision {
   if (mail.inboxTabOverride) return { tab: mail.inboxTabOverride, source: "manual" };
-  const address = mail.address.toLowerCase();
   const rule = matchingRule(mail, rules);
+  const decision = classifyInbox(mail, rule);
+  return decision.tab !== "primary" && rule && !rule.agentId ? { ...decision, matchedUserTeach: true } : decision;
+}
+
+function classifyInbox(mail: Classified, rule?: InboxRule): InboxDecision {
+  const address = mail.address.toLowerCase();
   if (rule?.tab && inboxTabs.some(tab => tab.id === rule.tab)) return { tab: rule.tab, source: "teach", detail: rule.id };
   if (rule?.category === "important") return { tab: "primary", source: "teach", detail: rule.id };
   const subject = mail.subject.slice(0, classifyTextLimit);
@@ -142,6 +150,6 @@ export function inboxDecision(mail: Classified, rules: (RuleMatch & Pick<Rule, "
   return { tab: "primary", source: "default" };
 }
 
-export function inboxTab(mail: Classified, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
+export function inboxTab(mail: Classified, rules: InboxRule[] = []): InboxTab {
   return inboxDecision(mail, rules).tab;
 }

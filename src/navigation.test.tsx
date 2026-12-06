@@ -10,6 +10,7 @@ import { savedViewSchema, type SavedView } from "../shared/saved-views";
 import type { Draft, Mail, State } from "../shared/types";
 import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme } from "./themes";
 import { inboxTabs } from "../shared/inbox-tabs";
+import { mailSummary } from "../server/store";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
@@ -1172,6 +1173,30 @@ test("the reader explains Inbox placement and opens the one-message correction",
     const dialog = app.container.querySelector('[role="dialog"][aria-label="Move to tab"]')!;
     assert.equal(dialog.querySelector('input[type="checkbox"]:checked'), null);
     assert.match(dialog.textContent!, /Only this email will move/);
+  } finally { await app.close(); }
+});
+
+test("a body-matched user Teach rule permits sorting a known correspondent's newsletter from its summary", async () => {
+  const app = await mount(false, state => {
+    const [newsletter, unmatched, sent] = state.messages;
+    Object.assign(newsletter, { subject: "Weekly newsletter", body: "private-interest", preview: "Truncated", category: "other" });
+    Object.assign(unmatched, { subject: "Monthly newsletter", body: "Ordinary update", category: "other" });
+    Object.assign(sent, { accountId: newsletter.accountId, to: newsletter.address, direction: "sent" });
+    state.rules = [{ id: "user", sender: newsletter.address, accountId: newsletter.accountId, instruction: "Sort by type", category: "other", relevance: 2,
+      condition: { field: "body", contains: "private-interest" } }];
+    for (const mail of [newsletter, unmatched]) {
+      Object.assign(mail, mailSummary(mail, state.rules));
+      Reflect.deleteProperty(mail, "body");
+    }
+  });
+  try {
+    await app.click(app.button("Inbox"));
+    const rows = [...app.container.querySelectorAll(".row")].map(row => row.id);
+    assert.ok(rows.includes("mail-a:2"), "an unmatched newsletter remains in Primary");
+    assert.ok(!rows.includes("mail-a:1"), "the body-matched newsletter is not in Primary");
+    await app.click(app.button("Newsletters"));
+    await app.open("a:1");
+    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, /Inbox placement: Newsletters · Sender or subject matched newsletters patterns/);
   } finally { await app.close(); }
 });
 
