@@ -16,7 +16,11 @@ test("Settings backup requires passphrase confirmation and explicit preview conf
   const calls: { url: string; body: any }[] = [];
   const api: Api = async <T,>(url: string, _method?: string, body?: unknown) => {
     calls.push({ url, body });
-    return (url.endsWith("/export") ? { file: "synthetic exported ciphertext" } : { manifest: { formatVersion: 1, appVersion: "test", createdAt: "2026-10-25T00:00:00.000Z", counts: { commitment: 3 } }, added: { commitment: 2 }, skipped: { commitment: 1 }, missingAccounts, previewToken: "synthetic-preview-receipt" }) as T;
+    return (url.endsWith("/export") ? { file: "synthetic exported ciphertext" } : {
+      manifest: { formatVersion: 1, appVersion: "test", createdAt: "2026-10-25T00:00:00.000Z", counts: { commitment: 3, autoLabel: 2, inboxTabOverride: 1 } },
+      added: { commitment: 2, autoLabel: 1, inboxTabOverride: 0 }, skipped: { commitment: 1, autoLabel: 1, inboxTabOverride: 1 },
+      inboxSkipped: { account: 1, message: 1, local: 0, limit: 0 }, missingAccounts, previewToken: "synthetic-preview-receipt",
+    }) as T;
   };
   const container = dom.window.document.createElement("div"); dom.window.document.body.append(container);
   const root = createRoot(container);
@@ -42,12 +46,16 @@ test("Settings backup requires passphrase confirmation and explicit preview conf
     await act(async () => button("Open backup and preview").click());
     assert.equal(opened, 1);
     assert.equal(calls.filter(call => call.url.endsWith("/import")).length, 0);
-    assert.match(container.textContent!, /Skip existing/);
+    assert.equal(container.querySelector("thead th:last-child")?.textContent, "Skip");
     assert.match(container.textContent!, /Existing IDs/);
+    const rows = [...container.querySelectorAll("tbody tr")].map(row => [...row.children].map(cell => cell.textContent));
+    assert.deepEqual(rows.slice(-2), [["Auto Labels", "2", "1", "1"], ["Tab corrections", "1", "0", "1"]]);
+    assert.match(container.textContent!, /1 — no unique matching account; 1 — no exact cached message/);
     await act(async () => button("Merge into current profile").click());
     const imported = calls.find(call => call.url.endsWith("/import"))!;
     assert.equal(imported.body.previewToken, "synthetic-preview-receipt");
     assert.equal(imported.body.file, "synthetic encrypted file");
+    assert.deepEqual(calls.map(call => call.url), ["/workspace-backup/export", "/workspace-backup/preview", "/workspace-backup/import"]);
     assert.equal(container.querySelector("input")!.value, "");
     missingAccounts = 1;
     await set(0, "synthetic passphrase");

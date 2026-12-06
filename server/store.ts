@@ -110,7 +110,7 @@ export function mailSummary(mail: Mail, rules: Rule[] = all("rule")): MailSummar
     pinned: mail.pinned, labelIds: mail.labelIds && [...mail.labelIds], category: mail.category, relevance: mail.relevance,
     reason: mail.reason, archived: mail.archived, snoozedUntil: mail.snoozedUntil,
     ...(mail.handled ? { handled: { ...mail.handled } } : {}),
-    ...(mail.inboxTabOverride ? { inboxTabOverride: mail.inboxTabOverride } : {}),
+    ...(mail.inboxTabOverride !== undefined ? { inboxTabOverride: mail.inboxTabOverride } : {}),
     ...(mail.autoLabels?.length ? { autoLabels: mail.autoLabels.map(label => ({ ...label })) } : {}),
     ...(mail.autoLabelsPending?.length ? { autoLabelsPending: [...mail.autoLabelsPending] } : {}),
     messageId: mail.messageId, threadId: mail.threadId, references: mail.references && [...mail.references],
@@ -411,14 +411,17 @@ export function all<K extends keyof Records>(kind: K): Records[K][] {
     .map((row) => decrypt(String(row.value)) as Records[K]);
 }
 // Scan one message at a time so a backup never hydrates the whole body cache.
-export function workspaceMailFlags(): Records["workspaceMailState"][] {
+export function workspaceMailBackup() {
   const flags = new Map(all("workspaceMailState").map(value => [value.id, value]));
+  const overrides: { id: string; accountId: string; remoteId: string; tab: NonNullable<Mail["inboxTabOverride"]> }[] = [];
   for (const row of db.prepare("SELECT value FROM records WHERE kind='mail'").iterate()) {
     const mail = decrypt(String(row.value)) as Mail;
     if (mail.pinned || mail.snoozedUntil != null || mail.handled)
       flags.set(mail.id, { id: mail.id, accountId: mail.accountId, pinned: mail.pinned, snoozedUntil: mail.snoozedUntil ?? null, ...(mail.handled ? { handled: mail.handled } : {}) });
+    if (mail.inboxTabOverride)
+      overrides.push({ id: mail.id, accountId: mail.accountId, remoteId: mail.remoteId, tab: mail.inboxTabOverride });
   }
-  return [...flags.values()];
+  return { flags: [...flags.values()], overrides };
 }
 export function count(kind: keyof Records): number {
   return (db.prepare("SELECT COUNT(*) AS total FROM records WHERE kind = ?").get(kind) as { total: number }).total;

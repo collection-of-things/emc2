@@ -3610,6 +3610,16 @@ matching connected email/provider. Pending/executing proposals become unknown
 history; no grants or credentials are imported. Calendar and provider cache
 recovery are outside this format. Reload after import for all views to refresh.
 
+Backups include Auto Label definitions and one-message Inbox tab corrections,
+not cached label matches or pending AI work. The inbox rows in the preview
+show add and skip counts, with reasons for skips. Inbox records require a
+unique account match and, for custom IMAP, the same endpoint and login
+fingerprint. Corrections also require the exact cached provider message ID.
+Unmapped or ambiguous inbox records and corrections for unavailable mail are
+skipped, not queued. Existing labels and tab choices (including an explicit
+reset to sorting rules) win. Restore writes local metadata only. See
+[ADR 0208](adr/0208-backup-inbox-records.md) for the full policy.
+
 Focused synthetic coverage is in `server/workspace-backup.test.ts`,
 `desktop/workspace-backup.test.ts` and `src/workspace-backup.test.tsx`.
 Run these files serially through the bounded wrapper, plus the strict build,
