@@ -33,7 +33,7 @@ export function FolderStatus({ api, accountId, path, blocked, reload }: {
     return () => controller.abort();
   }, [key, attempt]);
   const state = run?.key === key ? run : undefined;
-  const refresh = <button type="button" disabled={blocked || state?.phase === "running"} onClick={() => setAttempt((value) => value + 1)}>Refresh folder</button>;
+  const refresh = <button type="button" className="button" disabled={blocked || state?.phase === "running"} onClick={() => setAttempt((value) => value + 1)}>Refresh folder</button>;
   return <div className="folder-status">
     {!state || state.phase === "running" ? <span role="status">Reading this folder from the server…</span>
       : state.phase === "done" ? <span role="status">{folderBrowseCoverage(state.result)}</span>

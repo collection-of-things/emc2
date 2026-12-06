@@ -508,4 +508,5 @@
   color: var(--text-2);
   font-size: calc(12.5px * var(--text-scale, 1));
 }
+.folder-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .folder-status p { display: inline; margin: 0; }
