@@ -10,10 +10,10 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOPLEFT,
-            HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_APP,
-            WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT, HTMAXBUTTON,
+            HTMINBUTTON, HTRIGHT, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+            WM_APP, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
         },
     },
 };
@@ -75,9 +75,11 @@ unsafe extern "system" fn frame_subclass(
                 return result;
             }
             WM_NCHITTEST if IsZoomed(hwnd) == 0 => {
-                if let Some(hit) = edge_hit(hwnd, lparam) {
-                    return hit as LRESULT;
+                let hit = DefSubclassProc(hwnd, message, wparam, lparam);
+                if matches!(hit as u32, HTCLOSE | HTMAXBUTTON | HTMINBUTTON) {
+                    return hit;
                 }
+                return edge_hit(hwnd, lparam).map_or(hit, |edge| edge as LRESULT);
             }
             _ => {}
         }
