@@ -678,7 +678,7 @@ export function App() {
       setMotion(
         viewOrder.indexOf(next) > viewOrder.indexOf(view) ? "forward" : "back",
       );
-    navigate({ page: "mail", view: next, opened: false, selectedId: null });
+    navigate({ page: "mail", view: next, folder: "", opened: false, selectedId: null });
   };
   const switchTab = (next: InboxTab) => {
     const order = inboxTabs.map(({ id }) => id);

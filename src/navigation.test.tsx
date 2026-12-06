@@ -4426,6 +4426,10 @@ test("an open pinned folder is the selected sidebar row, not All cached", async 
     assert.equal(app.container.querySelector(".pane-title")?.textContent, "Projects");
     assert.equal(folderRow().getAttribute("aria-current"), "page");
     assert.deepEqual(currentViews(), [], "no mail view is selected beside the open folder");
+    await app.click(app.button("All cached"));
+    assert.equal(app.container.querySelector(".pane-title")?.textContent, "All cached", "All cached leaves the folder");
+    assert.equal(folderRow().getAttribute("aria-current"), null);
+    await app.click(folderRow());
     await app.click(app.button("Inbox"));
     assert.equal(folderRow().getAttribute("aria-current"), null);
     assert.equal(currentViews()[0]?.textContent?.startsWith("Inbox"), true);
