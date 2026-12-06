@@ -1264,6 +1264,18 @@ The source-adapter test fixture waits for each synthetic helper to exit before r
 
 ### Background running and notifications
 
+Settings → Notifications → Account policies applies to both in-app new-mail
+notices and desktop system notifications. Each account starts with All mail and
+no quiet hours. Needs attention uses the Primary inbox classification for new
+unread mail, including Teach rules and correspondent protection. Off blocks all
+new-mail alerts for that account; otherwise exact sender or conversation
+exceptions bypass quiet hours and Needs attention. Quiet hours use the selected
+time zone, include the start and exclude the end, and may cross midnight. A
+successful save takes effect for subsequent arrivals and survives restart in the
+encrypted store. Global channel and privacy controls still apply. The mail
+cache, unread counts, errors and send status are not gated. See
+[ADR 0203](adr/0203-account-notification-policies.md).
+
 The V2 notification controls and exact-target flow are described in
 [ADR 0050](adr/0050-notification-details-and-local-audio.md). Native delivery,
 audible playback and hidden-window sound require separate OS acceptance.

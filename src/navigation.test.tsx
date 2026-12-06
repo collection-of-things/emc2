@@ -11,6 +11,7 @@ import type { Draft, Mail, State } from "../shared/types";
 import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme } from "./themes";
 import { inboxTabs } from "../shared/inbox-tabs";
 import { mailSummary } from "../server/store";
+import { defaultNotificationPolicy, type AccountNotificationPolicy } from "../shared/notification-policy";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
@@ -152,6 +153,7 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   const mailActions: { id: string; action: string }[] = [];
   const requests: string[] = [];
   let savedViews: SavedView[] = [];
+  const notificationPolicies = new Map<string, AccountNotificationPolicy>();
   const renames: unknown[] = [];
   let renameFails = false;
   let composePreferencesFail = false;
@@ -168,6 +170,11 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   globalThis.fetch = async (input, options) => {
     const url = String(input);
     requests.push(url);
+    const notificationAccount = /^\/api\/accounts\/([^/]+)\/notification-policy$/.exec(url)?.[1];
+    if (notificationAccount) {
+      if (options?.method === "PUT") notificationPolicies.set(notificationAccount, JSON.parse(String(options.body)));
+      return Response.json(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy);
+    }
     if (url === "/api/messages/batch") {
       batches++;
       const input = JSON.parse(String(options?.body));
@@ -1614,6 +1621,41 @@ test("compact phone mail uses measured cards instead of a squeezed desktop row",
   try {
     assert.equal(app.container.querySelector("[id='mail-a:1']")?.classList.contains("card"), true);
     assert.equal(!!app.container.querySelector(".mail-list-columns"), false);
+  } finally { await app.close(); }
+});
+
+test("notification settings save independent policies and hide private exceptions", async () => {
+  const app = await mount(false, state => { state.messages[0].messageId = "<alpha@example.test>"; });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const account = () => app.container.querySelector<HTMLSelectElement>(".settings-column select")!;
+    const mode = () => app.container.querySelector<HTMLSelectElement>('select[aria-label="New-mail policy"]')!;
+    const hours = () => app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!;
+    const choose = async (select: HTMLSelectElement, value: string) => act(async () => {
+      select.value = value;
+      select.dispatchEvent(new app.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(mode().value, "all");
+    await choose(mode(), "attention");
+    await app.click(hours());
+    await app.click(app.button("Save policy"));
+    assert.match(app.container.textContent!, /Policy saved\./);
+    await choose(account(), "1");
+    assert.equal(mode().value, "all");
+    assert.equal(hours().checked, false);
+    await choose(mode(), "off");
+    await app.click(app.button("Save policy"));
+    await choose(account(), "0");
+    assert.equal(mode().value, "attention");
+    assert.equal(hours().checked, true);
+    assert.match(app.container.textContent!, /Alpha/);
+    await app.click(app.button("Close settings"));
+    await app.click(app.button("Hide personal information"));
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    assert.match(app.container.textContent!, /Turn off Privacy to view or edit exceptions/);
+    assert.doesNotMatch(app.container.querySelector(".settings-column")!.innerHTML, /alpha@example\.test|first@example\.com/);
   } finally { await app.close(); }
 });
 

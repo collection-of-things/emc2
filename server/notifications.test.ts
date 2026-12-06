@@ -1,13 +1,27 @@
 import crypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { MailArrival, NotificationMail } from "../shared/notifications.js";
+import { defaultNotificationPolicy, isNotificationQuiet, type AccountNotificationPolicy } from "../shared/notification-policy.js";
 import type { Mail } from "../shared/types.js";
 import type { StoredAccount } from "./store.js";
+
+test("quiet hours follow local wall time with an inclusive start and exclusive end", () => {
+  const hours = { start: "22:00", end: "07:00", timeZone: "America/New_York" };
+  for (const [time, quiet] of [
+    ["2026-01-04T02:59:00Z", false], ["2026-01-04T03:00:00Z", true],
+    ["2026-01-04T05:00:00Z", true], ["2026-01-04T12:00:00Z", false],
+    ["2026-07-04T02:00:00Z", true], ["2026-07-04T11:00:00Z", false],
+  ] as const) assert.equal(isNotificationQuiet(hours, Date.parse(time)), quiet, time);
+  const daytime = { start: "09:00", end: "10:00", timeZone: "Asia/Kolkata" };
+  assert.equal(isNotificationQuiet(daytime, Date.parse("2026-01-04T03:30:00Z")), true);
+  assert.equal(isNotificationQuiet(daytime, Date.parse("2026-01-04T04:30:00Z")), false);
+});
 
 test("a background sync reports new unread mail once per run", async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "emc2-notifications-"));
@@ -185,6 +199,53 @@ test("a background sync reports new unread mail once per run", async (t) => {
       assert.deepEqual(later.mailArrivals.map(({ sequence, mail }) => [sequence, mail.id]), [[304, "a:later"]]);
       await sync();
       assert.deepEqual((await snapshot()).mailArrivals, later.mailArrivals);
+    });
+    await t.test("account policies immediately gate both notification paths without changing mail or errors", async (t) => {
+      put("account", second.id, { ...second, hasSynced: true });
+      const update = (id: string, policy: AccountNotificationPolicy) => fetch(`${origin}/api/accounts/${id}/notification-policy`, {
+        method: "PUT", headers: { ...headers, "X-CSRF-Token": csrf }, body: JSON.stringify(policy),
+      });
+      const policy = {
+        ...defaultNotificationPolicy, mode: "attention" as const,
+        quietHours: { start: "22:00", end: "07:00", timeZone: "America/New_York" },
+        senders: ["Priority@EXAMPLE.test"], threads: [{ kind: "message" as const, id: "<priority@example.test>" }],
+      };
+      const saved = await update(first.id, policy);
+      assert.equal(saved.status, 200);
+      const persisted = { ...policy, senders: ["priority@example.test"] };
+      assert.deepEqual(await saved.json(), persisted);
+      assert.deepEqual(await (await fetch(`${origin}/api/accounts/b/notification-policy`, { headers })).json(), defaultNotificationPolicy);
+      assert.equal((await update(second.id, { ...policy, mode: "off" })).status, 200);
+      assert.equal((await update(first.id, { ...policy, quietHours: { ...policy.quietHours, timeZone: "Not/AZone" } })).status, 400);
+      const reopened = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+        'const store = await import("./server/store.ts"); console.log(JSON.stringify(store.get("notificationPolicy","a"))); store.closeStore();'],
+      { encoding: "utf8" });
+      assert.deepEqual(JSON.parse(reopened), persisted);
+
+      t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-04T03:00:00Z") });
+      const promo = (owner: StoredAccount, id: string, fields: Partial<Mail> = {}) =>
+        ({ ...mail(owner, id), subject: "Winter sale", labelIds: ["CATEGORY_PROMOTIONS"], ...fields });
+      inbox.push(mail(first, "quiet-primary"),
+        promo(first, "sender-exception", { address: "Priority@example.test" }),
+        promo(first, "thread-exception", { references: ["<priority@example.test>"] }),
+        promo(second, "off-exception", { address: "Priority@example.test" }));
+      assert.deepEqual((await sync()).errors, []);
+      assert.deepEqual(arrivals.at(-1)?.map(({ id }) => id), ["a:sender-exception", "a:thread-exception"]);
+      const quiet = await snapshot();
+      assert.equal(quiet.unreadArrivals, 306);
+      assert.deepEqual(quiet.mailArrivals.slice(-2).map(({ mail }) => mail.id), ["a:sender-exception", "a:thread-exception"]);
+      assert.ok(quiet.messages.some(({ id, unread }) => id === "a:quiet-primary" && unread));
+      assert.ok(quiet.messages.some(({ id, unread }) => id === "b:off-exception" && unread));
+
+      t.mock.timers.setTime(Date.parse("2026-01-04T12:00:00Z"));
+      assert.equal((await update(second.id, defaultNotificationPolicy)).status, 200);
+      inbox.push(mail(first, "attention-primary"), promo(first, "attention-promo"), promo(second, "all-promo"));
+      assert.deepEqual((await sync()).errors, []);
+      assert.deepEqual(arrivals.at(-1)?.map(({ id }) => id).sort(), ["a:attention-primary", "b:all-promo"]);
+      assert.equal((await snapshot()).unreadArrivals, 308);
+      offline = true;
+      assert.equal((await sync()).errors.length, 2);
+      assert.equal((await snapshot()).unreadArrivals, 308);
     });
   } finally {
     await new Promise<void>((resolve, reject) =>

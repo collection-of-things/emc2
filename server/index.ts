@@ -11,6 +11,7 @@ import { attachmentWork, storeAttachmentBytes } from "./attachment-bytes.js";
 import { ATTACHMENT_BYTES } from "../shared/attachments.js";
 import { attachmentMetadataSchema } from "./providers.js";
 import { notificationMail, type MailArrival, type NotificationMail } from "../shared/notifications.js";
+import { defaultNotificationPolicy, normalizeNotificationSender, notificationEligibility, notificationExceptionLimit, notificationModes, notificationThreadIdPattern, notificationTimePattern, notificationZoneSupported } from "../shared/notification-policy.js";
 import { isDeepStrictEqual } from "node:util";
 import { EventEmitter } from "node:events";
 import type { Server } from "node:http";
@@ -21,7 +22,7 @@ import { google } from "./google-api.js";
 import { z } from "zod";
 import { all, get, hasRecord, syncMailCache, mailSummaryChanges, mailSummary, searchMail, draftChangeToken, count, put, putBatch, remove, removeAccountAttachments, account, transaction, compactStore, storageStats, type StoredAccount, eraseUpload, sameMailSummary } from "./store.js";
 import { matchesRule } from "../shared/rules.js";
-import { correspondents, inboxTabs } from "../shared/inbox-tabs.js";
+import { correspondents, inboxTab, inboxTabs, protectCorrespondent } from "../shared/inbox-tabs.js";
 import { inboxAutopilotAction, inboxAutopilotDefaults, inboxAutopilotTabs, type InboxAutopilotSettings } from "../shared/inbox-autopilot.js";
 import { mountWorkspace, ruleSchema, saveRule } from "./workspace.js";
 import { autoLabelMatcher, mountAutoLabels, orderedAutoLabels } from "./auto-labels.js";
@@ -157,6 +158,7 @@ app.use("/api", (req, res, next) => {
     req.path !== "/mcp" &&
     req.path !== "/storage/compact" &&
     req.path !== "/privacy-words" &&
+    !(req.method === "PUT" && /^\/accounts\/[^/]+\/notification-policy\/?$/.test(req.path)) &&
     !(req.method === "PATCH" && /^\/accounts\/[^/]+$/.test(req.path)) &&
     !(req.method === "PATCH" && /^\/messages\/[^/]+$/.test(req.path) && ["read", "pin", "unpin"].includes(req.body?.action)) &&
     !(req.method === "PATCH" && /^\/commitments\/[^/]+$/.test(req.path) && req.body?.status === "done" &&
@@ -350,6 +352,29 @@ app.put("/api/inbox-autopilot", (req, res) => {
   const input: InboxAutopilotSettings = inboxAutopilotSchema.parse(req.body);
   put("inboxAutopilot", "settings", input);
   res.json(input);
+});
+const notificationPolicySchema = z.object({
+  mode: z.enum(notificationModes),
+  quietHours: z.object({
+    start: z.string().regex(notificationTimePattern),
+    end: z.string().regex(notificationTimePattern),
+    timeZone: z.string().max(100).refine(notificationZoneSupported),
+  }).strict().refine(({ start, end }) => start !== end, "Choose different start and end times.").nullable(),
+  senders: z.array(z.string().trim().max(254).email().transform(normalizeNotificationSender)).max(notificationExceptionLimit),
+  threads: z.array(z.object({
+    kind: z.enum(["provider", "message"]),
+    id: z.string().regex(notificationThreadIdPattern),
+  }).strict()).max(notificationExceptionLimit),
+}).strict();
+app.get("/api/accounts/:id/notification-policy", (req, res) => {
+  account(req.params.id);
+  res.json(get("notificationPolicy", req.params.id) ?? defaultNotificationPolicy);
+});
+app.put("/api/accounts/:id/notification-policy", (req, res) => {
+  account(req.params.id);
+  const policy = notificationPolicySchema.parse(req.body);
+  put("notificationPolicy", req.params.id, policy);
+  res.json(policy);
 });
 app.get("/api/compose-preferences", (_req, res) => {
   res.json(all("compose")[0] ?? emptyComposePreferences);
@@ -693,6 +718,7 @@ app.delete("/api/accounts/:id", (req, res) => {
       throw new Error("Wait for this account's send to finish before removing it.");
     for (const entry of all("outbox")) if (entry.accountId === req.params.id) remove("outbox", entry.id);
     remove("account", req.params.id);
+    remove("notificationPolicy", req.params.id);
     const preferences = all("compose")[0];
     if (preferences && Object.hasOwn(preferences.signatures, req.params.id)) {
       const signatures = { ...preferences.signatures };
@@ -962,9 +988,21 @@ async function syncAccount(
     }
   }
   // A first import fills an empty cache, so only a later sync reports arrivals.
-  if (!error && currentAccount()) {
-    const arrived = [...fresh].flatMap((id) => { const mail = get("mail", id); return mail?.accountId === a.id && mail.unread && !mail.handled ? [notificationMail(mail)] : []; });
-    if (arrived.length && hasSynced) onNewUnread(arrived);
+  if (!error && hasSynced && fresh.size && currentAccount()) {
+    const known = get("notificationPolicy", a.id)?.mode === "attention"
+      ? correspondents((await mailSummaryChanges()).messages) : new Map<string, Set<string>>();
+    if (currentAccount()) {
+      const policy = get("notificationPolicy", a.id) ?? defaultNotificationPolicy;
+      const eligible = notificationEligibility(policy, Date.now());
+      const currentRules = policy.mode === "attention" ? all("rule") : rules;
+      const arrived = [...fresh].flatMap((id) => {
+        const mail = get("mail", id);
+        return mail?.accountId === a.id && mail.unread && !mail.handled && eligible(mail,
+          () => protectCorrespondent(inboxTab(mail, currentRules), mail, known, currentRules) === "primary")
+          ? [notificationMail(mail)] : [];
+      });
+      if (arrived.length) onNewUnread(arrived);
+    }
   }
   const current = currentAccount();
   // A reconnect owns its new credentials and status, even if the old run finishes later.
