@@ -289,6 +289,7 @@ export type State<T = Mail> = {
   privacyWords?: import("./privacy").PrivacyWords;
   unreadArrivals?: number;
   mailArrivals?: import("./notifications").MailArrival[];
+  historyImports?: import("./history-import").HistoryImportProgress[];
   accounts: Account[];
   messages: T[];
   labels: GmailLabel[];

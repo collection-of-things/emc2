@@ -2,7 +2,7 @@ import type express from "express";
 import { z } from "zod";
 import { providerSearchPlan } from "../shared/mail-search.js";
 import { providerSearchLimit, type Mail, type ProviderSearchResult } from "../shared/types.js";
-import { account, all, get, mailSummaryChanges, putBatch } from "./store.js";
+import { account, all, mailSummaryChanges, putBatch, withMailIdentities } from "./store.js";
 import { providers } from "./providers.js";
 import { runMailWork, trackMailWork } from "./mail-actions.js";
 import { sameImapAccount } from "./imap-watch.js";
@@ -29,18 +29,18 @@ export async function searchProviderMail({ accountId, query, signal }: { account
       },
     });
     dates.push(...found.messages.map((mail) => mail.date));
-    const imported = await runMailWork(async () => {
+    const imported = await runMailWork(() => withMailIdentities(a.id, known => {
       signal.throwIfAborted();
       if (!all("account").some((current) => sameImapAccount(current, a)))
         throw new Error("Account changed during search. Nothing was imported.");
       const rules = all("rule");
       // A sync that cached the same email meanwhile keeps its own record.
-      const fresh: [string, Mail][] = found.messages.filter((mail) => !get("mail", mail.id)).map((mail) => [mail.id, {
+      const fresh: [string, Mail][] = found.messages.filter((mail) => !known(mail.id, a.provider === "gmail" ? undefined : mail.messageId)).map((mail) => [mail.id, {
         ...mail, ...sortMail(mail, rules), archived: !mail.labelIds?.includes("INBOX"), snoozedUntil: null,
       }]);
       putBatch("mail", fresh);
       return fresh.length;
-    });
+    }));
     return { accountId: a.id, source: a.provider === "gmail" ? "gmail" : a.provider === "microsoft" ? "microsoft" : "imap", limit: providerSearchLimit, examined: found.examined,
       imported, complete: found.complete, ...(found.mailboxes ? { mailboxes: found.mailboxes } : {}), narrowed: found.narrowed,
       ...(dates.length ? { dates: { oldest: Math.min(...dates), newest: Math.max(...dates) } } : {}) };

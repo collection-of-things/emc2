@@ -166,6 +166,15 @@
 .account-row .link:hover {
   color: var(--danger);
 }
+.history-import-settings { padding: 12px 8px 4px; }
+.history-import-settings:focus-visible { outline-offset: 2px; }
+.history-import-settings h3 { margin: 0; font-size: calc(13px * var(--text-scale, 1)); font-weight: 600; }
+.history-import-note, .history-import-status { color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
+.history-import-note { margin: 4px 0 0; }
+.history-import-row + .history-import-row { border-top: 1px solid var(--line); }
+.history-import-status { display: block; margin-top: 2px; }
+.history-import-row button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.history-import-error { margin: 4px 0 0; color: var(--danger); }
 .provider-row {
   min-height: 44px;
   display: flex;

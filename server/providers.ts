@@ -22,6 +22,7 @@ import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { z } from "zod";
 import type { GmailLabel, Mail, MailImage, MailAttachment, MailSummary, Provider, ProviderSearchResult, SyncFailure } from "../shared/types.js";
 import type { ProviderSearchPlan } from "../shared/mail-search.js";
+import { historyFolderLabel, historyImportUnsupported, type HistoryFolder } from "../shared/history-import.js";
 import type { StoredAccount } from "./store.js";
 
 export class SyncError extends Error {
@@ -177,6 +178,12 @@ export type Incoming = Omit<
   Mail,
   "category" | "relevance" | "reason" | "archived" | "snoozedUntil"
 >;
+export type HistoryCursor =
+  | { kind: "gmail"; token: string; rejectedToken?: string }
+  | { kind: "imap"; path: string; uidValidity: string; throughUid: number };
+export type HistoryPage = { messages: Incoming[]; examined: number; next?: HistoryCursor; attachments?: Map<string, Map<string, string>> };
+export class HistoryFolderUnavailable extends Error {}
+const historyBatch = 10;
 const parseLimit = workLimit(2, 16);
 export function parse(...args: Parameters<typeof parseMessage>): Promise<Incoming> {
   return parseLimit(() => parseMessage(...args));
@@ -188,6 +195,7 @@ async function parseMessage(
   unread: boolean,
   date?: number,
   received?: number,
+  stageAttachment?: (id: string, content: string) => void,
 ): Promise<Incoming> {
   checkMimeSource(source);
   const m = await parseMailSource(source);
@@ -206,7 +214,10 @@ async function parseMessage(
     const eligible = imported < 10 && attachment.content.length <= 524288 && total + attachment.content.length <= 1048576;
     let valid = eligible && attachmentMetadataSchema.safeParse({ filename, contentType }).success;
     const content = valid ? attachment.content.toString("base64") : "";
-    if (valid) {
+    if (valid && stageAttachment) {
+      stageAttachment(id, content);
+      total += attachment.content.length; imported++;
+    } else if (valid) {
       const { get, put } = await import("./store.js");
       const current = get("account", a.id);
       valid = Boolean(current && current.id === a.id && current.provider === a.provider && current.email === a.email && isDeepStrictEqual(current.credentials, a.credentials));
@@ -437,6 +448,163 @@ function graphReceivedMs(value?: string): number | undefined {
   if (!value) return undefined;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+type ImapFolders = Awaited<ReturnType<ImapFlow["list"]>>;
+const declaresFolder = (folder: ImapFolders[number], flag: string) => [...folder.flags].some(value => value.toLowerCase() === flag);
+const selectableFolder = (folder: ImapFolders[number]) =>
+  !!folder.path && folder.path.toUpperCase() !== "INBOX" && ![...folder.flags].some(flag => ["\\noselect", "\\nonexistent"].includes(flag.toLowerCase()));
+
+function sentFolder(folders: ImapFolders) {
+  const declared = folders.filter(folder => declaresFolder(folder, "\\sent"));
+  const sent = declared.length ? declared : folders.filter(folder => folder.specialUse?.toLowerCase() === "\\sent");
+  const ambiguous = !declared.length && sent.length === 1 && folders.some(folder => folder !== sent[0] && imapSpecialUse(false, folder).flag === "\\Sent");
+  return sent.length === 1 && !ambiguous && selectableFolder(sent[0]) ? sent[0].path : undefined;
+}
+
+function archivedFolder(folders: ImapFolders, flag: string) {
+  const matches = folders.filter(folder => declaresFolder(folder, flag));
+  return matches.length === 1 && selectableFolder(matches[0]) ? matches[0].path : undefined;
+}
+
+const historyRemoteId = (role: "sent" | "archive" | "all", path: string, validity: string, uid: number) =>
+  `${role === "sent" ? "sent" : "mailbox"}:${Buffer.from(path).toString("base64url")}:${validity}:${uid}`;
+
+function invalidPageToken(error: unknown) {
+  const e = error as { response?: { status?: number; data?: { error?: { message?: string; errors?: { reason?: string; message?: string; location?: string }[] } } } };
+  const detail = e?.response?.data?.error;
+  return e?.response?.status === 400 && (
+    /page[ _-]?token/i.test(detail?.message ?? "") ||
+    detail?.errors?.some(item => /page[ _-]?token/i.test(`${item.reason ?? ""} ${item.message ?? ""} ${item.location ?? ""}`))
+  );
+}
+
+export async function fetchHistoryPage(a: StoredAccount, folder: HistoryFolder, cursor: HistoryCursor | undefined, signal: AbortSignal, known: ProviderSearchOptions["known"]): Promise<HistoryPage> {
+  signal.throwIfAborted();
+  const unsupported = historyImportUnsupported(a.provider);
+  if (unsupported) throw new HistoryFolderUnavailable(unsupported);
+  const attachments = new Map<string, Map<string, string>>();
+  const stageAttachment = (remoteId: string) => (id: string, content: string) => {
+    const mailId = `${a.id}:${remoteId}`;
+    let staged = attachments.get(mailId);
+    if (!staged) attachments.set(mailId, staged = new Map());
+    staged.set(id, content);
+  };
+  if (a.provider === "gmail") {
+    const api = gmail(a);
+    const options = { timeout: 30000, retry: false, signal };
+    const saved = cursor?.kind === "gmail" ? cursor : undefined;
+    const list = (pageToken?: string) => api.users.messages.list({
+      userId: "me", maxResults: historyBatch, pageToken,
+      ...(folder === "sent" ? { labelIds: ["SENT"] } : { q: "in:archive" }),
+    }, options);
+    let rejectedToken = saved?.rejectedToken;
+    let fromToken = saved?.token;
+    let result;
+    try { result = await list(fromToken); }
+    catch (error) {
+      if (!fromToken || fromToken === rejectedToken || !invalidPageToken(error)) throw syncError(error, a.provider, "list");
+      signal.throwIfAborted();
+      rejectedToken = fromToken;
+      fromToken = undefined;
+      result = await syncOperation(a.provider, "list", () => list());
+    }
+    const items = result.data.messages ?? [];
+    const token = result.data.nextPageToken || undefined;
+    if (items.length > historyBatch || token && (token === fromToken || token === rejectedToken) || new Set(items.map(item => item.id)).size !== items.length)
+      throw new Error("Gmail history returned an invalid page.");
+    const messages: Incoming[] = [];
+    for (const item of items) {
+      signal.throwIfAborted();
+      if (!item.id) throw new Error("Gmail history email identity is unavailable.");
+      if (known(`${a.id}:${item.id}`)) continue;
+      const response = await api.users.messages.get({ userId: "me", id: item.id, format: "raw" }, { ...options, maxContentLength: gmailResponseLimit }).catch(error => {
+        if (error instanceof Error && /(?:Content-Length` is over the limit|content size at .* over limit)/i.test(error.message)) return undefined;
+        throw syncError(error, a.provider, "read");
+      });
+      if (!response) continue;
+      const { id, raw, labelIds = [], threadId, internalDate } = response.data;
+      if (!raw || id && item.id !== id) throw new Error("Gmail history email source or identity is unavailable.");
+      if (folder === "sent" ? !labelIds?.includes("SENT") : labelIds?.some(label => ["INBOX", "DRAFT", "SPAM", "TRASH"].includes(label))) continue;
+      let source: Buffer;
+      try { source = decodeGmailSource(raw); }
+      catch (error) {
+        if (error instanceof Error && error.message === "Raw email byte limit exceeded.") continue;
+        throw error;
+      }
+      const parsed = await parse(a, item.id, source, !!labelIds?.includes("UNREAD"), Number(internalDate), undefined, stageAttachment(item.id));
+      messages.push({ ...parsed, labelIds: labelIds ?? [], threadId: threadId || undefined, direction: labelIds?.includes("SENT") && !labelIds.includes("INBOX") ? "sent" : "received" });
+    }
+    return { messages, examined: items.length, attachments, ...(token ? { next: { kind: "gmail", token, rejectedToken } } : {}) };
+  }
+  const client = imap(a);
+  const cancel = () => client.close();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    await imapOperation(client, () => client.connect());
+    const folders = await imapOperation(client, () => client.list());
+    const path = folder === "sent" ? sentFolder(folders) : archivedFolder(folders, a.provider === "gmail-imap" ? "\\all" : "\\archive");
+    const label = historyFolderLabel(folder, a.provider);
+    if (!path) throw new HistoryFolderUnavailable(`A unique selectable ${label} folder is unavailable.`);
+    const lock = await imapOperation(client, () => client.getMailboxLock(path, { readOnly: true }));
+    try {
+      if (!client.mailbox || client.mailbox.path !== path) throw new HistoryFolderUnavailable(`${label} mailbox identity is unavailable.`);
+      const { exists, uidNext } = client.mailbox;
+      const uidValidity = String(client.mailbox.uidValidity);
+      if (!/^[1-9]\d*$/.test(uidValidity) || !Number.isSafeInteger(exists) || exists < 0)
+        throw new HistoryFolderUnavailable(`${label} mailbox identity is unavailable.`);
+      const saved = cursor?.kind === "imap" ? cursor : undefined;
+      if (saved && (saved.path !== path || saved.uidValidity !== uidValidity))
+        throw new HistoryFolderUnavailable(`${label} mailbox identity changed. Previously imported mail was kept.`);
+      // Find the last sequence in the saved UID range without listing a whole mailbox.
+      let high = exists;
+      if (saved) {
+        let low = 0;
+        while (low < high) {
+          signal.throwIfAborted();
+          const middle = Math.ceil((low + high) / 2);
+          const entry = await imapOperation(client, () => client.fetchOne(String(middle), { uid: true }));
+          if (!entry || !Number.isSafeInteger(entry.uid) || entry.uid < 1) throw new Error("History mailbox changed during retrieval.");
+          if (entry.uid <= saved.throughUid) low = middle;
+          else high = middle - 1;
+        }
+      }
+      const unchanged = () => client.mailbox && client.mailbox.path === path && String(client.mailbox.uidValidity) === uidValidity &&
+        client.mailbox.exists === exists && client.mailbox.uidNext === uidNext;
+      if (!high) {
+        if (!unchanged()) throw new Error("History mailbox changed during retrieval.");
+        return { messages: [], examined: 0 };
+      }
+      const first = Math.max(1, high - historyBatch + 1);
+      const uids: number[] = [];
+      const wanted: number[] = [];
+      const remoteId = (uid: number) => historyRemoteId(folder, path, uidValidity, uid);
+      for await (const entry of imapFetch(client, `${first}:${high}`, { uid: true, envelope: true })) {
+        signal.throwIfAborted();
+        if (!Number.isSafeInteger(entry.uid) || entry.uid < 1 || entry.uid > 4294967295 || saved && entry.uid > saved.throughUid || uids.includes(entry.uid) || uids.length >= historyBatch)
+          throw new Error("History mailbox changed during retrieval.");
+        uids.push(entry.uid);
+        if (!known(`${a.id}:${remoteId(entry.uid)}`, entry.envelope?.messageId)) wanted.push(entry.uid);
+      }
+      const messages: Incoming[] = [];
+      const pending = new Set(wanted);
+      if (wanted.length) for await (const entry of imapFetch(client, wanted.join(","), { uid: true, source: imapSourceQuery, flags: true }, { uid: true })) {
+        signal.throwIfAborted();
+        if (!entry.source || !entry.flags || !pending.delete(entry.uid)) throw new Error("History email source or identity is unavailable.");
+        if (entry.source.length > rawMailLimit) continue;
+        const id = remoteId(entry.uid);
+        const parsed = await parse(a, id, entry.source, !entry.flags.has("\\Seen"), undefined, undefined, stageAttachment(id));
+        messages.push({ ...parsed, ...(folder === "sent" ? { direction: "sent" as const } : {}), mailbox: { path, uidValidity, uid: entry.uid } });
+      }
+      if (pending.size || uids.length !== high - first + 1 || !unchanged())
+        throw new Error("History mailbox changed during retrieval.");
+      return { messages, examined: uids.length, attachments, ...(first > 1 ? { next: { kind: "imap", path, uidValidity, throughUid: Math.min(...uids) - 1 } } : {}) };
+    } finally { lock.release(); }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (client.usable && !signal.aborted) await imapOperation(client, () => client.logout());
+    else client.close();
+  }
 }
 
 // All providers expose the same read, update and send operations to the client.
@@ -992,13 +1160,8 @@ function imapProvider() {
       try {
         await imapOperation(client, () => client.connect());
         const folders = await imapOperation(client, () => client.list());
-        const declared = folders.filter((folder) => [...folder.flags].some((flag) => flag.toLowerCase() === "\\sent"));
-        // Some servers omit SPECIAL-USE flags; ImapFlow also recognizes localized Sent names.
-        const sent = declared.length ? declared : folders.filter((folder) => folder.specialUse?.toLowerCase() === "\\sent");
-        // LIST labels only one winner. Recheck other names with its classifier so ties cannot disappear.
-        const ambiguous = !declared.length && sent.length === 1 && folders.some((folder) => folder !== sent[0] && imapSpecialUse(false, folder).flag === "\\Sent");
-        if (sent.length !== 1 || ambiguous || !sent[0].path || sent[0].path.toUpperCase() === "INBOX" || [...sent[0].flags].some((flag) => ["\\noselect", "\\nonexistent"].includes(flag.toLowerCase()))) throw new Error("A unique selectable Sent folder is unavailable.");
-        const mailbox = sent[0].path;
+        const mailbox = sentFolder(folders);
+        if (!mailbox) throw new Error("A unique selectable Sent folder is unavailable.");
         const lock = await imapOperation(client, () => client.getMailboxLock(mailbox, { readOnly: true }));
         try {
           if (!client.mailbox || client.mailbox.path !== mailbox) throw new Error("Sent mailbox identity is unavailable.");
@@ -1007,7 +1170,7 @@ function imapProvider() {
           const messages: Incoming[] = [];
           if (exists) for await (const item of imapFetch(client, `${Math.max(1, exists - bound + 1)}:*`, { uid: true, source: imapSourceQuery, flags: true })) {
             if (!item.source || !item.flags || !Number.isSafeInteger(item.uid) || item.uid < 1 || item.uid > 4294967295 || messages.length >= bound) throw new Error("Sent email source or identity is unavailable.");
-            const remoteId = `sent:${Buffer.from(mailbox).toString("base64url")}:${uidValidity}:${item.uid}`;
+            const remoteId = historyRemoteId("sent", mailbox, String(uidValidity), item.uid);
             if (messages.some((m) => m.remoteId === remoteId)) throw new Error("Sent mailbox changed during retrieval.");
             messages.push({ ...(await parse(a, remoteId, item.source, !item.flags.has("\\Seen"))), direction: "sent", mailbox: { path: mailbox, uidValidity: String(uidValidity), uid: item.uid } });
           }
@@ -1033,12 +1196,8 @@ function imapProvider() {
       try {
         await imapOperation(client, () => client.connect());
         const folders = await imapOperation(client, () => client.list());
-        const declared = (flag: string) => {
-          const matches = folders.filter((folder) => [...folder.flags].some((value) => value.toLowerCase() === flag));
-          return matches.length === 1 && matches[0].path && matches[0].path.toUpperCase() !== "INBOX" ? matches[0].path : undefined;
-        };
         const roles = a.provider === "gmail-imap" ? [["all", "\\all"] as const] : [["archive", "\\archive"] as const, ["sent", "\\sent"] as const];
-        const boxes = roles.flatMap(([role, flag]) => { const path = declared(flag); return path ? [{ role, path }] : []; });
+        const boxes = roles.flatMap(([role, flag]) => { const path = archivedFolder(folders, flag); return path ? [{ role, path }] : []; });
         if (!boxes.length) throw new Error("This account declares no archive or Sent folder to search.");
         const messages: Incoming[] = [];
         const seen = new Set<string>();
@@ -1070,7 +1229,7 @@ function imapProvider() {
             if (chosen.length < newest.length) complete = false;
             examined += chosen.length;
             // Sent shares the Sent import's identity so both paths keep one record.
-            const remoteId = (uid: number) => `${box.role === "sent" ? "sent" : "mailbox"}:${Buffer.from(box.path).toString("base64url")}:${validity}:${uid}`;
+            const remoteId = (uid: number) => historyRemoteId(box.role, box.path, validity, uid);
             const wanted: number[] = [];
             const oversized: number[] = [];
             const received = new Map<number, number>();
@@ -1240,8 +1399,11 @@ function imapProvider() {
     async update(a: StoredAccount, m: Mail, action: "archive" | "read" | "unread" | "inbox" | "trash") {
       if (m.direction === "sent" || m.remoteId.startsWith("sent:") || (m.mailbox && !m.archived)) throw new Error("Changing this Sent email is unsupported. Change it in your provider.");
       const identifiers = /^(\d+):([1-9]\d*)$/.exec(m.remoteId);
-      if (action === "trash" && (!identifiers ||
-        identifiers.slice(1).some((value) => !Number.isSafeInteger(Number(value)) || Number(value) < 1 || Number(value) > 4294967295)))
+      const importedArchive = m.archived && m.mailbox && m.remoteId === historyRemoteId("archive", m.mailbox.path, m.mailbox.uidValidity, m.mailbox.uid);
+      const validIdentifier = (value: string | number) => /^[1-9]\d*$/.test(String(value)) && Number(value) <= 4294967295;
+      if (action === "trash" && !(importedArchive
+        ? validIdentifier(m.mailbox!.uidValidity) && validIdentifier(m.mailbox!.uid)
+        : identifiers?.slice(1).every(value => Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 4294967295)))
         throw new Error("Email identifiers are unavailable. Sync before moving this email to Trash.");
       const client = imap(a);
       let movedToTrash = false;
@@ -1269,6 +1431,8 @@ function imapProvider() {
             if (sources.length !== 1 || !sources[0].path)
               throw new Error("A unique archive folder is unavailable. Move this email in your provider.");
             trashSource = sources[0].path;
+            if (importedArchive && (m.mailbox!.path !== trashSource || trashSource.toUpperCase() === "INBOX"))
+              throw new Error("Email mailbox changed. It was not moved to Trash.");
           }
           if (trash === trashSource || trash.toUpperCase() === "INBOX")
             throw new Error("The Trash folder is unsafe. Move this email in your provider.");

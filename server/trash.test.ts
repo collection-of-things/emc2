@@ -278,6 +278,15 @@ test("Trash actions use synthetic providers, safe targets and confirmed cache re
         await assert.rejects(providers.imap.update(account, bound, "trash"), /Could not identify/);
       header = "Message-ID: <synthetic@example.com>\r\n\r\n";
       candidateUid = undefined;
+      const imported = { ...bound, remoteId: `mailbox:${Buffer.from("Saved").toString("base64url")}:99:77` };
+      await assert.rejects(providers.imap.update(account, { ...imported, mailbox: { ...bound.mailbox, uid: 78 } }, "trash"), /identifiers are unavailable/);
+      validity = 98n;
+      await assert.rejects(providers.imap.update(account, imported, "trash"), /confirmed mailbox binding/);
+      validity = 99n;
+      assert.equal(moves.length, before);
+      await providers.imap.update(account, imported, "trash");
+      assert.equal(opened.at(-1), "Saved");
+      assert.deepEqual(moves.at(-1), { uid: "77", target: "Bin" });
       put("mail", mail.id, bound);
       await updateMessage(mail.id, { action: "trash" });
       assert.equal(opened.at(-1), "Saved");

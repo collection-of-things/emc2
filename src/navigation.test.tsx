@@ -13,6 +13,7 @@ import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme }
 import { inboxTabs } from "../shared/inbox-tabs";
 import { mailSummary } from "../server/store";
 import { defaultNotificationPolicy, type AccountNotificationPolicy } from "../shared/notification-policy";
+import { historyFolderLabel, type HistoryFolder, type HistoryImportProgress } from "../shared/history-import";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
@@ -182,6 +183,20 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
         });
       }
       return Response.json(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy);
+    }
+    const historyAction = options?.method === "POST" && /^\/api\/accounts\/([^/]+)\/history-import\/(sent|archive)\/(start|stop|resume)$/.exec(url);
+    if (historyAction) {
+      const [, accountId, folderValue, action] = historyAction;
+      const folder = folderValue as HistoryFolder;
+      const account = state.accounts.find(item => item.id === accountId)!;
+      const rows = state.historyImports ?? [];
+      const old = rows.find(row => row.accountId === accountId && row.folder === folder);
+      const progress: HistoryImportProgress = {
+        accountId, folder, label: historyFolderLabel(folder, account.provider),
+        status: action === "stop" ? "stopped" : "running", examined: old?.examined ?? 0, imported: old?.imported ?? 0,
+      };
+      state.historyImports = [...rows.filter(row => row !== old), progress];
+      return Response.json({ progress });
     }
     if (url === "/api/messages/batch") {
       batches++;
@@ -1159,6 +1174,9 @@ test("Handled stays visible with an explanatory empty state", async () => {
     const searched = app.container.querySelector(".empty")!;
     assert.match(searched.textContent!, /No matching mail/);
     assert.match(searched.textContent!, /Search all cached mail/);
+    assert.match(searched.textContent!, /Older mail may still be available/);
+    assert.equal(app.container.querySelector("#search-options"), null);
+    assert.ok(app.container.querySelector(".provider-search button, .provider-search select"), "provider search is reachable without opening search help");
   } finally { await app.close(); }
 });
 
@@ -4197,6 +4215,74 @@ test("a slow single-message mutation keeps Drafts and other messages available",
     await app.click(app.button("Drafts"));
     assert.ok(app.container.querySelector('.draft-list'));
   } finally { await app.finishRead(); await app.close(); }
+});
+
+test("history import is reachable from Sent and All cached and preserves per-account controls in Privacy", async () => {
+  const app = await mount(false, state => {
+    state.accounts[0].provider = "gmail-imap";
+    state.historyImports = [{
+      folder: "archive", accountId: "a", label: "All Mail", status: "unavailable",
+      explanation: "A unique selectable All Mail folder is unavailable.", imported: 0, examined: 0,
+    }];
+  });
+  try {
+    await app.click(app.button("Sent"));
+    await app.click(app.button("History import"));
+    let group = app.container.querySelector<HTMLElement>("#settings-history-a")!;
+    assert.equal(app.window.document.activeElement, group, "shortcut focuses the per-account controls");
+    assert.match(group.textContent!, /All Mail\s*Unavailable.*unique selectable All Mail folder/);
+    assert.equal(group.getAttribute("aria-label"), "History import for first@example.com");
+    await app.click(app.button("Close settings"));
+    await app.click(app.button("All cached"));
+    await app.click(app.button("Hide personal information"));
+    await app.click(app.button("History import"));
+    group = app.container.querySelector<HTMLElement>("#settings-history-a")!;
+    assert.match(group.getAttribute("aria-label")!, /History import for Account 1/);
+    assert.doesNotMatch(group.outerHTML, /first@example\.com/);
+    const sent = () => group.querySelector<HTMLElement>('[role="group"][aria-label="Sent"]')!;
+    const action = () => sent().querySelector<HTMLButtonElement>("button")!;
+    action().focus();
+    assert.equal(app.window.document.activeElement, action());
+    assert.equal(action().textContent, "Start");
+    await app.click(action());
+    assert.equal(action().textContent, "Stop");
+    app.state.historyImports = app.state.historyImports!.map(item => item.folder === "sent" ? { ...item, imported: 24 } : item);
+    await app.refresh();
+    assert.match(sent().textContent!, /Importing · 24 imported/);
+    await app.click(action());
+    assert.equal(action().textContent, "Resume");
+    assert.match(sent().textContent!, /Stopped · 24 imported/);
+    await app.click(action());
+    assert.equal(action().textContent, "Stop");
+    await app.click(app.button("Close settings"));
+    await app.click(app.button("History import"));
+    group = app.container.querySelector<HTMLElement>("#settings-history-a")!;
+    assert.match(sent().textContent!, /Importing · 24 imported/);
+    assert.deepEqual(app.requests.filter(url => url.includes("/history-import/")), [
+      "/api/accounts/a/history-import/sent/start", "/api/accounts/a/history-import/sent/stop", "/api/accounts/a/history-import/sent/resume",
+    ]);
+  } finally { await app.close(); }
+});
+
+test("browser polling refreshes a running history import after leaving Settings and stops at completion", async () => {
+  const app = await mount(false, undefined, {}, [], 1100);
+  try {
+    await app.click(app.button("Sent"));
+    await app.click(app.button("History import"));
+    const sent = () => app.container.querySelector<HTMLElement>('#settings-history-a [aria-label="Sent"]')!;
+    await app.click(sent().querySelector("button")!);
+    await app.click(app.button("Close settings"));
+    assert.ok(app.state.historyImports?.some(item => item.status === "running"));
+    app.state.historyImports = app.state.historyImports!.map(item => ({ ...item, status: "complete", imported: 18 }));
+    const requestCount = () => app.requests.filter(url => url === "/api/state").length;
+    const started = requestCount();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1150)); });
+    assert.equal(requestCount(), started + 1);
+    await app.click(app.button("History import"));
+    assert.match(sent().textContent!, /Complete · 18 imported/);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1150)); });
+    assert.equal(requestCount(), started + 1, "polling stops when the last job completes");
+  } finally { await app.close(); }
 });
 
 test("Fetch Sent refreshes each account from the combined Sent view", async () => {

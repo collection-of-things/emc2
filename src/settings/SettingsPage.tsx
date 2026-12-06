@@ -37,6 +37,8 @@ import { PhoneAccessSettings } from "./PhoneAccessSettings";
 import { McpSection } from "./McpSection";
 import { AutoLabelSettings } from "./AutoLabelSettings";
 import type { AutoLabel } from "../../shared/auto-labels";
+import { HistoryImportSettings } from "./HistoryImportSettings";
+import type { HistoryFolder, HistoryImportAction } from "../../shared/history-import";
 import { settingsGroup, settingsGroupNames, settingsSections, type SettingsSection } from "./sections";
 
 export function SettingsPage({
@@ -62,6 +64,8 @@ export function SettingsPage({
   onSection,
   assistants,
   accountTarget,
+  historyTarget,
+  onHistoryAction,
   density,
   onDensity,
   frameInset,
@@ -105,6 +109,8 @@ export function SettingsPage({
   onSection?: (section: SettingsSection) => void;
   assistants?: ReactNode;
   accountTarget?: string;
+  historyTarget?: boolean;
+  onHistoryAction?: (accountId: string, folder: HistoryFolder, action: HistoryImportAction) => Promise<void>;
   density?: "comfortable" | "compact";
   onDensity?: (value: "comfortable" | "compact") => void;
   frameInset?: "inset" | "flush";
@@ -133,12 +139,12 @@ export function SettingsPage({
     // Let the enclosing dialog establish its focus and return target first.
     queueMicrotask(() => {
       if (cancelled) return;
-      const target = document.getElementById(`settings-account-${accountTarget}`);
+      const target = document.getElementById(`settings-${historyTarget ? "history" : "account"}-${accountTarget}`);
       target?.focus();
       target?.scrollIntoView?.({ block: "nearest" });
     });
     return () => { cancelled = true; };
-  }, [section, accountTarget]);
+  }, [section, accountTarget, historyTarget]);
   const settingsScope = (section: Extract<ActionScope, { kind: "settings" }>["section"]): ActionScope => ({ kind: "settings", section });
   const pending = (section: Extract<ActionScope, { kind: "settings" }>["section"]) => busy || scopeBusy(settingsScope(section));
   const inSection = (section: Extract<ActionScope, { kind: "settings" }>["section"]): Perform =>
@@ -256,6 +262,8 @@ export function SettingsPage({
                   }, "Account name saved.");
                   if (saved) setRenaming(current => current === a.id ? null : current);
                 }} />}
+              {onHistoryAction && <HistoryImportSettings account={a} label={accountLabel(a, index, privacy, state.accounts)}
+                progress={state.historyImports?.filter(item => item.accountId === a.id) ?? []} onAction={onHistoryAction} />}
               </Fragment>
             ))}</div>
           ) : (
