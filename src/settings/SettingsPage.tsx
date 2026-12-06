@@ -194,7 +194,7 @@ export function SettingsPage({
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>
-                {a.provider === "microsoft" && state.microsoftConfigured && (a.error || a.syncFailure) ? (
+                {a.provider === "microsoft" && state.microsoftConfigured && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
                   <button
                     type="button"
                     className="link"

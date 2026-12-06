@@ -427,4 +427,36 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
   assert.match(html, /Continue with Microsoft/);
   assert.match(html, /Reconnect with Microsoft/);
   assert.ok(!html.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
+
+  const transientHtml = renderToStaticMarkup(
+    <SettingsPage
+      state={{
+        ...state,
+        microsoftConfigured: true,
+        microsoftClientId: "ms-client-id",
+        accounts: [{
+          id: "ms-2",
+          email: "outlook-transient@example.test",
+          provider: "microsoft",
+          error: "Too many requests",
+          syncFailure: { kind: "transient", phase: "list", code: "RATE_LIMIT", status: 429 },
+        }],
+      }}
+      busy={false}
+      api={async <T,>() => ({} as T)}
+      perform={async () => {}}
+      onConnectAccount={() => {}}
+      onNotice={() => {}}
+      windowSide="left"
+      onWindowSide={() => {}}
+      interaction={defaults}
+      onInteraction={() => {}}
+      section="accounts"
+      appearance={defaultAppearance}
+      scheme="dark"
+      onAppearance={() => true}
+    />,
+  );
+  assert.match(transientHtml, /Retry connection/);
+  assert.ok(!transientHtml.includes("Reconnect with Microsoft"));
 });
