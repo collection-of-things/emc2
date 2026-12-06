@@ -5,6 +5,9 @@ import type { Api } from "../api";
 import { localScheduleTime } from "../compose/ScheduleTime";
 import { Dialog } from "../ui/Dialog";
 import { Redact } from "../ui/Privacy";
+import { ArrowRight, Bell, Check, Clock, Reply, Trash } from "../ui/icons";
+import { EmptyState } from "../ui/EmptyState";
+import { shortMailDate } from "./format";
 
 export const reminderFor = (mail: RendererMail, reminders: ReplyReminder[]) => reminders.find(({ source }) =>
   mail.accountId === source.accountId && (mail.id === source.id || (mail.messageId && mail.messageId === source.messageId)));
@@ -43,11 +46,14 @@ function coverage(item: ReplyReminder, account?: Account) {
 }
 
 export function ReminderStatus({ item, account, now }: { item: ReplyReminder; account?: Account; now: number }) {
-  const at = new Date(item.reply?.date ?? item.dueAt).toLocaleString();
-  return item.reply ? <p>Cleared by a reply from <Redact text={item.reply.address} /> · {at}</p> : <>
-    <p>{item.dueAt <= now ? "Due · No reply found" : "Waiting for a reply"} · {at}</p>
-    <p className="note">{coverage(item, account)}</p>
-  </>;
+  const at = item.reply?.date ?? item.dueAt;
+  return <div className="reply-reminder-status">
+    <p><span className={item.reply || item.dueAt > now ? undefined : "reply-reminder-due"}>
+      {item.reply ? <>Cleared by a reply from <Redact text={item.reply.address} /></> :
+        item.dueAt <= now ? "Due · No reply found" : "Waiting for a reply"}
+    </span><span aria-hidden="true"> · </span><time dateTime={new Date(at).toISOString()}>{shortMailDate(at, now, true)}</time></p>
+    {!item.reply && <p className="note">{coverage(item, account)}</p>}
+  </div>;
 }
 
 export function WaitingView({ reminders, messages, accounts, loaded, now, onEdit, onOpen }: {
@@ -59,21 +65,26 @@ export function WaitingView({ reminders, messages, accounts, loaded, now, onEdit
   const cleared = ordered.filter(item => item.reply).sort((a, b) => b.reply!.date - a.reply!.date);
   const render = (item: ReplyReminder) => {
     const source = messages.find(mail => mail.direction === "sent" && reminderFor(mail, [item]));
-    return <li key={item.id} className="reply-reminder-row">
-      <div><strong><Redact text={item.subject || "(No subject)"} /></strong>
+    return <li key={item.id} className="row card reply-reminder-row">
+      <span className="reply-reminder-mark">{item.reply ? <Check size={16} /> : <Bell size={16} />}</span>
+      <div className="row-text">
+        <span className="row-line"><strong><Redact text={item.subject || "(No subject)"} /></strong></span>
         <ReminderStatus item={item} account={accounts.find(account => account.id === item.source.accountId)} now={now} />
       </div>
       <div className="reply-reminder-actions">
-        {source && <button type="button" onClick={() => onOpen(source.id)}>Open Sent</button>}
-        {item.reply && messages.some(mail => mail.id === item.reply!.id) && <button type="button" onClick={() => onOpen(item.reply!.id)}>Open reply</button>}
-        <button type="button" onClick={() => onEdit(item)}>{item.reply ? "Clear history entry" : "Edit reminder"}</button>
+        {source && <button className="button" type="button" onClick={() => onOpen(source.id)}><ArrowRight size={14} />Open Sent</button>}
+        {item.reply && messages.some(mail => mail.id === item.reply!.id) && <button className="button" type="button" onClick={() => onOpen(item.reply!.id)}><Reply size={14} />Open reply</button>}
+        <button className="button" type="button" onClick={() => onEdit(item)}>
+          {item.reply ? <><Trash size={14} />Clear history entry</> : <><Clock size={14} />Edit reminder</>}
+        </button>
       </div>
     </li>;
   };
   return <section className="reply-reminder-list" aria-label="No-reply reminders">
-    <h1>Waiting</h1>
+    <header><h1>Waiting</h1><p>Follow up on sent conversations.</p></header>
     {!loaded ? <p>Loading reminders…</p> : <>
-      {waiting.length ? <ul aria-label="Outstanding reminders">{waiting.map(render)}</ul> : <p>No outstanding reminders. Add one in Compose or Sent.</p>}
+      {waiting.length ? <ul aria-label="Outstanding reminders">{waiting.map(render)}</ul> :
+        <EmptyState compact icon={<Bell size={17} />} title="No outstanding reminders" body="Add one in Compose or Sent." />}
       {!!cleared.length && <><h2>Cleared by a reply</h2><ul aria-label="Cleared reminders">{cleared.map(render)}</ul></>}
     </>}
   </section>;
@@ -102,14 +113,14 @@ export function ReplyReminderDialog({ item, mail, preferences, now, account, api
     onClose();
   }
   return <Dialog title="Remind me if no reply" onClose={() => { if (!busy) onClose(); }}>
-    <form className="reply-reminder-editor" onSubmit={event => { event.preventDefault(); void change(false); }}>
-      <p><Redact text={(item?.subject ?? mail?.subject) || "(No subject)"} /></p>
+    <form className="settings-form reply-reminder-editor" onSubmit={event => { event.preventDefault(); void change(false); }}>
+      <p><strong><Redact text={(item?.subject ?? mail?.subject) || "(No subject)"} /></strong></p>
       {item && <ReminderStatus item={item} account={account} now={now} />}
       {!item?.reply && <ReminderTime at={at} after={now} preferences={preferences} onChange={setAt} />}
       {error && <p role="alert">{error}</p>}
       <div className="reply-reminder-actions">
-        {!item?.reply && <button className="primary-button" type="submit" disabled={busy}>Save reminder</button>}
-        {item && <button type="button" disabled={busy} onClick={() => void change(true)}>{item.reply ? "Clear history entry" : "Cancel reminder"}</button>}
+        {!item?.reply && <button className="button primary-button" type="submit" disabled={busy}>Save reminder</button>}
+        {item && <button className="button" type="button" disabled={busy} onClick={() => void change(true)}>{item.reply ? "Clear history entry" : "Cancel reminder"}</button>}
       </div>
     </form>
   </Dialog>;

@@ -22,8 +22,12 @@ test("Waiting distinguishes outstanding, due, and cleared reminders without clai
   assert.doesNotMatch(render(3999), /No reply found/);
   assert.match(render(4000), /Due · No reply found/);
   assert.match(render(4000), /No thread or Message-ID evidence/);
+  assert.match(render(4000), /<time dateTime="1970-01-01T00:00:04.000Z">/i);
+  assert.doesNotMatch(render(4000), /\d{1,2}:\d{2}:\d{2}[^<]*<\/time>/);
+  assert.match(render(4000), /class="button"[^>]*>[^]*Edit reminder<\/button>/);
   const cleared = render(4000, [{ ...item, reply: { id: "reply", date: 3, address: "team@example.test" } }]);
   assert.match(cleared, /No outstanding reminders/);
   assert.match(cleared, /Cleared by a reply from team@example.test/);
+  assert.match(cleared, /class="button"[^>]*>[^]*Clear history entry<\/button>/);
   assert.doesNotMatch(cleared, /Due · No reply found/);
 });

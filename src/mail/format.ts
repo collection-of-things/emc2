@@ -47,16 +47,19 @@ export const tabIcons: Record<InboxTab, typeof Inbox> = {
 };
 export const tabName = (id: InboxTab) => inboxTabs.find((tab) => tab.id === id)!.label;
 export const relevanceNames = ["", "Low", "Medium", "High"];
-// Today's mail shows its time, this year's its day and time, older mail the full date.
-export function readerDate(date: number) {
+export function shortMailDate(date: number, now = Date.now(), includeTime = false) {
   const value = new Date(date);
-  const now = new Date();
+  const today = new Date(now);
   const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  if (value.toDateString() === now.toDateString()) return value.toLocaleTimeString(undefined, time);
+  if (value.toDateString() === today.toDateString()) return value.toLocaleTimeString(undefined, time);
+  const sameYear = value.getFullYear() === today.getFullYear();
   return value.toLocaleString(undefined, {
-    month: "short", day: "numeric", ...(value.getFullYear() === now.getFullYear() ? time : { year: "numeric" }),
+    month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }), ...((sameYear || includeTime) && time),
   });
 }
+
+export const readerDate = shortMailDate;
+
 export const relative = (date: number) => {
   const minutes = Math.max(0, Math.floor((Date.now() - date) / 60000));
   return minutes < 1

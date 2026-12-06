@@ -17,7 +17,7 @@ import { ReaderContent } from "../mail/MessageContent";
 import { mailBodyKey } from "../mail-body";
 import { changeComposeAccount, ComposePreferenceControls } from "./ComposePreferences";
 import type { Compose, DraftProgress } from "./draft-session";
-import { Paperclip, Trash } from "../ui/icons";
+import { Bell, Paperclip, Trash } from "../ui/icons";
 import { RecipientInput } from "./RecipientInput";
 
 export type { Compose } from "./draft-session";
@@ -373,7 +373,7 @@ export function ComposePanel({
         )}
         </div>
         <div className="compose-footer">
-          {draft.replyReminderAt !== undefined && <fieldset className="schedule-time" disabled={busy || loadingFiles}>
+          {draft.replyReminderAt !== undefined && <fieldset className="schedule-time compose-reminder-time" disabled={busy || loadingFiles}>
             <legend>Remind me if no reply</legend>
             <p>Starts only after sending. Replies are checked against synced mail.</p>
             <ReminderTime at={draft.replyReminderAt} after={Math.max(Date.now(), scheduleAt || 0)} preferences={reminderPreferences}
@@ -391,9 +391,9 @@ export function ComposePanel({
               {busy ? "Please wait" : scheduleAt === undefined ? "Send" : "Schedule send"}
             </button>
             <button type="button" className="compose-schedule" disabled={busy || loadingFiles} onClick={() => setScheduleAt(scheduleAt === undefined ? followUpPreset("tomorrow", Date.now()) : undefined)}>{scheduleAt === undefined ? "Send later" : "Cancel scheduling"}</button>
-            <button type="button" className="compose-schedule" disabled={busy || loadingFiles} onClick={() => setDraft({ ...draft,
+            <button type="button" className="button compose-reminder-button" disabled={busy || loadingFiles} onClick={() => setDraft({ ...draft,
               replyReminderAt: draft.replyReminderAt === undefined ? defaultReminderAt(Math.max(Date.now(), scheduleAt || 0), reminderPreferences) : undefined,
-            })}>{draft.replyReminderAt === undefined ? "Remind me if no reply" : "Cancel reminder"}</button>
+            })}><Bell size={14} />{draft.replyReminderAt === undefined ? "Remind me if no reply" : "Cancel reminder"}</button>
             <p className={`compose-save-status${progress.phase === "error" ? " save-error" : ""}`} role="status">{progress.message}</p>
             <button type="button" className="compose-keep" disabled={busy || loadingFiles} onClick={onClose}>Keep draft</button>
             <button type="button" className="compose-discard" title="Delete draft" aria-label="Delete draft" disabled={busy || loadingFiles} onClick={() => {

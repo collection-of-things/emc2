@@ -69,13 +69,25 @@
 .schedule-time { border: 0; padding: 8px 0; margin: 0; display: grid; gap: 8px; }
 .schedule-time p { margin: 0; color: var(--text-3); font-size: 12px; }
 .schedule-time label { display: grid; gap: 4px; }
-.reply-reminder-list { padding: 20px clamp(16px, 4vw, 32px); overflow: auto; }
-.reply-reminder-list h1 { font-size: 1.25em; }
-.reply-reminder-list h2 { font-size: 1em; margin-top: 24px; }
-.reply-reminder-list ul { margin: 0; padding: 0; list-style: none; }
-.reply-reminder-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-block-start: 1px solid var(--line); padding: 12px 0; overflow-wrap: anywhere; }
-.reply-reminder-row p, .reply-reminder-editor p { margin: 4px 0 0; }
+.reply-reminder-list { overflow: auto; }
+.reply-reminder-list > header { padding: 16px 16px 12px; }
+.reply-reminder-list h1 { font-size: 1.25em; margin: 0; }
+.reply-reminder-list header p { color: var(--text-3); font-size: 0.875em; margin: 4px 0 0; }
+.reply-reminder-list h2 { color: var(--text-3); font-size: 0.875em; margin: 20px 16px 8px; }
+.reply-reminder-list ul { margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--line); }
+.row.card.reply-reminder-row { height: auto; min-height: 54px; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.reply-reminder-row .row-text { flex-basis: min(100% - 44px, 16rem); }
+.reply-reminder-mark { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 50%; background: var(--raised); color: var(--text-3); }
+.reply-reminder-status p, .reply-reminder-editor p { margin: 0; overflow-wrap: anywhere; }
+.reply-reminder-row .reply-reminder-status { color: var(--text-3); font-size: 0.9em; }
+.reply-reminder-row .reply-reminder-status time { margin: 0; font-size: inherit; }
+.reply-reminder-status .note { color: var(--text-3); }
+.reply-reminder-due { color: var(--accent); font-weight: 600; }
 .reply-reminder-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.reply-reminder-editor { display: grid; gap: 12px; }
-.reply-reminder-editor label { display: grid; gap: 4px; }
+.reply-reminder-row .reply-reminder-actions { margin-inline-start: auto; }
+.reply-reminder-actions .button { height: 32px; padding-inline: 10px; font-size: 0.92em; }
+.settings-form.reply-reminder-editor { gap: 12px; }
+.schedule-time.compose-reminder-time { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.compose-reminder-time legend { padding-inline: 4px; font-size: 0.875em; font-weight: 600; }
+.compose-reminder-time input { width: fit-content; max-width: 100%; }
 .schedule-presets { display: flex; flex-wrap: wrap; gap: 8px; }
