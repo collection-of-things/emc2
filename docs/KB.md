@@ -3078,8 +3078,9 @@ are uppercase Geist Mono, with no rule under date groups; accounts use category 
 and the rail footer is a single sync line. See
 [ADR 0169](adr/0169-gpui-centred-search-brand-rail.md).
 The header is 44px. On Windows, unless Transparency effects is off, the
-window requests GPUI's blurred background and the frame is the Lumen frame
-colour at 80% opacity; the mail pane, reader, dialogs and composer stay
+window requests GPUI's blurred background and tints the acrylic with the
+Lumen frame colour at 80% opacity, so the resize borders match the frame
+(the app draws the 80% frame itself if that tint fails); the mail pane, reader, dialogs and composer stay
 opaque. Other platforms keep an opaque frame. See
 [ADR 0170](adr/0170-gpui-slim-header-translucent-frame.md).
 See [ADR 0163](adr/0163-gpui-lumen-design-system.md).

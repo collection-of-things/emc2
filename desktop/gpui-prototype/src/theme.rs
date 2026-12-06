@@ -153,13 +153,100 @@ fn windows_transparency_enabled() -> bool {
     status != 0 || value != 0
 }
 
+// The frame colour last applied to the acrylic, marked by whether it took.
+#[cfg(windows)]
+static ACRYLIC_TINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(windows)]
+const TINT_APPLIED: u32 = 1 << 24;
+#[cfg(windows)]
+const TINT_FAILED: u32 = 1 << 25;
+
+// Tints the acrylic itself, so the resize borders outside the client area
+// match the frame instead of showing untinted blur.
+#[cfg(windows)]
+pub fn tint_acrylic(window: &gpui::Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if !translucent() {
+        return;
+    }
+    let frame = palette().frame;
+    let tint = ACRYLIC_TINT.load(Ordering::Relaxed);
+    if tint != 0 && tint & 0xff_ffff == frame {
+        return;
+    }
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let applied = set_acrylic_tint(handle.hwnd.get() as _, frame);
+    let mark = if applied { TINT_APPLIED } else { TINT_FAILED };
+    ACRYLIC_TINT.store(mark | frame, Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+fn set_acrylic_tint(hwnd: windows_sys::Win32::Foundation::HWND, frame: u32) -> bool {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+    };
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        gradient: u32,
+        animation: u32,
+    }
+    #[repr(C)]
+    struct CompositionData {
+        attribute: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+    type SetWindowCompositionAttribute =
+        unsafe extern "system" fn(HWND, *mut CompositionData) -> i32;
+    const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+    const WCA_ACCENT_POLICY: u32 = 0x13;
+    let user32: Vec<u16> = "user32.dll".encode_utf16().chain([0]).collect();
+    let [_, red, green, blue] = frame.to_be_bytes();
+    let mut accent = AccentPolicy {
+        state: ACCENT_ENABLE_ACRYLICBLURBEHIND,
+        flags: 0,
+        gradient: u32::from_le_bytes([red, green, blue, FRAME_ALPHA as u8]),
+        animation: 0,
+    };
+    let mut data = CompositionData {
+        attribute: WCA_ACCENT_POLICY,
+        data: (&raw mut accent).cast(),
+        size: std::mem::size_of::<AccentPolicy>(),
+    };
+    // SAFETY: user32 is loaded by every GUI process; the undocumented export
+    // GPUI also uses takes this window and a policy that outlives the call.
+    unsafe {
+        let module = GetModuleHandleW(user32.as_ptr());
+        if module.is_null() {
+            return false;
+        }
+        let Some(export) = GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast())
+        else {
+            return false;
+        };
+        let set: SetWindowCompositionAttribute = std::mem::transmute(export);
+        set(hwnd, &mut data) != 0
+    }
+}
+
 pub fn frame_fill() -> gpui::Rgba {
     let frame = palette().frame;
-    if translucent() {
-        rgba(frame << 8 | FRAME_ALPHA)
-    } else {
-        rgb(frame)
+    if !translucent() {
+        return rgb(frame);
     }
+    #[cfg(windows)]
+    if ACRYLIC_TINT.load(Ordering::Relaxed) & TINT_APPLIED != 0 {
+        return rgba(0);
+    }
+    rgba(frame << 8 | FRAME_ALPHA)
 }
 
 pub const UI_FONT: &str = "Host Grotesk";

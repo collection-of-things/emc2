@@ -1986,7 +1986,6 @@ impl Inbox {
             .top_0()
             .right_0()
             .h(px(theme::HEADER_HEIGHT))
-            .bg(theme::frame_fill())
             .flex()
             .child(caption_button(
                 "caption-min",
@@ -2604,6 +2603,8 @@ impl Render for Inbox {
             div()
         };
 
+        #[cfg(windows)]
+        theme::tint_acrylic(window);
         let root = div()
             .id("inbox")
             .relative()
