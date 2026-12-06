@@ -1,4 +1,4 @@
-# ADR 0151: Katagami Sans interface type
+# ADR 0171: Katagami Sans interface type
 
 Status: Proposed
 Amends: [ADR 0143](0143-discoverable-empty-states-and-interface-type.md).
