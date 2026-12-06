@@ -768,16 +768,16 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
     wakeSync?.();
     return syncRun;
   }
-  const newUnread: NotificationMail[] = [];
-  const automationArrivals: string[] = [];
+  const arrivals: { accountId: string; ids: string[] }[] = [];
   syncRun = runMailWork(async () => {
     // Report syncing only once the run holds the mail queue, so a sync queued
     // behind other mail work does not disable mail actions while it waits.
     syncing = true;
     const errors: string[] = [];
     const active = new Map<string, Promise<void>>();
+    let known = new Map<string, Set<string>>();
     try {
-      while (pendingAccounts.size || active.size) {
+      while (true) {
         for (const id of pendingAccounts) {
           if (active.size >= 2) break;
           if (active.has(id)) continue;
@@ -785,10 +785,7 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
           const a = all("account").find((a) => a.id === id);
           if (!a) continue;
           activeAccounts.add(id);
-          active.set(id, syncAccount(a, errors, (messages, ids) => {
-            newUnread.push(...messages);
-            automationArrivals.push(...ids);
-          })
+          active.set(id, syncAccount(a, errors, (ids) => { arrivals.push({ accountId: id, ids }); })
             .catch((error) => {
               const failure = syncError(error, a.provider, "sync");
               const message = `${a.email}: ${failure.message}`;
@@ -803,6 +800,10 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
           // Wake for a new account too; keep every active run until it settles.
           await Promise.race([...active.values(), new Promise<void>((resolve) => { wakeSync = resolve; })]);
           wakeSync = undefined;
+        } else if (!pendingAccounts.size) {
+          if (arrivals.some(({ accountId }) => get("notificationPolicy", accountId)?.mode === "attention"))
+            known = correspondents((await mailSummaryChanges()).messages);
+          if (!pendingAccounts.size) break;
         }
       }
       put("meta", "sync", { lastSync: Date.now() });
@@ -811,10 +812,22 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
       syncing = false;
       syncRun = undefined;
       scheduledAccounts.clear();
+      const now = Date.now();
+      const rules = arrivals.length ? all("rule") : [];
+      const newUnread: NotificationMail[] = [];
+      for (const { accountId, ids } of arrivals) {
+        const eligible = notificationEligibility(get("notificationPolicy", accountId) ?? defaultNotificationPolicy, now);
+        for (const id of ids) {
+          const mail = get("mail", id);
+          if (mail?.accountId === accountId && mail.unread && !mail.handled &&
+            eligible(mail, () => protectCorrespondent(inboxTab(mail, rules), mail, known, rules) === "primary"))
+            newUnread.push(notificationMail(mail));
+        }
+      }
       for (const mail of newUnread) mailArrivals.push({ sequence: ++unreadArrivals, mail });
       mailArrivals = mailArrivals.slice(-1000);
       desktopEvents.emit("mail-changed");
-      if (automationArrivals.length) void runAgentAutomations(automationArrivals);
+      if (arrivals.length) void runAgentAutomations(arrivals.flatMap(({ ids }) => ids));
       if (newUnread.length) desktopEvents.emit("new-mail", newUnread.length, newUnread);
     }
   });
@@ -824,7 +837,7 @@ function requestSync(ids: string[], reconnect = false): Promise<string[]> {
 async function syncAccount(
   a: StoredAccount,
   errors: string[],
-  onNewUnread: (messages: NotificationMail[], ids: string[]) => void,
+  onNewUnread: (ids: string[]) => void,
 ) {
   const currentAccount = () => all("account").find((current) => sameImapAccount(current, a));
   const existing = await syncMailCache(a.id);
@@ -992,22 +1005,11 @@ async function syncAccount(
   }
   // A first import fills an empty cache, so only a later sync reports arrivals.
   if (!error && hasSynced && fresh.size && currentAccount()) {
-    const known = get("notificationPolicy", a.id)?.mode === "attention"
-      ? correspondents((await mailSummaryChanges()).messages) : new Map<string, Set<string>>();
-    if (currentAccount()) {
-      const policy = get("notificationPolicy", a.id) ?? defaultNotificationPolicy;
-      const eligible = notificationEligibility(policy, Date.now());
-      const currentRules = policy.mode === "attention" ? all("rule") : rules;
-      const ids: string[] = [];
-      const arrived = [...fresh].flatMap((id) => {
-        const mail = get("mail", id);
-        if (mail?.accountId !== a.id || !mail.unread || mail.handled) return [];
-        ids.push(id);
-        return eligible(mail, () => protectCorrespondent(inboxTab(mail, currentRules), mail, known, currentRules) === "primary")
-          ? [notificationMail(mail)] : [];
-      });
-      if (ids.length) onNewUnread(arrived, ids);
-    }
+    const ids = [...fresh].filter((id) => {
+      const mail = get("mail", id);
+      return mail?.accountId === a.id && mail.unread && !mail.handled;
+    });
+    if (ids.length) onNewUnread(ids);
   }
   const current = currentAccount();
   // A reconnect owns its new credentials and status, even if the old run finishes later.

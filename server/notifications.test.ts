@@ -71,10 +71,11 @@ test("a background sync reports new unread mail once per run", async (t) => {
   const notifications: number[] = [];
   const arrivals: NotificationMail[][] = [];
   let changes = 0;
+  let onChange: (() => void) | undefined;
   const server = await startServer(
     0,
     undefined,
-    () => changes++,
+    () => { changes++; onChange?.(); },
     (count, messages) => { notifications.push(count); arrivals.push(messages); },
   );
   try {
@@ -265,6 +266,41 @@ test("a background sync reports new unread mail once per run", async (t) => {
         remove("agentAutomation", agentId);
         remove("agent", agentId);
       }
+    });
+    await t.test("quiet hours suppress an arrival when another account delays publication", async (t) => {
+      const quietStart = Date.parse("2026-01-04T22:00:00Z");
+      t.mock.timers.enable({ apis: ["Date"], now: quietStart - 1 });
+      put("account", first.id, { ...first, hasSynced: true, error: "Previous synthetic error" });
+      put("notificationPolicy", first.id, {
+        ...defaultNotificationPolicy, quietHours: { start: "22:00", end: "07:00", timeZone: "UTC" },
+      });
+      put("notificationPolicy", second.id, defaultNotificationPolicy);
+      inbox.push(mail(first, "at-quiet-start"), mail(second, "not-muted"));
+      let finish!: () => void;
+      let release!: () => void;
+      const finished = new Promise<void>((resolve) => { finish = resolve; });
+      const blocked = new Promise<void>((resolve) => { release = resolve; });
+      onChange = () => { if (!get("account", first.id)?.error) finish(); };
+      t.mock.method(providers.imap, "list", async (a: StoredAccount) => {
+        if (a.id === second.id) await blocked;
+        return inbox.filter((m) => m.accountId === a.id);
+      });
+      const before = (await snapshot()).unreadArrivals;
+      const running = sync();
+      try {
+        await Promise.race([finished, running.then(() => assert.fail("The other account should still be syncing"))]);
+        assert.equal((await snapshot()).unreadArrivals, before);
+        t.mock.timers.setTime(quietStart);
+      } finally {
+        onChange = undefined;
+        release();
+        await running;
+      }
+      assert.deepEqual(arrivals.at(-1)?.map(({ id }) => id), ["b:not-muted"]);
+      const published = await snapshot();
+      assert.equal(published.unreadArrivals, before + 1);
+      assert.equal(published.mailArrivals.at(-1)?.mail.id, "b:not-muted");
+      assert.ok(published.messages.some(({ id, unread }) => id === "a:at-quiet-start" && unread));
     });
   } finally {
     await new Promise<void>((resolve, reject) =>

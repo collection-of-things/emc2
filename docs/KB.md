@@ -1270,10 +1270,11 @@ no quiet hours. Needs attention uses the Primary inbox classification for new
 unread mail, including Teach rules and correspondent protection. Off blocks all
 new-mail alerts for that account; otherwise exact sender or conversation
 exceptions bypass quiet hours and Needs attention. Quiet hours use the selected
-time zone, include the start and exclude the end, and may cross midnight. A
+time zone at the moment notices are published, include the start and exclude the
+end, and may cross midnight. A
 successful save takes effect for subsequent arrivals and survives restart in the
 encrypted store. Global channel and privacy controls still apply. The mail
-cache, unread counts, errors and send status are not gated. See
+cache, unread counts, automatic replies, errors and send status are not gated. See
 [ADR 0203](adr/0203-account-notification-policies.md).
 
 The V2 notification controls and exact-target flow are described in
