@@ -3068,7 +3068,13 @@ Select all shares the list action bar. Reader icons are borderless at rest,
 with neutral hover and accent focus; compact Reply and Forward buttons sit
 under the body. Subject, sender and body share a centered 620px column, with
 body text at 15px/1.65 and indentation to the sender name on wider readers.
-Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono.
+Subjects use 28px medium Host Grotesk; metadata uses 10px Geist Mono, except
+the reader's full date, which uses 12px muted Host Grotesk. Header search is
+capped at 480px between equal-width title and control columns, so it stays
+centred. Light ink is brand Mass (#150510). Rail headings and list date groups
+are uppercase Geist Mono; accounts use category dots, zero counts are hidden
+and the rail footer is a single sync line. See
+[ADR 0169](adr/0169-gpui-centred-search-brand-rail.md).
 See [ADR 0163](adr/0163-gpui-lumen-design-system.md).
 Only the inset mail pane uses the corner refinement: 12px outside, with its
 first category tab inset equally by 8px at the top and left, including the

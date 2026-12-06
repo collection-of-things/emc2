@@ -652,7 +652,10 @@ impl Inbox {
         false
     }
 
-    pub fn header_controls(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    pub fn header_controls(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> (gpui::AnyElement, gpui::AnyElement, Vec<gpui::AnyElement>) {
         let controls = &self.controls;
         let back = self.open.is_some() || controls.location > 0;
         let forward = (self.open.is_none() && controls.history_reader.is_some())
@@ -662,27 +665,27 @@ impl Inbox {
             || controls.pinned
             || controls.relevance > 0
             || controls.sort != Sort::Newest;
-        vec![
-            div()
-                .max_w(px(104.))
-                .flex_none()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(if self.setup.is_some() {
-                    "Add account"
-                } else if self.view.inbox_tab().is_some() {
-                    "Inbox"
-                } else {
-                    self.view.label()
-                })
-                .into_any_element(),
-            div()
-                .flex_1()
-                .min_w(px(180.))
-                .max_w(px(theme::READER_MEASURE))
-                .child(self.search_input.clone())
-                .into_any_element(),
+        let title = div()
+            .max_w(px(104.))
+            .flex_none()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if self.setup.is_some() {
+                "Add account"
+            } else if self.view.inbox_tab().is_some() {
+                "Inbox"
+            } else {
+                self.view.label()
+            })
+            .into_any_element();
+        let search = div()
+            .flex_1()
+            .min_w(px(180.))
+            .max_w(px(theme::HEADER_SEARCH_WIDTH))
+            .child(self.search_input.clone())
+            .into_any_element();
+        let trailing = vec![
             theme::toolbar_group()
                 .child(self.commands_button(cx))
                 .child(
@@ -735,7 +738,8 @@ impl Inbox {
                     ),
                 )
                 .into_any_element(),
-        ]
+        ];
+        (title, search, trailing)
     }
 
     pub fn search_feedback(&self, cx: &mut Context<Self>) -> Vec<Div> {

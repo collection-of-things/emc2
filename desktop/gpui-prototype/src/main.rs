@@ -143,9 +143,9 @@ fn rail_heading(label: &'static str) -> Div {
         .px_2()
         .font_family(theme::META_FONT)
         .text_size(px(theme::META_SIZE))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(theme::palette().muted))
-        .child(label)
+        .child(label.to_uppercase())
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -1511,22 +1511,27 @@ impl Inbox {
             .flat_map(|state| &state.accounts)
             .filter(|account| seen_addresses.insert(account.email.trim().to_ascii_lowercase()))
             .collect::<Vec<_>>();
-        let inbox_count = self.snapshot.as_ref().map(|snapshot| {
-            let now = now_millis();
-            snapshot
-                .messages
-                .iter()
-                .filter(|message| {
-                    MailView::INBOX
-                        .iter()
-                        .any(|view| view.includes(message, now))
-                })
-                .count()
-        });
+        let inbox_count = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                let now = now_millis();
+                snapshot
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        MailView::INBOX
+                            .iter()
+                            .any(|view| view.includes(message, now))
+                    })
+                    .count()
+            })
+            .filter(|&count| count > 0);
         let draft_count = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.draft_count);
+            .and_then(|snapshot| snapshot.draft_count)
+            .filter(|&count| count > 0);
         let mut nav = div()
             .id("source-rail-scroll")
             .flex_1()
@@ -1680,11 +1685,14 @@ impl Inbox {
                         .gap_2()
                         .text_size(px(theme::LABEL_SIZE))
                         .text_color(rgb(theme::palette().nav_ink))
-                        .child(theme::avatar(
-                            label.chars().next().unwrap_or(' ').to_string(),
-                            index,
-                            18.,
-                        ))
+                        .child(
+                            div()
+                                .size(px(8.))
+                                .mx(px(5.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(rgb(theme::palette().category_ink[index % 6])),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -1762,13 +1770,14 @@ impl Inbox {
                 )
             })
             .when(ready, |rail| {
-                let sync_status = if running {
-                    "Syncing…".into()
-                } else if let Some(last_sync) = self
+                let last_sync = self
                     .snapshot
                     .as_ref()
-                    .and_then(|snapshot| snapshot.last_sync)
-                {
+                    .and_then(|snapshot| snapshot.last_sync);
+                let synced = !running && last_sync.is_some();
+                let sync_status = if running {
+                    "Syncing…".into()
+                } else if let Some(last_sync) = last_sync {
                     format!("Synced {}", theme::relative_date(last_sync, now_millis()))
                 } else {
                     "Not synced".into()
@@ -1784,30 +1793,30 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(theme::icon("accounts").text_color(rgb(theme::palette().muted)))
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(rgb(if synced {
+                                    theme::palette().success
+                                } else {
+                                    theme::palette().muted
+                                })),
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .text_size(px(theme::LABEL_SIZE))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("All accounts"),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(theme::META_FONT)
-                                        .text_size(px(theme::META_SIZE))
-                                        .text_color(rgb(theme::palette().muted))
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(format!(
-                                            "{} account{} · {sync_status}",
-                                            accounts.len(),
-                                            if accounts.len() == 1 { "" } else { "s" }
-                                        )),
-                                ),
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(theme::palette().muted))
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(format!(
+                                    "{} account{} · {sync_status}",
+                                    accounts.len(),
+                                    if accounts.len() == 1 { "" } else { "s" }
+                                )),
                         )
                         .child(
                             icon_control(
@@ -1839,7 +1848,35 @@ impl Inbox {
             .flex()
             .items_center()
             .gap_2()
-            .when(self.preview, |bar| bar.children(self.header_controls(cx)))
+            .when(self.preview, |bar| {
+                let (title, search, trailing) = self.header_controls(cx);
+                bar.child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(0.))
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .when(cfg!(windows), |side| {
+                            side.occlude()
+                                .window_control_area(gpui::WindowControlArea::Drag)
+                        })
+                        .child(title),
+                )
+                .child(search)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex_basis(px(0.))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(trailing)
+                        .children(self.toolbar_settings(cx)),
+                )
+            })
             .when(!self.preview, |bar| {
                 bar.child(
                     div()
@@ -1862,68 +1899,74 @@ impl Inbox {
                         }),
                 )
             })
-            .when(self.preference_error, |bar| {
-                bar.child(
-                    div()
-                        .font_family(theme::META_FONT)
-                        .text_size(px(theme::META_SIZE))
-                        .text_color(rgb(theme::palette().muted))
-                        .child("Image preference could not be saved."),
-                )
-            })
-            .when(!self.automated, |bar| {
-                bar.child(
-                    theme::toolbar_group()
-                        .child(
-                            icon_control(
-                                "appearance-toggle",
-                                if theme::is_dark() { "sun" } else { "moon" },
-                                if theme::is_dark() {
-                                    "Switch to Lumen light"
-                                } else {
-                                    "Switch to Lumen dark"
-                                },
-                                &self.appearance_focus,
+            .when(!self.preview, |bar| bar.children(self.toolbar_settings(cx)))
+    }
+
+    fn toolbar_settings(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut items = Vec::new();
+        if self.preference_error {
+            items.push(
+                div()
+                    .font_family(theme::META_FONT)
+                    .text_size(px(theme::META_SIZE))
+                    .text_color(rgb(theme::palette().muted))
+                    .child("Image preference could not be saved.")
+                    .into_any_element(),
+            );
+        }
+        if !self.automated {
+            items.push(
+                theme::toolbar_group()
+                    .child(
+                        icon_control(
+                            "appearance-toggle",
+                            if theme::is_dark() { "sun" } else { "moon" },
+                            if theme::is_dark() {
+                                "Switch to Lumen light"
+                            } else {
+                                "Switch to Lumen dark"
+                            },
+                            &self.appearance_focus,
+                        )
+                        .on_click(cx.listener(|inbox, _, window, cx| {
+                            inbox.appearance_focus.focus(window);
+                            theme::set_dark(!theme::is_dark());
+                            cx.refresh_windows();
+                        })),
+                    )
+                    .children(
+                        [
+                            ("privacy-toggle", "eye", self.settings.privacy),
+                            ("image-toggle", "image", self.settings.images()),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, icon, enabled))| {
+                            let label = match (index, enabled) {
+                                (0, true) => "Privacy: on",
+                                (0, false) => "Privacy: off",
+                                (_, true) => "Images: on",
+                                (_, false) => "Images: off",
+                            };
+                            toolbar_toggle(
+                                id,
+                                icon,
+                                label,
+                                &self.reader_toggles[index],
+                                if index == 0 { enabled } else { !enabled },
                             )
                             .on_click(cx.listener(
-                                |inbox, _, window, cx| {
-                                    inbox.appearance_focus.focus(window);
-                                    theme::set_dark(!theme::is_dark());
-                                    cx.refresh_windows();
+                                move |inbox, _, window, cx| {
+                                    inbox.reader_toggles[index].focus(window);
+                                    inbox.update_reader_settings(index == 0, cx);
                                 },
-                            )),
-                        )
-                        .children(
-                            [
-                                ("privacy-toggle", "eye", self.settings.privacy),
-                                ("image-toggle", "image", self.settings.images()),
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (id, icon, enabled))| {
-                                let label = match (index, enabled) {
-                                    (0, true) => "Privacy: on",
-                                    (0, false) => "Privacy: off",
-                                    (_, true) => "Images: on",
-                                    (_, false) => "Images: off",
-                                };
-                                toolbar_toggle(
-                                    id,
-                                    icon,
-                                    label,
-                                    &self.reader_toggles[index],
-                                    if index == 0 { enabled } else { !enabled },
-                                )
-                                .on_click(cx.listener(
-                                    move |inbox, _, window, cx| {
-                                        inbox.reader_toggles[index].focus(window);
-                                        inbox.update_reader_settings(index == 0, cx);
-                                    },
-                                ))
-                            }),
-                        ),
-                )
-            })
+                            ))
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        items
     }
 
     #[cfg(windows)]
@@ -2342,9 +2385,8 @@ impl Inbox {
                                         actions.child(
                                             div()
                                                 .flex_none()
-                                                .mr_1()
-                                                .font_family(theme::META_FONT)
-                                                .text_size(px(theme::META_SIZE))
+                                                .mr_2()
+                                                .text_size(px(theme::PREVIEW_SIZE))
                                                 .text_color(rgb(theme::palette().muted))
                                                 .child(mail_date::full_date(message.date)),
                                         )
@@ -2493,7 +2535,7 @@ impl Render for Inbox {
                                         .font_family(theme::META_FONT)
                                         .text_size(px(theme::META_SIZE))
                                         .text_color(rgb(theme::palette().muted))
-                                        .child(mail_date::group_label(day, today))
+                                        .child(mail_date::group_label(day, today).to_uppercase())
                                         .into_any_element(),
                                 })
                                 .collect::<Vec<_>>()

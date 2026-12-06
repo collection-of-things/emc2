@@ -46,7 +46,7 @@ pub const LIGHT: Palette = Palette {
     viewport_edge: 0xe9e0dd,
     raised: 0xffffff,
     soft: 0xf7f3f1,
-    ink: 0x2d2027,
+    ink: 0x150510,
     body_ink: 0x493a40,
     nav_ink: 0x493a40,
     read_ink: 0x493a40,
@@ -137,6 +137,7 @@ pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
 pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
+pub const HEADER_SEARCH_WIDTH: f32 = 480.;
 pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
