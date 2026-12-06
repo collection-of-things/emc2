@@ -10,10 +10,10 @@ use windows_sys::Win32::{
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT, HTMAXBUTTON,
-            HTMINBUTTON, HTRIGHT, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW,
-            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-            WM_APP, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            DefWindowProcW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT,
+            HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOPLEFT, HTTOPRIGHT, IsZoomed, NCCALCSIZE_PARAMS,
+            PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SetWindowPos, WM_APP, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
         },
     },
 };
@@ -73,6 +73,22 @@ unsafe extern "system" fn frame_subclass(
                 client.right = window.right;
                 client.bottom = window.bottom;
                 return result;
+            }
+            // GPUI offers a non-client mouse-down to the app first, and the
+            // panes now covering the border consume it, so start the resize here.
+            WM_NCLBUTTONDOWN
+                if matches!(
+                    wparam as u32,
+                    HTLEFT
+                        | HTRIGHT
+                        | HTTOPLEFT
+                        | HTTOPRIGHT
+                        | HTBOTTOM
+                        | HTBOTTOMLEFT
+                        | HTBOTTOMRIGHT
+                ) =>
+            {
+                return DefWindowProcW(hwnd, message, wparam, lparam);
             }
             WM_NCHITTEST if IsZoomed(hwnd) == 0 => {
                 let hit = DefSubclassProc(hwnd, message, wparam, lparam);
