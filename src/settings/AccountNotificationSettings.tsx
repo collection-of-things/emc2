@@ -1,17 +1,20 @@
-import { useContext, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { z } from "zod";
 import {
-  normalizeNotificationSender, notificationExceptionLimit, notificationThread, type AccountNotificationPolicy,
+  normalizeNotificationSender, notificationExceptionLimit, notificationThread, notificationTimePattern, type AccountNotificationPolicy,
 } from "../../shared/notification-policy";
 import type { Account, RendererMail } from "../../shared/types";
 import type { Api } from "../api";
 import { readerDate } from "../mail/format";
 import { accountLabel } from "../mail-ui";
 import { PrivacyContext } from "../ui/Privacy";
+import { SearchPicker } from "../ui/SearchPicker";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone").filter(zone => zone !== "UTC")];
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const modes = { all: "All mail", attention: "Needs attention", off: "Off" } as const;
 const threadKey = (thread: AccountNotificationPolicy["threads"][number]) => `${thread.kind}:${thread.id}`;
+const senderEmail = z.email().max(254);
 
 export function AccountNotificationSettings({ accounts, messages, api }: {
   accounts: Account[];
@@ -20,6 +23,7 @@ export function AccountNotificationSettings({ accounts, messages, api }: {
 }) {
   const { on: privacy } = useContext(PrivacyContext);
   const [selected, setSelected] = useState<string>();
+  const [saving, setSaving] = useState(false);
   const account = accounts.find(item => item.id === selected) ?? accounts[0];
   return <>
     <h2>Account policies</h2>
@@ -27,37 +31,40 @@ export function AccountNotificationSettings({ accounts, messages, api }: {
     {account ? <>
       <div className="settings-group account-notification-policy">
         <label className="settings-row"><span>Account</span>
-          <select value={accounts.indexOf(account)} onChange={event => setSelected(accounts[Number(event.target.value)]?.id)}>
+          <select value={accounts.indexOf(account)} disabled={saving} onChange={event => setSelected(accounts[Number(event.target.value)]?.id)}>
             {accounts.map((item, index) => <option value={index} key={item.id}>{accountLabel(item, index, privacy, accounts)}</option>)}
           </select>
         </label>
       </div>
-      <AccountPolicyForm key={account.id} accountId={account.id} messages={messages} api={api} />
+      <AccountPolicyForm key={account.id} accountId={account.id} messages={messages} api={api} saving={saving} setSaving={setSaving} />
     </> : <p className="note">Connect an account to set its notification policy.</p>}
   </>;
 }
 
-function AccountPolicyForm({ accountId, messages, api }: { accountId: string; messages: RendererMail[]; api: Api }) {
+function AccountPolicyForm({ accountId, messages, api, saving, setSaving }: {
+  accountId: string; messages: RendererMail[]; api: Api; saving: boolean; setSaving: (saving: boolean) => void;
+}) {
   const { on: privacy } = useContext(PrivacyContext);
   const endpoint = `/accounts/${encodeURIComponent(accountId)}/notification-policy`;
   const [attempt, setAttempt] = useState(0);
-  const [saved, setSaved] = useState<AccountNotificationPolicy>();
-  const [draft, setDraft] = useState<AccountNotificationPolicy>();
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
+  const [policy, setPolicy] = useState<AccountNotificationPolicy>();
+  const [hoursDraft, setHoursDraft] = useState<AccountNotificationPolicy["quietHours"]>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "error">();
+  const inFlight = useRef(false);
+  const conversationId = useId();
+  const senderId = useId();
   const [sender, setSender] = useState("");
-  const [query, setQuery] = useState("");
-  const [thread, setThread] = useState("");
+  const [senderError, setSenderError] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     void api<AccountNotificationPolicy>(endpoint, "GET", undefined, abort.signal).then(value => {
-      if (!abort.signal.aborted) { setSaved(value); setDraft(value); }
-    }).catch(() => { if (!abort.signal.aborted) setError("Could not load this account’s notification policy."); });
+      if (!abort.signal.aborted) setPolicy(value);
+    }).catch(() => { if (!abort.signal.aborted) setLoadError(true); });
     return () => abort.abort();
   }, [api, endpoint, attempt]);
   useEffect(() => {
-    if (privacy) { setSender(""); setQuery(""); setThread(""); }
+    if (privacy) { setSender(""); setSenderError(false); }
   }, [privacy]);
   const conversations = useMemo(() => {
     const latest = new Map<string, { mail: RendererMail; rule: AccountNotificationPolicy["threads"][number] }>();
@@ -76,42 +83,48 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
       const label = detail ? `${title} — ${detail}` : title;
       const count = (counts.get(label) ?? 0) + 1;
       counts.set(label, count);
-      return [key, { title, label: count > 1 ? `${label} (${count})` : label, rule }];
+      return [key, { label: count > 1 ? `${label} (${count})` : label, rule }];
     }));
   }, [accountId, messages, privacy]);
-  if (!draft || !saved) return error
-    ? <p className="note"><span role="alert">{error}</span>{" "}
-      <button className="button" type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>Retry</button></p>
+  if (!policy) return loadError
+    ? <p className="note"><span role="alert">Could not load this account’s notification policy.</span>{" "}
+      <button className="button" type="button" onClick={() => { setLoadError(false); setAttempt(value => value + 1); }}>Retry</button></p>
     : <p className="note" role="status">Loading account policy…</p>;
-  const edit = (value: Partial<AccountNotificationPolicy>) => {
-    setDraft({ ...draft, ...value }); setStatus(""); setError("");
-  };
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const quiet = draft.quietHours;
-  const editHours = (value: Partial<NonNullable<typeof quiet>>) => { if (quiet) edit({ quietHours: { ...quiet, ...value } }); };
-  const addSender = () => {
-    const value = normalizeNotificationSender(sender);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) { setError("Enter one complete sender email address."); return; }
-    if (!draft.senders.includes(value)) edit({ senders: [...draft.senders, value] });
-    setSender("");
-  };
-  const available = Array.from(conversations).filter(([key, { title }]) =>
-    (!query.trim() || title.toLowerCase().includes(query.trim().toLowerCase())) &&
-    !draft.threads.some(rule => threadKey(rule) === key)).slice(0, 100);
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!dirty || saving) return;
-    if (quiet && quiet.start === quiet.end) { setError("Choose different start and end times."); return; }
-    setSaving(true); setError(""); setStatus("");
+  const save = async (next: AccountNotificationPolicy) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPolicy(next); setSaveStatus(undefined); setSaving(true);
     try {
-      const value = await api<AccountNotificationPolicy>(endpoint, "PUT", draft);
-      setSaved(value); setDraft(value); setStatus("Policy saved.");
-    } catch { setError("Could not save this account’s policy. Your edits are still here."); }
-    finally { setSaving(false); }
+      setPolicy(await api<AccountNotificationPolicy>(endpoint, "PUT", next));
+      setSaveStatus("saved");
+    } catch { setSaveStatus("error"); }
+    finally { inFlight.current = false; setSaving(false); }
   };
-  return <form className="settings-group account-notification-policy" onSubmit={event => void save(event)}>
+  const edit = (value: Partial<AccountNotificationPolicy>) => { void save({ ...policy, ...value }); };
+  const quiet = hoursDraft ?? policy.quietHours;
+  const hoursError = hoursDraft && (hoursDraft.start === hoursDraft.end
+    ? "Choose different start and end times." : "Enter both quiet-hour times.");
+  const editHours = (value: Partial<NonNullable<typeof quiet>>) => {
+    if (!quiet) return;
+    const next = { ...quiet, ...value };
+    if (!notificationTimePattern.test(next.start) || !notificationTimePattern.test(next.end) || next.start === next.end) {
+      setHoursDraft(next);
+    } else {
+      setHoursDraft(null); edit({ quietHours: next });
+    }
+  };
+  const addSender = (event: FormEvent) => {
+    event.preventDefault();
+    if (saving || policy.senders.length >= notificationExceptionLimit) return;
+    const value = normalizeNotificationSender(sender);
+    if (!senderEmail.safeParse(value).success) { setSenderError(true); return; }
+    if (!policy.senders.includes(value)) edit({ senders: [...policy.senders, value] });
+    setSender(""); setSenderError(false);
+  };
+  const available = [...conversations.values()].filter(({ rule }) => !policy.threads.some(item => threadKey(item) === threadKey(rule)));
+  return <div className="settings-group account-notification-policy">
     <label className="settings-row"><span>New-mail policy</span>
-      <select aria-label="New-mail policy" value={draft.mode} disabled={saving}
+      <select aria-label="New-mail policy" value={policy.mode} disabled={saving}
         onChange={event => edit({ mode: event.target.value as AccountNotificationPolicy["mode"] })}>
         {Object.entries(modes).map(([id, label]) => <option value={id} key={id}>{label}</option>)}
       </select>
@@ -119,7 +132,7 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
     <p className="note">Needs attention alerts for new unread mail in Primary. Off blocks all new-mail alerts for this account, including exceptions.</p>
     <label className="settings-row"><span>Quiet hours</span>
       <input aria-label="Quiet hours" type="checkbox" role="switch" checked={!!quiet} disabled={saving}
-        onChange={event => edit({ quietHours: event.target.checked ? { start: "22:00", end: "07:00", timeZone: localZone } : null })} />
+        onChange={event => { setHoursDraft(null); edit({ quietHours: event.target.checked ? { start: "22:00", end: "07:00", timeZone: localZone } : null }); }} />
     </label>
     {quiet && <>
       <label className="settings-row"><span>From</span><input type="time" required value={quiet.start} disabled={saving} onChange={event => editHours({ start: event.target.value })} /></label>
@@ -130,43 +143,43 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
           {timeZones.map(zone => <option key={zone}>{zone}</option>)}
         </select>
       </label>
+      {hoursError && <p className="note" role="alert">{hoursError}</p>}
     </>}
     <details className="settings-help">
       <summary>Sender and conversation exceptions</summary>
       <p className="note">Exceptions bypass quiet hours and Needs attention, but not Off or the global channel switches.</p>
       {privacy ? <p className="note">Turn off Privacy to view or edit exceptions.</p> : <>
-        <label className="settings-row"><span>Sender address</span>
-          <input type="text" autoComplete="off" value={sender} maxLength={254} disabled={saving} onChange={event => setSender(event.target.value)} />
-        </label>
-        <button className="button" type="button" disabled={saving || !sender.trim() || draft.senders.length >= notificationExceptionLimit} onClick={addSender}>Add sender</button>
-        {draft.senders.map(address => <div className="settings-row" key={address}>
+        <form className="settings-row" onSubmit={addSender}>
+          <label htmlFor={senderId}>Sender address</label>
+          <div className="account-policy-sender">
+            <input id={senderId} type="text" autoComplete="off" value={sender} maxLength={254} aria-invalid={senderError || undefined}
+              disabled={saving || policy.senders.length >= notificationExceptionLimit} onChange={event => { setSender(event.target.value); setSenderError(false); }} />
+            <button className="button" type="submit" disabled={saving || !sender.trim() || policy.senders.length >= notificationExceptionLimit}>Add sender</button>
+          </div>
+        </form>
+        {senderError && <p className="note" role="alert">Enter one complete sender email address.</p>}
+        {policy.senders.map(address => <div className="settings-row" key={address}>
           <span>{address}</span><button className="button" type="button" aria-label={`Remove sender ${address}`} disabled={saving}
-            onClick={() => edit({ senders: draft.senders.filter(item => item !== address) })}>Remove</button>
+            onClick={() => edit({ senders: policy.senders.filter(item => item !== address) })}>Remove</button>
         </div>)}
-        <label className="settings-row"><span>Find cached conversations</span>
-          <input type="search" value={query} disabled={saving} onChange={event => { setQuery(event.target.value); setThread(""); }} />
-        </label>
-        <label className="settings-row stacked"><span>Conversation</span>
-          <select value={thread} disabled={saving || !available.length} onChange={event => setThread(event.target.value)}>
-            <option value="">{available.length ? "Choose a conversation" : "No matching conversations"}</option>
-            {available.map(([key, { label }]) => <option value={key} key={key}>{label}</option>)}
-          </select>
-        </label>
-        <button className="button" type="button" disabled={saving || !thread || draft.threads.length >= notificationExceptionLimit} onClick={() => {
-          const choice = conversations.get(thread);
-          if (choice) { edit({ threads: [...draft.threads, choice.rule] }); setThread(""); }
-        }}>Add conversation</button>
-        {draft.threads.map((rule, index) => <div className="settings-row" key={threadKey(rule)}>
+        <div className="settings-row">
+          <label htmlFor={conversationId}>Conversation</label>
+          <SearchPicker className="account-policy-picker" inputId={conversationId} placeholder="Search cached conversations…"
+            listLabel="Cached conversations" empty="No matching conversations" options={available} limit={100}
+            disabled={saving || policy.threads.length >= notificationExceptionLimit}
+            optionKey={({ rule }) => threadKey(rule)} searchText={({ label }) => label} optionLabel={({ label }) => label}
+            onPick={({ rule }) => edit({ threads: [...policy.threads, rule] })} />
+        </div>
+        {policy.threads.map((rule, index) => <div className="settings-row" key={threadKey(rule)}>
           <span>{conversations.get(threadKey(rule))?.label ?? `Saved conversation ${index + 1}`}</span>
           <button className="button" type="button" aria-label={`Remove conversation exception ${index + 1}`} disabled={saving}
-            onClick={() => edit({ threads: draft.threads.filter(item => item !== rule) })}>Remove</button>
+            onClick={() => edit({ threads: policy.threads.filter(item => item !== rule) })}>Remove</button>
         </div>)}
       </>}
     </details>
-    <div className="settings-row">
-      <button className="button" type="submit" disabled={saving || !dirty}>{saving ? "Saving…" : "Save policy"}</button>
-      {status && <span role="status">{status}</span>}
-      {error && <span role="alert">{error}</span>}
-    </div>
-  </form>;
+    {saving && <p className="note" role="status">Saving policy…</p>}
+    {saveStatus === "saved" && <p className="note" role="status">Policy saved.</p>}
+    {saveStatus === "error" && <div className="settings-row"><span role="alert">Could not save this account’s policy. Your edits are still here.</span>
+      <button className="button" type="button" onClick={() => void save(policy)}>Retry</button></div>}
+  </div>;
 }
