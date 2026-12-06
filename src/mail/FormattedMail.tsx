@@ -20,7 +20,7 @@ type Props = {
   privacy: boolean;
   privateNames?: readonly string[];
   fallbackText?: string;
-  fallback?: ReactNode;
+  fallback?: (inlineTrackers?: ReadonlySet<string>) => ReactNode;
 };
 
 // Parent owns opening-specific consent and text redaction. Hooks: formatted-mail,
@@ -155,10 +155,10 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
   return <>
     {!hasReadableFormat && <div className="formatted-mail formatted-mail-fallback"
       style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: "anywhere", contain: "layout paint", isolation: "isolate", whiteSpace: "pre-wrap" }}>
-      {fallback ?? renderText(fallbackText)}
+      {fallback?.(formattedNodes ? trackers : undefined) ?? renderText(fallbackText)}
     </div>}
     {scoped ? <ShadowMail css={stylesheet.css} scope={scope}
-      fallback={hasReadableFormat ? <div className="formatted-mail formatted-mail-fallback">{fallback ?? renderText(fallbackText || textParts.join(''))}</div> : null}>{body}</ShadowMail> : body}
+      fallback={hasReadableFormat ? <div className="formatted-mail formatted-mail-fallback">{fallback?.() ?? renderText(fallbackText || textParts.join(''))}</div> : null}>{body}</ShadowMail> : body}
   </>;
 }
 

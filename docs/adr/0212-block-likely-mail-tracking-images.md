@@ -13,9 +13,10 @@ are not remote trackers. New imports retain the classification in image
 metadata so the text fallback can block pixels even without the original HTML.
 
 Blocked trackers leave no placeholder. When HTML contains only trackers,
-the plain-text alternative stays visible even after reveal. The fallback
-gallery also checks dimensions from discarded markup
-when the image URL was retained in older metadata. The reader explains the
+the plain-text alternative stays visible even after reveal. Plain-text and
+styled-mail fallbacks keep cached ordinary images when images are enabled.
+The fallback gallery also checks dimensions from discarded markup when the
+image URL was retained in older metadata. The reader explains the
 block above sender content. With images enabled and Privacy off, a native
 button can reveal blocked images for the current message.
 A new opening, disabling images or entering Privacy clears that choice. URL

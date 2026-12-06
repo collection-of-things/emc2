@@ -174,8 +174,8 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     [content.html, content.attachments, blockedHtmlTrackers]);
   const needsGallery = !body || !formattedHtml;
   // Older caches kept only the URL and alt text, including images inside discarded markup.
-  const galleryTrackers = useMemo(() => needsGallery ? trackingImageSources(content.html, true) : htmlTrackers,
-    [needsGallery, content.html, htmlTrackers]);
+  const galleryTrackers = useMemo(() => images.length > 0 ? trackingImageSources(content.html, true) : htmlTrackers,
+    [images.length, content.html, htmlTrackers]);
   useEffect(() => {
     if (!imagesOn) { imageRequest.current++; setStatus("blocked"); setImages([]); return; }
     // Failed formatting recovery still shows the cached text, so known gallery
@@ -185,8 +185,9 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     void show();
   }, [imagesOn, contentStatus, noImages, needsGallery, knownImages]);
   const isTracker = (image: MailImage) => image.likelyTracking || galleryTrackers.has(image.src) || likelyTrackingImage(image.src);
-  const gallery = imagesOn && status === "shown" && images.map((image, index) =>
-    (!isTracker(image) || trackersRevealed) && <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
+  const gallery = (inlineTrackers?: ReadonlySet<string>) => imagesOn && status === "shown" && images.map((image, index) =>
+    !inlineTrackers?.has(image.src) && (!isTracker(image) || trackersRevealed) &&
+      <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
   const hasTrackers = (body && htmlTrackers.size > 0) || (needsGallery && images.some(isTracker));
   const textBody = <MessageText text={mail.body || "This email has no plain-text body."} />;
   return <section className="message-images" aria-label="Email content">
@@ -211,9 +212,9 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
         {content.html ? <FormattedMail mailId={mail.id} attachments={content.attachments} html={content.html} showImages={imagesOn} privacy={privacy} privateNames={names}
           trackingImages={htmlTrackers} revealTrackingImages={trackersRevealed}
           renderText={(text, segments) => <Redact text={text} segments={segments} />} redactText={(text) => redactPrivateText(text, names)}
-          fallback={<>{textBody}{needsGallery && gallery}</>} /> : textBody}
+          fallback={inlineTrackers => <>{textBody}{gallery(inlineTrackers)}</>} /> : textBody}
       </div>}
-      {(!body || !content.html) && gallery}
+      {(!body || !content.html) && gallery()}
     </div>
   </section>;
 }
