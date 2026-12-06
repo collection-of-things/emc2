@@ -4026,6 +4026,27 @@ test("on the phone, masked saved pins can be opened, reordered and removed, and 
   } finally { await app.close(); }
 });
 
+test("Escape closes the opening-view options before closing Inbox settings", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Inbox"));
+    const opening = app.button("Opening view");
+    opening.focus();
+    await app.click(opening);
+    assert.equal(opening.getAttribute("aria-expanded"), "true");
+    const escape = () => act(async () => opening.dispatchEvent(new app.window.KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true,
+    })));
+    await escape();
+    assert.ok(app.container.querySelector(".settings"));
+    assert.equal(opening.getAttribute("aria-expanded"), "false");
+    assert.equal(app.window.document.activeElement, opening);
+    await escape();
+    assert.equal(app.container.querySelector(".settings"), null);
+  } finally { await app.close(); }
+});
+
 test("changing the opening view preserves another tab's saved pins and account exclusions", async () => {
   const app = await mount(false, undefined, {}, [], undefined, true, startupViews);
   try {
