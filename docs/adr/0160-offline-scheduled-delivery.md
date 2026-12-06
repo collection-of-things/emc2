@@ -94,7 +94,8 @@ send without the running, connected host.
   time cancels first; once cancellation is confirmed, restore the exact draft
   and require explicit scheduling of a new revision/attempt. If release wins,
   show that cancellation was too late. A lost cancellation reply stays
-  **Cancellation unconfirmed**; don't claim success or arm a replacement.
+  **Cancellation unconfirmed**; reconcile with the owner and block any
+  replacement until cancellation is confirmed.
 - For a hosted immediate-send worker, commit `submitting` before calling the
   provider and never reclaim that state for another send, even after a crash.
   An adapter must not automatically replay a write whose acceptance is uncertain.
@@ -108,10 +109,11 @@ send without the running, connected host.
   delivery. An uncertain result intentionally trades automatic recovery for
   avoiding duplicates. Keep read-only reconciliation available, point the
   user to the provider's Scheduled/Sent views when available, and retain the
-  exact draft for explicit recovery. If the user chooses to recover and send
-  again without definitive proof, require an explicit duplicate-risk
-  confirmation; it is a new attempt, not a retry. Discarding or dismissing a
-  local copy never cancels or recalls remote mail.
+  exact draft for explicit recovery. For an unknown submission outcome,
+  sending again without definitive proof requires explicit duplicate-risk
+  confirmation; it is a new attempt, not a retry. This recovery does not
+  override an unconfirmed cancellation. Discarding or dismissing a local copy
+  never cancels or recalls remote mail.
 
 Scheduled retains the original time (shown in local time), last known owner
 and status, without exposing mail content in notices. Keep local waiting,
@@ -135,7 +137,7 @@ These are design checks, not live delivery results.
 | 09:00 local schedule; host shuts down at 09:55 and reopens at 10:15 | Local only, no call while stopped. The row is held and Missed on return. Reconnection submits nothing; the user can review, edit, cancel, reschedule or explicitly send now. |
 | 09:00 remote handoff commits and confirms a job due at 10:00; host shuts down at 09:55 | The remote owner releases/submits independently. On restart, the desktop looks up the same job and shows the evidence it has, not a local replay. If the handoff reply was lost before shutdown, the fenced row stays Confirming schedule until lookup proves a result. With no proof, it stays unconfirmed even after 10:00. |
 | 09:50 desktop OAuth access expires after remote confirmation; separately, hosted OAuth refresh fails at 10:00 | An already provider-owned queue can proceed; the desktop may need reauthorization to see or cancel it. In the hosted case, a definitive pre-send auth failure leaves a visible not-sent result for explicit review. If auth or transport failure does not prove non-acceptance, show Unknown instead. |
-| 09:59 edit/cancel races with 10:00 release | If cancel wins and is confirmed, restore the draft and allow explicit rescheduling. If release wins, show too late; if the cancel result is lost, reconcile and block a replacement until there is proof or explicit duplicate-risk recovery. |
+| 09:59 edit/cancel races with 10:00 release | If cancel wins and is confirmed, restore the draft and allow explicit rescheduling. If release wins, show too late. If the cancel result is lost, show Cancellation unconfirmed and reconcile; only confirmed cancellation allows a replacement. |
 | 10:00 provider times out after possibly accepting a hosted send; worker restarts before recording a receipt | The durable submission claim prevents another provider call. Scheduled retains Unknown and offers evidence lookup and explicit recovery, not auto-retry, even if Sent is empty. |
 | 10:00 duplicate job requests, two workers or a restarted client try the same attempt | Idempotent queue admission returns one hosted job, and one atomic claim can submit it. A provider route with no idempotent create must fence repeat creation and use read-only lookup. The client never competes with the remote owner. |
 
