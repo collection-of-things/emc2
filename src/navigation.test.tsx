@@ -4261,6 +4261,10 @@ test("history import is reachable from Sent and All cached and preserves per-acc
     assert.deepEqual(app.requests.filter(url => url.includes("/history-import/")), [
       "/api/accounts/a/history-import/sent/start", "/api/accounts/a/history-import/sent/stop", "/api/accounts/a/history-import/sent/resume",
     ]);
+    app.state.historyImports = app.state.historyImports!.map(item => item.folder === "sent"
+      ? { ...item, status: "complete", examined: 26, skippedOversized: 1 } : item);
+    await app.refresh();
+    assert.match(sent().textContent!, /Complete with omissions · 24 imported · 26 examined · 1 skipped for size/);
   } finally { await app.close(); }
 });
 

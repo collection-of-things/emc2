@@ -36,13 +36,15 @@ export function HistoryImportSettings({ account, label, progress, onAction }: {
       const saved = progress.find(item => item.folder === folder);
       const name = saved?.label ?? historyFolderLabel(folder, account.provider);
       const status = saved?.status ?? "idle";
+      const skippedOversized = saved?.skippedOversized ?? 0;
       const action = status === "running" ? "stop" : status === "stopped" || status === "failed" ? "resume" : "start";
       const button = action === "stop" ? "Stop" : action === "resume" ? "Resume" : status === "complete" ? "Start again" : status === "unavailable" ? "Retry" : "Start";
       return <div key={folder} className="settings-row history-import-row" role="group" aria-label={name}>
         <div>
           <strong>{name}</strong>
-          <span className="history-import-status" role="status">{statusText[status]} · {(saved?.imported ?? 0).toLocaleString()} imported
+          <span className="history-import-status" role="status">{status === "complete" && skippedOversized ? "Complete with omissions" : statusText[status]} · {(saved?.imported ?? 0).toLocaleString()} imported
             {saved && <> · {saved.examined.toLocaleString()} examined</>}
+            {skippedOversized > 0 && <> · {skippedOversized.toLocaleString()} skipped for size</>}
             {saved?.explanation && <> · {saved.explanation}</>}
           </span>
           {errors[folder] && <p className="history-import-error" role="alert">{errors[folder]}</p>}

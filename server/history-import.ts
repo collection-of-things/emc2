@@ -151,9 +151,11 @@ export class HistoryImports {
             put("attachment", `${mail.id}:${id}`, { accountId: a.id, content });
           imported++;
         }
+        const skippedOversized = (checkpoint.skippedOversized ?? 0) + (page.skippedOversized ?? 0);
         put("historyImport", key, {
           ...checkpoint, cursor: page.next, status: page.next ? "running" : "complete",
           examined: checkpoint.examined + page.examined, imported: checkpoint.imported + imported, updatedAt: Date.now(),
+          ...(skippedOversized ? { skippedOversized } : {}),
         });
         return true;
       }), scope));

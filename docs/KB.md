@@ -1769,7 +1769,10 @@ provider can match instead of offering a request.
 
 Open **History import** from Sent or All cached, or go to Settings → Accounts.
 Each account shows Sent and Archive (All Mail on Gmail IMAP), the imported
-count, and any unavailable-folder or failure explanation. Start, stop, or
+count, and any unavailable-folder or failure explanation. If a raw message
+or provider response exceeds the size limit, the import continues and counts
+the skipped read separately from cached mail. Settings reports completion
+with omissions when any reads were skipped. Start, stop, or
 resume one folder without leaving the current Inbox sync blocked. Resumable
 history import is unavailable for Outlook and Microsoft 365; their existing
 Fetch Sent and older-mail search still work.

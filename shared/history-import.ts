@@ -8,6 +8,7 @@ export type HistoryImportProgress = {
   status: HistoryImportStatus;
   examined: number;
   imported: number;
+  skippedOversized?: number;
   updatedAt?: number;
   explanation?: string;
 };

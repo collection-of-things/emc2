@@ -86,6 +86,7 @@ test("IMAP history pages through sparse UIDs with read-only body retrieval", asy
   oversizedUid = uids.at(-20);
   const second = await fetchHistoryPage(a, "archive", first.next, signal, () => false);
   assert.equal(second.examined, 10);
+  assert.equal(second.skippedOversized, 1);
   assert.deepEqual(second.messages.map(mail => mail.mailbox?.uid), uids.slice(-19, -10));
   assert.ok(second.next);
   const last = await fetchHistoryPage(a, "archive", { ...first.next!, kind: "imap", path: "All", uidValidity: "9", throughUid: 5000 }, signal, () => false);
@@ -111,6 +112,7 @@ test("Gmail history skips raw and HTTP size limits without losing the rest of th
   } } }), {});
   const page = await fetchHistoryPage(a, "sent", undefined, new AbortController().signal, () => false);
   assert.equal(page.examined, 3);
+  assert.equal(page.skippedOversized, 2);
   assert.deepEqual(page.messages.map(mail => mail.remoteId), ["ordinary"]);
   assert.equal(page.next?.kind === "gmail" && page.next.token, "next");
 });

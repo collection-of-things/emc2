@@ -181,7 +181,7 @@ export type Incoming = Omit<
 export type HistoryCursor =
   | { kind: "gmail"; token: string; rejectedToken?: string }
   | { kind: "imap"; path: string; uidValidity: string; throughUid: number };
-export type HistoryPage = { messages: Incoming[]; examined: number; next?: HistoryCursor; attachments?: Map<string, Map<string, string>> };
+export type HistoryPage = { messages: Incoming[]; examined: number; skippedOversized?: number; next?: HistoryCursor; attachments?: Map<string, Map<string, string>> };
 export class HistoryFolderUnavailable extends Error {}
 const historyBatch = 10;
 const parseLimit = workLimit(2, 16);
@@ -483,6 +483,7 @@ export async function fetchHistoryPage(a: StoredAccount, folder: HistoryFolder, 
   signal.throwIfAborted();
   const unsupported = historyImportUnsupported(a.provider);
   if (unsupported) throw new HistoryFolderUnavailable(unsupported);
+  let skippedOversized = 0;
   const attachments = new Map<string, Map<string, string>>();
   const stageAttachment = (remoteId: string) => (id: string, content: string) => {
     const mailId = `${a.id}:${remoteId}`;
@@ -522,20 +523,20 @@ export async function fetchHistoryPage(a: StoredAccount, folder: HistoryFolder, 
         if (error instanceof Error && /(?:Content-Length` is over the limit|content size at .* over limit)/i.test(error.message)) return undefined;
         throw syncError(error, a.provider, "read");
       });
-      if (!response) continue;
+      if (!response) { skippedOversized++; continue; }
       const { id, raw, labelIds = [], threadId, internalDate } = response.data;
       if (!raw || id && item.id !== id) throw new Error("Gmail history email source or identity is unavailable.");
       if (folder === "sent" ? !labelIds?.includes("SENT") : labelIds?.some(label => ["INBOX", "DRAFT", "SPAM", "TRASH"].includes(label))) continue;
       let source: Buffer;
       try { source = decodeGmailSource(raw); }
       catch (error) {
-        if (error instanceof Error && error.message === "Raw email byte limit exceeded.") continue;
+        if (error instanceof Error && error.message === "Raw email byte limit exceeded.") { skippedOversized++; continue; }
         throw error;
       }
       const parsed = await parse(a, item.id, source, !!labelIds?.includes("UNREAD"), Number(internalDate), undefined, stageAttachment(item.id));
       messages.push({ ...parsed, labelIds: labelIds ?? [], threadId: threadId || undefined, direction: labelIds?.includes("SENT") && !labelIds.includes("INBOX") ? "sent" : "received" });
     }
-    return { messages, examined: items.length, attachments, ...(token ? { next: { kind: "gmail", token, rejectedToken } } : {}) };
+    return { messages, examined: items.length, ...(skippedOversized ? { skippedOversized } : {}), attachments, ...(token ? { next: { kind: "gmail", token, rejectedToken } } : {}) };
   }
   const client = imap(a);
   const cancel = () => client.close();
@@ -591,14 +592,14 @@ export async function fetchHistoryPage(a: StoredAccount, folder: HistoryFolder, 
       if (wanted.length) for await (const entry of imapFetch(client, wanted.join(","), { uid: true, source: imapSourceQuery, flags: true }, { uid: true })) {
         signal.throwIfAborted();
         if (!entry.source || !entry.flags || !pending.delete(entry.uid)) throw new Error("History email source or identity is unavailable.");
-        if (entry.source.length > rawMailLimit) continue;
+        if (entry.source.length > rawMailLimit) { skippedOversized++; continue; }
         const id = remoteId(entry.uid);
         const parsed = await parse(a, id, entry.source, !entry.flags.has("\\Seen"), undefined, undefined, stageAttachment(id));
         messages.push({ ...parsed, ...(folder === "sent" ? { direction: "sent" as const } : {}), mailbox: { path, uidValidity, uid: entry.uid } });
       }
       if (pending.size || uids.length !== high - first + 1 || !unchanged())
         throw new Error("History mailbox changed during retrieval.");
-      return { messages, examined: uids.length, attachments, ...(first > 1 ? { next: { kind: "imap", path, uidValidity, throughUid: Math.min(...uids) - 1 } } : {}) };
+      return { messages, examined: uids.length, ...(skippedOversized ? { skippedOversized } : {}), attachments, ...(first > 1 ? { next: { kind: "imap", path, uidValidity, throughUid: Math.min(...uids) - 1 } } : {}) };
     } finally { lock.release(); }
   } finally {
     signal.removeEventListener("abort", cancel);

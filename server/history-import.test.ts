@@ -12,6 +12,7 @@ import { replyRecipients } from "../src/compose/recipients.js";
 import { filterMail } from "../src/mail-ui.js";
 import type { HistoryPage, Incoming } from "./providers.js";
 import type { HistoryFolder, HistoryImportStatus } from "../shared/history-import.js";
+import { rawMailLimit } from "./mime-limits.js";
 
 test("history checkpoints keep committed mail across partial failures, interruption and restart", async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "emc2-history-import-"));
@@ -42,11 +43,11 @@ test("history checkpoints keep committed mail across partial failures, interrupt
   let invalidPage = true;
   const first = new HistoryImports(() => {}, async (_account, folder, saved) => {
     if (folder === "sent") { announce(); return waiting; }
-    if (!saved) return { examined: 10, messages: [mail("archive-1")], next: cursor };
+    if (!saved) return { examined: 10, skippedOversized: 1, messages: [mail("archive-1")], next: cursor };
     assert.deepEqual(saved, cursor);
     if (invalidPage) return { examined: 2, messages: [mail("rolled-back"), { ...mail("bad"), date: 1n as unknown as number }] };
     resumed++;
-    return { examined: 10, messages: [mail("other-folder", "inbox-message"), mail("archive-1"), mail("archive-2")] };
+    return { examined: 10, skippedOversized: 2, messages: [mail("other-folder", "inbox-message"), mail("archive-1"), mail("archive-2")] };
   });
   const waitFor = async (jobs: InstanceType<typeof HistoryImports>, folder: HistoryFolder, status: HistoryImportStatus, account: import("./store.js").StoredAccount = a) => {
     for (let index = 0; index < 100; index++) {
@@ -84,6 +85,7 @@ test("history checkpoints keep committed mail across partial failures, interrupt
     const gmailImap = { ...a, id: "gmail-imap", provider: "gmail-imap" as const };
     const sentUid = 7;
     let uid = sentUid;
+    let oversized = false;
     const messageId = "<shared@example.test>";
     const sentId = `${gmailImap.id}:sent:${Buffer.from("Sent").toString("base64url")}:10:${sentUid}`;
     const archiveId = `${gmailImap.id}:mailbox:${Buffer.from("All").toString("base64url")}:10:${sentUid}`;
@@ -107,7 +109,7 @@ test("history checkpoints keep committed mail across partial failures, interrupt
       readPaths.push(folder);
       const from = folder === "Sent" ? a.email : "sender@example.test";
       const to = folder === "Sent" ? recipient : a.email;
-      yield { uid, flags: new Set(), source: Buffer.from(
+      yield { uid, flags: new Set(), source: oversized ? Buffer.alloc(rawMailLimit + 1) : Buffer.from(
         `From: ${from}\r\nTo: ${to}\r\nMessage-ID: ${messageId}\r\nSubject: ${folder} copy\r\n\r\n${folder} body`) };
     });
     const app = express();
@@ -170,6 +172,15 @@ test("history checkpoints keep committed mail across partial failures, interrupt
       assert.equal((await importFolder("sent")).imported, 0, "Fetch Sent first uses the same exact ID");
       assert.deepEqual(readPaths, ["Sent"], "history doesn't fetch the exact cached Sent body");
       await assertGenuineSent();
+
+      remove("mail", sentId);
+      oversized = true;
+      const coverage = await importFolder("archive");
+      assert.deepEqual(
+        { examined: coverage.examined, imported: coverage.imported, skippedOversized: coverage.skippedOversized },
+        { examined: 1, imported: 0, skippedOversized: 1 },
+      );
+      assert.equal(get("historyImport", `${gmailImap.id}:archive`)?.skippedOversized, 1);
     } finally {
       jobs.suspend();
       jobs.forget(gmailImap.id);
@@ -196,6 +207,7 @@ test("history checkpoints keep committed mail across partial failures, interrupt
   first.act(a, "archive", "resume");
   const completed = await waitFor(first, "archive", "complete");
   assert.deepEqual([completed.examined, completed.imported, resumed], [20, 2, 1]);
+  assert.equal(completed.skippedOversized, 3);
   assert.equal(get("mail", "a:other-folder"), undefined);
   assert.equal(get("mail", "a:late-sent"), undefined);
   assert.ok(get("mail", "a:inbox")?.pinned);
@@ -220,6 +232,7 @@ test("history checkpoints keep committed mail across partial failures, interrupt
     for (let tries = 0; tries < 100 && jobs.status(a)[1].status === "running"; tries++) await setTimeout(10);
     const [sent, archive] = jobs.status(a);
     assert.deepEqual([calls, sent.status, archive.status, archive.examined, archive.imported], [1, "stopped", "complete", 21, 2]);
+    assert.equal(archive.skippedOversized, 3);
     jobs.forget(a.id);
     assert.deepEqual(jobs.status(a).map(item => item.status), ["idle", "idle"]);
     jobs.suspend();
