@@ -1657,33 +1657,46 @@ test("Escape closes conversation results before it closes Settings", async () =>
   } finally { await app.close(); }
 });
 
-test("quiet-hour time edits commit without losing focus during a save", async () => {
+test("quiet-hour changes keep Tab navigation available and persist after Escape", async () => {
   const app = await mount();
   try {
     await app.click(app.button("Settings"));
     await app.click(app.button("Notifications"));
     await app.click(app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!);
     const [start, end] = app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]');
+    const zone = end.closest(".settings-row")!.nextElementSibling!.querySelector("select")!;
     const requests = () => app.requests.filter(url => url.endsWith("/notification-policy")).length;
     const before = requests();
     app.holdPolicySave();
     await act(async () => { start.focus(); });
+    await app.input(start, "");
+    assert.equal(requests(), before, "an incomplete time must not save");
     await app.input(start, "21:00");
-    assert.equal(requests(), before, "editing one part of a valid time must not save yet");
-    await app.input(start, "21:30");
-    assert.equal(requests(), before);
-    await act(async () => { end.focus(); });
     assert.equal(requests(), before + 1);
-    assert.equal(end.disabled, false);
+    assert.equal(app.window.document.activeElement, start);
+    await app.input(start, "21:30");
+    await act(async () => { end.focus(); });
     assert.equal(app.window.document.activeElement, end);
     await app.input(end, "07:30");
-    await act(async () => { end.blur(); });
+    await act(async () => {
+      const tab = new app.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      assert.equal(end.dispatchEvent(tab), true);
+      // jsdom does not implement the browser's default Tab focus movement.
+      assert.equal(zone.disabled, false);
+      zone.focus();
+    });
+    assert.equal(app.window.document.activeElement, zone);
+    await act(async () => { end.focus(); });
+    await app.input(end, "07:45");
     assert.equal(requests(), before + 1);
+    await act(async () => end.dispatchEvent(new app.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(app.container.querySelector('[role="dialog"][aria-label="Settings"]'), null);
     await app.finishPolicySave();
     assert.equal(requests(), before + 2);
-    assert.equal(start.value, "21:30");
-    assert.equal(end.value, "07:30");
-    assert.match(app.container.textContent!, /Policy saved\./);
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const times = [...app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]')];
+    assert.deepEqual(times.map(input => input.value), ["21:30", "07:45"]);
   } finally { await app.finishPolicySave(); await app.close(); }
 });
 
