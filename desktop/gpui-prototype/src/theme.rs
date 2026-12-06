@@ -175,6 +175,9 @@ pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
 pub const SIDEBAR_WIDTH: f32 = 228.;
 pub const HEADER_HEIGHT: f32 = 44.;
 pub const FRAME_GAP: f32 = 8.;
+/// Header rows centre between the window top and the mail pane, which sits
+/// one frame gap below the header.
+pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
 pub const VIEWPORT_BORDER: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 12.;
 // Only the mail pane's category rail nests against its rounded outer edge.

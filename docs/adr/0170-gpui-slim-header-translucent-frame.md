@@ -16,7 +16,9 @@ over the area right of the sidebar, so it read as off centre in the window.
 
 - The header is 44px instead of 52px. Search stays 34px tall and header
   controls 30px; the brand lockup and Windows caption buttons follow the
-  header height. The freed height goes to the mail list and reader; the
+  header height. Header rows (brand, search, controls and caption icons)
+  centre between the window top and the mail pane, which sits one 8px frame
+  gap below the header, so the space above and below them is equal. The freed height goes to the mail list and reader; the
   reader's 620px text column is unchanged.
 - Search centres on the whole window. The title side's basis is the
   trailing side's minus the 228px sidebar, and both grow together. The

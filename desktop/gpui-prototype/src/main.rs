@@ -1765,6 +1765,7 @@ impl Inbox {
                 div()
                     .h(px(theme::HEADER_HEIGHT))
                     .flex_none()
+                    .pt(px(theme::HEADER_TOP_INSET))
                     .px_4()
                     .flex()
                     .items_center()
@@ -1857,6 +1858,7 @@ impl Inbox {
         div()
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
+            .pt(px(theme::HEADER_TOP_INSET))
             .pl_4()
             .when(!cfg!(windows) || self.preview, |bar| bar.pr_4())
             .when(cfg!(windows) && !self.preview, |bar| {
@@ -1988,7 +1990,7 @@ impl Inbox {
             .absolute()
             .top_0()
             .right_0()
-            .h(px(theme::HEADER_HEIGHT))
+            .h(px(theme::HEADER_HEIGHT + theme::HEADER_TOP_INSET))
             .flex()
             .child(caption_button(
                 "caption-min",
