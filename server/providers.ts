@@ -37,6 +37,7 @@ export class SyncError extends Error {
     super(messages[failure.kind]);
   }
 }
+const oversizedRead = (error: unknown) => error instanceof Error && /(?:byte limit|maxContentLength|maximum.*size|response.*size)/i.test(error.message);
 export function syncError(error: unknown, provider: Provider, phase: SyncFailure["phase"]): SyncError {
   if (error instanceof SyncError) return error;
   const e = error as {
@@ -209,6 +210,7 @@ async function parseMessage(
   source: Buffer,
   unread: boolean,
   date?: number,
+  received?: number,
 ): Promise<Incoming> {
   checkMimeSource(source);
   const m = await parseMailSource(source);
@@ -257,7 +259,7 @@ async function parseMessage(
     body,
     images: extractImages(m.html || ""),
     html: boundedMailHtml(m.html),
-    date: date || m.date?.getTime() || Date.now(),
+    date: date || m.date?.getTime() || received || Date.now(),
     unread,
     messageId: m.messageId,
     inReplyTo: m.inReplyTo,
@@ -442,14 +444,28 @@ export const providers: Record<
       const missing = ids.filter((id) => !known(`${a.id}:${id}`));
       const messages: Incoming[] = [];
       // Read two at a time, as sync does, checking cancellation before each request.
+      // Oversized mail falls back to headers and attachment names, as sync does.
+      const read = async (id: string): Promise<Incoming> => {
+        const result = await api.users.messages.get({ userId: "me", id, format: "raw" }, { ...options, maxContentLength: gmailResponseLimit })
+          .catch((error: unknown) => { if (oversizedRead(error)) return null; throw syncError(error, a.provider, "read"); });
+        if (!result) return syncOperation(a.provider, "read", () => recoverGmailMetadata(a, id, api));
+        if (result.data.id && result.data.id !== id) throw new Error("Gmail search returned an unavailable email identity.");
+        let source: Buffer;
+        try { source = decodeGmailSource(result.data.raw); }
+        catch (error) {
+          if (oversizedRead(error)) return syncOperation(a.provider, "read", () => recoverGmailMetadata(a, id, api));
+          throw syncError(error, a.provider, "parse");
+        }
+        const labelIds = result.data.labelIds || [];
+        const parsed = await syncOperation(a.provider, "parse", () => parse(a, id, source, labelIds.includes("UNREAD"), Number(result.data.internalDate)));
+        return { ...parsed, threadId: result.data.threadId || undefined, labelIds };
+      };
       for (let offset = 0; offset < missing.length; offset += 2)
         messages.push(...await Promise.all(missing.slice(offset, offset + 2).map(async (id) => {
           signal.throwIfAborted();
-          const result = await syncOperation(a.provider, "read", () => api.users.messages.get({ userId: "me", id, format: "raw" }, { ...options, maxContentLength: gmailResponseLimit }));
-          if (result.data.id && result.data.id !== id) throw new Error("Gmail search returned an unavailable email identity.");
-          const labelIds = result.data.labelIds || [];
-          const parsed = await syncOperation(a.provider, "parse", () => parse(a, id, decodeGmailSource(result.data.raw), labelIds.includes("UNREAD"), Number(result.data.internalDate)));
-          return { ...parsed, threadId: result.data.threadId || undefined, labelIds, direction: labelIds.includes("SENT") && !labelIds.includes("INBOX") ? "sent" as const : "received" as const };
+          const message = await read(id);
+          const labelIds = message.labelIds || [];
+          return { ...message, direction: labelIds.includes("SENT") && !labelIds.includes("INBOX") ? "sent" as const : "received" as const };
         })));
       return { messages, examined: ids.length, complete: !pageToken, narrowed };
     },
@@ -543,13 +559,13 @@ export const providers: Record<
                 let source: Buffer;
                 try { source = decodeGmailSource(result.data.raw); }
                 catch (error) {
-                  if (error instanceof Error && /byte limit/i.test(error.message)) return syncOperation(a.provider, "parse", () => recoverGmailMetadata(a, item.id!, api));
+                  if (oversizedRead(error)) return syncOperation(a.provider, "parse", () => recoverGmailMetadata(a, item.id!, api));
                   throw syncError(error, a.provider, "parse");
                 }
                 return { ...(await syncOperation(a.provider, "parse", () => parse(a, item.id!, source, unread, Number(result.data.internalDate)))),
                   threadId: result.data.threadId || undefined, labelIds: result.data.labelIds || [] };
               } catch (error) {
-                if (error instanceof Error && /(?:byte limit|maxContentLength|maximum.*size|response.*size)/i.test(error.message))
+                if (oversizedRead(error))
                   return recoverGmailMetadata(a, item.id!, api);
                 throw syncError(error, a.provider, "read");
               }
@@ -745,18 +761,30 @@ function imapProvider() {
             // Sent shares the Sent import's identity so both paths keep one record.
             const remoteId = (uid: number) => `${box.role === "sent" ? "sent" : "mailbox"}:${Buffer.from(box.path).toString("base64url")}:${validity}:${uid}`;
             const wanted: number[] = [];
+            const oversized: number[] = [];
+            const received = new Map<number, number>();
             signal.throwIfAborted();
-            if (chosen.length) for await (const item of imapFetch(client, chosen.join(","), { uid: true, envelope: true }, { uid: true })) {
+            if (chosen.length) for await (const item of imapFetch(client, chosen.join(","), { uid: true, envelope: true, size: true, internalDate: true }, { uid: true })) {
               const messageId = item.envelope?.messageId;
               if (!chosen.includes(item.uid) || known(`${a.id}:${remoteId(item.uid)}`, messageId) || (messageId && seen.has(messageId))) continue;
               if (messageId) seen.add(messageId);
-              wanted.push(item.uid);
+              const at = item.internalDate ? new Date(item.internalDate).getTime() : NaN;
+              if (Number.isFinite(at)) received.set(item.uid, at);
+              ((item.size || 0) > rawMailLimit ? oversized : wanted).push(item.uid);
+            }
+            // Oversized mail keeps headers and attachment names, as sync does.
+            for (const uid of oversized) {
+              signal.throwIfAborted();
+              const metadata = await imapOperation(client, () => client.fetchOne(String(uid), { uid: true, envelope: true, bodyStructure: true, flags: true }, { uid: true }));
+              if (!metadata || metadata.uid !== uid) throw new Error("Email source or identity is unavailable.");
+              const incoming = await recoverImapMetadata(a, remoteId(uid), metadata, received.get(uid));
+              messages.push({ ...incoming, ...(box.role === "sent" ? { direction: "sent" as const } : {}), mailbox: { path: box.path, uidValidity: validity, uid } });
             }
             for (let offset = 0; offset < wanted.length; offset += 10) {
               signal.throwIfAborted();
               for await (const item of imapFetch(client, wanted.slice(offset, offset + 10).join(","), { uid: true, source: imapSourceQuery, flags: true }, { uid: true })) {
                 if (!item.source || !item.flags || !wanted.includes(item.uid)) throw new Error("Email source or identity is unavailable.");
-                const parsed = await syncOperation(a.provider, "parse", () => parse(a, remoteId(item.uid), item.source!, !item.flags!.has("\\Seen")));
+                const parsed = await syncOperation(a.provider, "parse", () => parse(a, remoteId(item.uid), item.source!, !item.flags!.has("\\Seen"), undefined, received.get(item.uid)));
                 messages.push({ ...parsed, ...(box.role === "sent" ? { direction: "sent" as const } : {}), mailbox: { path: box.path, uidValidity: validity, uid: item.uid } });
               }
             }
@@ -1324,7 +1352,7 @@ export async function recoverGmailMetadata(a: StoredAccount, remoteId: string, a
   if (result.data.payload) walk(result.data.payload, 0);
   return { ...(await metadataIncoming(a, remoteId, result.data.payload?.headers || [], files, result.data.labelIds?.includes("UNREAD") || false, Number(result.data.internalDate))), threadId: result.data.threadId || undefined, labelIds: result.data.labelIds || [] };
 }
-export async function recoverImapMetadata(a: StoredAccount, remoteId: string, message: FetchMessageObject) {
+export async function recoverImapMetadata(a: StoredAccount, remoteId: string, message: FetchMessageObject, received?: number) {
   const files: MailAttachment[] = [];
   let nodes = 0;
   const walk = (part: MessageStructureObject, depth: number) => {
@@ -1346,5 +1374,5 @@ export async function recoverImapMetadata(a: StoredAccount, remoteId: string, me
   const addresses = (list: NonNullable<FetchMessageObject["envelope"]>["from"]) => (list || []).map(x => `${x.name || ""} <${x.address || ""}>`).join(", ");
   return metadataIncoming(a, remoteId, [{ name: "From", value: addresses(env?.from) }, { name: "To", value: addresses(env?.to) }, { name: "Cc", value: addresses(env?.cc) },
     { name: "In-Reply-To", value: env?.inReplyTo }, { name: "References", value: Array.isArray(references) ? references.join(" ") : references },
-    { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date }], files, !message.flags?.has("\\Seen"));
+    { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date || (received ? new Date(received).toUTCString() : undefined) }], files, !message.flags?.has("\\Seen"));
 }

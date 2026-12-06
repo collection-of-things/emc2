@@ -1694,7 +1694,10 @@ metadata (`MailSummary.attachments`) without fetching full mail or files; mail
 without that metadata matches neither a term nor its exclusion. Gmail receives
 both operators; IMAP has no attachment SEARCH key, so they are reported as
 applied after import and an attachment-only IMAP search is refused. The
-result's optional `dates` spans every examined match whose date is known.
+result's optional `dates` spans every examined match whose date is known;
+IMAP mail without a `Date` header takes the server's received date. A match
+over the raw size limit is imported from its headers and attachment names, as
+sync does, instead of failing the search.
 See [ADR 0081](adr/0081-provider-search-beyond-cache.md) and
 [ADR 0205](adr/0205-attachment-search-and-history-coverage.md).
 

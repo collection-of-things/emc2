@@ -72,6 +72,13 @@ test("Gmail search pages to the cap, imports only uncached matches and stops whe
     get: async (params: gmail_v1.Params$Resource$Users$Messages$Get) => {
       reads.push(params.id!);
       if (reads.length) onRequest();
+      if (params.id === "file-huge") {
+        if (params.format === "raw") throw new Error("maxContentLength size of 12582912 exceeded");
+        return { data: { id: params.id, threadId: "t-file-huge", labelIds: ["CATEGORY_UPDATES"], internalDate: String(Date.UTC(2019, 4, 2)), payload: {
+          headers: [{ name: "From", value: "Sender <sender@example.test>" }, { name: "Subject", value: "Report file-huge" }],
+          parts: [{ partId: "1", mimeType: "application/pdf", filename: "Plan scans.pdf", body: { attachmentId: "att-1", size: 9 * 1024 * 1024 } }],
+        } } };
+      }
       const labelIds = params.id === "m2" ? ["INBOX", "UNREAD"] : params.id === "m3" ? ["SENT"] : ["CATEGORY_UPDATES"];
       return { data: { id: params.id, threadId: `t-${params.id}`, labelIds, internalDate: String(Date.UTC(2020, 0, 1)), raw: raw(params.id!) } };
     },
@@ -114,14 +121,16 @@ test("Gmail search pages to the cap, imports only uncached matches and stops whe
   });
 
   await t.test("attachment filters reach Gmail search and imports are rechecked against attachment metadata", async () => {
-    matches = ["file-plan", "file-notes", "plain"];
+    matches = ["file-plan", "file-notes", "plain", "file-huge"];
     lists.length = reads.length = 0;
     const result = await searchProviderMail({ accountId: "a", query: "has:attachment filename:plan -filename:draft", signal: new AbortController().signal });
     assert.deepEqual(lists.map((list) => list.q), ['has:attachment filename:"plan" -filename:"draft"']);
-    assert.deepEqual([result.examined, result.imported, result.complete, result.narrowed], [3, 3, true, []]);
+    assert.deepEqual([result.examined, result.imported, result.complete, result.narrowed], [4, 4, true, []]);
     assert.deepEqual(get("mail", "a:file-plan")!.attachments!.map((file) => file.filename), ["Q3 Plan.pdf"]);
+    const huge = get("mail", "a:file-huge")!;
+    assert.deepEqual([huge.bodyUnavailable, huge.attachments!.map((file) => file.filename)], [true, ["Plan scans.pdf"]], "oversized mail keeps its attachment names");
     const local = await searchMail("has:attachment filename:plan", [account]);
-    assert.deepEqual(local.matches.map((mail) => mail.id), ["a:file-plan"], "provider widening never shows non-matching attachments");
+    assert.deepEqual(local.matches.map((mail) => mail.id).sort(), ["a:file-huge", "a:file-plan"], "provider widening never shows non-matching attachments");
   });
 
   await t.test("cancelling stops further requests and imports nothing", async () => {
@@ -174,9 +183,15 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
     fetches.push([box, range, query]);
     for (const uid of range.split(",").map(Number)) {
       const messageId = `<${box === "Sent" ? "sent" : "archive"}-${uid}@example.test>`;
-      if (query.envelope) yield { seq: uid, uid, envelope: { messageId } };
-      else yield { seq: uid, uid, flags: new Set(uid === 6 ? [] : ["\\Seen"]), source: Buffer.from(`From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Invoice march ${uid}\r\nDate: Tue, 03 Mar 2026 10:00:00 +0000\r\nMessage-ID: ${messageId}\r\n\r\nSynthetic body`) };
+      if (query.envelope) yield { seq: uid, uid, envelope: { messageId }, size: uid === 9 ? 9 * 1024 * 1024 : 100, internalDate: new Date(Date.UTC(2018, 0, 1)) };
+      else yield { seq: uid, uid, flags: new Set(uid === 6 ? [] : ["\\Seen"]), source: Buffer.from(`From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Invoice march ${uid}\r\n${uid === 10 ? "" : "Date: Tue, 03 Mar 2026 10:00:00 +0000\r\n"}Message-ID: ${messageId}\r\n\r\nSynthetic body`) };
     }
+  });
+  t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, range: string) {
+    fetches.push([this.mailbox ? this.mailbox.path : "", range, { bodyStructure: true }]);
+    return { seq: Number(range), uid: Number(range), flags: new Set(["\\Seen"]),
+      envelope: { messageId: `<archive-${range}@example.test>`, subject: `Invoice ${range}`, from: [{ name: "Sender", address: "sender@example.test" }], date: new Date(Date.UTC(2026, 2, 3, 10)) },
+      bodyStructure: { type: "multipart/mixed", childNodes: [{ part: "2", type: "application/pdf", dispositionParameters: { filename: "scan.pdf" }, size: 400, encoding: "base64" }] } };
   });
   for (const method of ["messageFlagsAdd", "messageFlagsRemove", "messageFlagsSet", "messageMove", "messageDelete"] as const)
     t.mock.method(ImapFlow.prototype, method, async () => { changes.push(method); return true; });
@@ -228,6 +243,19 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
     const connects = searches.length;
     await assert.rejects(searchProviderMail({ accountId: "i", query: "has:attachment filename:plan", signal: new AbortController().signal }), /IMAP cannot search attachments/);
     assert.equal(searches.length, connects);
+  });
+
+  await t.test("oversized mail keeps its attachment names and undated mail takes the server's received date", async () => {
+    archive = { invoice: [9, 10] };
+    searches.length = fetches.length = 0;
+    const result = await searchProviderMail({ accountId: "i", query: "invoice", signal: new AbortController().signal });
+    assert.deepEqual([result.examined, result.imported], [3, 2]); // Sent also holds a cached match.
+    assert.deepEqual(fetches.filter(([box]) => box === "Old mail").map(([, range, query]) => [range, Object.keys(query).find((key) => key !== "uid")]),
+      [["10,9", "envelope"], ["9", "bodyStructure"], ["10", "source"]], "the oversized source is never downloaded");
+    const box = Buffer.from("Old mail").toString("base64url");
+    const oversized = get("mail", `i:mailbox:${box}:9:9`)!;
+    assert.deepEqual([oversized.bodyUnavailable, oversized.attachments!.map((file) => file.filename), oversized.date], [true, ["scan.pdf"], Date.UTC(2026, 2, 3, 10)]);
+    assert.equal(get("mail", `i:mailbox:${box}:9:10`)!.date, Date.UTC(2018, 0, 1));
   });
 
   await t.test("cancelling closes the connection before any download", async () => {
