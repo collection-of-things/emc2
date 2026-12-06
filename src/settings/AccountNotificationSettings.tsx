@@ -4,12 +4,12 @@ import {
 } from "../../shared/notification-policy";
 import type { Account, RendererMail } from "../../shared/types";
 import type { Api } from "../api";
+import { readerDate } from "../mail/format";
 import { accountLabel } from "../mail-ui";
 import { PrivacyContext } from "../ui/Privacy";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone").filter(zone => zone !== "UTC")];
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const conversationDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const modes = { all: "All mail", attention: "Needs attention", off: "Off" } as const;
 const threadKey = (thread: AccountNotificationPolicy["threads"][number]) => `${thread.kind}:${thread.id}`;
 
@@ -72,7 +72,7 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
     const counts = new Map<string, number>();
     return new Map(Array.from(latest, ([key, { mail, rule }]) => {
       const title = mail.subject || "No subject";
-      const detail = [mail.sender || mail.address, Number.isFinite(mail.date) ? conversationDate.format(mail.date) : ""].filter(Boolean).join(" · ");
+      const detail = [mail.sender || mail.address, Number.isFinite(mail.date) ? readerDate(mail.date) : ""].filter(Boolean).join(" · ");
       const label = detail ? `${title} — ${detail}` : title;
       const count = (counts.get(label) ?? 0) + 1;
       counts.set(label, count);

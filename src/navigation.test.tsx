@@ -5,6 +5,7 @@ import { act } from "react";
 import { JSDOM } from "jsdom";
 import { version } from "../package.json";
 import { defaults } from "./interaction";
+import { readerDate } from "./mail/format";
 import { compileMailSearch } from "./mail-search";
 import { savedViewSchema, type SavedView } from "../shared/saved-views";
 import type { Draft, Mail, State } from "../shared/types";
@@ -1660,6 +1661,10 @@ test("notification settings save independent policies and hide private exception
     assert.equal(options.length, 2);
     assert.ok(options.some(option => option.text.includes("Synthetic One")));
     assert.ok(options.some(option => option.text.includes("Synthetic Two")));
+    assert.ok(options.every(option => option.text.includes(readerDate(1000))));
+    const section = app.container.querySelector("form.account-notification-policy")!;
+    assert.equal(section.querySelectorAll("details.settings-help").length, 1);
+    assert.ok(["Add sender", "Add conversation", "Save policy"].every(label => app.button(label).classList.contains("button")));
     await app.click(app.button("Close settings"));
     await app.click(app.button("Hide personal information"));
     await app.click(app.button("Settings"));
