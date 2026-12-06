@@ -94,6 +94,8 @@ test("an attachment-only query explains the IMAP limit instead of offering a sea
     assert.match(ui.container.querySelector("button")!.textContent!, /Search older mail in Personal/, "a searchable term brings the button back");
     await render({ ...account, provider: "gmail" }, "has:attachment");
     assert.match(ui.container.querySelector("button")!.textContent!, /Search older mail in Personal/, "Gmail searches attachments itself");
+    await render({ ...account, provider: "microsoft" }, "filename:plan");
+    assert.match(ui.container.querySelector("button")!.textContent!, /Search older mail in Personal/, "Microsoft searches older mail for attachment-only queries");
     assert.equal(requests, 0);
   } finally { await ui.close(); }
 });
