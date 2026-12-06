@@ -4020,6 +4020,21 @@ test("on the phone, masked saved pins can be opened, reordered and removed, and 
   } finally { await app.close(); }
 });
 
+test("changing the opening view preserves another tab's saved pins and account exclusions", async () => {
+  const app = await mount(false, undefined, {}, [], undefined, true, startupViews);
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Inbox"));
+    const select = app.container.querySelector<HTMLSelectElement>(".settings-column select")!;
+    const otherTab: InboxPreferences = {
+      startup: { kind: "today" }, pinned: [startupViews[0].id], excludedAccounts: ["b"],
+    };
+    app.storage.setItem(inboxPreferencesKey, JSON.stringify(otherTab));
+    await setSelect(app, select, "inbox");
+    assert.deepEqual(JSON.parse(app.storage.getItem(inboxPreferencesKey)!), { ...otherTab, startup: { kind: "inbox" } });
+  } finally { await app.close(); }
+});
+
 test("excluding an open email's account closes the unified Inbox reader even through Settings history", async () => {
   const app = await mount();
   try {

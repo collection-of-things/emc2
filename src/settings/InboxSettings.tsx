@@ -1,12 +1,12 @@
 import { useId } from "react";
 import type { Account } from "../../shared/types";
-import type { InboxPreferences } from "../inbox-preferences";
+import type { InboxPreferences, InboxPreferencesChange } from "../inbox-preferences";
 import { accountLabel } from "../mail-ui";
 import type { SavedViewChoice } from "../saved-views";
 
 export type InboxSettingsProps = {
   value: InboxPreferences;
-  onChange: (value: InboxPreferences) => void;
+  onChange: (change: InboxPreferencesChange) => void;
   savedViews: SavedViewChoice[];
   savedViewsStatus: "loading" | "ready" | "error";
 };
@@ -26,8 +26,8 @@ export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, a
           <span>Opening view</span>
           <select value={opening} aria-describedby={hintId} onChange={event => {
             const choice = event.target.value;
-            if (choice === "inbox" || choice === "today") onChange({ ...value, startup: { kind: choice } });
-            else if (savedViews.some(view => view.id === choice && view.available)) onChange({ ...value, startup: { kind: "saved", id: choice } });
+            if (choice === "inbox" || choice === "today") onChange(() => ({ startup: { kind: choice } }));
+            else if (savedViews.some(view => view.id === choice && view.available)) onChange(() => ({ startup: { kind: "saved", id: choice } }));
           }}>
             <option value="inbox">Inbox</option>
             <option value="today">Today</option>
@@ -51,9 +51,10 @@ export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, a
         {savedViews.map(view => <label className="settings-row" key={view.id}>
           <span>{view.label}{!view.available && " (unavailable)"}</span>
           <input type="checkbox" checked={value.pinned.includes(view.id)} disabled={!view.available && !value.pinned.includes(view.id)}
-            aria-label={`Pin ${view.label} to sidebar`} onChange={event => onChange({
-              ...value, pinned: event.target.checked ? [...value.pinned, view.id] : value.pinned.filter(id => id !== view.id),
-            })} />
+            aria-label={`Pin ${view.label} to sidebar`} onChange={event => {
+              const checked = event.target.checked;
+              onChange(({ pinned }) => ({ pinned: checked ? [...new Set([...pinned, view.id])] : pinned.filter(id => id !== view.id) }));
+            }} />
         </label>)}
       </div>}
     </section>
@@ -63,10 +64,11 @@ export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, a
       {accounts.length ? <div className="settings-group">
         {accounts.map((account, index) => <label className="settings-row" key={account.id}>
           <span>{accountLabel(account, index, privacy, accounts)}</span>
-          <input type="checkbox" checked={!value.excludedAccounts.includes(account.id)} onChange={event => onChange({
-            ...value, excludedAccounts: event.target.checked
-              ? value.excludedAccounts.filter(id => id !== account.id) : [...value.excludedAccounts, account.id],
-          })} />
+          <input type="checkbox" checked={!value.excludedAccounts.includes(account.id)} onChange={event => {
+            const checked = event.target.checked;
+            onChange(({ excludedAccounts }) => ({ excludedAccounts: checked
+              ? excludedAccounts.filter(id => id !== account.id) : [...new Set([...excludedAccounts, account.id])] }));
+          }} />
         </label>)}
       </div> : <p className="note">Connect an account to include it in the unified inbox.</p>}
     </section>

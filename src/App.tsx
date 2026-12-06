@@ -5,7 +5,7 @@ import type { LocalMailUndo, LocalMailActionResponse } from "../shared/local-mai
 import { mailSearchScope, widenMailSearch } from "./mail-search-scope";
 import { SearchToolbar } from "./shell/SearchToolbar";
 import { useSavedViews, type SavedViewEdit } from "./saved-views";
-import { movePinnedView, readInboxPreferences, saveInboxPreferences, type InboxPreferences } from "./inbox-preferences";
+import { movePinnedView, readInboxPreferences, saveInboxPreferences, type InboxPreferencesChange } from "./inbox-preferences";
 import type { SavedViewDefinition } from "../shared/saved-views";
 import { mailNotice } from "../shared/notifications";
 import { readNotifications, saveNotifications } from "./notifications";
@@ -112,6 +112,7 @@ export function App() {
   const [composeSaving, setComposeSaving] = useState(false);
   const composeSaveLock = useRef(false);
   const [inboxPreferences, setInboxPreferences] = useState(readInboxPreferences);
+  const inboxSaveFailed = useRef(false);
   const startupView = useRef(inboxPreferences.startup).current;
   const startupResolved = useRef(false);
   const navigation = useMailNavigation(startupView.kind !== "today");
@@ -404,9 +405,12 @@ export function App() {
   const [lastUndo, setLastUndo] = useState<LocalMailUndo | null>(null);
   const undoLock = useRef(false);
   const setNotice = useCallback((text: string) => { if (text) pushToast(text, "error"); }, [pushToast]);
-  const changeInboxPreferences = (value: InboxPreferences) => {
+  const changeInboxPreferences = (change: InboxPreferencesChange) => {
+    const current = inboxSaveFailed.current ? inboxPreferences : readInboxPreferences(inboxPreferences);
+    const value = { ...current, ...change(current) };
     setInboxPreferences(value);
-    if (!saveInboxPreferences(value)) setNotice("Inbox settings could not be saved on this device. Your changes apply until Emc² closes.");
+    inboxSaveFailed.current = !saveInboxPreferences(value);
+    if (inboxSaveFailed.current) setNotice("Inbox settings could not be saved on this device. Your changes apply until Emc² closes.");
   };
   const [outboxRefresh, setOutboxRefresh] = useState(0);
   const outboxNotice = useCallback((text: string, kind: "info" | "error" = "info") => pushToast(text, kind), [pushToast]);
@@ -1700,8 +1704,8 @@ export function App() {
               pinned: pinnedViews,
               activePin,
               onPinned: (id) => fromSidebar(() => savedViews.open(id)),
-              onMovePinned: (id, direction) => changeInboxPreferences({ ...inboxPreferences, pinned: movePinnedView(inboxPreferences.pinned, id, direction) }),
-              onUnpin: (id) => changeInboxPreferences({ ...inboxPreferences, pinned: inboxPreferences.pinned.filter(pinnedId => pinnedId !== id) }),
+              onMovePinned: (id, direction) => changeInboxPreferences(({ pinned }) => ({ pinned: movePinnedView(pinned, id, direction) })),
+              onUnpin: (id) => changeInboxPreferences(({ pinned }) => ({ pinned: pinned.filter(pinnedId => pinnedId !== id) })),
               inboxCount: loaded ? inboxMail.length : undefined,
               snoozedCount: loaded ? snoozedCount : undefined,
               waitingDueCount: loaded ? reminderDueCount : undefined,

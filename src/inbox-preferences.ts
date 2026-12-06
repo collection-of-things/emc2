@@ -13,14 +13,15 @@ const inboxPreferences = z.object({
 });
 export type StartupView = z.infer<typeof startupView>;
 export type InboxPreferences = z.infer<typeof inboxPreferences>;
+export type InboxPreferencesChange = (current: InboxPreferences) => Partial<InboxPreferences>;
 export const inboxPreferencesKey = "emc2.inbox-preferences.v1";
 
-export function readInboxPreferences(): InboxPreferences {
+export function readInboxPreferences(fallback?: InboxPreferences): InboxPreferences {
   try {
     const result = inboxPreferences.safeParse(JSON.parse(localStorage.getItem(inboxPreferencesKey) || "null"));
     if (result.success) return { ...result.data, pinned: [...new Set(result.data.pinned)] };
   } catch { /* Use defaults when storage is unavailable. */ }
-  return { startup: { kind: "today" }, pinned: [], excludedAccounts: [] };
+  return fallback ?? { startup: { kind: "today" }, pinned: [], excludedAccounts: [] };
 }
 
 export function saveInboxPreferences(value: InboxPreferences) {
