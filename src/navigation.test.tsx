@@ -3985,6 +3985,27 @@ const activeMailRow = (app: Awaited<ReturnType<typeof mount>>) =>
 const inboxSidebarButton = (app: Awaited<ReturnType<typeof mount>>) =>
   [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Mail views"] button')].find(button => button.textContent?.startsWith("Inbox"))!;
 
+test("a browser update preserves the restored Gmail label and its pinned selection", async () => {
+  const pin = savedViewSchema.parse({
+    ...unifiedPin, name: "Team mail", definition: { ...unifiedPin.definition, accountFilter: "a", labelFilter: "a:team" },
+  });
+  const app = await mount(false, (state, storage) => {
+    state.accounts[0].provider = "gmail";
+    state.labels = [{ id: "team", accountId: "a", name: "Team", type: "user" }];
+    state.messages[0].labelIds = ["team"];
+    storage.setItem(inboxPreferencesKey, JSON.stringify({ startup: { kind: "today" }, pinned: [pin.id], excludedAccounts: [] }));
+    window.sessionStorage.setItem("emc2.browser-update-location", JSON.stringify({
+      at: Date.now(),
+      location: { ...pin.definition, page: "mail", folder: "", savedViewId: pin.id, selectedId: null, opened: false },
+    }));
+  }, {}, [], 1200, true, [pin]);
+  try {
+    assert.equal(app.window.sessionStorage.getItem("emc2.browser-update-location"), null);
+    assert.deepEqual([...app.container.querySelectorAll(".row")].map(row => row.id), ["mail-a:1"]);
+    assert.equal(activeMailRow(app), pin.name);
+  } finally { await app.close(); }
+});
+
 test("plain Inbox and an equivalent pinned view highlight only the destination opened", async () => {
   const app = await mount(false, (_state, storage) => storage.setItem(inboxPreferencesKey, JSON.stringify({
     startup: { kind: "today" }, pinned: [unifiedPin.id], excludedAccounts: [],
