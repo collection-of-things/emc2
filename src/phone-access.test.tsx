@@ -104,6 +104,7 @@ test("desktop Phone access describes the current inbox and requires an explicit 
     const calls: string[] = [];
     const api: Api = async <T,>(route: string) => {
       calls.push(route);
+      if (route === "/phone-devices") return { devices: [] } as T;
       return { supported: true, state: "off", canManage: true, hasRoute: false, message: "Phone access is off." } as T;
     };
     await render(<PhoneAccessSettings api={api} desktop onCopied={() => {}} />);
