@@ -21,6 +21,15 @@ test("discarded tiny copies cannot block an ordinary image in the reader", () =>
   assert.doesNotMatch(document.body.textContent!, /likely tracking images blocked/i);
 });
 
+test("the tracking notice uses the shared button and blocked images leave no empty boxes", () => {
+  const html = '<p>Newsletter signature</p><img src="https://images.example.com/open-pixel.png" alt="Tracker">';
+  const markup = renderToStaticMarkup(<ReaderContent mail={{ id: "tracker", html, attachments: [] }}
+    loadImages={async () => ({ images: [] })} />);
+  const { document } = new JSDOM(markup).window;
+  assert.equal(document.querySelector("button.button")?.textContent, "Show blocked images");
+  assert.equal(document.querySelector(".formatted-mail img, .formatted-mail-image-placeholder"), null);
+});
+
 test("only a deliberate, message-local reveal exposes likely trackers to the image loader", async (t) => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };

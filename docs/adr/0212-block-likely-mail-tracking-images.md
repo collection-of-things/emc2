@@ -12,7 +12,8 @@ or a percentage width is not sufficient evidence. CID and attachment images
 are not remote trackers. New imports retain the classification in image
 metadata so the text fallback can block pixels even without the original HTML.
 
-The reader explains the block above sender content. With images enabled and
+Blocked trackers leave no placeholder. The reader explains the block above
+sender content. With images enabled and
 Privacy off, a native button can reveal blocked images for the current message.
 A new opening, disabling images or entering Privacy clears that choice. URL
 validation, destination privacy checks, no-referrer and the existing network

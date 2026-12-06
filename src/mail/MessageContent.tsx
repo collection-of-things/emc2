@@ -194,7 +194,7 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
       {imagesOn && hasTrackers && <div className="image-retry">
         <span role="status">{trackersRevealed ? "Likely tracking images shown." :
           "Likely tracking images blocked. Loading them can tell the sender you opened this email."}</span>
-        {canRevealTrackers && <button type="button" className="link" onClick={() => setRevealTrackers(value => !value)}>
+        {canRevealTrackers && <button type="button" className="button" onClick={() => setRevealTrackers(value => !value)}>
           {trackersRevealed ? "Hide tracking images" : "Show blocked images"}
         </button>}
       </div>}

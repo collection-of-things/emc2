@@ -87,6 +87,8 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
       id: a.id ? stylesheet.identifiers.get('#' + a.id) : undefined,
     } : {};
     if (tag === "img") {
+      const src = imageSource(a.src || "");
+      if (src && blockedImages.has(src) && (!showImages || !revealTrackingImages || privacy)) return null;
       // An empty box at the image's size keeps the sender layout; small icon
       // cells would otherwise wrap the reason one letter per line.
       if (!showImages) return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image hidden. Use Show images in the toolbar to load it." />;
@@ -99,11 +101,8 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
         return source?.src ? <FormattedImage {...presentation} key={`${key}:${source.src}`} src={source.src} alt={redactText(a.alt || "").slice(0, 500)} style={style} /> :
           <ImagePlaceholder {...presentation} key={key} style={style} reason={source?.failed ? "Embedded image could not be loaded." : "Loading embedded image…"} />;
       }
-      const src = imageSource(a.src || "");
       if (privacy && (privateMailLink(a.src || "", redactText) || (src && privateMailLink(src, redactText))))
         return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image unavailable while personal information is hidden." />;
-      if (src && blockedImages.has(src) && (!revealTrackingImages || privacy))
-        return <ImagePlaceholder {...presentation} key={key} style={style} reason="Likely tracking image blocked." />;
       return src ? <FormattedImage {...presentation} key={`${key}:${src}`} mailId={mailId} src={src} alt={redactText(a.alt || "").slice(0, 500)} style={style} /> :
         <ImagePlaceholder {...presentation} key={key} style={style} reason="Unsupported image." />;
     }
@@ -157,7 +156,7 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
 
 // Holds a blocked image's place at its own size (24px when unsized); the reason
 // is a label and tooltip because a small icon cell cannot fit it as text.
-// Tracking pixels and spacers (2px or less on a side) keep their size but draw
+// Spacers (2px or less on a side) keep their size but draw
 // nothing, so hidden images never leave specks in the text.
 function ImagePlaceholder({ style, reason, className, id }: { style: CSSProperties; reason: string } & Presentation) {
   const width = Number(pxLength(style.width) ?? Infinity), height = Number(pxLength(style.height) ?? Infinity);
