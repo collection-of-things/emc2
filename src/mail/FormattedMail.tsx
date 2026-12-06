@@ -137,8 +137,9 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
     if (["br", "hr", "col"].includes(tag)) return createElement(element, props);
     return createElement(element, props, content);
   };
-  const formatted = !!nodes && isFormatted(nodes, attachments, blockedImages);
-  const scoped = styled && formatted;
+  const hasReadableFormat = !!nodes && isFormatted(nodes, attachments, trackers);
+  const formattedNodes = nodes && (hasReadableFormat || !blockedImages && hasImage(nodes, attachments)) ? nodes : null;
+  const scoped = styled && !!formattedNodes;
   const scope = useId();
   // A callback ref: styled mail mounts its root later, inside the shadow tree.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
@@ -147,12 +148,18 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
   // The mail renders in the reader's own document, so the reader is its only
   // scroller. Wide mail is zoomed to fit; what still overflows scrolls inside
   // this box without a visible bar.
-  const body = <div ref={setRoot} className={formatted ? "formatted-mail" : "formatted-mail formatted-mail-fallback"} data-mail-scope={scoped ? scope : undefined}
-    style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: formatted ? "break-word" : "anywhere", contain: "layout paint", isolation: "isolate", whiteSpace: formatted ? "normal" : "pre-wrap" }}>
-    {formatted ? nodes.map(render) : fallback ?? renderText(fallbackText)}
+  const body = formattedNodes && <div ref={setRoot} className="formatted-mail" data-mail-scope={scoped ? scope : undefined}
+    style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: "break-word", contain: "layout paint", isolation: "isolate", whiteSpace: "normal" }}>
+    {formattedNodes.map(render)}
   </div>;
-  return scoped ? <ShadowMail css={stylesheet.css} scope={scope}
-    fallback={<div className="formatted-mail formatted-mail-fallback">{fallback ?? renderText(fallbackText || textParts.join(''))}</div>}>{body}</ShadowMail> : body;
+  return <>
+    {!hasReadableFormat && <div className="formatted-mail formatted-mail-fallback"
+      style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: "anywhere", contain: "layout paint", isolation: "isolate", whiteSpace: "pre-wrap" }}>
+      {fallback ?? renderText(fallbackText)}
+    </div>}
+    {scoped ? <ShadowMail css={stylesheet.css} scope={scope}
+      fallback={hasReadableFormat ? <div className="formatted-mail formatted-mail-fallback">{fallback ?? renderText(fallbackText || textParts.join(''))}</div> : null}>{body}</ShadowMail> : body}
+  </>;
 }
 
 // Holds a blocked image's place at its own size (24px when unsized); the reason

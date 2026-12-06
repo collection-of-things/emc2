@@ -61,7 +61,7 @@ test("only a deliberate, message-local reveal exposes likely trackers to the ima
   const render = (id: string, imagesOn = true, privacy = false, source: string | null = html) => act(async () => root.render(
     <RemoteImagesContext.Provider value={imagesOn}>
       <PrivacyContext.Provider value={{ on: privacy, revealed: new Set(), toggle() {} }}>
-        <ReaderContent mail={{ id, html: source, images: [{ src: logo, alt: "Logo" }, { src: known, alt: "" }, { src: tiny, alt: "", likelyTracking: true }] }}
+        <ReaderContent mail={{ id, html: source, body: "Plain-text newsletter", images: [{ src: logo, alt: "Logo" }, { src: known, alt: "" }, { src: tiny, alt: "", likelyTracking: true }] }}
           loadImages={async () => { throw new Error("cached metadata must not fetch"); }} />
       </PrivacyContext.Provider>
     </RemoteImagesContext.Provider>,
@@ -98,6 +98,14 @@ test("only a deliberate, message-local reveal exposes likely trackers to the ima
     assert.deepEqual(imageRequests(), [], "cached gallery metadata must not bypass the HTML pixel evidence");
     await act(async () => reveal()!.click());
     assert.deepEqual(imageRequests(), [logo, known, tiny]);
+    await render("tracker-only", true, false, `<img src="${tiny}" width="1" height="1">`);
+    assert.match(container.querySelector(".message-body")!.textContent!, /Plain-text newsletter/);
+    await act(async () => reveal()!.click());
+    assert.deepEqual(imageRequests(), [tiny]);
+    assert.match(container.querySelector(".message-body")!.textContent!, /Plain-text newsletter/);
+    await act(async () => [...container.querySelectorAll("button")].find(b => b.textContent === "Hide tracking images")!.click());
+    assert.ok(!imageRequests().includes(tiny));
+    assert.match(container.querySelector(".message-body")!.textContent!, /Plain-text newsletter/);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

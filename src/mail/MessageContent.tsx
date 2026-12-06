@@ -211,7 +211,7 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
         {content.html ? <FormattedMail mailId={mail.id} attachments={content.attachments} html={content.html} showImages={imagesOn} privacy={privacy} privateNames={names}
           trackingImages={htmlTrackers} revealTrackingImages={trackersRevealed}
           renderText={(text, segments) => <Redact text={text} segments={segments} />} redactText={(text) => redactPrivateText(text, names)}
-          fallback={<>{textBody}{gallery}</>} /> : textBody}
+          fallback={<>{textBody}{needsGallery && gallery}</>} /> : textBody}
       </div>}
       {(!body || !content.html) && gallery}
     </div>
