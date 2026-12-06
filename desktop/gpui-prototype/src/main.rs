@@ -1986,7 +1986,7 @@ impl Inbox {
             .top_0()
             .right_0()
             .h(px(theme::HEADER_HEIGHT))
-            .bg(rgb(theme::palette().frame))
+            .bg(theme::frame_fill())
             .flex()
             .child(caption_button(
                 "caption-min",
@@ -2610,7 +2610,7 @@ impl Render for Inbox {
             .track_focus(&self.focus)
             .size_full()
             .flex()
-            .bg(rgb(theme::palette().frame))
+            .bg(theme::frame_fill())
             .text_color(rgb(theme::palette().ink))
             .text_size(px(theme::BODY_SIZE))
             .font_family(theme::UI_FONT)
@@ -2754,6 +2754,11 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(900.), px(560.))),
+                    window_background: if theme::translucent() {
+                        gpui::WindowBackgroundAppearance::Blurred
+                    } else {
+                        gpui::WindowBackgroundAppearance::Opaque
+                    },
                     titlebar: Some(TitlebarOptions {
                         title: Some(title.into()),
                         appears_transparent: cfg!(windows),

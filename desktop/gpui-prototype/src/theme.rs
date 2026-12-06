@@ -115,6 +115,53 @@ pub fn palette() -> &'static Palette {
     if is_dark() { &DARK } else { &LIGHT }
 }
 
+// The frame tint over the Windows acrylic blur; panes stay opaque for reading.
+pub const FRAME_ALPHA: u32 = 0xcc;
+
+pub fn translucent() -> bool {
+    #[cfg(windows)]
+    {
+        static TRANSLUCENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *TRANSLUCENT.get_or_init(windows_transparency_enabled)
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+// Honors Settings > Personalization > Colors > Transparency effects.
+#[cfg(windows)]
+fn windows_transparency_enabled() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let name: Vec<u16> = "EnableTransparency".encode_utf16().chain([0]).collect();
+    let mut value = 1u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut value).cast(),
+            &mut size,
+        )
+    };
+    status != 0 || value != 0
+}
+
+pub fn frame_fill() -> gpui::Rgba {
+    let frame = palette().frame;
+    if translucent() {
+        rgba(frame << 8 | FRAME_ALPHA)
+    } else {
+        rgb(frame)
+    }
+}
+
 pub const UI_FONT: &str = "Host Grotesk";
 pub const META_FONT: &str = "Geist Mono";
 
@@ -126,7 +173,7 @@ pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
 }
 
 pub const SIDEBAR_WIDTH: f32 = 228.;
-pub const HEADER_HEIGHT: f32 = 52.;
+pub const HEADER_HEIGHT: f32 = 44.;
 pub const FRAME_GAP: f32 = 8.;
 pub const VIEWPORT_BORDER: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 12.;

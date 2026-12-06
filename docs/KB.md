@@ -3076,6 +3076,11 @@ narrows to 180px before it moves off centre. Light ink is brand Mass (#150510). 
 are uppercase Geist Mono, with no rule under date groups; accounts use category dots, zero counts are hidden
 and the rail footer is a single sync line. See
 [ADR 0169](adr/0169-gpui-centred-search-brand-rail.md).
+The header is 44px. On Windows, unless Transparency effects is off, the
+window requests GPUI's blurred background and the frame is the Lumen frame
+colour at 80% opacity; the mail pane, reader, dialogs and composer stay
+opaque. Other platforms keep an opaque frame. See
+[ADR 0170](adr/0170-gpui-slim-header-translucent-frame.md).
 See [ADR 0163](adr/0163-gpui-lumen-design-system.md).
 Only the inset mail pane uses the corner refinement: 12px outside, with its
 first category tab inset equally by 8px at the top and left, including the
