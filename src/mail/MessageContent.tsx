@@ -172,6 +172,9 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     [content.html, content.attachments]);
   const needsGallery = !body || !formattedHtml;
   const htmlTrackers = useMemo(() => trackingImageSources(content.html), [content.html]);
+  // Older caches kept only the URL and alt text, including images inside discarded markup.
+  const galleryTrackers = useMemo(() => needsGallery ? trackingImageSources(content.html, true) : htmlTrackers,
+    [needsGallery, content.html, htmlTrackers]);
   useEffect(() => {
     if (!imagesOn) { imageRequest.current++; setStatus("blocked"); setImages([]); return; }
     // Failed formatting recovery still shows the cached text, so known gallery
@@ -180,7 +183,7 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     if (!settled || noImages || (!needsGallery && !knownImages)) return;
     void show();
   }, [imagesOn, contentStatus, noImages, needsGallery, knownImages]);
-  const isTracker = (image: MailImage) => image.likelyTracking || htmlTrackers.has(image.src) || likelyTrackingImage(image.src);
+  const isTracker = (image: MailImage) => image.likelyTracking || galleryTrackers.has(image.src) || likelyTrackingImage(image.src);
   const gallery = imagesOn && status === "shown" && images.map((image, index) =>
     (!isTracker(image) || trackersRevealed) && <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
   const hasTrackers = needsGallery ? images.some(isTracker) : htmlTrackers.size > 0;

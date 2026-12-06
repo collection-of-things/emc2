@@ -400,20 +400,20 @@ export function likelyTrackingImage(src: string, attributes?: Record<string, str
     (inline.minWidth === undefined || tiny(inline.minWidth));
 }
 
-export function trackingImageSources(html: string | null): Set<string> {
+export function trackingImageSources(html: string | null, includeDiscarded = false): Set<string> {
   const sources = new Set<string>();
   if (html && boundedMailHtml(html)) visitMailImages(html, attributes => {
     const src = imageSource(attributes.src || "");
     if (src && likelyTrackingImage(src, attributes)) sources.add(src);
-  });
+  }, includeDiscarded);
   return sources;
 }
 
-export function visitMailImages(html: string, visit: (attributes: Record<string, string>) => void): void {
+export function visitMailImages(html: string, visit: (attributes: Record<string, string>) => void, includeDiscarded = false): void {
   let droppedDepth = 0;
   new Parser({
     onopentag(tag, attributes) {
-      if (droppedDepth || droppedTags.has(tag)) droppedDepth++;
+      if (!includeDiscarded && (droppedDepth || droppedTags.has(tag))) droppedDepth++;
       else if (tag === "img") visit(attributes);
     },
     onclosetag() { if (droppedDepth) droppedDepth--; },

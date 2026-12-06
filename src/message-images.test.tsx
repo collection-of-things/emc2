@@ -84,6 +84,10 @@ test("only a deliberate, message-local reveal exposes likely trackers to the ima
     assert.deepEqual(imageRequests(), [logo]);
     await act(async () => reveal()!.click());
     assert.deepEqual(imageRequests(), [logo, known, tiny]);
+    await render("legacy-fallback", true, false, `<form><img src="${logo}" width="1" height="1"></form>`);
+    assert.deepEqual(imageRequests(), [], "cached gallery metadata must not bypass the HTML pixel evidence");
+    await act(async () => reveal()!.click());
+    assert.deepEqual(imageRequests(), [logo, known, tiny]);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();
