@@ -272,10 +272,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sidebar-group button.sidebar-edit-pins {
-  color: var(--text-3);
-  font-size: calc(12px * var(--text-scale, 1));
-}
 .sidebar-pin-controls {
   display: flex;
   gap: 2px;

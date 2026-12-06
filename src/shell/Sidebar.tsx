@@ -5,7 +5,7 @@ import { accountLabel } from "../mail-ui";
 import { ProviderIcon } from "../mail/Avatar";
 import { relative, sidebarViews, viewNames, type View } from "../mail/format";
 import { SlidingNav } from "../ui/SlidingNav";
-import { ChevronDown, ChevronUp, Close, Compose, Folder, Mail as MailIcon, MailStack, Pin, Plus, Settings } from "../ui/icons";
+import { Check, ChevronDown, ChevronUp, Close, Compose, Folder, Mail as MailIcon, MailStack, Pin, Plus, Settings } from "../ui/icons";
 import type { SavedViewChoice } from "../saved-views";
 import { Redact } from "../ui/Privacy";
 import type { FolderFavorite } from "../folders";
@@ -182,8 +182,11 @@ export function Sidebar({
                   }}><Close size={15} /></button>
                 </div>}
               </Fragment>)}
-              <button type="button" ref={editPins} className="sidebar-edit-pins" aria-expanded={editingPins}
-                onClick={() => setEditingPins(value => !value)}>{editingPins ? "Done editing pins" : "Edit pinned views"}</button>
+              <button type="button" ref={editPins} aria-expanded={editingPins}
+                onClick={() => setEditingPins(value => !value)}>
+                {editingPins ? <Check size={16} /> : <Settings size={16} />}
+                {editingPins ? "Done editing pins" : "Edit pinned views"}
+              </button>
             </>}
           </SlidingNav>)}
           <SlidingNav activeKey={mail.accountFilter} label="Filter accounts" className="sidebar-group sidebar-accounts">
