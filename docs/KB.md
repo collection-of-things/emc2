@@ -1693,7 +1693,8 @@ after import. `has:attachment` and `filename:` match cached attachment
 metadata (`MailSummary.attachments`) without fetching full mail or files; mail
 without that metadata matches neither a term nor its exclusion. Gmail receives
 both operators; IMAP has no attachment SEARCH key, so they are reported as
-applied after import and an attachment-only IMAP search is refused. The
+applied after import. An attachment-only IMAP query shows a hint in place of
+the Search older mail button, and the server refuses it before connecting. The
 result's optional `dates` spans every examined match whose date is known;
 IMAP mail without a `Date` header takes the server's received date. A match
 over the raw size limit is imported from its headers and attachment names, as

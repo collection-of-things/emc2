@@ -79,6 +79,25 @@ test("older mail search asks the provider only on activation and reports coverag
   } finally { await ui.close(); }
 });
 
+test("an attachment-only query explains the IMAP limit instead of offering a search", async () => {
+  const ui = await fixture();
+  let requests = 0;
+  const api: Api = () => { requests++; return new Promise(() => {}); };
+  const render = (selected: Account, query: string) => act(async () => ui.root.render(
+    <ProviderSearch api={api} query={query} account={selected} accountName="Personal" blocked={false} visible reload={() => Promise.resolve()} />));
+  try {
+    await render(account, "has:attachment -filename:draft");
+    assert.equal(ui.container.querySelector("button"), null);
+    assert.equal(ui.container.querySelector('[role="alert"]'), null, "the limit is not an error");
+    assert.match(ui.container.textContent!, /IMAP can’t search attachments alone\. Add a word, sender, subject or date to search older mail\./);
+    await render(account, "invoice has:attachment");
+    assert.match(ui.container.querySelector("button")!.textContent!, /Search older mail in Personal/, "a searchable term brings the button back");
+    await render({ ...account, provider: "gmail" }, "has:attachment");
+    assert.match(ui.container.querySelector("button")!.textContent!, /Search older mail in Personal/, "Gmail searches attachments itself");
+    assert.equal(requests, 0);
+  } finally { await ui.close(); }
+});
+
 test("a query or account change cancels a running search", async () => {
   const ui = await fixture();
   const requests: { signal?: AbortSignal; resolve: (value: ProviderSearchResult) => void }[] = [];

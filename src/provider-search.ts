@@ -1,4 +1,11 @@
+import { providerSearchPlan } from "../shared/mail-search";
 import type { ProviderSearchResult } from "../shared/types";
+
+// IMAP SEARCH has no attachment key, so these queries leave nothing to send.
+export function imapAttachmentOnly(query: string): boolean {
+  const plan = providerSearchPlan(query);
+  return !("error" in plan) && plan.terms.length > 0 && plan.terms.every((term) => term.kind === "attachment" || term.kind === "filename");
+}
 
 // One line naming what the provider actually searched and what it found.
 // Cached results stay labelled "Cached"; this describes only the provider run.

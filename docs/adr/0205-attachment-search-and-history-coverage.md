@@ -35,8 +35,9 @@ Provider mapping:
 
 IMAP SEARCH (RFC 3501) has no attachment or filename key, and matching on
 `Content-Disposition` headers would download every part header. An IMAP query
-of only attachment terms is refused before connecting rather than importing
-the newest 100 messages of Archive and Sent. Gmail matches filename words, so a
+of only attachment terms offers no older-mail search: the search area says
+what to add in place of the button (the server also refuses it before
+connecting) rather than importing the newest 100 messages of Archive and Sent. Gmail matches filename words, so a
 partial word can return fewer older messages than the cached search would; the
 imported mail is re-filtered locally as before.
 

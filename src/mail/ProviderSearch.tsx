@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Account, ProviderSearchResult } from "../../shared/types";
 import { providerSearchLimit } from "../../shared/types";
 import type { Api } from "../api";
-import { providerSearchCoverage } from "../provider-search";
+import { imapAttachmentOnly, providerSearchCoverage } from "../provider-search";
 
 type Run = { key: string } & (
   | { phase: "running" }
@@ -50,5 +50,6 @@ export function ProviderSearch({ api, query, account, accountName, blocked, visi
   if (state?.phase === "done") return <Notice text={providerSearchCoverage(state.result)} kind="info" />;
   if (state?.phase === "failed") return <Notice text={state.message} />;
   if (!account) return <span> · Choose an account to search older mail.</span>;
+  if (account.provider !== "gmail" && imapAttachmentOnly(query)) return <span> · IMAP can’t search attachments alone. Add a word, sender, subject or date to search older mail.</span>;
   return <>{" · "}<button type="button" disabled={blocked} title={`Search the account provider for up to ${providerSearchLimit} older matches`} onClick={start}>Search older mail in {accountName}</button></>;
 }
