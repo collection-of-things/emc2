@@ -1494,7 +1494,7 @@ export function App() {
     sidebar: toggleSidebar,
   };
   const findPinned = (scope: PinnedScope) => {
-    navigate({ page: "mail", ...(scope === "all" || contactsView ? { view: "all" as const } : {}), query: "is:pinned", selectedId: null, opened: false });
+    navigate({ page: "mail", ...(scope === "all" || contactsView || waitingView ? { view: "all" as const } : {}), query: "is:pinned", selectedId: null, opened: false });
     setSearching(true);
     setFiltersOpen(false);
   };

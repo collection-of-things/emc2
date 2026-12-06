@@ -2968,6 +2968,19 @@ test("Find pinned mail searches this view or All cached and keeps the selected a
   } finally { await app.close(); }
 });
 
+test("finding pinned mail from Waiting searches All cached", async () => {
+  const app = await mount(false, state => { state.messages[0].pinned = true; });
+  try {
+    await app.click(app.button("Waiting"));
+    await app.click(app.button("Commands"));
+    const findPinned = [...app.container.querySelectorAll<HTMLElement>(".command-option")].find(option => option.textContent === "Find pinned mail in this view");
+    assert.ok(findPinned);
+    await app.click(findPinned);
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "all");
+    assert.match(app.container.querySelector(".row")?.textContent ?? "", /Alpha/);
+  } finally { await app.close(); }
+});
+
 test("mixed global search draft focus isolates mail shortcuts and traversal", async (t) => {
   const draft: Draft = { id: "saved", accountId: "b", revision: 3, updatedAt: 1, to: ["client@example.test"], subject: "Needle draft", body: "Saved draft body", sendUnknown: false };
   for (const control of [".draft-row", ".draft-refresh"]) {
