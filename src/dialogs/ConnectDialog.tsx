@@ -55,7 +55,7 @@ export function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOn
           <ProviderIcon provider="microsoft" />
           <strong>Outlook / Microsoft 365</strong>
           <span>Delegated OAuth</span>
-          {busy ? <span>Wait for the current action</span> : (
+          {googleSignInOnDesktopOnly ? <span>Microsoft sign-in is available on the desktop.</span> : busy ? <span>Wait for the current action</span> : (
             <button className="action" disabled={starting !== null} onClick={() => void microsoft()}>
               Continue with Microsoft <ArrowRight color="currentColor" size={11} />
             </button>

@@ -194,7 +194,7 @@ export function SettingsPage({
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>
-                {a.provider === "microsoft" && state.microsoftConfigured && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
+                {a.provider === "microsoft" && state.microsoftConfigured && !state.googleSignInOnDesktopOnly && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
                   <button
                     type="button"
                     className="link"
@@ -307,8 +307,8 @@ export function SettingsPage({
           )}
         </section>}
         {section === "connection" && <section>{state.googleSignInOnDesktopOnly
-          ? <p className="note">Google sign-in setup and sorting keys are available on the desktop.</p>
-          :
+          ? <p className="note">Google sign-in, Microsoft sign-in and sorting keys are available on the desktop.</p>
+          : <>
           <details className="settings-group settings-details">
             <summary>Google setup and sorting keys</summary>
             <p className="note">
@@ -371,7 +371,7 @@ export function SettingsPage({
               jevConfigured={state.jevConfigured}
               jevProvider={state.jevProvider}
             />
-          </details>}
+          </details>
           <details className="settings-group settings-details">
             <summary>Microsoft setup (Outlook and Microsoft 365)</summary>
             <p className="note">
@@ -426,6 +426,7 @@ export function SettingsPage({
               microsoftTenantId={state.microsoftTenantId}
             />
           </details>
+        </>}
         </section>}
         {section === "appearance" && <section>
           <AppearanceSettings density={density} onDensity={onDensity} frameInset={frameInset} onFrameInset={onFrameInset} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />

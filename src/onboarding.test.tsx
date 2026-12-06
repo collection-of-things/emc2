@@ -459,4 +459,59 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
   );
   assert.match(transientHtml, /Retry connection/);
   assert.ok(!transientHtml.includes("Reconnect with Microsoft"));
+
+  const phoneAccountsHtml = renderToStaticMarkup(
+    <SettingsPage
+      state={{
+        ...state,
+        googleSignInOnDesktopOnly: true,
+        microsoftConfigured: true,
+        microsoftClientId: "ms-client-id",
+        accounts: [{
+          id: "ms-3",
+          email: "outlook-phone@example.test",
+          provider: "microsoft",
+          error: "Auth failed",
+          syncFailure: { kind: "auth", phase: "auth", code: "invalid_grant", status: 400 },
+        }],
+      }}
+      busy={false}
+      api={async <T,>() => ({} as T)}
+      perform={async () => {}}
+      onConnectAccount={() => {}}
+      onNotice={() => {}}
+      windowSide="left"
+      onWindowSide={() => {}}
+      interaction={defaults}
+      onInteraction={() => {}}
+      section="accounts"
+      appearance={defaultAppearance}
+      scheme="dark"
+      onAppearance={() => true}
+    />,
+  );
+  assert.match(phoneAccountsHtml, /Microsoft sign-in is available on the desktop/);
+  assert.ok(!phoneAccountsHtml.includes("Continue with Microsoft"));
+  assert.ok(!phoneAccountsHtml.includes("Reconnect with Microsoft"));
+
+  const phoneConnectionHtml = renderToStaticMarkup(
+    <SettingsPage
+      state={{ ...state, googleSignInOnDesktopOnly: true, microsoftConfigured: false }}
+      busy={false}
+      api={async <T,>() => ({} as T)}
+      perform={async () => {}}
+      onConnectAccount={() => {}}
+      onNotice={() => {}}
+      windowSide="left"
+      onWindowSide={() => {}}
+      interaction={defaults}
+      onInteraction={() => {}}
+      section="connection"
+      appearance={defaultAppearance}
+      scheme="dark"
+      onAppearance={() => true}
+    />,
+  );
+  assert.ok(!phoneConnectionHtml.includes("Open Microsoft Entra"));
+  assert.ok(!phoneConnectionHtml.includes("Save Microsoft settings"));
 });
