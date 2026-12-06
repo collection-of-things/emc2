@@ -491,8 +491,10 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
     />,
   );
   assert.match(phoneAccountsHtml, /Microsoft sign-in is available on the desktop/);
+  assert.match(phoneAccountsHtml, /Reconnect with Microsoft on the desktop\./);
   assert.ok(!phoneAccountsHtml.includes("Continue with Microsoft"));
-  assert.ok(!phoneAccountsHtml.includes("Reconnect with Microsoft"));
+  assert.doesNotMatch(phoneAccountsHtml, /<button[^>]*>Reconnect with Microsoft<\/button>/);
+  assert.doesNotMatch(phoneAccountsHtml, /<button[^>]*>Retry connection<\/button>/);
 
   const phoneConnectionHtml = renderToStaticMarkup(
     <SettingsPage

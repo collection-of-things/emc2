@@ -194,15 +194,19 @@ export function SettingsPage({
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>
-                {a.provider === "microsoft" && state.microsoftConfigured && !state.googleSignInOnDesktopOnly && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
-                  <button
-                    type="button"
-                    className="link"
-                    disabled={busy || accountBusy(a.id)}
-                    onClick={() => void startMicrosoftSignIn(api, { accountId: a.id }).catch((error) => onNotice(error instanceof Error ? error.message : "Microsoft sign-in could not start. Try again."))}
-                  >
-                    Reconnect with Microsoft
-                  </button>
+                {a.provider === "microsoft" && state.microsoftConfigured && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
+                  state.googleSignInOnDesktopOnly ? (
+                    <span className="note">Reconnect with Microsoft on the desktop.</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy || accountBusy(a.id)}
+                      onClick={() => void startMicrosoftSignIn(api, { accountId: a.id }).catch((error) => onNotice(error instanceof Error ? error.message : "Microsoft sign-in could not start. Try again."))}
+                    >
+                      Reconnect with Microsoft
+                    </button>
+                  )
                 ) : (
                   <button
                     className="link"
