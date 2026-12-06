@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { correspondents, inboxTab, inboxTabs, protectCorrespondent, type InboxTab } from "../shared/inbox-tabs";
+import { correspondents, inboxDecision, inboxTabs, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
 import type { Commitment, SentCoverage } from "../shared/workspace";
 import type { Draft, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../shared/mail-features";
@@ -704,7 +704,12 @@ export function App() {
   const isSnoozed = (m: Mail) =>
     m.snoozedUntil !== null && m.snoozedUntil > now;
   const known = useMemo(() => correspondents(state.messages), [state.messages]);
-  const sortedTab = (mail: Mail) => protectCorrespondent("inboxTab" in mail ? mail.inboxTab : inboxTab(mail, state.rules), mail, known, state.rules);
+  const decisionFor = (mail: Mail): InboxDecision => {
+    const decision = ("inboxDecision" in mail && mail.inboxDecision) || inboxDecision(mail, state.rules);
+    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules);
+    return tab === decision.tab ? decision : { tab, source: tab === "primary" ? "correspondent" : "pattern" };
+  };
+  const sortedTab = (mail: Mail) => decisionFor(mail).tab;
   const tabs = useMemo(() => new Map(state.messages.map((mail) => [mail.id, sortedTab(mail)])),
     [state.messages, state.rules, known]);
   const tabOf = (mail: Mail) => tabs.get(mail.id) ?? sortedTab(mail);
@@ -1400,6 +1405,11 @@ export function App() {
       onReplyHost={setReplyHost}
       paper={paper}
       onLabels={() => setLabelMail(selected)}
+      decision={decisionFor(selected)}
+      onCorrectPlacement={() => setMoveTabMail(selected)}
+      onRemoveAutoLabel={labelId => void performMail(selected, () => api(
+        `/messages/${encodeURIComponent(selected.id)}/auto-label-exception`, "POST",
+        { accountId: selected.accountId, labelId }), "Auto Label removed from this email.")}
       onUnsnooze={() => void changeMessage(selected, "unsnooze")}
       onUnhandle={() => void changeMessage(selected, "unhandle")}
       onChangeTime={(event) => showSnooze(selected, event)}

@@ -1,5 +1,6 @@
 import { useContext, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { Draft, GmailLabel, RendererMail as Mail, Provider, RendererState as State } from "../../shared/types";
+import type { InboxDecision } from "../../shared/inbox-tabs";
 import type { Api } from "../api";
 import { customLabels } from "../mail-ui";
 import { Address, MailPrivacy, PrivacyContext, Redact } from "../ui/Privacy";
@@ -11,6 +12,21 @@ import { ReaderContent } from "./MessageContent";
 import { mailBodyKey, useMailBody } from "../mail-body";
 import { UnsubscribeAction } from "./UnsubscribeAction";
 import { More, Reply, Star } from "../ui/icons";
+import { tabName } from "./format";
+
+function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
+  switch (decision.source) {
+    case "manual": return "You moved this email";
+    case "teach": return teachRule ? `Sender Teach rule: ${teachRule}` : "Sender Teach rule";
+    case "correspondent": return "You’ve written to this sender";
+    case "protected": return "Protected mail, such as a reply or security alert";
+    case "auto-label": return autoLabel ? `Auto Label: ${autoLabel}` : "Auto Label rule";
+    case "gmail": return `Gmail category: ${tabName(decision.tab)}`;
+    case "sorting": return `Sorting classification: ${decision.detail}`;
+    case "pattern": return `Sender or subject matched ${tabName(decision.tab).toLowerCase()} patterns`;
+    case "default": return "No other category matched";
+  }
+}
 
 // Today's mail shows its time, this year's its day and time, older mail the full date.
 function readerDate(date: number) {
@@ -27,7 +43,7 @@ function readerDate(date: number) {
  * An opened email: subject, then one sender line with the recipient beneath
  * and the date at the right, Gmail labels, and the body with its image consent.
  */
-function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, fromMeta, paper }: {
+function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, decision, onCorrectPlacement, onRemoveAutoLabel, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, fromMeta, paper }: {
   mail: Mail;
   state?: State;
   provider?: Provider;
@@ -36,6 +52,9 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
   isMutationPending?: (mail: Mail) => boolean;
   api: Api;
   onLabels: () => void;
+  decision?: InboxDecision;
+  onCorrectPlacement?: () => void;
+  onRemoveAutoLabel?: (labelId: string) => void;
   onOpen?: (mail: Mail) => void;
   onChanged?: () => Promise<unknown>;
   onReply?: () => void;
@@ -62,6 +81,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
   const { on: privacy } = useContext(PrivacyContext);
   const autoLabels = (state?.autoLabels ?? []).flatMap((label, index) => mail.autoLabels?.some(match => match.id === label.id)
     ? [{ id: label.id, name: privacy ? `Auto Label ${index + 1}` : label.name }] : []);
+  const canCorrect = !mail.archived && !mail.handled && mail.direction !== "sent" && !(mail.snoozedUntil && mail.snoozedUntil > Date.now());
   const content = useMailBody(mail, api);
   const hydrated = content.mail;
   return (
@@ -88,6 +108,12 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
             <button type="button" className="icon" aria-label="More email actions" title="More" disabled={busy} onClick={(event) => onMenu(event, mail)}><More size={18} color="currentColor" /></button>
           </span>}
         </div>
+        {decision && !mail.archived && mail.direction !== "sent" && <div className="message-placement" role="group" aria-label="Inbox placement">
+          <strong>Inbox placement: {tabName(decision.tab)}</strong>
+          {" · "}<Redact text={placementReason(decision, autoLabels.find(label => label.id === decision.detail)?.name,
+            privacy ? undefined : state?.rules.find(rule => rule.id === decision.detail)?.instruction)} />
+          {canCorrect && onCorrectPlacement && <> · <button type="button" className="link" disabled={mutationBusy} onClick={onCorrectPlacement}>Correct placement</button></>}
+        </div>}
         {mail.handled && <p className="message-return">
           Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : mail.handled.by === "autopilot" ? "by Inbox autopilot" : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
           {mail.handled.reason && <>: <Redact text={mail.handled.reason} /></>}
@@ -108,7 +134,10 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
         {state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
         {autoLabels.length > 0 && <div className="message-labels">
           <span className="reader-labels" aria-label="Auto Labels">
-            {autoLabels.map(label => <span className="reader-label" key={label.id}>{label.name}</span>)}
+            {autoLabels.map(label => <span className="reader-label" key={label.id}><Redact text={label.name} />
+              {canCorrect && onRemoveAutoLabel && <> · <button type="button" className="link" aria-label={`Remove ${label.name} from this email`} disabled={mutationBusy}
+                onClick={() => onRemoveAutoLabel(label.id)}>Remove from this email</button></>}
+            </span>)}
           </span>
         </div>}
         {provider === "gmail" && (
@@ -156,6 +185,9 @@ export function Reader(props: Parameters<typeof SingleReader>[0]) {
       onUnhandle={mail.id === props.mail.id ? props.onUnhandle : undefined}
       onChangeTime={mail.id === props.mail.id ? props.onChangeTime : undefined}
       state={mail.id === props.mail.id ? props.state : undefined}
+      decision={mail.id === props.mail.id ? props.decision : undefined}
+      onCorrectPlacement={mail.id === props.mail.id ? props.onCorrectPlacement : undefined}
+      onRemoveAutoLabel={mail.id === props.mail.id ? props.onRemoveAutoLabel : undefined}
       fromMeta={fromMeta} />} />;
 }
 

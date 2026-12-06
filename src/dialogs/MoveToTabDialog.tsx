@@ -36,7 +36,9 @@ export function MoveToTabDialog({ mail, current, busy, onClose, onMove }: {
         <input type="checkbox" checked={future} onChange={event => setFuture(event.target.checked)} />
         Also move future mail from <Address value={mail.address} />
       </label>}
-      {future && tab !== "automatic" && <p className="note">Updates the sender’s rule for this account. You can remove it in Sorting and Teach.</p>}
+      {tab !== "automatic" && <p className="note">{future
+        ? "Updates the sender’s rule for this account. You can remove it in Sorting and Teach."
+        : "Only this email will move. Provider labels and folders won’t change."}</p>}
       <div className="form-actions">
         <button className="button" disabled={busy}>{tab === "automatic" ? "Reset tab" : "Move email"}</button>
       </div>

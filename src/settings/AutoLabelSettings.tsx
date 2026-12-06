@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { autoLabelPreviewLimit, type AutoLabel, type AutoLabelDefinition, type AutoLabelPreview } from "../../shared/auto-labels";
+import { autoLabelOrder, autoLabelPreviewLimit, type AutoLabel, type AutoLabelDefinition, type AutoLabelPreview, type AutoLabelRun } from "../../shared/auto-labels";
 import { inboxTabs } from "../../shared/inbox-tabs";
 import type { Account } from "../../shared/types";
 import type { Api } from "../api";
@@ -10,8 +10,9 @@ import { PrivacyContext, Redact } from "../ui/Privacy";
 import { Notice, useFeedbackState } from "../ui/Toasts";
 
 /** Create, edit and preview local labels for one account at a time. */
-export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView }: {
+export function AutoLabelSettings({ labels, runs, accounts, ai, api, onChanged, onView }: {
   labels: AutoLabel[];
+  runs: AutoLabelRun[];
   accounts: Account[];
   ai: boolean;
   api: Api;
@@ -22,7 +23,8 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
   const [editor, setEditor] = useState<{ definition: AutoLabelDefinition; previous?: AutoLabel }>();
   const [preview, setPreview] = useState<AutoLabelPreview>();
   const [applyPreview, setApplyPreview] = useState(false);
-  const [busy, setBusy] = useState<"preview" | "save" | "remove">();
+  const [bulk, setBulk] = useState<{ label: AutoLabel; preview: AutoLabelPreview }>();
+  const [busy, setBusy] = useState<"preview" | "save" | "remove" | "control" | "undo">();
   const [error, setError] = useFeedbackState();
   const request = useRef<AbortController>(undefined);
   useEffect(() => () => request.current?.abort(), []);
@@ -32,12 +34,14 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
     setApplyPreview(false);
     setError("");
   };
+  const definitionOf = ({ accountId, name, match, tab, except }: AutoLabel): AutoLabelDefinition => ({ accountId, name, match, tab, except });
   const open = (previous?: AutoLabel) => {
     clearPreview();
-    const { accountId, name, match, tab } = previous ?? {
+    setBulk(undefined);
+    const definition: AutoLabelDefinition = previous ? definitionOf(previous) : {
       accountId: accounts[0]?.id ?? "", name: "", match: { kind: "filter", query: "" } as const, tab: null,
     };
-    setEditor({ definition: { accountId, name, match, tab }, previous });
+    setEditor({ definition, previous });
   };
   const change = (patch: Partial<AutoLabelDefinition>) => {
     clearPreview();
@@ -65,28 +69,89 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
   const match = definition?.match;
   const ready = !!definition?.accountId && !!definition.name.trim() &&
     (match?.kind === "filter" ? !!match.query.trim() : !!match?.prompt.trim() && ai);
+  const ordered = accounts.flatMap(account => labels.filter(label => label.accountId === account.id).sort(autoLabelOrder));
+  const labelName = (labelId: string) => {
+    const index = labels.findIndex(label => label.id === labelId);
+    return index < 0 ? "Removed Auto Label" : privacy ? `Auto Label ${index + 1}` : labels[index].name;
+  };
   return <div className="settings-group">
     <div className="rule-row">
       <div><h2>Auto Labels</h2><span>Label new mail automatically. You can also send matches to an Inbox tab.</span></div>
       <button type="button" className="button" disabled={!accounts.length || !!editor || !!busy} onClick={() => open()}>New Auto Label</button>
     </div>
-    {labels.map((label, index) => {
+    {ordered.map(label => {
       const owner = accounts.findIndex(account => account.id === label.accountId);
-      const displayName = privacy ? `Auto Label ${index + 1}` : label.name;
+      const displayName = labelName(label.id);
+      const siblings = ordered.filter(item => item.accountId === label.accountId);
+      const position = siblings.indexOf(label);
+      const control = (action: "up" | "down" | "pause" | "resume") => {
+        setBulk(undefined);
+        void perform("control", async signal => {
+          await api(`/auto-labels/${label.id}/control`, "PATCH", { revision: label.revision, action, position }, signal);
+          await refresh();
+        });
+      };
       return <div className="rule-row" key={label.id}>
-        <div><p>{displayName}</p><span>{owner >= 0 ? `${accountLabel(accounts[owner], owner, privacy, accounts)} · ` : ""}
-          {label.match.kind === "ai" ? "AI rule" : "Filter"}{label.tab && ` · ${tabName(label.tab)}`}</span></div>
-        <div className="form-actions">
+        <div><p><Redact text={displayName} /></p><span>{owner >= 0 ? `${accountLabel(accounts[owner], owner, privacy, accounts)} · ` : ""}
+          Priority {position + 1} · {label.match.kind === "ai" ? "AI rule" : "Filter"}{label.tab && ` · ${tabName(label.tab)}`}{label.except && " · Has exception"}{label.paused && " · Paused"}</span></div>
+        <div className="form-actions auto-label-actions">
           {onView && <button type="button" className="link" disabled={!!busy} onClick={() => onView(label)}>View mail</button>}
           <button type="button" className="link" disabled={!!busy} aria-label={`Edit ${displayName}`} onClick={() => open(label)}>Edit</button>
+          <button type="button" className="link" disabled={!!busy || !!editor} aria-label={`${label.paused ? "Resume" : "Pause"} ${displayName}`} onClick={() => control(label.paused ? "resume" : "pause")}>{label.paused ? "Resume" : "Pause"}</button>
+          <button type="button" className="link" disabled={!!busy || !!editor || position === 0} aria-label={`Move ${displayName} up`} onClick={() => control("up")}>Move up</button>
+          <button type="button" className="link" disabled={!!busy || !!editor || position === siblings.length - 1} aria-label={`Move ${displayName} down`} onClick={() => control("down")}>Move down</button>
+          <button type="button" className="link" disabled={!!busy || !!editor || label.paused || (label.match.kind === "ai" && !ai)}
+            aria-label={`Preview cached mail for ${displayName}`} onClick={() => {
+              setBulk(undefined);
+              void perform("preview", async signal => {
+                const preview = await api<AutoLabelPreview>("/auto-labels/preview", "POST", {
+                  definition: definitionOf(label), edit: { id: label.id, revision: label.revision }, bulk: true,
+                }, signal);
+                setBulk({ label, preview });
+              });
+            }}>Preview cached mail</button>
           <button type="button" className="link" disabled={!!busy} aria-label={`Remove ${displayName}`} onClick={() => void perform("remove", async signal => {
             await api(`/auto-labels/${label.id}`, "DELETE", { revision: label.revision }, signal);
+            setBulk(undefined);
             if (editor?.previous?.id === label.id) { setEditor(undefined); clearPreview(); }
             await refresh();
           })}>Remove</button>
         </div>
       </div>;
     })}
+    {ordered.length > 0 && <p className="note">Rules higher in an account’s order route first. Pausing stops future matches and keeps existing labels.</p>}
+    {bulk && <div className="settings-form" aria-label="Cached mail preview" aria-live="polite">
+      <h3>Cached mail preview · <Redact text={labelName(bulk.label.id)} /></h3>
+      <p>{bulk.preview.changes?.length ?? 0} emails will change. Checked {bulk.preview.examined} of up to {autoLabelPreviewLimit} recent Inbox emails for this rule’s account. No other email or provider state will change.</p>
+      {!!bulk.preview.changes?.length && <ul>{bulk.preview.changes.map((mail, index) => <li key={mail.id}>
+        {privacy ? `Email ${index + 1}` : <Redact text={mail.subject || "(no subject)"} />}
+      </li>)}</ul>}
+      <div className="form-actions">
+        <button type="button" className="link" disabled={!!busy} onClick={() => setBulk(undefined)}>Cancel preview</button>
+        <button type="button" className="button" disabled={!!busy || !bulk.preview.changes?.length} onClick={() => void perform("save", async signal => {
+          try { await api("/auto-labels", "POST", { token: bulk.preview.token, applyPreview: true }, signal); }
+          finally { setBulk(undefined); }
+          await refresh();
+        })}>Apply to previewed mail</button>
+      </div>
+    </div>}
+    {!!runs.length && <section aria-label="Recent Auto Label runs">
+      <h3>Recent runs</h3>
+      {[...runs].sort((a, b) => b.at - a.at).map(run => {
+        const owner = accounts.findIndex(account => account.id === run.accountId);
+        return <div className="rule-row" key={run.id}>
+          <div><p><Redact text={labelName(run.labelId)} /> · {run.count} {run.count === 1 ? "email" : "emails"}</p>
+            <span>{owner >= 0 && `${accountLabel(accounts[owner], owner, privacy, accounts)} · `}<time dateTime={new Date(run.at).toISOString()}>{new Date(run.at).toLocaleString()}</time></span>
+          </div>
+          {run.undoneAt ? <span>Undone</span> : <button className="link" type="button" disabled={!!busy || !!editor}
+            onClick={() => void perform("undo", async signal => {
+              setBulk(undefined);
+              await api(`/auto-label-runs/${run.id}/undo`, "POST", { accountId: run.accountId }, signal);
+              await refresh();
+            })}>Undo run</button>}
+        </div>;
+      })}
+    </section>}
     {editor && definition && match && <form className="settings-form" aria-label="Auto Label editor" onSubmit={event => {
       event.preventDefault();
       if (!preview || !ready) return;
@@ -119,6 +184,9 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
         <PrivateField label="What should match?" value={match.prompt} required multiline disabled={!!busy} onChange={prompt => change({ match: { kind: "ai", prompt } })} />
         <p className="note">{ai ? "Preview and future matches send the sender, subject and a short preview to your configured AI sorter." : "Connect an AI sorter in Google and connections to use plain-language rules."}</p>
       </>}
+      <PrivateField label="Except when (optional search filter)" maxLength={500} value={definition.except ?? ""} disabled={!!busy}
+        onChange={except => change({ except: except.trim() ? except : undefined })} />
+      <p className="note">For example, use <code>from:person@example.com</code> to keep that sender out of this rule.</p>
       <label>Move matches to
         <select value={definition.tab ?? ""} disabled={!!busy} onChange={event => change({ tab: inboxTabs.find(tab => tab.id === event.target.value)?.id ?? null })}>
           <option value="">Label only</option>
@@ -142,7 +210,7 @@ export function AutoLabelSettings({ labels, accounts, ai, api, onChanged, onView
           <input type="checkbox" checked={applyPreview} disabled={!!busy} onChange={event => setApplyPreview(event.target.checked)} />
           Also apply to these preview matches
         </label>}
-        {editor.previous && <p className="note">Changing the filter or prompt clears older matches for this label.</p>}
+        {editor.previous && <p className="note">Changing the filter, prompt or exception clears older matches for this label.</p>}
       </div>}
       <div className="form-actions">
         <button type="button" className="link" disabled={!!busy} onClick={() => { setEditor(undefined); clearPreview(); }}>Cancel</button>

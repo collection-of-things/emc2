@@ -251,7 +251,7 @@ export function SettingsPage({
             draft={composeDraft} onDraftChange={onComposeDraft} onSave={onComposePreferences} busy={pending("compose") || composeSaving} />
         </section>}
         {section === "sorting" && <section>
-          <AutoLabelSettings labels={state.autoLabels ?? []} accounts={state.accounts} ai={state.jevConfigured}
+          <AutoLabelSettings labels={state.autoLabels ?? []} runs={state.autoLabelRuns ?? []} accounts={state.accounts} ai={state.jevConfigured}
             api={api} onChanged={onMailSettingsChanged} onView={onViewAutoLabel} />
           <details className="settings-help"><summary>Sorting details</summary><p className="note">
             {state.jevConfigured

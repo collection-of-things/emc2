@@ -258,6 +258,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
     accounts: all("account").map(({ credentials: _credentials, ...a }) => ({ ...a, syncStatus: accountSyncStatus(a.id) })),
     labels: all("label"),
     autoLabels: all("autoLabel"),
+    autoLabelRuns: all("autoLabelRun").map(({ mailIds: _mailIds, ...run }) => run),
     rules: all("rule"),
     googleConfigured: !!(
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
@@ -708,6 +709,7 @@ app.delete("/api/accounts/:id", (req, res) => {
     for (const operation of all("calendarOperation")) if (operation.accountId === req.params.id) remove("calendarOperation", operation.id);
     for (const rule of all("rule").filter((rule) => rule.accountId === req.params.id)) remove("rule", rule.id);
     for (const label of all("autoLabel").filter(label => label.accountId === req.params.id)) remove("autoLabel", label.id);
+    for (const run of all("autoLabelRun").filter(run => run.accountId === req.params.id)) remove("autoLabelRun", run.id);
     for (const proposal of all("proposal").filter((proposal) => proposal.accountId === req.params.id)) remove("proposal", proposal.id);
     for (const grant of all("agent").filter((grant) => grant.accountIds.includes(req.params.id)))
       put("agent", grant.id, { ...grant, accountIds: grant.accountIds.filter((id) => id !== req.params.id) });
@@ -824,6 +826,7 @@ async function syncAccount(
           inboxTabOverride: summary.inboxTabOverride,
           autoLabels: summary.autoLabels,
           autoLabelsPending: summary.autoLabelsPending,
+          autoLabelExceptions: summary.autoLabelExceptions,
         };
         // The summary projection is what a save would leave visible; identical
         // rows need no decrypt, sort or write.
@@ -844,6 +847,7 @@ async function syncAccount(
         ...(previous?.handled ? { handled: previous.handled } : {}),
         inboxTabOverride: previous?.inboxTabOverride,
         autoLabels: previous?.autoLabels,
+        autoLabelExceptions: previous?.autoLabelExceptions,
         autoLabelsPending: previous ? previous.autoLabelsPending : autoLabels.hasAI ? autoLabels.aiRevisions : undefined,
       };
       if (!previous) saved.autoLabels = orderedAutoLabels(autoLabels.local(saved));

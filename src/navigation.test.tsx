@@ -1162,6 +1162,19 @@ test("Needs attention opens first and Move to tab takes one email out without ar
   } finally { await app.close(); }
 });
 
+test("the reader explains Inbox placement and opens the one-message correction", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Inbox"));
+    await app.open("a:1");
+    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, /Inbox placement: Primary · No other category matched/);
+    await app.click(app.button("Correct placement"));
+    const dialog = app.container.querySelector('[role="dialog"][aria-label="Move to tab"]')!;
+    assert.equal(dialog.querySelector('input[type="checkbox"]:checked'), null);
+    assert.match(dialog.textContent!, /Only this email will move/);
+  } finally { await app.close(); }
+});
+
 test("Auto Labels require a fresh preview and open their matched mail from Settings", async () => {
   const app = await mount();
   const request = globalThis.fetch;

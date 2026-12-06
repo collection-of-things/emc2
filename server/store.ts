@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Account, Mail, MailAttachment, MailSummary, MailChanges, MailSearchResult, Rule, McpSettings, GmailLabel, Draft, DraftSummary } from "../shared/types.js";
 import type { ComposePreferences } from "../shared/mail-features.js";
 import { storageNeedsVacuum } from "./storage-maintenance.js";
-import { inboxTab } from "../shared/inbox-tabs.js";
+import { inboxDecision } from "../shared/inbox-tabs.js";
 import { compileMailSearch } from "../shared/mail-search.js";
 
 const dataPath = process.env.MAIL_DATA_DIR || ".data";
@@ -78,6 +78,7 @@ export type Records = {
   mailSummary: StoredMailSummary;
   label: GmailLabel;
   autoLabel: import("../shared/auto-labels.js").AutoLabel;
+  autoLabelRun: import("../shared/auto-labels.js").AutoLabelRun & { mailIds: string[] };
   rule: Rule;
   meta: { lastSync: number };
   mcp: McpSettings;
@@ -103,6 +104,7 @@ export type StoredAccount = Account & {
 const summaryAttachment = ({ id, filename, contentType, size, unavailable, contentId, uploadId, sourceIndex, remotePart, sizeIsEstimate }: MailAttachment) =>
   Object.fromEntries(Object.entries({ id, filename, contentType, size, unavailable, contentId, uploadId, sourceIndex, remotePart, sizeIsEstimate }).filter(([, value]) => value !== undefined)) as MailAttachment;
 export function mailSummary(mail: Mail, rules: Rule[] = all("rule")): MailSummary {
+  const decision = typeof mail.address === "string" ? inboxDecision(mail, rules) : { tab: "primary", source: "default" } as const;
   return {
     id: mail.id, accountId: mail.accountId, remoteId: mail.remoteId, sender: mail.sender,
     address: mail.address, to: mail.to, cc: mail.cc, replyTo: mail.replyTo,
@@ -113,16 +115,17 @@ export function mailSummary(mail: Mail, rules: Rule[] = all("rule")): MailSummar
     ...(mail.inboxTabOverride !== undefined ? { inboxTabOverride: mail.inboxTabOverride } : {}),
     ...(mail.autoLabels?.length ? { autoLabels: mail.autoLabels.map(label => ({ ...label })) } : {}),
     ...(mail.autoLabelsPending?.length ? { autoLabelsPending: [...mail.autoLabelsPending] } : {}),
+    ...(mail.autoLabelExceptions?.length ? { autoLabelExceptions: [...mail.autoLabelExceptions] } : {}),
     messageId: mail.messageId, threadId: mail.threadId, references: mail.references && [...mail.references],
     direction: mail.direction, inReplyTo: mail.inReplyTo, mailbox: mail.mailbox && { ...mail.mailbox },
     attachments: mail.attachments?.map(summaryAttachment),
     contentVersion: createHash("sha256").update(JSON.stringify(mail)).digest("hex"),
-    inboxTab: typeof mail.address === "string" ? inboxTab(mail, rules) : "primary",
+    inboxTab: decision.tab, inboxDecision: decision,
   };
 }
 // Every field mailSummary projects, except the derived contentVersion and
 // inboxTab. Used to ask "would saving this row change the summary?"
-const summaryFields = ["id", "accountId", "remoteId", "sender", "address", "to", "cc", "replyTo", "subject", "preview", "date", "unread", "pinned", "labelIds", "category", "relevance", "reason", "archived", "snoozedUntil", "handled", "messageId", "threadId", "references", "direction", "inReplyTo", "mailbox", "attachments", "autoLabels", "autoLabelsPending", "inboxTabOverride"] as const;
+const summaryFields = ["id", "accountId", "remoteId", "sender", "address", "to", "cc", "replyTo", "subject", "preview", "date", "unread", "pinned", "labelIds", "category", "relevance", "reason", "archived", "snoozedUntil", "handled", "messageId", "threadId", "references", "direction", "inReplyTo", "mailbox", "attachments", "autoLabels", "autoLabelsPending", "autoLabelExceptions", "inboxTabOverride"] as const;
 // True when a would-be saved record is identical on every summary field. Sync
 // uses it to report presence without reopening the encrypted record.
 export function sameMailSummary(incoming: Partial<Mail>, summary: MailSummary): boolean {
@@ -132,7 +135,7 @@ export function sameMailSummary(incoming: Partial<Mail>, summary: MailSummary): 
   }
   return true;
 }
-type StoredMailSummary = { version: 1; sourceDigest: string; rulesDigest: string; summary: MailSummary };
+type StoredMailSummary = { version: 2; sourceDigest: string; rulesDigest: string; summary: MailSummary };
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const ruleDigest = (rules: Rule[]) => digest(JSON.stringify([...rules].sort((a, b) => a.id.localeCompare(b.id))));
 // Retain metadata only. Full ciphertext and search documents live for one row scan.
@@ -201,10 +204,10 @@ async function ensureMailRows() {
           const source = String(row.value);
           const sourceDigest = digest(source);
           const saved = row.summary ? decrypt(String(row.summary)) as StoredMailSummary : undefined;
-          const valid = saved?.version === 1 && saved.sourceDigest === sourceDigest && saved.rulesDigest === rulesDigest && saved.summary.id === id;
+          const valid = saved?.version === 2 && saved.sourceDigest === sourceDigest && saved.rulesDigest === rulesDigest && saved.summary.id === id;
           const summary = valid ? saved.summary : mailSummary(decrypt(source) as Mail, rules);
           rows.set(id, { summary, revision: 0 });
-          if (!valid) repairs.push({ id, source, value: { version: 1, sourceDigest, rulesDigest, summary } });
+          if (!valid) repairs.push({ id, source, value: { version: 2, sourceDigest, rulesDigest, summary } });
         }
         // Upgrade old caches in bounded transactions. A changed source always wins.
         if (repairs.length) transaction(() => {
@@ -325,9 +328,11 @@ export async function mailSummaryChanges(cursor?: string, captureStatus?: () => 
       // Summary metadata has only these four mutable children. Copy them without
       // the general structured-clone traversal, keeping callers isolated.
       const summary = { ...row.summary };
+      if (summary.inboxDecision) summary.inboxDecision = { ...summary.inboxDecision };
       if (summary.labelIds) summary.labelIds = [...summary.labelIds];
       if (summary.autoLabels) summary.autoLabels = summary.autoLabels.map(label => ({ ...label }));
       if (summary.autoLabelsPending) summary.autoLabelsPending = [...summary.autoLabelsPending];
+      if (summary.autoLabelExceptions) summary.autoLabelExceptions = [...summary.autoLabelExceptions];
       if (summary.references) summary.references = [...summary.references];
       if (summary.mailbox) summary.mailbox = { ...summary.mailbox };
       if (summary.attachments) summary.attachments = summary.attachments.map(attachment => ({ ...attachment }));
@@ -498,7 +503,7 @@ export function put<K extends keyof Records>(
   const summary = kind === "mail" ? mailSummary(value as Mail, rules) : undefined;
   db.prepare("INSERT OR REPLACE INTO records VALUES (?,?,?)").run(kind, id, encrypted);
   if (kind === "mail") {
-    put("mailSummary", id, { version: 1, sourceDigest: digest(encrypted), rulesDigest: ruleDigest(rules), summary: summary! });
+    put("mailSummary", id, { version: 2, sourceDigest: digest(encrypted), rulesDigest: ruleDigest(rules), summary: summary! });
     const row = { summary: summary! };
     if (pendingMail) pendingMail.set(id, row);
     else publishMail(id, row);
@@ -566,7 +571,7 @@ export function compactStore(options: { cleanupOrphans?: boolean; vacuum?: boole
   let removedAttachments = 0;
   let cleanupSkipped: "unknown-record-kind" | "incomplete-mail-metadata" | "incomplete-attachment-metadata" | undefined;
   if (options.cleanupOrphans) transaction(() => {
-    const knownKinds: (keyof Records)[] = ["upload", "attachmentHold", "workspaceMailState", "savedView", "outbox", "availability", "calendarOffer", "calendarOperation", "commitment", "googleCalendar", "googleCalendarWindow", "calendarEvent", "project", "decision", "coverage", "proposal", "agent", "agentProvider", "agentAutomation", "attachment", "config", "maintenance", "compose", "privacyWords", "account", "mail", "mailSummary", "label", "rule", "meta", "mcp", "draft", "contact", "recentRecipient"];
+    const knownKinds: (keyof Records)[] = ["upload", "attachmentHold", "workspaceMailState", "savedView", "outbox", "availability", "calendarOffer", "calendarOperation", "commitment", "googleCalendar", "googleCalendarWindow", "calendarEvent", "project", "decision", "coverage", "proposal", "agent", "agentProvider", "agentAutomation", "attachment", "config", "maintenance", "compose", "privacyWords", "account", "mail", "mailSummary", "label", "autoLabel", "autoLabelRun", "rule", "meta", "mcp", "draft", "contact", "recentRecipient"];
     if (db.prepare("SELECT DISTINCT kind FROM records").all().some(row => !knownKinds.includes(String(row.kind) as keyof Records))) {
       cleanupSkipped = "unknown-record-kind";
       return;
