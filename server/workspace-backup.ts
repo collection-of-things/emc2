@@ -10,7 +10,7 @@ import { attachmentMetadataSchema } from "./providers.js";
 import { ATTACHMENT_BYTES, ATTACHMENT_COUNT } from "../shared/attachments.js";
 import type { DraftAttachment } from "../shared/types.js";
 import { inboxTabs } from "../shared/inbox-tabs.js";
-import { compileMailSearch } from "../shared/mail-search.js";
+import { compileMailSearch, remapOwnAccountSearch } from "../shared/mail-search.js";
 import { definitionSchema, labelLimit } from "./auto-labels.js";
 import { ruleSchema } from "./workspace.js";
 import { BACKUP_MAX_BYTES, type BackupPreview } from "../shared/workspace-backup.js";
@@ -57,6 +57,7 @@ const schemas = {
 };
 type Kind = keyof typeof schemas;
 type Entry = { kind: Kind; id: string; value: unknown };
+type PreparedEntry = Entry & { value: Record<string, any>; unresolvedFilter?: boolean };
 const kinds = Object.keys(schemas) as Kind[];
 const accountSchema = z.object({ id, email: z.string().max(320), provider: z.enum(["gmail", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"]),
   imapIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
@@ -183,7 +184,7 @@ export async function openBackup(file: unknown, password: unknown): Promise<Payl
 function prepare(payload: Payload) {
   const accounts = all("account");
   const mapping = new Map<string, string>();
-  const inboxMapping = new Map<string, string>();
+  const inboxMapping = new Map<string, { source: Payload["accounts"][number]; target: StoredAccount }>();
   const inboxTargets = new Map<string, number>();
   const imapIdentities = new Map(accounts.map(account => [account.id, imapIdentity(account)]));
   for (const source of payload.accounts) {
@@ -193,9 +194,9 @@ function prepare(payload: Payload) {
       ? matches.filter(a => source.imapIdentity && imapIdentities.get(a.id) === source.imapIdentity)
       : matches;
     if (inboxMatches.length === 1) {
-      const target = inboxMatches[0].id;
-      inboxMapping.set(source.id, target);
-      inboxTargets.set(target, (inboxTargets.get(target) ?? 0) + 1);
+      const target = inboxMatches[0];
+      inboxMapping.set(source.id, { source, target });
+      inboxTargets.set(target.id, (inboxTargets.get(target.id) ?? 0) + 1);
     }
   }
   const accountId = (source: string) => mapping.get(source) ?? source;
@@ -229,14 +230,20 @@ function prepare(payload: Payload) {
   };
   const required = new Set<string>();
   const mapAccount = (source: string) => { required.add(source); return accountId(source); };
-  const records = payload.records.map(row => {
+  const records = payload.records.map<PreparedEntry>(row => {
     // Schemas above whitelist all fields before reaching this identity transform.
     const v = structuredClone(row.value) as Record<string, any>;
     if (isInboxKind(row.kind)) {
-      const target = inboxMapping.get(v.accountId);
-      const accountId = target && inboxTargets.get(target) === 1 ? target : undefined;
+      const match = inboxMapping.get(v.accountId);
+      const accountId = match && inboxTargets.get(match.target.id) === 1 ? match.target.id : undefined;
       const id = accountId && row.kind === "inboxTabOverride" ? `${accountId}:${row.id.slice(v.accountId.length + 1)}` : row.id;
-      return { ...row, id, value: { ...v, id, accountId } };
+      let unresolvedFilter = false;
+      if (accountId && match && row.kind === "autoLabel" && v.match.kind === "filter") {
+        const query = remapOwnAccountSearch(v.match.query, match.source, match.target);
+        if (query === null || query.length > 500) unresolvedFilter = true;
+        else v.match.query = query;
+      }
+      return { ...row, id, value: { ...v, id, accountId }, unresolvedFilter };
     }
     if (typeof v.accountId === "string") v.accountId = mapAccount(v.accountId);
     if (v.accountIds) v.accountIds = v.accountIds.map(mapAccount);
@@ -261,7 +268,7 @@ export function mergeBackup(payload: Payload, commit = false): BackupPreview {
   return transaction(() => {
     const { records, missingAccounts } = prepare(validate(payload));
     const result: BackupPreview = { manifest: payload.manifest, added: counts([]), skipped: counts([]), missingAccounts,
-      inboxSkipped: { account: 0, message: 0, local: 0, limit: 0 } };
+      inboxSkipped: { account: 0, message: 0, local: 0, limit: 0, filter: 0 } };
     if (commit && missingAccounts) throw Error("Connect each backup account first, with one matching email address and provider. Nothing was imported.");
     const compose = structuredClone(get("compose", "preferences") ?? { templates: [], signatures: {} });
     // Preview and commit both check the deduplicated destination inside the transaction.
@@ -295,6 +302,7 @@ export function mergeBackup(payload: Payload, commit = false): BackupPreview {
         };
         if (!row.value.accountId) { skip("account"); continue; }
         if (row.kind === "autoLabel") {
+          if (row.unresolvedFilter) { skip("filter"); continue; }
           const label = row.value as Records["autoLabel"];
           const labels = labelsByAccount.get(label.accountId);
           if (labelIds.has(label.id) || labels?.names.has(label.name.toLowerCase())) { skip("local"); continue; }

@@ -12,6 +12,7 @@ const recordNames: Record<string, string> = {
 const inboxSkipReasons = {
   account: "no unique matching account", message: "no exact cached message",
   local: "conflict with an existing choice", limit: "Auto Label limit reached",
+  filter: "account filter could not be restored safely",
 } as const;
 type Preview = BackupPreview & { previewToken: string };
 export function WorkspaceBackup({ api, perform, busy }: { api: Api; perform: Perform; busy: boolean }) {

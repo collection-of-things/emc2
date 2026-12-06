@@ -57,30 +57,58 @@ function indexMail(mail: SearchMail, retain = true): SearchDocument {
 const fields = new Set(["from", "to", "subject", "body", "account", "is", "before", "after"]);
 const error = "Invalid search. Check quotes, fields, and dates.";
 
-function tokenize(query: string): { text: string; phrase: boolean }[] | null {
-  const tokens: { text: string; phrase: boolean }[] = [];
+function tokenize(query: string): { text: string; phrase: boolean; raw: string }[] | null {
+  const tokens: { text: string; phrase: boolean; raw: string }[] = [];
   let token = "";
+  let raw = "";
   let quoted = false;
   let phrase = false;
   let active = false;
   for (const char of query) {
     if (char === '"') {
+      raw += char;
       quoted = !quoted;
       phrase = true;
       active = true;
     } else if (/\s/u.test(char) && !quoted) {
-      if (active) tokens.push({ text: token, phrase });
+      if (active) tokens.push({ text: token, phrase, raw });
       token = "";
+      raw = "";
       phrase = false;
       active = false;
     } else {
       token += char;
+      raw += char;
       active = true;
     }
   }
   if (quoted) return null;
-  if (active) tokens.push({ text: token, phrase });
+  if (active) tokens.push({ text: token, phrase, raw });
   return tokens;
+}
+
+export function remapOwnAccountSearch(query: string, source: Pick<Account, "id" | "email">,
+  target: Pick<Account, "id" | "email">): string | null {
+  const tokens = tokenize(query);
+  if (!tokens) return null;
+  const sourceAliases = [source.id.toLowerCase(), source.email.toLowerCase()];
+  const targetAliases = [target.id.toLowerCase(), target.email.toLowerCase()];
+  let changed = false;
+  const rewritten = [];
+  for (const { text, raw } of tokens) {
+    const negative = text.startsWith("-");
+    const term = negative ? text.slice(1) : text;
+    if (!/^account:/i.test(term)) { rewritten.push(raw); continue; }
+    const alias = term.slice("account:".length).toLowerCase();
+    // Backups have no display names, so unresolved aliases may have matched
+    // (or excluded) the source account by name.
+    if (!sourceAliases.includes(alias)) return null;
+    if (targetAliases.includes(alias)) { rewritten.push(raw); continue; }
+    if (target.id.includes('"')) return null;
+    rewritten.push(`${negative ? "-" : ""}account:"${target.id}"`);
+    changed = true;
+  }
+  return changed ? rewritten.join(" ") : query;
 }
 
 // One insertion, deletion, substitution or adjacent transposition. No matrix.

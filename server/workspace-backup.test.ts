@@ -324,11 +324,11 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
     } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
   });
   await t.test("encrypted inbox round trip restores only exact accounts and cached messages without provider calls", async () => {
-    const source = { ...synthetic, id: "inbox:old", email: "inbox@example.test",
+    const source = { ...synthetic, id: "inbox:old", email: "inbox@example.test", name: "Source Work",
       credentials: { ...synthetic.credentials, imapHost: "imap.example.test", username: "EXCLUDED-LOGIN" } };
     const label: AutoLabel = {
       id: "d40291c9-dbb8-4d99-a9a6-174339310aa1", revision: "53c3b171-68b7-4942-9ba5-f7f93512d637",
-      accountId: source.id, name: "Synthetic filter", match: { kind: "filter", query: "subject:updates" },
+      accountId: source.id, name: "Synthetic filter", match: { kind: "filter", query: 'AcCoUnT:"inbox:old" subject:updates' },
       tab: "updates", createdAt: 20,
     };
     const ai: AutoLabel = { ...label, id: "eb837562-cb29-407f-910d-427955dbb503", revision: "405c98d1-28bf-4def-a581-9970f1dbb0d5",
@@ -353,11 +353,12 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
     store.remove("account", source.id);
 
     const { providers } = await import("./providers.js");
+    const { autoLabelMatcher } = await import("./auto-labels.js");
     const providerCalls = Object.fromEntries((["list", "sent", "search", "content", "images", "update", "send"] as const)
       .map(method => [method, t.mock.method(providers.imap, method, () => {
         throw new Error("Restore must not call a provider");
       })]));
-    const target = { ...source, id: "inbox:new" };
+    const target = { ...source, id: "inbox:new", name: "Destination Work" };
     const cached = { ...message, id: `${target.id}:${message.remoteId}`, accountId: target.id,
       inboxTabOverride: undefined, autoLabels: undefined, autoLabelsPending: undefined };
     store.put("account", target.id, { ...target, credentials: { ...target.credentials, imapHost: "other.example.test" } });
@@ -371,6 +372,14 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
     assert.equal(store.get("autoLabel", label.id), undefined);
 
     store.put("account", target.id, target);
+    const renamedFilter = structuredClone(opened);
+    const nameRule = { ...label, match: { kind: "filter" as const, query: '-account:"Source Work"' } };
+    renamedFilter.records.find(row => row.id === label.id)!.value = nameRule;
+    assert.equal(autoLabelMatcher([nameRule], [source]).local(message).length, 0, "the source display name excluded this account");
+    const unsafeFilter = backup.mergeBackup(renamedFilter);
+    assert.equal(unsafeFilter.added.autoLabel, 1);
+    assert.equal(unsafeFilter.skipped.autoLabel, 1);
+    assert.equal(unsafeFilter.inboxSkipped.filter, 1);
     store.put("mail", cached.id, { ...cached, accountId: "wrong-account" });
     const wrongMessage = backup.mergeBackup(opened);
     assert.equal(wrongMessage.inboxSkipped.message, 1);
@@ -385,7 +394,11 @@ test("encrypted workspace backup and non-destructive restore, synthetic only", {
     const result = backup.mergeBackup(opened, true);
     assert.equal(result.added.autoLabel, 2);
     assert.equal(result.added.inboxTabOverride, 1);
-    assert.deepEqual(store.get("autoLabel", label.id), { ...label, accountId: target.id });
+    const restoredLabel = store.get("autoLabel", label.id)!;
+    assert.equal(autoLabelMatcher([label], [source]).local({ ...message, subject: "Updates" }).length, 1);
+    assert.equal(autoLabelMatcher([restoredLabel], [target]).local({ ...cached, subject: "Updates" }).length, 1,
+      "the restored label still matches after its account ID changes");
+    assert.deepEqual(restoredLabel, { ...label, accountId: target.id, match: { kind: "filter", query: 'account:"inbox:new" subject:updates' } });
     assert.deepEqual(store.get("autoLabel", ai.id), { ...ai, accountId: target.id });
     assert.deepEqual(store.get("mail", cached.id), { ...JSON.parse(JSON.stringify(cached)), inboxTabOverride: "primary" });
 

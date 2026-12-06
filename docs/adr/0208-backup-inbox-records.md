@@ -36,6 +36,10 @@ write. Older apps cannot import backups containing the new records.
 - Restore definitions only: do not run filters or AI, reclassify cached mail,
   sync, send or make provider calls during import. Normal inbox processing can
   use restored definitions for future mail.
+- Keep or rebind an Auto Label filter's `account:` terms only when the
+  source alias is the rule owner's saved account ID or email address. Skip a
+  rule with any unresolved alias, including display names, rather than
+  changing what it matches or excludes.
 
 Preview shows the numbers of additions and skips for each kind without
 exposing rule text or message details. Import recalculates the same policy
