@@ -16,7 +16,7 @@ const roleFlags: Record<string, ImapFolderRole> = {
 };
 // These folders have their own views or actions, or hold copies of other mail.
 const ownView: (ImapFolderRole | undefined)[] = ["inbox", "sent", "drafts", "trash", "junk"];
-const notDestination: (ImapFolderRole | undefined)[] = ["sent", "drafts", "trash", "junk", "all", "flagged", "important"];
+const notDestination: (ImapFolderRole | undefined)[] = ["archive", "sent", "drafts", "trash", "junk", "all", "flagged", "important"];
 const isInbox = (path: string) => path.toUpperCase() === "INBOX";
 const validUid = (uid: unknown): uid is number => Number.isSafeInteger(uid) && (uid as number) >= 1 && (uid as number) <= 4294967295;
 
