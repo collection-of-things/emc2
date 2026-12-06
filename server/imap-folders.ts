@@ -246,9 +246,18 @@ async function readInboxMail(client: ImapFlow, a: StoredAccount, identity: Moved
   const lock = await imapOperation(client, () => client.getMailboxLock("INBOX", { readOnly: true }));
   try {
     if (String(client.mailbox && client.mailbox.uidValidity) !== identity.uidValidity) return undefined;
-    const item = await imapOperation(client, () => client.fetchOne(String(identity.uid), { uid: true, source: imapSourceQuery, flags: true }, { uid: true }));
-    if (!item || item.uid !== identity.uid || !item.source || !item.flags) return undefined;
-    const inbox = await syncOperation(a.provider, "parse", () => parse(a, `${identity.uidValidity}:${identity.uid}`, item.source!, !item.flags!.has("\\Seen")));
+    const uid = String(identity.uid);
+    const remoteId = `${identity.uidValidity}:${identity.uid}`;
+    // Oversized emails keep their headers and attachment list, as in Inbox sync.
+    const head = await imapOperation(client, () => client.fetchOne(uid, { uid: true, size: true, envelope: true, bodyStructure: true, flags: true }, { uid: true }));
+    if (!head || head.uid !== identity.uid || !head.flags) return undefined;
+    let inbox: Incoming;
+    if ((head.size || 0) > rawMailLimit) inbox = await recoverImapMetadata(a, remoteId, head);
+    else {
+      const item = await imapOperation(client, () => client.fetchOne(uid, { uid: true, source: imapSourceQuery, flags: true }, { uid: true }));
+      if (!item || item.uid !== identity.uid || !item.source || !item.flags) return undefined;
+      inbox = await syncOperation(a.provider, "parse", () => parse(a, remoteId, item.source!, !item.flags!.has("\\Seen")));
+    }
     return !messageId || inbox.messageId === messageId ? inbox : undefined;
   } finally { lock.release(); }
 }

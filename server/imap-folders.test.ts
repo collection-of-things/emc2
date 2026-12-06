@@ -49,7 +49,7 @@ function serve(t: TestContext, server: Server) {
   });
   t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, uid: string, query: { source?: unknown }) {
     const m = current(this).messages.find((item) => item.uid === Number(uid));
-    return m && { seq: 0, uid: m.uid, ...(query.source ? { source: source(m.messageId) } : {}), headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`), flags: new Set(["\\Seen"]),
+    return m && { seq: 0, uid: m.uid, size: m.size ?? 200, ...(query.source ? { source: source(m.messageId) } : {}), headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`), flags: new Set(["\\Seen"]),
       envelope: { messageId: m.messageId, subject: "Large synthetic", from: [{ name: "Sender", address: "sender@example.test" }], to: [{ address: "me@example.test" }] },
       bodyStructure: { type: "multipart/mixed", childNodes: [{ part: "2", type: "application/octet-stream", size: 12_000_000, encoding: "base64", dispositionParameters: { filename: "big.bin" } }] } };
   });
@@ -247,6 +247,11 @@ test("an oversized email is imported from its metadata without blocking the fold
   assert.deepEqual([result.imported, result.complete], [2, true]);
   const large = all("mail").find((mail) => mail.messageId === "<large@example.test>")!;
   assert.deepEqual([large.mailbox, large.attachments?.map((file) => file.filename)], [{ path: "Projects", uidValidity: "5", uid: 2 }, ["big.bin"]]);
+
+  // Moving it to Inbox keeps its pin through the same metadata path.
+  put("mail", large.id, { ...large, pinned: true });
+  const back = await moveMessage(large.id, "INBOX");
+  assert.deepEqual([back.mail?.id, back.mail?.pinned, back.mail?.archived, back.mail?.attachments?.map((file) => file.filename)], ["i:1:1", true, false, ["big.bin"]]);
 });
 
 test("a move made while a folder is read is not removed as stale", async (t) => {
