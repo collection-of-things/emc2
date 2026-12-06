@@ -1272,7 +1272,8 @@ new-mail alerts for that account; otherwise exact sender or conversation
 exceptions bypass quiet hours and Needs attention. Quiet hours use the selected
 time zone at the moment notices are published, include the start and exclude the
 end, and may cross midnight. Valid changes save immediately and apply to
-subsequent arrivals. Conversation exceptions are added by picking a result from
+subsequent arrivals; quiet-hour times save when you leave the field.
+Conversation exceptions are added by picking a result from
 cached conversation search. Settings survive restart in the encrypted store.
 Global channel and privacy controls still apply. The mail
 cache, unread counts, automatic replies, errors and send status are not gated. See

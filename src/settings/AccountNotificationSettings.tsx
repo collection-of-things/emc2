@@ -52,6 +52,7 @@ function AccountPolicyForm({ accountId, messages, api, saving, setSaving }: {
   const [loadError, setLoadError] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"saved" | "error">();
   const inFlight = useRef(false);
+  const pendingHours = useRef<NonNullable<AccountNotificationPolicy["quietHours"]>>(null);
   const conversationId = useId();
   const senderId = useId();
   const [sender, setSender] = useState("");
@@ -95,23 +96,33 @@ function AccountPolicyForm({ accountId, messages, api, saving, setSaving }: {
     inFlight.current = true;
     setPolicy(next); setSaveStatus(undefined); setSaving(true);
     try {
-      setPolicy(await api<AccountNotificationPolicy>(endpoint, "PUT", next));
-      setSaveStatus("saved");
-    } catch { setSaveStatus("error"); }
+      const saved = await api<AccountNotificationPolicy>(endpoint, "PUT", next);
+      if (!pendingHours.current) { setPolicy(saved); setSaveStatus("saved"); }
+    } catch { if (!pendingHours.current) setSaveStatus("error"); }
     finally { inFlight.current = false; setSaving(false); }
+    const hours = pendingHours.current;
+    if (hours) {
+      pendingHours.current = null;
+      setHoursDraft(draft => draft === hours ? null : draft);
+      void save({ ...next, quietHours: hours });
+    }
   };
   const edit = (value: Partial<AccountNotificationPolicy>) => { void save({ ...policy, ...value }); };
   const quiet = hoursDraft ?? policy.quietHours;
-  const hoursError = hoursDraft && (hoursDraft.start === hoursDraft.end
-    ? "Choose different start and end times." : "Enter both quiet-hour times.");
-  const editHours = (value: Partial<NonNullable<typeof quiet>>) => {
+  const hoursError = quiet && (!notificationTimePattern.test(quiet.start) || !notificationTimePattern.test(quiet.end)
+    ? "Enter both quiet-hour times." : quiet.start === quiet.end ? "Choose different start and end times." : undefined);
+  const commitHours = (next: NonNullable<typeof quiet>) => {
+    if (!notificationTimePattern.test(next.start) || !notificationTimePattern.test(next.end) || next.start === next.end) return;
+    const latest = pendingHours.current ?? policy.quietHours;
+    if (latest?.start === next.start && latest.end === next.end && latest.timeZone === next.timeZone) return;
+    if (inFlight.current) pendingHours.current = next;
+    else { setHoursDraft(null); edit({ quietHours: next }); }
+  };
+  const changeTimeZone = (timeZone: string) => {
     if (!quiet) return;
-    const next = { ...quiet, ...value };
-    if (!notificationTimePattern.test(next.start) || !notificationTimePattern.test(next.end) || next.start === next.end) {
-      setHoursDraft(next);
-    } else {
-      setHoursDraft(null); edit({ quietHours: next });
-    }
+    const next = { ...quiet, timeZone };
+    setHoursDraft(next);
+    commitHours(next);
   };
   const addSender = (event: FormEvent) => {
     event.preventDefault();
@@ -135,10 +146,12 @@ function AccountPolicyForm({ accountId, messages, api, saving, setSaving }: {
         onChange={event => { setHoursDraft(null); edit({ quietHours: event.target.checked ? { start: "22:00", end: "07:00", timeZone: localZone } : null }); }} />
     </label>
     {quiet && <>
-      <label className="settings-row"><span>From</span><input type="time" required value={quiet.start} disabled={saving} onChange={event => editHours({ start: event.target.value })} /></label>
-      <label className="settings-row"><span>Until</span><input type="time" required value={quiet.end} disabled={saving} onChange={event => editHours({ end: event.target.value })} /></label>
+      <label className="settings-row"><span>From</span><input type="time" required value={quiet.start}
+        onChange={event => setHoursDraft({ ...quiet, start: event.target.value })} onBlur={() => commitHours(quiet)} /></label>
+      <label className="settings-row"><span>Until</span><input type="time" required value={quiet.end}
+        onChange={event => setHoursDraft({ ...quiet, end: event.target.value })} onBlur={() => commitHours(quiet)} /></label>
       <label className="settings-row"><span>Time zone</span>
-        <select value={quiet.timeZone} disabled={saving} onChange={event => editHours({ timeZone: event.target.value })}>
+        <select value={quiet.timeZone} disabled={saving} onChange={event => changeTimeZone(event.target.value)}>
           {!timeZones.includes(quiet.timeZone) && <option>{quiet.timeZone}</option>}
           {timeZones.map(zone => <option key={zone}>{zone}</option>)}
         </select>

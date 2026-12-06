@@ -155,6 +155,8 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   const requests: string[] = [];
   let savedViews: SavedView[] = [];
   const notificationPolicies = new Map<string, AccountNotificationPolicy>();
+  let policySaveWait: Promise<void> | undefined;
+  let releasePolicySave: (() => void) | undefined;
   const renames: unknown[] = [];
   let renameFails = false;
   let composePreferencesFail = false;
@@ -173,7 +175,10 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
     requests.push(url);
     const notificationAccount = /^\/api\/accounts\/([^/]+)\/notification-policy$/.exec(url)?.[1];
     if (notificationAccount) {
-      if (options?.method === "PUT") notificationPolicies.set(notificationAccount, JSON.parse(String(options.body)));
+      if (options?.method === "PUT") {
+        await policySaveWait;
+        notificationPolicies.set(notificationAccount, JSON.parse(String(options.body)));
+      }
       return Response.json(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy);
     }
     if (url === "/api/messages/batch") {
@@ -348,6 +353,8 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
     if (field.closest(".search")) await act(async () => { await new Promise(resolve => setTimeout(resolve, 135)); });
   };
   return { state, storage: dom.window.localStorage, window: dom.window, container, button, click, choose, openFilters, account, activeAccount, accountButtons, back, forward, open, mouse, key, input, mutations, requests, mailActions,
+    holdPolicySave: () => { policySaveWait = new Promise<void>(resolve => { releasePolicySave = resolve; }); },
+    finishPolicySave: async () => { await act(async () => { releasePolicySave?.(); await policySaveWait; policySaveWait = undefined; }); },
     renames, failRename: (value: boolean) => { renameFails = value; },
     failComposePreferences: (value: boolean) => { composePreferencesFail = value; },
     composeSaveRequests: () => composeSaveRequests,
@@ -1650,6 +1657,36 @@ test("Escape closes conversation results before it closes Settings", async () =>
   } finally { await app.close(); }
 });
 
+test("quiet-hour time edits commit without losing focus during a save", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    await app.click(app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!);
+    const [start, end] = app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]');
+    const requests = () => app.requests.filter(url => url.endsWith("/notification-policy")).length;
+    const before = requests();
+    app.holdPolicySave();
+    await act(async () => { start.focus(); });
+    await app.input(start, "21:00");
+    assert.equal(requests(), before, "editing one part of a valid time must not save yet");
+    await app.input(start, "21:30");
+    assert.equal(requests(), before);
+    await act(async () => { end.focus(); });
+    assert.equal(requests(), before + 1);
+    assert.equal(end.disabled, false);
+    assert.equal(app.window.document.activeElement, end);
+    await app.input(end, "07:30");
+    await act(async () => { end.blur(); });
+    assert.equal(requests(), before + 1);
+    await app.finishPolicySave();
+    assert.equal(requests(), before + 2);
+    assert.equal(start.value, "21:30");
+    assert.equal(end.value, "07:30");
+    assert.match(app.container.textContent!, /Policy saved\./);
+  } finally { await app.finishPolicySave(); await app.close(); }
+});
+
 test("notification settings save independent policies and hide private exceptions", async () => {
   const app = await mount(false, state => {
     state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>", sender: "Synthetic One" };
@@ -1679,10 +1716,15 @@ test("notification settings save independent policies and hide private exception
     assert.equal(app.container.querySelectorAll(".account-notification-policy select").length, 3);
     assert.match(app.container.textContent!, /Policy saved\./);
     const [start, end] = [...app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]')];
+    await act(async () => { start.focus(); });
     await app.input(start, end.value);
     assert.match(app.container.textContent!, /Choose different start and end times/);
     assert.equal(policyRequests(), initialRequests + 2);
+    await act(async () => { start.blur(); });
+    assert.equal(policyRequests(), initialRequests + 2);
+    await act(async () => { start.focus(); });
     await app.input(start, "21:00");
+    await act(async () => { start.blur(); });
     assert.equal(policyRequests(), initialRequests + 3);
     assert.doesNotMatch(app.container.textContent!, /Choose different start and end times/);
     await choose(account(), "1");
