@@ -90,11 +90,11 @@ function AddressForm({ email, googleConfigured, microsoftSignInAvailable, onStep
   );
 }
 
-function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, microsoftSignInAvailable, busy, only, onChoose }: {
+function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, microsoftConfigured, busy, only, onChoose }: {
   api: Api;
   googleConfigured: boolean;
   googleSignInOnDesktopOnly?: true;
-  microsoftSignInAvailable: boolean;
+  microsoftConfigured?: boolean;
   busy: boolean;
   only?: SignInPage;
   onChoose: (provider: ImapProvider) => void;
@@ -131,7 +131,7 @@ function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, mic
         </div>
       )}
       {googleConfigured && googleError && <Notice text={googleError} />}
-      {only !== "gmail" && microsoftSignInAvailable && (
+      {only !== "gmail" && microsoftConfigured && (
         <div className="provider-row">
           <ProviderIcon provider="microsoft" />
           <strong>Outlook / Microsoft 365</strong>
@@ -143,7 +143,7 @@ function ProviderChoices({ api, googleConfigured, googleSignInOnDesktopOnly, mic
           )}
         </div>
       )}
-      {microsoftSignInAvailable && microsoftError && <Notice text={microsoftError} />}
+      {microsoftConfigured && microsoftError && <Notice text={microsoftError} />}
       {(only === "microsoft" ? [] : only === "gmail" ? ["gmail-imap"] as const : ["gmail-imap", "icloud", "fastmail", "yahoo", "imap"] as const).map((provider) => (
         <div key={provider} className="provider-row">
           <ProviderIcon provider={provider} />
@@ -194,7 +194,7 @@ export function AccountSetupDialog({ setup, api, googleConfigured, googleSignInO
               ? "This looks like an Outlook address. Sign in with Microsoft in your browser."
               : "Choose your email provider, or enter your IMAP and SMTP server settings."}</p>
           <ProviderChoices key={page} api={api} googleConfigured={googleConfigured} googleSignInOnDesktopOnly={googleSignInOnDesktopOnly}
-            microsoftSignInAvailable={microsoftSignInAvailable} busy={busy} only={page === "choose" ? undefined : page} onChoose={credentials} />
+            microsoftConfigured={microsoftConfigured} busy={busy} only={page === "choose" ? undefined : page} onChoose={credentials} />
           <div className="form-actions provider-actions">
             <button className="button" type="button" onClick={() => onStep({ page: "address", email })}>Back</button>
           </div>

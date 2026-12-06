@@ -445,6 +445,9 @@ test("paired phones can continue to manual setup with an Outlook address without
   await setEmail(emailField(container), email);
   await act(async () => submit(container));
   const dialog = element(container, '[role="dialog"]');
+  const microsoftRow = element(dialog, ".provider-row:has(.provider-icon.microsoft)");
+  assert.match(microsoftRow.textContent!, /Microsoft sign-in is available on the desktop\./);
+  assert.equal(microsoftRow.querySelector("button"), null);
   assert.doesNotMatch(dialog.textContent!, /Continue with (Google|Microsoft)|Sign in with Microsoft in your browser/);
   await act(async () => buttonWithText(dialog, "Enter server settings").click());
   assert.equal(emailField(container).value, email);
@@ -679,7 +682,13 @@ test("unconfigured Microsoft sign-in is not offered and shows Entra setup instru
   assert.match(html, /\/api\/oauth\/microsoft\/callback/);
 });
 
-test("configured Microsoft sign-in is offered and failed Microsoft account offers reconnect", () => {
+test("the chooser offers configured Microsoft sign-in through the authenticated start route", () => {
+  const providerHtml = chooser(false, { microsoftConfigured: true });
+  assert.match(providerHtml, /<button class="action">Continue with Microsoft/);
+  assert.ok(!providerHtml.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
+});
+
+test("a failed Microsoft account offers reconnect on desktop and guidance on paired phones", () => {
   const html = renderToStaticMarkup(
     <SettingsPage
       state={{
@@ -703,10 +712,8 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
       onAppearance={() => true}
     />,
   );
-  const providerHtml = chooser(false, { microsoftConfigured: true });
-  assert.match(providerHtml, /<button class="action">Continue with Microsoft/);
   assert.match(html, /Reconnect with Microsoft/);
-  assert.ok(!html.includes('href="/api/oauth/microsoft') && !providerHtml.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
+  assert.ok(!html.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
 
   const transientHtml = renderToStaticMarkup(
     <SettingsPage
@@ -770,7 +777,6 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
       onAppearance={() => true}
     />,
   );
-  assert.match(phoneAccountsHtml, /Microsoft sign-in is available on the desktop/);
   assert.match(phoneAccountsHtml, /Reconnect with Microsoft on the desktop\./);
   assert.ok(!phoneAccountsHtml.includes("Continue with Microsoft"));
   assert.doesNotMatch(phoneAccountsHtml, /<button[^>]*>Reconnect with Microsoft<\/button>/);
