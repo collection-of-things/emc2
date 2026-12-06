@@ -78,6 +78,7 @@ async function listed(client: ImapFlow) {
 function imapAccount(id: string) {
   const a = account(id);
   if (a.provider === "gmail") throw new Error("Gmail accounts use labels instead of folders.");
+  if (a.provider === "microsoft") throw new Error("Outlook / Microsoft 365 folders are not supported yet.");
   return a;
 }
 

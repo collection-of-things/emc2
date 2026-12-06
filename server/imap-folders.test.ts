@@ -228,6 +228,19 @@ test("Gmail API accounts have labels, not folders", async () => {
   await assert.rejects(listImapFolders("g"), /use labels/);
 });
 
+test("Outlook / Microsoft 365 accounts are rejected by IMAP folder operations without connecting to IMAP", async (t) => {
+  let connected = false;
+  t.mock.method(ImapFlow.prototype, "connect", async () => { connected = true; });
+  put("account", "m", {
+    id: "m",
+    email: "me@contoso.test",
+    provider: "microsoft",
+    credentials: { refreshToken: "synthetic-ms-token", tenantId: "common" },
+  });
+  await assert.rejects(listImapFolders("m"), /Outlook \/ Microsoft 365|not supported/i);
+  assert.equal(connected, false);
+});
+
 test("browsing records where another client filed an Inbox email instead of skipping it", async (t) => {
   const server = reset({ INBOX: box(1, []), Projects: box(5, ["m1", "m1"]) });
   serve(t, server);

@@ -859,11 +859,12 @@ export function App() {
         : "Could not mark this email as read. Use Mark as read or reopen it to retry.",
     )).finally(() => setReading(new Set(pendingReads.current)));
   };
-  const trashUnavailable = (mail: Mail) => mail.archived && accountOf(mail)?.provider !== "gmail" && !mail.messageId
+  const trashUnavailable = (mail: Mail) => mail.archived && accountOf(mail)?.provider !== "gmail" && accountOf(mail)?.provider !== "microsoft" && !mail.messageId
     ? "Move to Trash is unavailable for this archived email because its Message-ID is missing. Move it in your provider."
     : undefined;
   const moveUnavailable = (mail: Mail) => mail.direction === "sent" ? "Not available for sent mail"
     : accountOf(mail)?.provider === "gmail" ? "Gmail accounts use labels"
+    : accountOf(mail)?.provider === "microsoft" ? "Folders are not available for Outlook accounts yet"
     : mail.archived && !mail.mailbox ? "Open this email's folder, then move it" : undefined;
   // A confirmed move changes the open folder, so its coverage line is checked again.
   const [folderMoves, setFolderMoves] = useState(0);
@@ -883,7 +884,7 @@ export function App() {
     if (compose) leaveCompose({ type: "visit", patch, search: false });
     else navigation.visit(patch);
   };
-  const folderAccount = searchAccount && searchAccount.provider !== "gmail" ? searchAccount : undefined;
+  const folderAccount = searchAccount && searchAccount.provider !== "gmail" && searchAccount.provider !== "microsoft" ? searchAccount : undefined;
   const folderTitle = folder && (folderAccount ? folderFavorites.of(folderAccount.id).find((item) => item.path === folder)?.name : undefined) || folder;
   const moveToTrash = async (mail: Mail) => {
     if (mailBusy(mail) || syncing || trashUnavailable(mail)) return;
