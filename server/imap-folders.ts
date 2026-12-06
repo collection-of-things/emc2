@@ -169,7 +169,11 @@ export async function browseImapFolder({ accountId, path, signal }: { accountId:
     signal?.throwIfAborted();
     if (!all("account").some((current) => sameImapAccount(current, a)))
       throw new Error("Account changed while the folder was read. Nothing was imported.");
-    const stale = all("mail").filter((mail) => mail.accountId === a.id && mail.direction !== "sent" && mail.mailbox?.path === path &&
+    // Only bindings that existed before the folder was read can be stale; a move
+    // made meanwhile bound its email to a UID this read could not see.
+    const binding = (mail: Cached) => mail.mailbox && `${mail.id}\n${mail.mailbox.path}\n${mail.mailbox.uidValidity}\n${mail.mailbox.uid}`;
+    const before = new Set(cached.map(binding));
+    const stale = all("mail").filter((mail) => mail.accountId === a.id && mail.direction !== "sent" && mail.mailbox?.path === path && before.has(binding(mail)) &&
       (mail.mailbox.uidValidity !== found.validity || (!found.present.includes(mail.mailbox.uid) && (complete || mail.mailbox.uid >= oldest))));
     for (const mail of stale) remove("mail", mail.id);
     const rules = all("rule");

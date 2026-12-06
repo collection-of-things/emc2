@@ -14,7 +14,7 @@ const { all, get, put, remove } = await import("./store.js");
 const { browseImapFolder, imapFolders, listImapFolders, moveMessage } = await import("./imap-folders.js");
 
 type Box = { flags: string[]; validity: number; uidNext: number; readOnly?: boolean; messages: { uid: number; messageId: string; seen: boolean; size?: number }[] };
-type Server = { boxes: Record<string, Box>; capabilities: string[]; moves: [string, string][]; failMove?: boolean; failLogout?: boolean; locks: [string, unknown][] };
+type Server = { boxes: Record<string, Box>; capabilities: string[]; moves: [string, string][]; failMove?: boolean; failLogout?: boolean; locks: [string, unknown][]; onLock?: () => void };
 
 const account = { id: "i", email: "me@example.test", provider: "imap" as const, credentials: { imapHost: "imap.example.test", password: "synthetic-password" } };
 const box = (validity: number, ids: string[], flags: string[] = []): Box => ({ flags, validity, uidNext: ids.length + 1, messages: ids.map((messageId, index) => ({ uid: index + 1, messageId: `<${messageId}@example.test>`, seen: true })) });
@@ -34,6 +34,7 @@ function serve(t: TestContext, server: Server) {
   }));
   t.mock.method(ImapFlow.prototype, "getMailboxLock", async function (this: ImapFlow, path: string, options: { readOnly?: boolean } = {}) {
     server.locks.push([path, options]);
+    server.onLock?.();
     const value = server.boxes[path];
     this.mailbox = { path, delimiter: "/", flags: new Set(), uidValidity: BigInt(value.validity), uidNext: value.uidNext, exists: value.messages.length, readOnly: !!options.readOnly || !!value.readOnly };
     return { path, release() {} };
@@ -240,4 +241,14 @@ test("an oversized email is imported from its metadata without blocking the fold
   assert.deepEqual([result.imported, result.complete], [2, true]);
   const large = all("mail").find((mail) => mail.messageId === "<large@example.test>")!;
   assert.deepEqual([large.mailbox, large.attachments?.map((file) => file.filename)], [{ path: "Projects", uidValidity: "5", uid: 2 }, ["big.bin"]]);
+});
+
+test("a move made while a folder is read is not removed as stale", async (t) => {
+  const server = reset({ INBOX: box(1, []), Projects: box(5, ["p1"]) });
+  serve(t, server);
+  // Another confirmed move binds a pinned email to a UID this read cannot see.
+  server.onLock = () => put("mail", "i:1:7", { ...inboxMail(7, "moved"), archived: true, pinned: true, mailbox: { path: "Projects", uidValidity: "5", uid: 9 } });
+  const result = await browseImapFolder({ accountId: "i", path: "Projects", signal: controller() });
+  assert.deepEqual([result.imported, result.removed], [1, 0]);
+  assert.equal(get("mail", "i:1:7")?.pinned, true);
 });
