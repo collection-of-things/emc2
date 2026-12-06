@@ -2917,6 +2917,25 @@ test("global search enters all accounts once, preserves narrowing and restores s
   } finally { await app.close(); }
 });
 
+test("opening Sent from Waiting retains Waiting in back history", async () => {
+  const app = await mount(false, state => {
+    const sent = state.messages[0];
+    sent.direction = "sent";
+    state.replyReminders = [{ id: "reminder", source: sent, subject: sent.subject, dueAt: Date.now() + 60_000 }];
+  });
+  try {
+    await app.click(app.button("Waiting"));
+    await app.click(app.button("Open Sent"));
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "sent");
+    assert.ok(app.container.querySelector(".message"));
+    await app.click(app.back());
+    assert.equal(app.container.querySelector(".message"), null);
+    await app.click(app.back());
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "waiting");
+    assert.ok(app.button("Open Sent"));
+  } finally { await app.close(); }
+});
+
 test("Find pinned mail searches this view or All cached and keeps the selected account", async () => {
   const app = await mount(false, state => {
     state.messages[0].pinned = true;
