@@ -25,7 +25,7 @@ export function AccountNotificationSettings({ accounts, messages, api }: {
     <h2>Account policies</h2>
     <p className="note">These rules apply to both in-app and system new-mail notices. They do not change your inbox, unread counts, errors or send status.</p>
     {account ? <>
-      <div className="settings-group">
+      <div className="settings-group account-notification-policy">
         <label className="settings-row"><span>Account</span>
           <select value={accounts.indexOf(account)} onChange={event => setSelected(accounts[Number(event.target.value)]?.id)}>
             {accounts.map((item, index) => <option value={index} key={item.id}>{accountLabel(item, index, privacy, accounts)}</option>)}
@@ -109,7 +109,7 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
     } catch { setError("Could not save this account’s policy. Your edits are still here."); }
     finally { setSaving(false); }
   };
-  return <form className="settings-group" onSubmit={event => void save(event)}>
+  return <form className="settings-group account-notification-policy" onSubmit={event => void save(event)}>
     <label className="settings-row"><span>New-mail policy</span>
       <select aria-label="New-mail policy" value={draft.mode} disabled={saving}
         onChange={event => edit({ mode: event.target.value as AccountNotificationPolicy["mode"] })}>

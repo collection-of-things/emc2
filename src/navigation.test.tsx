@@ -1635,6 +1635,8 @@ test("notification settings save independent policies and hide private exception
     const account = () => app.container.querySelector<HTMLSelectElement>(".settings-column select")!;
     const mode = () => app.container.querySelector<HTMLSelectElement>('select[aria-label="New-mail policy"]')!;
     const hours = () => app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!;
+    const styles = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
+    assert.match(styles, /\[data-scheme="dark"\] \.account-notification-policy option \{ background-color: var\(--surface\); color: var\(--text\);/);
     const choose = async (select: HTMLSelectElement, value: string) => act(async () => {
       select.value = value;
       select.dispatchEvent(new app.window.Event("change", { bubbles: true }));
@@ -1642,6 +1644,7 @@ test("notification settings save independent policies and hide private exception
     assert.equal(mode().value, "all");
     await choose(mode(), "attention");
     await app.click(hours());
+    assert.equal(app.container.querySelectorAll(".account-notification-policy select").length, 4);
     await app.click(app.button("Save policy"));
     assert.match(app.container.textContent!, /Policy saved\./);
     await choose(account(), "1");
