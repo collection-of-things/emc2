@@ -1625,7 +1625,10 @@ test("compact phone mail uses measured cards instead of a squeezed desktop row",
 });
 
 test("notification settings save independent policies and hide private exceptions", async () => {
-  const app = await mount(false, state => { state.messages[0].messageId = "<alpha@example.test>"; });
+  const app = await mount(false, state => {
+    state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>", sender: "Synthetic One" };
+    state.messages[1] = { ...state.messages[1], messageId: "<second-alpha@example.test>", subject: "Alpha", sender: "Synthetic Two", date: 2000 };
+  });
   try {
     await app.click(app.button("Settings"));
     await app.click(app.button("Notifications"));
@@ -1650,12 +1653,17 @@ test("notification settings save independent policies and hide private exception
     assert.equal(mode().value, "attention");
     assert.equal(hours().checked, true);
     assert.match(app.container.textContent!, /Alpha/);
+    const options = [...app.container.querySelectorAll<HTMLOptionElement>(".settings-column option")].filter(option => option.text.startsWith("Alpha"));
+    assert.equal(options.length, 2);
+    assert.ok(options.some(option => option.text.includes("Synthetic One")));
+    assert.ok(options.some(option => option.text.includes("Synthetic Two")));
     await app.click(app.button("Close settings"));
     await app.click(app.button("Hide personal information"));
     await app.click(app.button("Settings"));
     await app.click(app.button("Notifications"));
     assert.match(app.container.textContent!, /Turn off Privacy to view or edit exceptions/);
     assert.doesNotMatch(app.container.querySelector(".settings-column")!.innerHTML, /alpha@example\.test|first@example\.com/);
+    assert.doesNotMatch(app.container.querySelector(".settings-column")!.innerHTML, /Synthetic (One|Two)/);
   } finally { await app.close(); }
 });
 

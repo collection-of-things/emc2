@@ -9,6 +9,7 @@ import { PrivacyContext } from "../ui/Privacy";
 
 const timeZones = ["UTC", ...Intl.supportedValuesOf("timeZone").filter(zone => zone !== "UTC")];
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const conversationDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const modes = { all: "All mail", attention: "Needs attention", off: "Off" } as const;
 const threadKey = (thread: AccountNotificationPolicy["threads"][number]) => `${thread.kind}:${thread.id}`;
 
@@ -59,15 +60,24 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
     if (privacy) { setSender(""); setQuery(""); setThread(""); }
   }, [privacy]);
   const conversations = useMemo(() => {
-    const result = new Map<string, { title: string; rule: AccountNotificationPolicy["threads"][number] }>();
+    const latest = new Map<string, { mail: RendererMail; rule: AccountNotificationPolicy["threads"][number] }>();
     if (!privacy) for (const mail of messages) {
       if (mail.accountId !== accountId) continue;
       const rule = notificationThread(mail);
       if (!rule) continue;
       const key = threadKey(rule);
-      if (!result.has(key)) result.set(key, { title: mail.subject || "No subject", rule });
+      const previous = latest.get(key);
+      if (!previous || mail.date > previous.mail.date) latest.set(key, { mail, rule });
     }
-    return result;
+    const counts = new Map<string, number>();
+    return new Map(Array.from(latest, ([key, { mail, rule }]) => {
+      const title = mail.subject || "No subject";
+      const detail = [mail.sender || mail.address, Number.isFinite(mail.date) ? conversationDate.format(mail.date) : ""].filter(Boolean).join(" · ");
+      const label = detail ? `${title} — ${detail}` : title;
+      const count = (counts.get(label) ?? 0) + 1;
+      counts.set(label, count);
+      return [key, { title, label: count > 1 ? `${label} (${count})` : label, rule }];
+    }));
   }, [accountId, messages, privacy]);
   if (!draft || !saved) return error
     ? <p className="note"><span role="alert">{error}</span>{" "}
@@ -139,7 +149,7 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
         <label className="settings-row stacked"><span>Conversation</span>
           <select value={thread} disabled={saving || !available.length} onChange={event => setThread(event.target.value)}>
             <option value="">{available.length ? "Choose a conversation" : "No matching conversations"}</option>
-            {available.map(([key, { title }]) => <option value={key} key={key}>{title}</option>)}
+            {available.map(([key, { label }]) => <option value={key} key={key}>{label}</option>)}
           </select>
         </label>
         <button className="button" type="button" disabled={saving || !thread || draft.threads.length >= notificationExceptionLimit} onClick={() => {
@@ -147,7 +157,7 @@ function AccountPolicyForm({ accountId, messages, api }: { accountId: string; me
           if (choice) { edit({ threads: [...draft.threads, choice.rule] }); setThread(""); }
         }}>Add conversation</button>
         {draft.threads.map((rule, index) => <div className="settings-row" key={threadKey(rule)}>
-          <span>{conversations.get(threadKey(rule))?.title ?? `Saved conversation ${index + 1}`}</span>
+          <span>{conversations.get(threadKey(rule))?.label ?? `Saved conversation ${index + 1}`}</span>
           <button className="button" type="button" aria-label={`Remove conversation exception ${index + 1}`} disabled={saving}
             onClick={() => edit({ threads: draft.threads.filter(item => item !== rule) })}>Remove</button>
         </div>)}
