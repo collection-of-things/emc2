@@ -1625,6 +1625,31 @@ test("compact phone mail uses measured cards instead of a squeezed desktop row",
   } finally { await app.close(); }
 });
 
+test("Escape closes conversation results before it closes Settings", async () => {
+  const app = await mount(false, state => {
+    state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>" };
+  });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const dialog = app.container.querySelector<HTMLElement>('[role="dialog"][aria-label="Settings"]')!;
+    const section = dialog.querySelector<HTMLDetailsElement>(".account-notification-policy details.settings-help")!;
+    const picker = section.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => { section.open = true; picker.focus(); });
+    await app.input(picker, "Alpha");
+    assert.ok(section.querySelector('[role="option"]'));
+    const escape = () => act(async () => picker.dispatchEvent(new app.window.KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true,
+    })));
+    await escape();
+    assert.ok(dialog.isConnected, "Settings stays open after dismissing the picker");
+    assert.equal(picker.getAttribute("aria-expanded"), "false");
+    assert.equal(app.window.document.activeElement, picker);
+    await escape();
+    assert.equal(dialog.isConnected, false);
+  } finally { await app.close(); }
+});
+
 test("notification settings save independent policies and hide private exceptions", async () => {
   const app = await mount(false, state => {
     state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>", sender: "Synthetic One" };

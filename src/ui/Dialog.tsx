@@ -43,7 +43,7 @@ export function Dialog({
       if ((e.key === "Escape" || e.key === "Tab") && target instanceof window.HTMLElement &&
         ref.current?.contains(target) && target.closest('[role="menu"]')) return;
       if (e.key === "Escape" && (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
-      if (e.key === "Escape" && toolbarAccess && target instanceof HTMLElement && target.closest("[data-escape-owner]")) return;
+      if (e.key === "Escape" && target instanceof HTMLElement && target.closest("[data-escape-owner]")) return;
       if (e.key === "Escape" && (!toolbarAccess || ref.current?.contains(target))) {
         e.preventDefault();
         e.stopImmediatePropagation();
