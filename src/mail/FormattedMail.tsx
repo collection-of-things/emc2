@@ -31,7 +31,8 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
   // takes the themed reader colors.
   const styled = !!stylesheet.css;
   const nodes = useMemo(() => typeof html === "string" ? parseMailContent(html, styled) : null, [html, styled]);
-  const blockedImages = useMemo(() => trackingImages ?? trackingImageSources(html ?? null), [trackingImages, html]);
+  const trackers = useMemo(() => trackingImages ?? trackingImageSources(html ?? null), [trackingImages, html]);
+  const blockedImages = showImages && revealTrackingImages && !privacy ? undefined : trackers;
   const textParts = nodes ? contentParts(nodes) : [];
   const privateParts = privacy ? segmentPrivateParts(textParts, privateNames) : undefined;
   const embeddedFiles = new Map<string, MailAttachment>();
@@ -88,7 +89,7 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
     } : {};
     if (tag === "img") {
       const src = imageSource(a.src || "");
-      if (src && blockedImages.has(src) && (!showImages || !revealTrackingImages || privacy)) return null;
+      if (src && blockedImages?.has(src)) return null;
       // An empty box at the image's size keeps the sender layout; small icon
       // cells would otherwise wrap the reason one letter per line.
       if (!showImages) return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image hidden. Use Show images in the toolbar to load it." />;
@@ -136,7 +137,7 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, trac
     if (["br", "hr", "col"].includes(tag)) return createElement(element, props);
     return createElement(element, props, content);
   };
-  const formatted = !!nodes && isFormatted(nodes, attachments);
+  const formatted = !!nodes && isFormatted(nodes, attachments, blockedImages);
   const scoped = styled && formatted;
   const scope = useId();
   // A callback ref: styled mail mounts its root later, inside the shadow tree.
@@ -268,25 +269,29 @@ function contentParts(nodes: MailContentNode[]): string[] {
 
 // Whether parsed mail has readable text or a supported image; otherwise the
 // reader falls back to plain text and its image gallery.
-function isFormatted(nodes: MailContentNode[], attachments: readonly MailAttachment[]): boolean {
-  return !!contentParts(nodes).join("").trim() || hasImage(nodes, attachments);
+function isFormatted(nodes: MailContentNode[], attachments: readonly MailAttachment[], blockedImages?: ReadonlySet<string>): boolean {
+  return !!contentParts(nodes).join("").trim() || hasImage(nodes, attachments, blockedImages);
 }
 
 // The reader uses this to decide whether HTML renders as formatted mail or
 // falls back to plain text, using the same parse and test as FormattedMail.
-export function rendersFormatted(html: string, attachments: readonly MailAttachment[] = []): boolean {
+export function rendersFormatted(html: string, attachments: readonly MailAttachment[] = [], blockedImages?: ReadonlySet<string>): boolean {
   const nodes = parseMailContent(html, !!mailStylesheet(html).css);
-  return !!nodes && isFormatted(nodes, attachments);
+  return !!nodes && isFormatted(nodes, attachments, blockedImages);
 }
 
 function hasText(nodes: readonly MailContentNode[]): boolean {
   return nodes.some((node) => typeof node === "string" ? !!node.trim() : hasText(node.children));
 }
 
-function hasImage(nodes: MailContentNode[], attachments: readonly MailAttachment[] = []): boolean {
+function hasImage(nodes: MailContentNode[], attachments: readonly MailAttachment[], blockedImages?: ReadonlySet<string>): boolean {
   return nodes.some((node) => {
     if (typeof node === "string") return false;
-    const embedded = !!embeddedAttachment(node.attributes.src || "", attachments);
-    return node.tag === "img" && (!!imageSource(node.attributes.src || "") || embedded) || hasImage(node.children, attachments);
+    if (node.tag === "img") {
+      const raw = node.attributes.src || "";
+      const src = imageSource(raw);
+      return src ? !blockedImages?.has(src) : !!embeddedAttachment(raw, attachments);
+    }
+    return hasImage(node.children, attachments, blockedImages);
   });
 }

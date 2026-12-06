@@ -168,10 +168,11 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
   // text, the image-only view and HTML the formatter rejects (which falls back
   // to plain text), so only those may ask the provider for image metadata;
   // formatted mail uses metadata it already has.
-  const formattedHtml = useMemo(() => !!content.html && rendersFormatted(content.html, content.attachments),
-    [content.html, content.attachments]);
-  const needsGallery = !body || !formattedHtml;
   const htmlTrackers = useMemo(() => trackingImageSources(content.html), [content.html]);
+  const blockedHtmlTrackers = trackersRevealed ? undefined : htmlTrackers;
+  const formattedHtml = useMemo(() => !!content.html && rendersFormatted(content.html, content.attachments, blockedHtmlTrackers),
+    [content.html, content.attachments, blockedHtmlTrackers]);
+  const needsGallery = !body || !formattedHtml;
   // Older caches kept only the URL and alt text, including images inside discarded markup.
   const galleryTrackers = useMemo(() => needsGallery ? trackingImageSources(content.html, true) : htmlTrackers,
     [needsGallery, content.html, htmlTrackers]);
@@ -186,7 +187,7 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
   const isTracker = (image: MailImage) => image.likelyTracking || galleryTrackers.has(image.src) || likelyTrackingImage(image.src);
   const gallery = imagesOn && status === "shown" && images.map((image, index) =>
     (!isTracker(image) || trackersRevealed) && <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
-  const hasTrackers = needsGallery ? images.some(isTracker) : htmlTrackers.size > 0;
+  const hasTrackers = (body && htmlTrackers.size > 0) || (needsGallery && images.some(isTracker));
   const textBody = <MessageText text={mail.body || "This email has no plain-text body."} />;
   return <section className="message-images" aria-label="Email content">
     {body && mail.bodyUnavailable && <Notice text="Message body could not be parsed within the import limit. Downloadable attachment metadata is shown separately." />}

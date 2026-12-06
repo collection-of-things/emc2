@@ -30,6 +30,16 @@ test("the tracking notice uses the shared button and blocked images leave no emp
   assert.equal(document.querySelector(".formatted-mail img, .formatted-mail-image-placeholder"), null);
 });
 
+test("tracker-only HTML leaves the plain-text body readable", () => {
+  const html = '<table><tr><td><img src="https://images.example.com/receipt.png" width="1" height="1"></td></tr></table>';
+  const markup = renderToStaticMarkup(<ReaderContent mail={{ id: "pixel-only", html, body: "Plain-text newsletter", images: [], attachments: [] }}
+    loadImages={async () => ({ images: [] })} />);
+  const { document } = new JSDOM(markup).window;
+  assert.equal(document.querySelector(".formatted-mail-fallback")?.textContent, "Plain-text newsletter");
+  assert.equal(document.querySelector("img"), null);
+  assert.equal(document.querySelector("button.button")?.textContent, "Show blocked images");
+});
+
 test("only a deliberate, message-local reveal exposes likely trackers to the image loader", async (t) => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
