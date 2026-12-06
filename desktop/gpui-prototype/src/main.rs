@@ -135,15 +135,16 @@ fn focused_control(
         .focus(theme::focus_ring)
 }
 
-// Equal sides grow together and shrink only after search reaches its minimum.
-fn header_side() -> Div {
+// Equal sides grow together. Only the title side shrinks, after search reaches
+// its minimum, so the trailing controls are never clipped.
+fn header_side(shrink: f32) -> Div {
     let mut side = div()
         .flex_grow()
         .flex_basis(px(theme::HEADER_SIDE_WIDTH))
         .h_full()
         .flex()
         .items_center();
-    side.style().flex_shrink = Some(0.001);
+    side.style().flex_shrink = Some(shrink);
     side
 }
 
@@ -1863,7 +1864,7 @@ impl Inbox {
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
                 bar.child(
-                    header_side()
+                    header_side(0.001)
                         .min_w_0()
                         .h_full()
                         .flex()
@@ -1876,7 +1877,7 @@ impl Inbox {
                 )
                 .child(search)
                 .child(
-                    header_side()
+                    header_side(0.)
                         .gap_2()
                         .children(trailing)
                         .children(self.toolbar_settings(cx))

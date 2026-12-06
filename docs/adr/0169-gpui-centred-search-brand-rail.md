@@ -16,7 +16,8 @@ and all other controls stay as they are.
 - The header splits into equal title and control columns around the search
   field, so search is centred in the header. Each side reserves the trailing
   controls' width, including the Windows caption buttons. Search is up to
-  480px and narrows to 180px before either side shrinks.
+  480px and narrows to 180px before the title side shrinks; the control side
+  never shrinks.
 - Light ink uses brand Mass (`#150510`), so the lockup and headings match the
   brand kit's Mass-on-Lumen pairing. Dark ink stays Lumen (`#FFF3F2`).
 - The reader's full date uses 12px Host Grotesk in muted ink instead of 10px
@@ -31,6 +32,6 @@ and all other controls stay as they are.
 
 Search stays centred while titles and controls change width. In windows too
 narrow for both sides beside a 180px search, it moves toward the title rather
-than covering controls. Status is
+than clipping controls. Status is
 still announced in text; the dot only repeats it. Native Windows rendering
 remains separately unverified.
