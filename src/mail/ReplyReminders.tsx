@@ -1,16 +1,27 @@
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
 import { defaultReminderAt, reminderDate, type ReplyReminder, type ReplyReminderPreferences } from "../../shared/reply-reminders";
 import type { Account, RendererMail } from "../../shared/types";
 import type { Api } from "../api";
 import { localScheduleTime } from "../compose/ScheduleTime";
 import { Dialog } from "../ui/Dialog";
-import { Redact } from "../ui/Privacy";
+import { MailPrivacy, PrivacyContext, Redact } from "../ui/Privacy";
 import { ArrowRight, Bell, Check, Clock, Reply, Trash } from "../ui/icons";
 import { EmptyState } from "../ui/EmptyState";
 import { shortMailDate } from "./format";
 
 export const reminderFor = (mail: RendererMail, reminders: ReplyReminder[]) => reminders.find(({ source }) =>
   mail.accountId === source.accountId && (mail.id === source.id || (mail.messageId && mail.messageId === source.messageId)));
+
+function reminderSource(item: ReplyReminder, messages: RendererMail[]) {
+  return messages.find(mail => mail.direction === "sent" && reminderFor(mail, [item]));
+}
+
+function ReminderSubject({ subject, source }: { subject?: string; source?: RendererMail }) {
+  const { on } = useContext(PrivacyContext);
+  if (!subject) return "(No subject)";
+  if (source) return <MailPrivacy mail={source}><Redact text={subject} /></MailPrivacy>;
+  return on ? <span className="address veiled locked" style={{ width: "8ch" }} role="img" aria-label="Hidden subject" /> : subject;
+}
 
 export function useReminderClock(reminders: ReplyReminder[] | undefined) {
   const [, tick] = useState(0);
@@ -64,11 +75,11 @@ export function WaitingView({ reminders, messages, accounts, loaded, now, onEdit
   const waiting = ordered.filter(item => !item.reply);
   const cleared = ordered.filter(item => item.reply).sort((a, b) => b.reply!.date - a.reply!.date);
   const render = (item: ReplyReminder) => {
-    const source = messages.find(mail => mail.direction === "sent" && reminderFor(mail, [item]));
+    const source = reminderSource(item, messages);
     return <li key={item.id} className="row card reply-reminder-row">
       <span className="reply-reminder-mark">{item.reply ? <Check size={16} /> : <Bell size={16} />}</span>
       <div className="row-text">
-        <span className="row-line"><strong><Redact text={item.subject || "(No subject)"} /></strong></span>
+        <span className="row-line"><strong><ReminderSubject subject={item.subject} source={source} /></strong></span>
         <ReminderStatus item={item} account={accounts.find(account => account.id === item.source.accountId)} now={now} />
       </div>
       <div className="reply-reminder-actions">
@@ -90,8 +101,8 @@ export function WaitingView({ reminders, messages, accounts, loaded, now, onEdit
   </section>;
 }
 
-export function ReplyReminderDialog({ item, mail, preferences, now, account, api, onClose, onChanged }: {
-  item?: ReplyReminder; mail?: RendererMail; preferences: ReplyReminderPreferences; now: number; account?: Account;
+export function ReplyReminderDialog({ item, mail, messages, preferences, now, account, api, onClose, onChanged }: {
+  item?: ReplyReminder; mail?: RendererMail; messages: RendererMail[]; preferences: ReplyReminderPreferences; now: number; account?: Account;
   api: Api; onClose: () => void; onChanged: () => Promise<unknown>;
 }) {
   const [at, setAt] = useState(() => item && item.dueAt > now ? item.dueAt : defaultReminderAt(now, preferences));
@@ -114,7 +125,8 @@ export function ReplyReminderDialog({ item, mail, preferences, now, account, api
   }
   return <Dialog title="Remind me if no reply" onClose={() => { if (!busy) onClose(); }}>
     <form className="settings-form reply-reminder-editor" onSubmit={event => { event.preventDefault(); void change(false); }}>
-      <p><strong><Redact text={(item?.subject ?? mail?.subject) || "(No subject)"} /></strong></p>
+      <p><strong><ReminderSubject subject={item?.subject ?? mail?.subject}
+        source={mail ?? (item && reminderSource(item, messages))} /></strong></p>
       {item && <ReminderStatus item={item} account={account} now={now} />}
       {!item?.reply && <ReminderTime at={at} after={now} preferences={preferences} onChange={setAt} />}
       {error && <p role="alert">{error}</p>}

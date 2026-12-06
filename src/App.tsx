@@ -2113,7 +2113,7 @@ export function App() {
           }}
         />}
         {reminderEditor && (editingReminder || reminderEditor.mail) && <ReplyReminderDialog
-          item={editingReminder} mail={reminderEditor.mail} preferences={reminderPreferences} now={reminderNow}
+          item={editingReminder} mail={reminderEditor.mail} messages={state.messages} preferences={reminderPreferences} now={reminderNow}
           account={state.accounts.find(account => account.id === (editingReminder?.source.accountId ?? reminderEditor.mail?.accountId))}
           api={api} onClose={() => setReminderEditor(undefined)}
           onChanged={() => reload().catch(() => setNotice("Reminder updated, but the list could not be refreshed."))} />}

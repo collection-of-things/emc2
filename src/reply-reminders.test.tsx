@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { defaultReminderAt, reminderDate } from "../shared/reply-reminders";
 import type { ReplyReminder } from "../shared/reply-reminders";
 import { WaitingView } from "./mail/ReplyReminders";
+import { PrivacyContext } from "./ui/Privacy";
+import type { Mail } from "../shared/types";
 
 test("weekday defaults preserve the configured local time and roll Saturday and Sunday to Monday", () => {
   const friday = new Date(2026, 2, 6, 23, 59);
@@ -30,4 +32,18 @@ test("Waiting distinguishes outstanding, due, and cleared reminders without clai
   assert.match(cleared, /Cleared by a reply from team@example.test/);
   assert.match(cleared, /class="button"[^>]*>[^]*Clear history entry<\/button>/);
   assert.doesNotMatch(cleared, /Due · No reply found/);
+});
+
+test("Waiting redacts names from the cached Sent message's recipients", () => {
+  const source: Mail = {
+    id: "sent", accountId: "imap", remoteId: "sent", date: 1, direction: "sent", sender: "Sender",
+    address: "sender@example.test", to: "Lavender Finch <client@example.test>", subject: "Review for Lavender Finch",
+    preview: "", body: "", unread: false, category: "important", relevance: 2, reason: "", archived: false, snoozedUntil: null,
+  };
+  const item: ReplyReminder = { id: "one", subject: source.subject, source, dueAt: 4000 };
+  const output = renderToStaticMarkup(<PrivacyContext.Provider value={{ on: true, revealed: new Set(), toggle() {} }}>
+    <WaitingView reminders={[item]} messages={[source]} accounts={[]} loaded now={4000} onEdit={() => {}} onOpen={() => {}} />
+  </PrivacyContext.Provider>);
+  assert.match(output, /Review for/);
+  assert.doesNotMatch(output, /Lavender|Finch/);
 });
