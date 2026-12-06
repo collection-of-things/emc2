@@ -4,11 +4,11 @@ import { simpleParser } from "mailparser";
 import { z } from "zod";
 import { imapFolderBrowseLimit, imapFolderLimit, type ImapFolder, type ImapFolderBrowse, type ImapFolderList, type ImapFolderRole, type Mail } from "../shared/types.js";
 import { account, all, get, mailSummaryChanges, put, putBatch, remove, type StoredAccount } from "./store.js";
-import { imap, imapFetch, imapOperation, parse, syncOperation, type Incoming } from "./providers.js";
+import { imap, imapFetch, imapOperation, parse, recoverImapMetadata, syncOperation, type Incoming } from "./providers.js";
 import { findMail, runMailWork, trackMailWork } from "./mail-actions.js";
 import { sameImapAccount } from "./imap-watch.js";
 import { sortMail } from "./sorting.js";
-import { imapSourceQuery } from "./mime-limits.js";
+import { imapSourceQuery, rawMailLimit } from "./mime-limits.js";
 
 const roleFlags: Record<string, ImapFolderRole> = {
   "\\archive": "archive", "\\all": "all", "\\sent": "sent", "\\drafts": "drafts",
@@ -84,7 +84,10 @@ export async function listImapFolders(accountId: string, signal?: AbortSignal): 
   return { accountId: a.id, folders, limit: imapFolderLimit, complete };
 }
 
-type Cached = Pick<Mail, "id" | "remoteId" | "messageId" | "mailbox">;
+type Cached = Pick<Mail, "id" | "remoteId" | "messageId" | "mailbox" | "archived" | "direction">;
+// An Inbox email another client filed away is archived by Inbox sync without
+// a folder; finding it in a folder records where it went.
+const unfiled = (mail: Cached) => mail.archived && !mail.mailbox && mail.direction !== "sent" && /^\d+:[1-9]\d*$/.test(mail.remoteId);
 // EXAMINE, ENVELOPE and BODY.PEEK leave flags unchanged.
 export async function fetchImapFolder(a: StoredAccount, path: string, cached: Cached[], signal?: AbortSignal) {
   return withImap(a, async (client) => {
@@ -103,32 +106,49 @@ export async function fetchImapFolder(a: StoredAccount, path: string, cached: Ca
       const current = cached.filter((mail) => mail.mailbox?.path !== path || mail.mailbox.uidValidity === validity);
       const ids = new Set(current.flatMap((mail) => [mail.id, `${a.id}:${mail.remoteId}`]));
       const bound = new Set(current.flatMap((mail) => mail.mailbox ? [`${mail.mailbox.path}\n${mail.mailbox.uidValidity}\n${mail.mailbox.uid}`] : []));
-      const messageIds = new Set(current.flatMap((mail) => mail.messageId ? [mail.messageId] : []));
+      const byMessageId = new Map(current.flatMap((mail) => mail.messageId ? [[mail.messageId, mail] as const] : []));
+      const mailbox = (uid: number) => ({ path, uidValidity: validity, uid });
       const present: number[] = [];
       const wanted: number[] = [];
+      const oversized = new Set<number>();
+      const rebind: { id: string; uid: number }[] = [];
       let elsewhere = 0;
       signal?.throwIfAborted();
-      if (exists) for await (const item of imapFetch(client, `${Math.max(1, exists - imapFolderBrowseLimit + 1)}:*`, { uid: true, envelope: true })) {
+      if (exists) for await (const item of imapFetch(client, `${Math.max(1, exists - imapFolderBrowseLimit + 1)}:*`, { uid: true, envelope: true, size: true })) {
         if (!validUid(item.uid) || present.includes(item.uid) || present.length >= imapFolderBrowseLimit)
           throw new Error("This folder changed while it was read. Try again.");
         present.push(item.uid);
         const messageId = item.envelope?.messageId;
         if (ids.has(`${a.id}:${remoteId(item.uid)}`) || bound.has(`${path}\n${validity}\n${item.uid}`)) continue;
-        if (messageId && messageIds.has(messageId)) { elsewhere++; continue; }
-        if (messageId) messageIds.add(messageId);
-        wanted.push(item.uid);
+        const copy = messageId ? byMessageId.get(messageId) : undefined;
+        if (copy && unfiled(copy)) {
+          rebind.push({ id: copy.id, uid: item.uid });
+          byMessageId.set(messageId!, { ...copy, mailbox: mailbox(item.uid) });
+        } else if (copy) elsewhere++;
+        else wanted.push(item.uid);
+        if (copy) continue;
+        if (messageId) byMessageId.set(messageId, { id: "", remoteId: remoteId(item.uid), messageId, archived: true, mailbox: mailbox(item.uid) });
+        if ((item.size || 0) > rawMailLimit) oversized.add(item.uid);
       }
       const messages: Incoming[] = [];
-      for (let offset = 0; offset < wanted.length; offset += 10) {
+      // Oversized emails keep their headers and attachment list, as in Inbox sync.
+      for (const uid of oversized) {
         signal?.throwIfAborted();
-        const chunk = wanted.slice(offset, offset + 10);
+        const metadata = await imapOperation(client, () => client.fetchOne(String(uid), { uid: true, envelope: true, bodyStructure: true, flags: true }, { uid: true }));
+        if (!metadata || metadata.uid !== uid) throw new Error("Email source or identity is unavailable.");
+        messages.push({ ...await recoverImapMetadata(a, remoteId(uid), metadata), mailbox: mailbox(uid) });
+      }
+      const ordinary = wanted.filter((uid) => !oversized.has(uid));
+      for (let offset = 0; offset < ordinary.length; offset += 10) {
+        signal?.throwIfAborted();
+        const chunk = ordinary.slice(offset, offset + 10);
         for await (const item of imapFetch(client, chunk.join(","), { uid: true, source: imapSourceQuery, flags: true }, { uid: true })) {
           if (!item.source || !item.flags || !chunk.includes(item.uid)) throw new Error("Email source or identity is unavailable.");
           const parsed = await syncOperation(a.provider, "parse", () => parse(a, remoteId(item.uid), item.source!, !item.flags!.has("\\Seen")));
-          messages.push({ ...parsed, mailbox: { path, uidValidity: validity, uid: item.uid } });
+          messages.push({ ...parsed, mailbox: mailbox(item.uid) });
         }
       }
-      return { total: exists, validity, present, messages, elsewhere };
+      return { total: exists, validity, present, messages, rebind, elsewhere };
     } finally { lock.release(); }
   }, signal);
 }
@@ -154,7 +174,14 @@ export async function browseImapFolder({ accountId, path, signal }: { accountId:
       ...mail, ...sortMail(mail, rules), archived: true, snoozedUntil: null,
     }]);
     putBatch("mail", fresh);
-    return { imported: fresh.length, removed: stale.length };
+    let filed = 0;
+    for (const { id, uid } of found.rebind) {
+      const latest = get("mail", id);
+      if (!latest || latest.accountId !== a.id || !unfiled(latest)) continue;
+      put("mail", id, { ...latest, mailbox: { path, uidValidity: found.validity, uid } });
+      filed++;
+    }
+    return { imported: fresh.length + filed, removed: stale.length };
   });
   return { accountId: a.id, path, limit: imapFolderBrowseLimit, total: found.total, examined: found.present.length,
     imported, elsewhere: found.elsewhere, removed, complete };
@@ -202,8 +229,9 @@ export async function moveImapMail(a: StoredAccount, m: Mail, destination: strin
   }, undefined, () => confirmed);
 }
 
-// A confirmed move rebinds the cached email to its destination. Without the
-// new identifiers the cached copy is removed; opening the folder imports it.
+// A confirmed move rebinds the cached email to its destination folder. Without
+// the new identifiers, or when it went to Inbox, the cached copy is removed and
+// the next browse or Inbox sync imports it.
 export function moveMessage(id: string, destination: string, beforeExecution?: () => void) {
   return runMailWork(async () => {
     beforeExecution?.();
@@ -212,11 +240,10 @@ export function moveMessage(id: string, destination: string, beforeExecution?: (
     const identity = await moveImapMail(a, m, destination);
     const latest = get("mail", id);
     if (!latest) return { moved: true, mail: undefined };
-    if (!identity) { remove("mail", id); return { moved: true, mail: undefined }; }
-    const updated: Mail = isInbox(identity.path)
-      ? { ...latest, remoteId: `${identity.uidValidity}:${identity.uid}`, mailbox: undefined, archived: false,
-        labelIds: latest.labelIds && [...new Set([...latest.labelIds, "INBOX"])] }
-      : { ...latest, mailbox: identity, archived: true, labelIds: latest.labelIds?.filter((label) => label !== "INBOX") };
+    // Inbox sync keys mail and attachment IDs by the Inbox UID, so an email
+    // moved to Inbox is imported again there instead of being renamed here.
+    if (!identity || isInbox(identity.path)) { remove("mail", id); return { moved: true, mail: undefined }; }
+    const updated: Mail = { ...latest, mailbox: identity, archived: true, labelIds: latest.labelIds?.filter((label) => label !== "INBOX") };
     put("mail", id, updated);
     return { moved: true, mail: updated };
   });

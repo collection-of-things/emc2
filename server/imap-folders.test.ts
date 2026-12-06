@@ -13,7 +13,7 @@ process.env.MAIL_DATA_KEY = Buffer.alloc(32, 61).toString("base64");
 const { all, get, put, remove } = await import("./store.js");
 const { browseImapFolder, imapFolders, listImapFolders, moveMessage } = await import("./imap-folders.js");
 
-type Box = { flags: string[]; validity: number; uidNext: number; readOnly?: boolean; messages: { uid: number; messageId: string; seen: boolean }[] };
+type Box = { flags: string[]; validity: number; uidNext: number; readOnly?: boolean; messages: { uid: number; messageId: string; seen: boolean; size?: number }[] };
 type Server = { boxes: Record<string, Box>; capabilities: string[]; moves: [string, string][]; failMove?: boolean; failLogout?: boolean; locks: [string, unknown][] };
 
 const account = { id: "i", email: "me@example.test", provider: "imap" as const, credentials: { imapHost: "imap.example.test", password: "synthetic-password" } };
@@ -43,12 +43,14 @@ function serve(t: TestContext, server: Server) {
     const messages = current(this).messages;
     const chosen = options?.uid ? range.split(",").map((uid) => messages.find((m) => m.uid === Number(uid))!).filter(Boolean)
       : messages.slice(Number(range.split(":")[0]) - 1);
-    for (const m of chosen) yield query.envelope ? { seq: 0, uid: m.uid, envelope: { messageId: m.messageId } }
+    for (const m of chosen) yield query.envelope ? { seq: 0, uid: m.uid, size: m.size ?? 200, envelope: { messageId: m.messageId } }
       : { seq: 0, uid: m.uid, flags: new Set(m.seen ? ["\\Seen"] : []), source: source(m.messageId) };
   });
   t.mock.method(ImapFlow.prototype, "fetchOne", async function (this: ImapFlow, uid: string) {
     const m = current(this).messages.find((item) => item.uid === Number(uid));
-    return m && { seq: 0, uid: m.uid, headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`) };
+    return m && { seq: 0, uid: m.uid, headers: Buffer.from(`Message-ID: ${m.messageId}\r\n\r\n`), flags: new Set(["\\Seen"]),
+      envelope: { messageId: m.messageId, subject: "Large synthetic", from: [{ name: "Sender", address: "sender@example.test" }], to: [{ address: "me@example.test" }] },
+      bodyStructure: { type: "multipart/mixed", childNodes: [{ part: "2", type: "application/octet-stream", size: 12_000_000, encoding: "base64", dispositionParameters: { filename: "big.bin" } }] } };
   });
   t.mock.method(ImapFlow.prototype, "messageMove", async function (this: ImapFlow, uid: string, destination: string) {
     if (server.failMove) return false;
@@ -155,10 +157,10 @@ test("a confirmed move rebinds the cached email and a later browse keeps one cop
   assert.deepEqual(folderCopies("Kunden/Projekte"), ["<m1@example.test>", "<old@example.test>"]);
   assert.deepEqual(folderCopies("Privat/Projekte"), [], "the folder with the same name is a different destination");
 
-  // Moving back to Inbox restores the Inbox identity the next Inbox sync uses.
-  const back = await moveMessage("i:1:1", "INBOX");
-  assert.deepEqual([back.mail?.remoteId, back.mail?.mailbox, back.mail?.archived], ["1:2", undefined, false]);
+  // Inbox sync keys mail by its Inbox UID, so moving back leaves the import to it.
+  assert.deepEqual(await moveMessage("i:1:1", "INBOX"), { moved: true, mail: undefined });
   assert.deepEqual(server.moves.at(-1), ["Kunden/Projekte", "INBOX"]);
+  assert.equal(get("mail", "i:1:1"), undefined);
 });
 
 test("failed, unsafe and uncertain moves report the outcome and keep the cached email", async (t) => {
@@ -212,4 +214,25 @@ test("a move confirmed without new identifiers drops the stale copy and the dest
 test("Gmail API accounts have labels, not folders", async () => {
   put("account", "g", { id: "g", email: "me@example.test", provider: "gmail", credentials: { refreshToken: "synthetic-token" } });
   await assert.rejects(listImapFolders("g"), /use labels/);
+});
+
+test("browsing records where another client filed an Inbox email instead of skipping it", async (t) => {
+  const server = reset({ INBOX: box(1, []), Projects: box(5, ["m1", "m1"]) });
+  serve(t, server);
+  // Inbox sync archived the email without knowing its new folder.
+  put("mail", "i:1:1", { ...inboxMail(1, "m1"), archived: true, pinned: true });
+  const result = await browseImapFolder({ accountId: "i", path: "Projects", signal: controller() });
+  assert.deepEqual([result.imported, result.elsewhere], [1, 1]);
+  assert.deepEqual([get("mail", "i:1:1")!.mailbox, get("mail", "i:1:1")!.pinned], [{ path: "Projects", uidValidity: "5", uid: 1 }, true]);
+  assert.deepEqual(folderCopies("Projects"), ["<m1@example.test>"]);
+});
+
+test("an oversized email is imported from its metadata without blocking the folder", async (t) => {
+  const server = reset({ INBOX: box(1, []), Projects: box(5, ["small", "large"]) });
+  server.boxes.Projects.messages[1].size = 9 * 1024 * 1024;
+  serve(t, server);
+  const result = await browseImapFolder({ accountId: "i", path: "Projects", signal: controller() });
+  assert.deepEqual([result.imported, result.complete], [2, true]);
+  const large = all("mail").find((mail) => mail.messageId === "<large@example.test>")!;
+  assert.deepEqual([large.mailbox, large.attachments?.map((file) => file.filename)], [{ path: "Projects", uidValidity: "5", uid: 2 }, ["big.bin"]]);
 });
