@@ -50,6 +50,6 @@ export function ProviderSearch({ api, query, account, accountName, blocked, visi
   if (state?.phase === "done") return <Notice text={providerSearchCoverage(state.result)} kind="info" />;
   if (state?.phase === "failed") return <Notice text={state.message} />;
   if (!account) return <span> · Choose an account to search older mail.</span>;
-  if (account.provider !== "gmail" && imapAttachmentOnly(query)) return <p className="note" role="status">IMAP can’t search attachments alone. Add a word, sender, subject or date to search older mail.</p>;
+  if (account.provider !== "gmail" && imapAttachmentOnly(query)) return <p className="search-note" role="status">IMAP can’t search attachments alone. Add a word, sender, subject or date to search older mail.</p>;
   return <>{" · "}<button type="button" disabled={blocked} title={`Search the account provider for up to ${providerSearchLimit} older matches`} onClick={start}>Search older mail in {accountName}</button></>;
 }
