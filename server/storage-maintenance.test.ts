@@ -428,13 +428,16 @@ test("automatic cleanup can remove zero-freelist orphans without vacuum and pers
       s.put('draft','d',{id:'d',accountId:'a',revision:7,sendUnknown:true,attachments:[]});
       s.put('calendarEvent','e',{id:'e',revision:2}); s.put('project','p',{id:'p'});
       s.put('config','connection',{GOOGLE_CLIENT_ID:'synthetic'});
+      s.put('notificationPolicy','a',{mode:'off',quietHours:null,senders:[],threads:[]});
       s.put('attachment','orphan',{accountId:'a',content:'Yg=='});
       s.compactStore({isDrained:()=>true});
       assert.equal(s.storageStats().freePages,0);
       const before=raw.prepare("SELECT * FROM records WHERE id!='orphan' ORDER BY kind,id").all();
       const key=readFileSync(process.env.MAIL_DATA_DIR+'/key');
       const result=s.compactStore({cleanupOrphans:true,vacuum:'if-needed',inventoryAt:123456,isDrained:()=>true});
+      assert.equal(result.cleanupSkipped,undefined);
       assert.equal(result.vacuumed,false); assert.equal(result.removedAttachments,1);
+      assert.equal(s.get('notificationPolicy','a').mode,'off');
       assert.deepEqual(raw.prepare("SELECT * FROM records WHERE kind!='maintenance' ORDER BY kind,id").all(),before);
       assert.deepEqual(readFileSync(process.env.MAIL_DATA_DIR+'/key'),key);
       assert.equal(s.get('draft','d').revision,7); assert.equal(s.get('draft','d').sendUnknown,true);
