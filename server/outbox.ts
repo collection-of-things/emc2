@@ -151,15 +151,17 @@ export class Outbox {
     const date = this.now();
     const reminderAt = entry.draft.replyReminderAt;
     const messageId = reminderAt === undefined ? undefined : `<${entry.id}@emc2.local>`;
+    let reminderMessageId = get("account", entry.accountId)?.provider === "microsoft" ? undefined : messageId;
     try {
       const result = await this.deliver(entry.payload, undefined, messageId);
+      reminderMessageId = result.messageId ?? reminderMessageId;
       state = "sent"; warning = result.warning;
     } catch (error) { state = rejectedBeforeAcceptance(error) ? "failed" : "unknown"; }
     transaction(() => {
       if (state === "sent") {
         if (reminderAt !== undefined && get("account", entry.accountId)) {
           try {
-            upsertReminder({ id, accountId: entry.accountId, date, messageId,
+            upsertReminder({ id, accountId: entry.accountId, date, messageId: reminderMessageId,
               threadId: entry.payload.threadId, inReplyTo: entry.payload.inReplyTo, references: entry.payload.references },
             entry.payload.subject, reminderAt, id);
           } catch {

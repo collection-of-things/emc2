@@ -6,8 +6,9 @@ Keep no-reply reminders separate from Snooze and tracked work. A reminder is
 local to a sent message's account and never moves mail or sends a follow-up.
 The composer saves the deadline with the draft; the outbox creates the
 reminder only when delivery is acknowledged, including Sent-copy warnings.
-Use a generated Message-ID on these sends so a reply can be matched even
-before the provider's Sent copy is imported.
+Use a generated Message-ID on Gmail and SMTP sends so a reply can be matched
+before the provider's Sent copy is imported. Outlook can replace that header;
+send an identified Graph draft and use its provider-assigned Message-ID instead.
 
 Check only known, account-scoped conversation evidence. Gmail's thread ID or
 linked Message-ID headers can qualify a later received message. An unrelated

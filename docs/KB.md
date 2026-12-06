@@ -1772,7 +1772,8 @@ Snooze confirms the selected local return date and time. Return to inbox, Archiv
 
 Use **Remind me if no reply** while composing or in the Sent reader. Compose
 keeps the date with the saved draft, but only an acknowledged send activates
-the reminder. In **Waiting**, open the cached Sent message to write a
+the reminder. For Outlook, Graph assigns the Message-ID used to match replies.
+In **Waiting**, open the cached Sent message to write a
 follow-up or edit or cancel the reminder. Due dates and clearing evidence are
 local and survive restarting. **Settings → Follow-up reminders** sets the
 default time for new reminders and optionally rolls weekend dates to Monday.

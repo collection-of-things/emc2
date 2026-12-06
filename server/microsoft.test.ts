@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Server } from "node:http";
+import { Readable } from "node:stream";
 import type { Mail } from "../shared/types.js";
 import type { StoredAccount } from "./store.js";
 
@@ -21,6 +22,8 @@ const { providers, SyncError } = await import("./providers.js");
 const { Outbox } = await import("./outbox.js");
 const { all, get, put, remove } = await import("./store.js");
 const { startServer } = await import("./index.js");
+const { storeAttachmentBytes } = await import("./attachment-bytes.js");
+const { replyReminders } = await import("./reply-reminders.js");
 
 let server: Server;
 let baseUrl: string;
@@ -613,4 +616,82 @@ test("Microsoft Fetch Sent and search fall back to Graph metadata when a message
   } finally {
     remove("account", acc.id);
   }
+});
+
+test("Microsoft replies to new outbox mail clear reminders before the Sent copy is cached", async t => {
+  for (const withAttachment of [false, true]) await t.test(withAttachment ? "referenced attachment" : "no attachments", async t => {
+    const now = Date.now();
+    const acc: StoredAccount = {
+      id: "ms-acc-reminder", email: "sender@contoso.test", provider: "microsoft",
+      credentials: { accessToken: "token-reminder", accessTokenExpiresAt: now + 3600_000, tenantId: "common" },
+    };
+    const previousFetch = microsoftApi.fetch;
+    const draftId = randomUUID();
+    const replyId = `${acc.id}:reply`;
+    put("account", acc.id, acc);
+    t.after(() => {
+      microsoftApi.fetch = previousFetch;
+      remove("mail", replyId);
+      remove("draft", draftId);
+      remove("account", acc.id);
+    });
+    const recipient = "recipient@example.test";
+    const payload = {
+      accountId: acc.id, to: [recipient], subject: "New conversation", body: "Synthetic message",
+      ...(withAttachment ? { attachments: [await storeAttachmentBytes(acc.id, "note.txt", "text/plain",
+        Readable.from([Buffer.from("Synthetic attachment")]), new AbortController().signal)] } : {}),
+    };
+    let sentMessageId: string | undefined;
+    const draftMessageId = "<graph-draft@example.test>";
+    const graphDraftPath = "/v1.0/me/messages/immutable%2Fgraph";
+    let submissions = 0;
+    const replyDate = now + 10_000;
+    microsoftApi.fetch = async (url, init) => {
+      if (url.endsWith("/v1.0/me/sendMail")) {
+        submissions++;
+        const mime = Buffer.from(String(init?.body), "base64").toString("utf8");
+        sentMessageId = /^Message-ID: (<[^>]+>)\r?$/im.exec(mime)?.[1];
+        return new Response(null, { status: 202 });
+      }
+      if (url.endsWith("/v1.0/me/messages") || url.includes(graphDraftPath)) {
+        assert.equal((init?.headers as Record<string, string>)?.Prefer, 'IdType="ImmutableId"');
+        if (url.endsWith("/v1.0/me/messages")) {
+          assert.equal(init?.method, "POST");
+          const mime = Buffer.from(String(init?.body), "base64").toString("utf8");
+          assert.match(mime, /Subject: New conversation/);
+          assert.equal(mime.includes('filename=note.txt'), withAttachment);
+          return jsonResponse({ id: "immutable/graph", internetMessageId: draftMessageId }, 201);
+        }
+        if (url.endsWith(`${graphDraftPath}/send`)) {
+          assert.equal(init?.method, "POST");
+          submissions++;
+          sentMessageId = withAttachment ? draftMessageId : "<graph-sent@example.test>";
+          return new Response(null, { status: 202 });
+        }
+        assert.equal(init?.method, "GET");
+        assert.equal(submissions, 1);
+        return withAttachment ? jsonResponse({}, 404) : jsonResponse({ isDraft: false, internetMessageId: sentMessageId });
+      }
+      if (url.includes("/mailFolders/inbox/messages")) return jsonResponse({ value: [{
+        id: "reply", conversationId: "new-graph-conversation", receivedDateTime: new Date(replyDate).toISOString(),
+      }] });
+      if (url.endsWith("/messages/reply/$value")) return new Response(
+        `In-Reply-To: ${sentMessageId}\r\n` + rawMime(recipient, acc.email, "Re: New conversation", "Synthetic reply", "ms-reply")
+          .replace(/^Date: .*$/m, `Date: ${new Date(replyDate).toUTCString()}`),
+      );
+      return jsonResponse({}, 404);
+    };
+    put("draft", draftId, { ...payload, id: draftId, revision: 1, updatedAt: now, sendUnknown: false, replyReminderAt: now + 60_000 });
+    const box = new Outbox(() => {}, () => now);
+    const entry = box.enqueue({ sourceDraftId: draftId, sourceRevision: 1, payload });
+    t.after(() => { remove("outbox", entry.id); remove("replyReminder", entry.id); });
+    await box.submit(entry.id);
+    assert.equal(get("outbox", entry.id)?.state, "sent");
+    assert.equal(submissions, 1);
+    assert.ok(sentMessageId);
+    const [reply] = await providers.microsoft.list(acc, new Map());
+    assert.equal(reply.inReplyTo, sentMessageId);
+    put("mail", reply.id, { ...reply, category: "important", relevance: 2, reason: "", archived: false, snoozedUntil: null });
+    assert.equal((await replyReminders()).find(item => item.id === entry.id)?.reply?.id, replyId);
+  });
 });
