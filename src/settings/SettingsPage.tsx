@@ -190,7 +190,7 @@ export function SettingsPage({
                 <strong>
                   {accountLabel(a, index, privacy, state.accounts)}
                 </strong>
-                <span className={a.error || a.syncFailure || a.syncWarning ? "attention" : undefined}>
+                <span className={a.error || a.syncFailure || a.syncWarning ? "attention" : undefined} title={accountStatus(a)}>
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>

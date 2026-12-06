@@ -561,7 +561,9 @@
 .settings .theme-choices button:hover:not(:disabled):not(.active) { background: var(--hover); }
 .settings .theme-choices button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-soft-ink); }
 .settings .theme-preview { height: 46px; }
-.settings .account-row strong { flex: 1 1 110px; }
+.settings .account-row strong { flex: 0 1 auto; }
+.settings .account-row > span:not(.provider-icon) { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.settings .account-row .link { flex: 0 0 auto; }
 .settings-section-heading + section > h2:first-child,
 .compose-settings > h2:first-child { margin-top: 0; }
 .settings .compose-settings-actions { gap: 8px; }
