@@ -402,15 +402,24 @@ export function likelyTrackingImage(src: string, attributes?: Record<string, str
 
 export function trackingImageSources(html: string | null): Set<string> {
   const sources = new Set<string>();
-  if (html && boundedMailHtml(html)) new Parser({
-    onopentag(tag, attributes) {
-      if (tag !== "img") return;
-      const src = imageSource(attributes.src || "");
-      if (src && likelyTrackingImage(src, attributes)) sources.add(src);
-    },
-  }).end(html);
+  if (html && boundedMailHtml(html)) visitMailImages(html, attributes => {
+    const src = imageSource(attributes.src || "");
+    if (src && likelyTrackingImage(src, attributes)) sources.add(src);
+  });
   return sources;
 }
+
+export function visitMailImages(html: string, visit: (attributes: Record<string, string>) => void): void {
+  let droppedDepth = 0;
+  new Parser({
+    onopentag(tag, attributes) {
+      if (droppedDepth || droppedTags.has(tag)) droppedDepth++;
+      else if (tag === "img") visit(attributes);
+    },
+    onclosetag() { if (droppedDepth) droppedDepth--; },
+  }, { decodeEntities: true }).end(html);
+}
+
 // A border shorthand in any word order, as Gmail writes `1px #ccc solid`. The
 // result is always `width style color`, so the renderer can swap the color.
 function border(value: string): string | null {

@@ -11,6 +11,16 @@ import { imageSource, type MailImage } from "../shared/types";
 
 const image: MailImage = { src: "https://images.example.com/photo.png", alt: "Photo for alice@example.com" };
 
+test("discarded tiny copies cannot block an ordinary image in the reader", () => {
+  const html = `<form><div><img src="${image.src}" width="1" height="1"></div></form>
+    <p>Newsletter</p><img src="${image.src}" width="240" height="120" alt="Photo">`;
+  const markup = renderToStaticMarkup(<ReaderContent mail={{ id: "duplicate", html, attachments: [] }}
+    loadImages={async () => ({ images: [] })} />);
+  const { document } = new JSDOM(markup).window;
+  assert.deepEqual([...document.querySelectorAll("img")].map((img) => img.alt), ["Photo"]);
+  assert.doesNotMatch(document.body.textContent!, /likely tracking images blocked/i);
+});
+
 test("only a deliberate, message-local reveal exposes likely trackers to the image loader", async (t) => {
   const dom = new JSDOM("<!doctype html><div id='root'></div>");
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };

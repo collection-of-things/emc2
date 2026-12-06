@@ -57,6 +57,12 @@ test("MIME metadata retains tracking evidence when the HTML body exceeds the rea
   assert.deepEqual(parsed.images, [photo, { src: pixel, alt: "", likelyTracking: true }]);
 });
 
+test("discarded image copies cannot mark visible image metadata as tracking", async () => {
+  const discarded = '<form><div><img src="https://images.example.com/photo.png?x=1&amp;y=2" width="1" height="1"></div></form>';
+  const parsed = await parse(account, "abc", source(discarded + html), true);
+  assert.deepEqual(parsed.images, [photo]);
+});
+
 test("Gmail skips cached bodies and loads exactly one stable ID on demand, including archives", async (t) => {
   const requests: object[] = [];
   t.mock.method(google as unknown as { gmail: () => unknown }, "gmail", () => ({ users: { messages: {
