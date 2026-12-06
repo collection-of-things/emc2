@@ -666,7 +666,7 @@ impl Inbox {
             || controls.relevance > 0
             || controls.sort != Sort::Newest;
         let title = div()
-            .max_w(px(104.))
+            .max_w(px(theme::HEADER_TITLE_WIDTH))
             .flex_none()
             .whitespace_nowrap()
             .text_ellipsis()

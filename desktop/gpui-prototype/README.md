@@ -88,7 +88,7 @@ outer edges (1px border plus 7px padding), with a 4px radius derived as
 Buttons and search fields retain their original 10px corners; primary
 actions retain 12px corners. Dialogs and the composer retain their original
 20px corners and 16px padding. These controls do not inherit mail-pane geometry.
-Search is centred in the header, 180px to 480px wide. Rail headings are
+Search is centred on the window, 180px to 480px wide. Rail headings are
 uppercase brand labels, accounts use small category dots, zero counts are
 hidden and the footer shows one sync line
 ([ADR 0169](../../docs/adr/0169-gpui-centred-search-brand-rail.md)).

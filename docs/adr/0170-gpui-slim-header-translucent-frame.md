@@ -2,14 +2,15 @@
 
 ## Status
 
-Accepted. Refines only the header height and window background after
-ADR 0169.
+Accepted. Refines the header height, search centring and window background
+after ADR 0169.
 
 ## Context
 
 The owner found the header taller than it needs to be and asked for the
 freed space to go to the reader. They also asked for a translucent window
-background, which GPUI can request from the platform.
+background, which GPUI can request from the platform. Search was centred
+over the area right of the sidebar, so it read as off centre in the window.
 
 ## Decision
 
@@ -17,6 +18,12 @@ background, which GPUI can request from the platform.
   controls 30px; the brand lockup and Windows caption buttons follow the
   header height. The freed height goes to the mail list and reader; the
   reader's 620px text column is unchanged.
+- Search centres on the whole window. The title side's basis is the
+  trailing side's minus the 228px sidebar, and both grow together. The
+  trailing side reserves at least the 104px title plus the sidebar, so search
+  stays centred down to the 900px minimum width on Linux; on Windows the
+  caption buttons widen the trailing side, and below about 1016px the title
+  side shrinks to the title and search moves off centre.
 - On Windows the window requests GPUI's blurred background (acrylic blur
   behind the window). The frame around the mail pane (sidebar, header and the
   8px gap) is the Lumen frame colour at 80% opacity, so the desktop shows
