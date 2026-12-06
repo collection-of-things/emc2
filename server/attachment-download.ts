@@ -99,12 +99,16 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
       `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}/attachments?$select=id,name,size&$top=128`,
       { signal },
     );
-    const matches = (list.value || []).filter(
+    let matches = (list.value || []).filter(
       (att) =>
         att.id &&
         att.name?.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 255) === file.filename &&
         (!file.remotePart || att.id === file.remotePart),
     );
+    if (matches.length > 1 && !file.sizeIsEstimate) {
+      const bySize = matches.filter((att) => att.size === file.size);
+      if (bySize.length === 1) matches = bySize;
+    }
     if (matches.length !== 1) throw new Error("Attachment part identity is ambiguous. Sync before downloading.");
     assertDownloadIdentity(a, mail);
     const bytes = await microsoftGraphRequest(
