@@ -15,25 +15,27 @@ const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const modes = { all: "All mail", attention: "Needs attention", off: "Off" } as const;
 const threadKey = (thread: AccountNotificationPolicy["threads"][number]) => `${thread.kind}:${thread.id}`;
 const senderEmail = z.email().max(254);
-type PolicySave = { pending?: AccountNotificationPolicy; done: Promise<AccountNotificationPolicy> };
+type PolicyPatch = Partial<AccountNotificationPolicy>;
+type PolicySave = { pending?: PolicyPatch; done: Promise<{ saved: AccountNotificationPolicy } | { failed: PolicyPatch }> };
 const policySaves = new WeakMap<Api, Map<string, PolicySave>>();
 
-function queuePolicySave(api: Api, endpoint: string, policy: AccountNotificationPolicy) {
+function queuePolicySave(api: Api, endpoint: string, patch: PolicyPatch) {
   let saves = policySaves.get(api);
   if (!saves) { saves = new Map(); policySaves.set(api, saves); }
   const active = saves.get(endpoint);
-  if (active) { active.pending = policy; return active.done; }
+  if (active) { active.pending = { ...active.pending, ...patch }; return active.done; }
   const save: PolicySave = { done: Promise.resolve().then(async () => {
-    let next = policy;
+    let next = patch;
     try {
       while (true) {
         try {
-          const saved = await api<AccountNotificationPolicy>(endpoint, "PUT", next);
-          if (!save.pending) return saved;
-        } catch (error) {
-          if (!save.pending) throw error;
+          const saved = await api<AccountNotificationPolicy>(endpoint, "PATCH", next);
+          if (!save.pending) return { saved };
+          next = save.pending;
+        } catch {
+          if (!save.pending) return { failed: next };
+          next = { ...next, ...save.pending };
         }
-        next = save.pending;
         save.pending = undefined;
       }
     } finally { saves.delete(endpoint); }
@@ -78,6 +80,7 @@ function AccountPolicyForm({ accountId, messages, api }: {
   const [saveStatus, setSaveStatus] = useState<"saved" | "error">();
   const [saving, setSaving] = useState(false);
   const latestSave = useRef(0);
+  const failedPatch = useRef<PolicyPatch>(null);
   const conversationId = useId();
   const senderId = useId();
   const [sender, setSender] = useState("");
@@ -85,7 +88,7 @@ function AccountPolicyForm({ accountId, messages, api }: {
   useEffect(() => {
     const abort = new AbortController();
     void (async () => {
-      await policySaves.get(api)?.get(endpoint)?.done.catch(() => {});
+      await policySaves.get(api)?.get(endpoint)?.done;
       if (abort.signal.aborted) return;
       try {
         const value = await api<AccountNotificationPolicy>(endpoint, "GET", undefined, abort.signal);
@@ -121,16 +124,21 @@ function AccountPolicyForm({ accountId, messages, api }: {
     ? <p className="note"><span role="alert">Could not load this account’s notification policy.</span>{" "}
       <button className="button" type="button" onClick={() => { setLoadError(false); setAttempt(value => value + 1); }}>Retry</button></p>
     : <p className="note" role="status">Loading account policy…</p>;
-  const save = async (next: AccountNotificationPolicy) => {
+  const save = async (patch: PolicyPatch) => {
     const revision = ++latestSave.current;
-    setPolicy(next); setSaveStatus(undefined); setSaving(true);
-    try {
-      const saved = await queuePolicySave(api, endpoint, next);
-      if (revision === latestSave.current) { setPolicy(saved); setSaveStatus("saved"); }
-    } catch { if (revision === latestSave.current) setSaveStatus("error"); }
-    finally { if (revision === latestSave.current) setSaving(false); }
+    setPolicy({ ...policy, ...patch }); setSaveStatus(undefined); setSaving(true);
+    const pending = { ...failedPatch.current, ...patch };
+    failedPatch.current = null;
+    const result = await queuePolicySave(api, endpoint, pending);
+    if (revision !== latestSave.current) return;
+    if ("saved" in result) {
+      setPolicy(result.saved); setSaveStatus("saved");
+    } else {
+      failedPatch.current = result.failed; setSaveStatus("error");
+    }
+    setSaving(false);
   };
-  const edit = (value: Partial<AccountNotificationPolicy>) => { void save({ ...policy, ...value }); };
+  const edit = (value: PolicyPatch) => { void save(value); };
   const quiet = hoursDraft ?? policy.quietHours;
   const hoursError = quiet && (!notificationTimePattern.test(quiet.start) || !notificationTimePattern.test(quiet.end)
     ? "Enter both quiet-hour times." : quiet.start === quiet.end ? "Choose different start and end times." : undefined);
@@ -212,6 +220,6 @@ function AccountPolicyForm({ accountId, messages, api }: {
     {saving && <p className="note" role="status">Saving policy…</p>}
     {saveStatus === "saved" && <p className="note" role="status">Policy saved.</p>}
     {saveStatus === "error" && <div className="settings-row"><span role="alert">Could not save this account’s policy. Your edits are still here.</span>
-      <button className="button" type="button" onClick={() => void save(policy)}>Retry</button></div>}
+      <button className="button" type="button" onClick={() => void save({})}>Retry</button></div>}
   </div>;
 }

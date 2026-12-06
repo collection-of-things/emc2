@@ -175,9 +175,11 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
     requests.push(url);
     const notificationAccount = /^\/api\/accounts\/([^/]+)\/notification-policy$/.exec(url)?.[1];
     if (notificationAccount) {
-      if (options?.method === "PUT") {
+      if (options?.method === "PATCH") {
         await policySaveWait;
-        notificationPolicies.set(notificationAccount, JSON.parse(String(options.body)));
+        notificationPolicies.set(notificationAccount, {
+          ...(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy), ...JSON.parse(String(options.body)),
+        });
       }
       return Response.json(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy);
     }
@@ -353,6 +355,7 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
     if (field.closest(".search")) await act(async () => { await new Promise(resolve => setTimeout(resolve, 135)); });
   };
   return { state, storage: dom.window.localStorage, window: dom.window, container, button, click, choose, openFilters, account, activeAccount, accountButtons, back, forward, open, mouse, key, input, mutations, requests, mailActions,
+    notificationPolicies,
     holdPolicySave: () => { policySaveWait = new Promise<void>(resolve => { releasePolicySave = resolve; }); },
     finishPolicySave: async () => { await act(async () => { releasePolicySave?.(); await policySaveWait; policySaveWait = undefined; }); },
     renames, failRename: (value: boolean) => { renameFails = value; },
@@ -1698,6 +1701,22 @@ test("quiet-hour changes keep Tab navigation available and persist after Escape"
     const times = [...app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]')];
     assert.deepEqual(times.map(input => input.value), ["21:30", "07:45"]);
   } finally { await app.finishPolicySave(); await app.close(); }
+});
+
+test("editing quiet hours does not undo Off saved from another window", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const mode = app.container.querySelector<HTMLSelectElement>('select[aria-label="New-mail policy"]')!;
+    const hours = app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!;
+    assert.equal(mode.value, "all");
+    app.notificationPolicies.set("a", { ...defaultNotificationPolicy, mode: "off" });
+    await app.click(hours);
+    assert.equal(app.notificationPolicies.get("a")?.mode, "off");
+    assert.ok(app.notificationPolicies.get("a")?.quietHours);
+    assert.equal(mode.value, "off");
+  } finally { await app.close(); }
 });
 
 test("notification settings save independent policies and hide private exceptions", async () => {

@@ -218,6 +218,11 @@ test("a background sync reports new unread mail once per run", async (t) => {
       assert.deepEqual(await saved.json(), persisted);
       assert.deepEqual(await (await fetch(`${origin}/api/accounts/b/notification-policy`, { headers })).json(), defaultNotificationPolicy);
       assert.equal((await update(second.id, { ...policy, mode: "off" })).status, 200);
+      const patched = await fetch(`${origin}/api/accounts/b/notification-policy`, {
+        method: "PATCH", headers: { ...headers, "X-CSRF-Token": csrf }, body: JSON.stringify({ quietHours: null }),
+      });
+      assert.equal(patched.status, 200);
+      assert.deepEqual(await patched.json(), { ...persisted, mode: "off", quietHours: null });
       assert.equal((await update(first.id, { ...policy, quietHours: { ...policy.quietHours, timeZone: "Not/AZone" } })).status, 400);
       const reopened = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
         'const store = await import("./server/store.ts"); console.log(JSON.stringify(store.get("notificationPolicy","a"))); store.closeStore();'],

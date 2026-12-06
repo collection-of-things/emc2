@@ -158,7 +158,7 @@ app.use("/api", (req, res, next) => {
     req.path !== "/mcp" &&
     req.path !== "/storage/compact" &&
     req.path !== "/privacy-words" &&
-    !(req.method === "PUT" && /^\/accounts\/[^/]+\/notification-policy\/?$/.test(req.path)) &&
+    !(["PUT", "PATCH"].includes(req.method) && /^\/accounts\/[^/]+\/notification-policy\/?$/.test(req.path)) &&
     !(req.method === "PATCH" && /^\/accounts\/[^/]+$/.test(req.path)) &&
     !(req.method === "PATCH" && /^\/messages\/[^/]+$/.test(req.path) && ["read", "pin", "unpin"].includes(req.body?.action)) &&
     !(req.method === "PATCH" && /^\/commitments\/[^/]+$/.test(req.path) && req.body?.status === "done" &&
@@ -371,6 +371,14 @@ app.get("/api/accounts/:id/notification-policy", (req, res) => {
 app.put("/api/accounts/:id/notification-policy", (req, res) => {
   account(req.params.id);
   const policy = notificationPolicySchema.parse(req.body);
+  put("notificationPolicy", req.params.id, policy);
+  res.json(policy);
+});
+const notificationPolicyPatchSchema = notificationPolicySchema.partial();
+app.patch("/api/accounts/:id/notification-policy", (req, res) => {
+  account(req.params.id);
+  const patch = notificationPolicyPatchSchema.parse(req.body);
+  const policy = { ...(get("notificationPolicy", req.params.id) ?? defaultNotificationPolicy), ...patch };
   put("notificationPolicy", req.params.id, policy);
   res.json(policy);
 });
