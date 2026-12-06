@@ -38,7 +38,11 @@ test("provider search plan maps cached-search syntax and names device-only opera
     terms: [{ kind: "read", read: false }, { kind: "date", edge: "after", at: Date.UTC(2026, 2, 4) }],
     deviceOnly: [],
   });
-  for (const query of ["", "   ", "is:pinned account:a", 'body:"open', "is:starred", "before:2026-02-30"])
+  assert.deepEqual(providerSearchPlan('has:attachment -filename:"draft v2" filename:plan'), {
+    terms: [{ kind: "attachment", exclude: false }, { kind: "filename", value: "draft v2", exclude: true }, { kind: "filename", value: "plan", exclude: false }],
+    deviceOnly: [],
+  });
+  for (const query of ["", "   ", "is:pinned account:a", 'body:"open', "is:starred", "before:2026-02-30", "has:image"])
     assert.ok("error" in providerSearchPlan(query), query);
 });
 
@@ -52,7 +56,10 @@ test("Gmail search pages to the cap, imports only uncached matches and stops whe
   const lists: { q?: string | null; maxResults?: number | null; pageToken?: string | null }[] = [];
   const reads: string[] = [];
   let onRequest = () => {};
-  const raw = (id: string) => Buffer.from(`From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Report ${id}\r\nMessage-ID: <${id}@example.test>\r\n\r\nSynthetic body ${id}`).toString("base64url");
+  const head = (id: string) => `From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Report ${id}\r\nMessage-ID: <${id}@example.test>\r\n`;
+  const raw = (id: string) => Buffer.from(id.startsWith("file-")
+    ? `${head(id)}Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSynthetic body ${id}\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename="${id === "file-plan" ? "Q3 Plan.pdf" : "notes.pdf"}"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--b--\r\n`
+    : `${head(id)}\r\nSynthetic body ${id}`).toString("base64url");
   t.mock.method(google, "gmail", () => ({ users: { messages: {
     // The fixture serves at most 40 IDs a page, whatever the request allows.
     list: async (params: gmail_v1.Params$Resource$Users$Messages$List) => {
@@ -73,7 +80,8 @@ test("Gmail search pages to the cap, imports only uncached matches and stops whe
   await t.test("paging stops at the cap and leaves cached mail untouched", async () => {
     matches = Array.from({ length: 130 }, (_, i) => `m${i + 1}`);
     const result = await searchProviderMail({ accountId: "a", query: "subject:report -is:pinned", signal: new AbortController().signal });
-    assert.deepEqual(result, { accountId: "a", source: "gmail", limit: 100, examined: 100, imported: 99, complete: false, narrowed: ["is:pinned"] });
+    assert.deepEqual(result, { accountId: "a", source: "gmail", limit: 100, examined: 100, imported: 99, complete: false, narrowed: ["is:pinned"],
+      dates: { oldest: 1, newest: Date.UTC(2020, 0, 1) } });
     assert.deepEqual(lists, [
       { q: 'subject:"report"', maxResults: 100, pageToken: undefined },
       { q: 'subject:"report"', maxResults: 60, pageToken: "40" },
@@ -95,13 +103,25 @@ test("Gmail search pages to the cap, imports only uncached matches and stops whe
     matches = ["m1", "m2", "m200"];
     lists.length = reads.length = 0;
     const result = await searchProviderMail({ accountId: "a", query: '"report m200" body:synthetic', signal: new AbortController().signal });
-    assert.deepEqual(result, { accountId: "a", source: "gmail", limit: 100, examined: 3, imported: 1, complete: true, narrowed: ["body:"] });
+    assert.deepEqual(result, { accountId: "a", source: "gmail", limit: 100, examined: 3, imported: 1, complete: true, narrowed: ["body:"],
+      dates: { oldest: 1, newest: Date.UTC(2020, 0, 1) } });
     assert.deepEqual(lists.map((list) => list.q), ['"report m200" "synthetic"']);
     assert.deepEqual(reads, ["m200"]);
     matches = [];
     assert.deepEqual(await searchProviderMail({ accountId: "a", query: "to:nobody -after:2020-01-02 is:read", signal: new AbortController().signal }),
       { accountId: "a", source: "gmail", limit: 100, examined: 0, imported: 0, complete: true, narrowed: [] });
     assert.equal(lists.at(-1)!.q, `{to:"nobody" cc:"nobody"} before:${Date.UTC(2020, 0, 2) / 1000} is:read`);
+  });
+
+  await t.test("attachment filters reach Gmail search and imports are rechecked against attachment metadata", async () => {
+    matches = ["file-plan", "file-notes", "plain"];
+    lists.length = reads.length = 0;
+    const result = await searchProviderMail({ accountId: "a", query: "has:attachment filename:plan -filename:draft", signal: new AbortController().signal });
+    assert.deepEqual(lists.map((list) => list.q), ['has:attachment filename:"plan" -filename:"draft"']);
+    assert.deepEqual([result.examined, result.imported, result.complete, result.narrowed], [3, 3, true, []]);
+    assert.deepEqual(get("mail", "a:file-plan")!.attachments!.map((file) => file.filename), ["Q3 Plan.pdf"]);
+    const local = await searchMail("has:attachment filename:plan", [account]);
+    assert.deepEqual(local.matches.map((mail) => mail.id), ["a:file-plan"], "provider widening never shows non-matching attachments");
   });
 
   await t.test("cancelling stops further requests and imports nothing", async () => {
@@ -155,7 +175,7 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
     for (const uid of range.split(",").map(Number)) {
       const messageId = `<${box === "Sent" ? "sent" : "archive"}-${uid}@example.test>`;
       if (query.envelope) yield { seq: uid, uid, envelope: { messageId } };
-      else yield { seq: uid, uid, flags: new Set(uid === 6 ? [] : ["\\Seen"]), source: Buffer.from(`From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Invoice march ${uid}\r\nMessage-ID: ${messageId}\r\n\r\nSynthetic body`) };
+      else yield { seq: uid, uid, flags: new Set(uid === 6 ? [] : ["\\Seen"]), source: Buffer.from(`From: Sender <sender@example.test>\r\nTo: me@example.test\r\nSubject: Invoice march ${uid}\r\nDate: Tue, 03 Mar 2026 10:00:00 +0000\r\nMessage-ID: ${messageId}\r\n\r\nSynthetic body`) };
     }
   });
   for (const method of ["messageFlagsAdd", "messageFlagsRemove", "messageFlagsSet", "messageMove", "messageDelete"] as const)
@@ -164,7 +184,8 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
   await t.test("complete results import new matches with their mailbox identity", async () => {
     archive = { invoice: [5, 6, 7], march: [6, 7, 8] };
     const result = await searchProviderMail({ accountId: "i", query: "invoice march -is:pinned", signal: new AbortController().signal });
-    assert.deepEqual(result, { accountId: "i", source: "imap", limit: 100, examined: 3, imported: 2, complete: true, mailboxes: ["archive", "sent"], narrowed: ["is:pinned"] });
+    assert.deepEqual(result, { accountId: "i", source: "imap", limit: 100, examined: 3, imported: 2, complete: true, mailboxes: ["archive", "sent"], narrowed: ["is:pinned"],
+      dates: { oldest: 1, newest: Date.UTC(2026, 2, 3, 10) } }, "the cached match counts toward the date range");
     assert.deepEqual(locks, [["Old mail", { readOnly: true }], ["Sent", { readOnly: true }]]);
     assert.deepEqual(searches.map(([box, query]) => [box, query]), [["Old mail", { text: "invoice" }], ["Old mail", { text: "march" }], ["Sent", { text: "invoice" }], ["Sent", { text: "march" }]]);
     assert.deepEqual(fetches.map(([box, range, query]) => [box, range, "envelope" in query ? "envelope" : "source"]), [
@@ -196,6 +217,17 @@ test("IMAP search examines Archive and Sent read-only, intersects UID searches a
     assert.equal(result.examined, 3); // Two archive matches and one Sent match.
     const range = fetches.find(([box, , query]) => box === "Old mail" && "envelope" in query)?.[1];
     assert.equal(range, "10005,10004");
+  });
+
+  await t.test("attachment terms apply after import and an attachment-only query is refused before connecting", async () => {
+    archive = { invoice: [5, 6, 7], march: [6, 7, 8] };
+    searches.length = fetches.length = 0;
+    const result = await searchProviderMail({ accountId: "i", query: "invoice has:attachment -filename:draft", signal: new AbortController().signal });
+    assert.deepEqual(result.narrowed, ["has:attachment", "filename:"]);
+    assert.deepEqual(searches.map(([box, query]) => [box, query]), [["Old mail", { text: "invoice" }], ["Sent", { text: "invoice" }]]);
+    const connects = searches.length;
+    await assert.rejects(searchProviderMail({ accountId: "i", query: "has:attachment filename:plan", signal: new AbortController().signal }), /IMAP cannot search attachments/);
+    assert.equal(searches.length, connects);
   });
 
   await t.test("cancelling closes the connection before any download", async () => {

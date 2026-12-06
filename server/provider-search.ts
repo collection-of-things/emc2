@@ -16,13 +16,19 @@ export async function searchProviderMail({ accountId, query, signal }: { account
   if ("error" in plan) throw new Error(plan.error);
   const a = account(accountId);
   const cached = (await mailSummaryChanges(undefined, undefined, signal)).messages.filter((mail) => mail.accountId === a.id);
-  const ids = new Set(cached.map((mail) => mail.id));
-  const messageIds = new Set(cached.flatMap((mail) => mail.messageId ? [mail.messageId] : []));
+  const ids = new Map(cached.map((mail) => [mail.id, mail.date]));
+  const messageIds = new Map(cached.flatMap((mail) => mail.messageId ? [[mail.messageId, mail.date] as const] : []));
+  const dates: number[] = [];
   try {
     const found = await providers[a.provider].search(a, plan, {
       limit: providerSearchLimit, signal,
-      known: (id, messageId) => ids.has(id) || (!!messageId && messageIds.has(messageId)),
+      known: (id, messageId) => {
+        const date = ids.get(id) ?? (messageId ? messageIds.get(messageId) : undefined);
+        if (date !== undefined) dates.push(date);
+        return date !== undefined;
+      },
     });
+    dates.push(...found.messages.map((mail) => mail.date));
     const imported = await runMailWork(async () => {
       signal.throwIfAborted();
       if (!all("account").some((current) => sameImapAccount(current, a)))
@@ -36,7 +42,8 @@ export async function searchProviderMail({ accountId, query, signal }: { account
       return fresh.length;
     });
     return { accountId: a.id, source: a.provider === "gmail" ? "gmail" : "imap", limit: providerSearchLimit, examined: found.examined,
-      imported, complete: found.complete, ...(found.mailboxes ? { mailboxes: found.mailboxes } : {}), narrowed: found.narrowed };
+      imported, complete: found.complete, ...(found.mailboxes ? { mailboxes: found.mailboxes } : {}), narrowed: found.narrowed,
+      ...(dates.length ? { dates: { oldest: Math.min(...dates), newest: Math.max(...dates) } } : {}) };
   } catch (error) {
     if (signal.aborted) throw signal.reason;
     throw error;

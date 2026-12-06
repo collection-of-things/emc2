@@ -334,7 +334,9 @@ export function gmailSearchQuery(plan: ProviderSearchPlan) {
     if (term.kind === "read") return [term.read ? "is:read" : "is:unread"];
     // Epoch seconds avoid Gmail's own day boundaries; after: widens by one second.
     if (term.kind === "date") return [term.edge === "after" ? `after:${term.at / 1000 - 1}` : `before:${term.at / 1000}`];
+    if (term.kind === "attachment") return [`${term.exclude ? "-" : ""}has:attachment`];
     const value = `"${term.value}"`;
+    if (term.kind === "filename") return [`${term.exclude ? "-" : ""}filename:${value}`];
     if (term.field === "body") {
       if (!narrowed.includes("body:")) narrowed.push("body:");
       return term.exclude ? [] : [value];
@@ -348,11 +350,18 @@ export function gmailSearchQuery(plan: ProviderSearchPlan) {
 // ImapFlow cannot repeat a key in one query, so terms are packed into groups of
 // distinct keys and the caller intersects one UID SEARCH per group. IMAP dates
 // use the server's day, so each bound widens by one day for the cached search.
+// IMAP SEARCH has no attachment key, so attachment terms apply after import.
 export function imapSearchGroups(plan: ProviderSearchPlan) {
   const day = 86400000;
   const groups: SearchObject[] = [];
+  const narrowed: ProviderSearchResult["narrowed"] = [...plan.deviceOnly];
   for (const term of plan.terms) {
     let key: SearchObject;
+    if (term.kind === "attachment" || term.kind === "filename") {
+      const name = term.kind === "attachment" ? "has:attachment" : "filename:";
+      if (!narrowed.includes(name)) narrowed.push(name);
+      continue;
+    }
     if (term.kind === "read") key = { seen: term.read };
     else if (term.kind === "date") key = term.edge === "after" ? { since: new Date(term.at - day) } : { before: new Date(term.at + day) };
     else {
@@ -363,7 +372,7 @@ export function imapSearchGroups(plan: ProviderSearchPlan) {
     if (group) Object.assign(group, key);
     else groups.push(key);
   }
-  return { groups, narrowed: [...plan.deviceOnly] };
+  return { groups, narrowed };
 }
 
 // All providers expose the same read, update and send operations to the client.
@@ -688,6 +697,8 @@ function imapProvider() {
     // leave flags unchanged. Cancelling closes the connection.
     async search(a: StoredAccount, plan: ProviderSearchPlan, { limit, signal, known }: ProviderSearchOptions): Promise<ProviderSearchFetch> {
       const { groups, narrowed } = imapSearchGroups(plan);
+      if (!groups.length && narrowed.some((term) => term === "has:attachment" || term === "filename:"))
+        throw new Error("IMAP cannot search attachments. Add a word, sender, subject or date to search older mail.");
       signal.throwIfAborted();
       const client = imap(a);
       const cancel = () => client.close();

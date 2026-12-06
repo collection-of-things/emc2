@@ -19,6 +19,11 @@ test("provider search coverage names the source, scope and remaining matches", (
   assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["archive", "sent"] })), "IMAP search of Archive and Sent: all 3 matches, 3 new.");
   assert.equal(providerSearchCoverage(result({ source: "imap", examined: 3, imported: 3, mailboxes: ["all"] })), "IMAP search of All Mail: all 3 matches, 3 new.");
   assert.equal(providerSearchCoverage(result({ examined: 5, imported: 5, narrowed: ["account:", "is:pinned"] })), "Gmail search: all 5 matches, 5 new. Applied after import: account:, is:pinned.");
+  const dates = { oldest: Date.UTC(2019, 4, 2, 23), newest: Date.UTC(2024, 0, 9) };
+  assert.equal(providerSearchCoverage(result({ examined: 5, imported: 2, dates })), "Gmail search: all 5 matches, 2 new, dated 2019-05-02 to 2024-01-09.");
+  assert.equal(providerSearchCoverage(result({ examined: 1, imported: 0, dates: { oldest: dates.newest, newest: dates.newest + 1000 } })), "Gmail search: all 1 match, 0 new, dated 2024-01-09.");
+  assert.equal(providerSearchCoverage(result({ source: "imap", mailboxes: ["archive", "sent"], examined: 100, imported: 4, complete: false, dates, narrowed: ["has:attachment", "filename:"] })),
+    "IMAP search of Archive and Sent, first 100 matches, 4 new, dated 2019-05-02 to 2024-01-09. More remain on the server. Applied after import: has:attachment, filename:.");
 });
 
 async function fixture() {

@@ -2,7 +2,7 @@ import type { Account, Draft, Mail, MailSummary, ProviderSearchResult } from "./
 
 type SearchDocument = { canonical: string[]; folded: string[] };
 type CachedDocument = SearchDocument & { raw: string[]; bytes: number };
-type SearchMail = Pick<Mail, "id" | "accountId" | "sender" | "address" | "to" | "cc" | "subject" | "preview" | "body" | "date" | "unread" | "pinned">;
+type SearchMail = Pick<Mail, "id" | "accountId" | "sender" | "address" | "to" | "cc" | "subject" | "preview" | "body" | "date" | "unread" | "pinned"> & { attachments?: readonly { filename: string }[] };
 type SearchTerm = (mail: SearchMail, document: SearchDocument) => boolean;
 
 const documents = new Map<string, CachedDocument>();
@@ -54,7 +54,7 @@ function indexMail(mail: SearchMail, retain = true): SearchDocument {
   return document;
 }
 
-const fields = new Set(["from", "to", "subject", "body", "account", "is", "before", "after"]);
+const fields = new Set(["from", "to", "subject", "body", "account", "is", "before", "after", "has", "filename"]);
 const error = "Invalid search. Check quotes, fields, and dates.";
 
 function tokenize(query: string): { text: string; phrase: boolean; raw: string }[] | null {
@@ -173,6 +173,18 @@ export function compileMailSearch(query: string, accounts: Account[] = [], { typ
       const date = dateValue(value);
       if (date === null) return { matches: () => false, matchesSummary: () => false, matchesDraft: () => false, error, typoEligible: false };
       term = prefix === "before" ? (mail) => mail.date < date : (mail) => mail.date >= date;
+    } else if (prefix === "has" || prefix === "filename") {
+      if (prefix === "has" && lower(value) !== "attachment") return { matches: () => false, matchesSummary: () => false, matchesDraft: () => false, error, typoEligible: false };
+      const needle = foldLatin(canonical(value));
+      if (!needle) return { matches: () => false, matchesSummary: () => false, matchesDraft: () => false, error, typoEligible: false };
+      // Attachment metadata, never file bytes. Mail cached without that metadata
+      // matches neither a filter nor its exclusion.
+      const found = prefix === "has" ? (files: readonly { filename: string }[]) => files.length > 0
+        : (files: readonly { filename: string }[]) => files.some((file) => foldLatin(canonical(file.filename)).includes(needle));
+      const attachmentTerm: SearchTerm = (mail) => mail.attachments !== undefined && found(mail.attachments) !== negative;
+      terms.push(attachmentTerm);
+      summaryTerms.push(attachmentTerm);
+      continue;
     } else if (prefix === "account") {
       const needle = lower(value);
       const normalizeName = value.includes("@") ? canonical : (text: string) => foldLatin(canonical(text));
@@ -227,7 +239,7 @@ export function compileMailSearch(query: string, accounts: Account[] = [], { typ
     if (!allowsDrafts || draft.accountId !== account.id) return false;
     const mail: SearchMail = { id: draft.id, accountId: draft.accountId, sender: account.name || "", address: account.email,
       to: (Array.isArray(draft.to) ? draft.to : [draft.to]).join(", "), cc: draft.cc?.join(", "), subject: draft.subject, preview: "", body: draft.body,
-      date: draft.updatedAt, unread: false };
+      date: draft.updatedAt, unread: false, attachments: draft.attachments ?? [] };
     // Drafts can be large and contain attachment bytes. Retain summaries only;
     // normalized draft text lives for this one record, outside the mail LRU.
     const document = needsDocument ? indexMail(mail, false) : emptyDocument;
@@ -238,7 +250,9 @@ export function compileMailSearch(query: string, accounts: Account[] = [], { typ
 export type ProviderSearchTerm =
   | { kind: "text"; field: "any" | "from" | "to" | "subject" | "body"; value: string; exclude: boolean }
   | { kind: "read"; read: boolean }
-  | { kind: "date"; edge: "before" | "after"; at: number };
+  | { kind: "date"; edge: "before" | "after"; at: number }
+  | { kind: "attachment"; exclude: boolean }
+  | { kind: "filename"; value: string; exclude: boolean };
 export type ProviderSearchPlan = { terms: ProviderSearchTerm[]; deviceOnly: Extract<ProviderSearchResult["narrowed"][number], "account:" | "is:pinned">[] };
 
 // Translate a valid cached-search query into provider-neutral terms. Imported
@@ -263,7 +277,9 @@ export function providerSearchPlan(query: string): ProviderSearchPlan | { error:
     } else if (prefix === "before" || prefix === "after") {
       // Excluding one side of a UTC day boundary is the other side.
       terms.push({ kind: "date", edge: (prefix === "after") !== exclude ? "after" : "before", at: dateValue(value)! });
-    } else {
+    } else if (prefix === "has") terms.push({ kind: "attachment", exclude });
+    else if (prefix === "filename") terms.push({ kind: "filename", value, exclude });
+    else {
       const field = prefix === "from" || prefix === "to" || prefix === "subject" || prefix === "body" ? prefix : "any";
       terms.push({ kind: "text", field, value, exclude });
     }
