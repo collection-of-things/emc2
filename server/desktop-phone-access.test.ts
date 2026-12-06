@@ -12,7 +12,7 @@ const local = "http://127.0.0.1:32145";
 const remote = "https://mail.synthetic-tailnet.ts.net:8444";
 const desktopToken = "synthetic-desktop-token";
 const cookieToken = "a".repeat(64);
-const cookie = `__Host-emc2_browser_session=${cookieToken}`;
+const cookie = `__Host-emc2_desktop_browser_session=${cookieToken}`;
 const phonePort = 32146;
 
 function call(port: number, origin: string, route: string, extra: Record<string, string> = {}, method = "GET", body?: unknown) {
@@ -83,12 +83,13 @@ test("desktop phone ingress shares mail and draft writes but requires separate a
 
   desktopPhoneGate.setTailnetOrigin(remote);
   assert.equal((await call(phonePort, remote, "/api/state", desktop)).status, 401);
+  assert.equal((await call(phonePort, remote, "/api/state", { Cookie: `__Host-emc2_browser_session=${cookieToken}` })).status, 401);
   assert.equal((await call(phonePort, remote, "/auth/login", {}, "POST", {})).status, 403);
   assert.equal((await call(phonePort, remote, "/api/mcp", phone)).status, 403);
   assert.equal((await call(phonePort, remote, "/api/phone-devices", phone)).status, 403);
   const session = await call(phonePort, remote, "/api/csrf", phone);
   assert.equal(session.status, 200);
-  const inbox = await call(phonePort, remote, "/api/state", phone);
+  const inbox = await call(phonePort, remote, "/api/state", { Cookie: `__Host-emc2_browser_session=${"b".repeat(64)}; ${cookie}` });
   assert.equal(inbox.status, 200);
   assert.deepEqual(JSON.parse(inbox.text).messages, JSON.parse((await call(port, local, "/api/state", desktop)).text).messages);
   assert.equal(JSON.parse(inbox.text).messages[0].subject, "Synthetic inbox message");

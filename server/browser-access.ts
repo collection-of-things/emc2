@@ -54,7 +54,7 @@ const deviceCookieLifetime = 400 * 24 * 60 * 60_000;
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
 type PairedBrowserStore = { list: () => PhoneCredential[]; save: (credential: PhoneCredential) => void };
 
-export function browserAccess(password: string | undefined, origin: string, now = Date.now) {
+export function browserAccess(password: string | undefined, origin: string, now = Date.now, cookiePrefix = "emc2") {
   const router = express.Router();
   const localHost = new URL(origin).host;
   let pairedBrowsers: PairedBrowserStore | undefined;
@@ -79,7 +79,7 @@ export function browserAccess(password: string | undefined, origin: string, now 
   };
   const cookie = (req: express.Request) => {
     const secure = originFor(req)?.startsWith("https:") === true;
-    return { name: secure ? "__Host-emc2_browser_session" : "emc2_browser_session", options: { httpOnly: true, sameSite: "strict" as const, path: "/", secure } };
+    return { name: `${secure ? "__Host-" : ""}${cookiePrefix}_browser_session`, options: { httpOnly: true, sameSite: "strict" as const, path: "/", secure } };
   };
   const salt = randomBytes(32);
   const passwordHash = password && scryptSync(password, salt, 32);
@@ -230,7 +230,7 @@ ${unlocked ? '<p><a class="primary" href="/">Open inbox</a></p>' : '<label for="
     res.status(400).type("text").send("Unable to process browser access request.");
   });
   return Object.assign(router, {
-    originFor, authRouter, authenticated, canManage, issueSession,
+    originFor, authRouter, authenticated, canManage, issueSession, cookiePrefix,
     trustPairedBrowsers(store: PairedBrowserStore) { pairedBrowsers = store; },
     phoneEpoch() { expireRemoteSession(); return remoteGeneration; },
     phoneOrigin() { expireRemoteSession(); return remoteOrigin && now() < remoteProofUntil ? remoteOrigin : undefined; },

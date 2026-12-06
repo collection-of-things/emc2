@@ -13,8 +13,6 @@ type Gate = ReturnType<typeof browserAccess>;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 const cookieOptions = { secure: true, httpOnly: true, sameSite: "strict" as const, path: "/", maxAge: 120_000 };
-const claimCookie = "__Host-emc2_pair";
-const ceremonyCookie = "__Host-emc2_ceremony";
 const readCookie = (req: express.Request, name: string) => {
   const values = req.headers.cookie?.split(";").map((part) => part.trim()).filter((part) => part.startsWith(`${name}=`));
   if (values?.length !== 1) return "";
@@ -33,6 +31,8 @@ export function phonePasskeys(options: {
   verifyAuthentication?: typeof verifyAuthenticationResponse;
 }) {
   const { gate } = options;
+  const claimCookie = `__Host-${gate.cookiePrefix}_pair`;
+  const ceremonyCookie = `__Host-${gate.cookiePrefix}_ceremony`;
   gate.trustPairedBrowsers({ list: options.list, save: options.save });
   const now = options.now || Date.now;
   let pairing: (PhonePairing & { origin: string; epoch: number; inviteHash?: string; approvedOnClaim?: boolean; claimHash?: string; challenge?: string; userId?: string; verifying?: boolean }) | undefined;
