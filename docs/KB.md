@@ -2000,10 +2000,15 @@ address masking. This changes display only; cached body strings are unchanged.
 The body uses 15px text at 1.5 line height within a 65ch column. Sender details
 and the date wrap within the header.
 
-Images load by default ([ADR 0127](adr/0127-default-images-and-flush-mail-list.md)).
+Ordinary images load by default ([ADR 0127](adr/0127-default-images-and-flush-mail-list.md)).
 The toolbar button beside Privacy (`Hide images` / `Show images`) toggles them
 for every reader, conversation card and reply context and saves the choice in
-local storage as `remote-images`. There is no in-message consent strip. While
+local storage as `remote-images`. The reader blocks likely tracking images before
+creating an image element, including known open endpoints and images declared
+no more than 2px on both sides. When images are on and Privacy is off,
+`Show blocked images` reveals them for that message only. Closing the message,
+changing it, turning images off or enabling Privacy clears the reveal.
+See [ADR 0212](adr/0212-block-likely-mail-tracking-images.md). While
 images are off, the reader creates no body image elements and makes no
 image-metadata request. Formatted mail never requests metadata it lacks; only
 plain-text and image-only views do. A failed load shows a notice with Try

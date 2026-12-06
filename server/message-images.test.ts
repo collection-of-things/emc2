@@ -48,6 +48,15 @@ test("MIME parsing keeps text and extracts bounded safe metadata alongside HTML 
   assert.deepEqual(noImages.images, []);
 });
 
+test("MIME metadata retains tracking evidence when the HTML body exceeds the reader limit", async () => {
+  const pixel = "https://images.example.com/message/131";
+  const parsed = await parse(account, "abc", source(html +
+    `<img src="${pixel}"><img src="${pixel}" width="1" height="1">` +
+    "<p>Body text</p>".repeat(20_000)), true);
+  assert.equal(parsed.html, null);
+  assert.deepEqual(parsed.images, [photo, { src: pixel, alt: "", likelyTracking: true }]);
+});
+
 test("Gmail skips cached bodies and loads exactly one stable ID on demand, including archives", async (t) => {
   const requests: object[] = [];
   t.mock.method(google as unknown as { gmail: () => unknown }, "gmail", () => ({ users: { messages: {

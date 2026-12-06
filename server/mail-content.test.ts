@@ -1,13 +1,36 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { boundedMailHtml, MAIL_HTML_LIMIT, MAIL_NODE_LIMIT, MAIL_DEPTH_LIMIT,
-  collapseInvisiblePadding, needsEmbeddedContentRecovery, parseMailContent, mailStyle, mailLink, privateMailLink, type MailContentNode } from "../shared/mail-content.js";
+  collapseInvisiblePadding, needsEmbeddedContentRecovery, parseMailContent, mailStyle, mailLink, privateMailLink, trackingImageSources, type MailContentNode } from "../shared/mail-content.js";
 
 test("bounded source preserves exact decoded HTML and treats absent or oversized HTML as null", () => {
   const html = "  <p>Original &amp; source</p>\r\n";
   assert.equal(boundedMailHtml(html), html);
   for (const input of [false, undefined, "", "  ", "a".repeat(MAIL_HTML_LIMIT + 1)] as const)
     assert.equal(boundedMailHtml(input), null);
+});
+
+test("tracking rules match specific endpoints and declared tiny boxes, not ordinary or responsive assets", () => {
+  const tracking = [
+    ['https://foo.list-manage.com/track/open.php?u=1', ''],
+    ['https://track.customer.io/open/message', 'width="24" height="24"'],
+    ['https://images.example.com/tracking-pixel.gif', ''],
+    ['https://images.example.com/resource', 'width="0" height="1"'],
+    ['https://images.example.com/inline', 'style="width:1px; height:2px !important"'],
+  ];
+  const ordinary = [
+    ['https://foo.list-manage.com/logo.png', ''],
+    ['https://evillist-manage.com/track/open.php', ''],
+    ['https://images.example.com/logo.png?tracking-pixel=true', ''],
+    ['https://images.example.com/small.png', 'width="8" height="8"'],
+    ['https://images.example.com/divider.png', 'width="600" height="1"'],
+    ['https://images.example.com/responsive.png', 'width="1" height="1" style="width:100%; max-width: 500px"'],
+    ['https://images.example.com/min.png', 'width="1" height="1" style="min-width: 20px"'],
+    ['https://images.example.com/unsized.png', 'height="1"'],
+    ['cid:embedded', 'width="1" height="1"'],
+  ];
+  const html = [...tracking, ...ordinary].map(([url, attributes]) => `<img src="${url}" ${attributes}>`).join("");
+  assert.deepEqual([...trackingImageSources(html)], tracking.map(([url]) => url));
 });
 
 test("parser preserves sender structure and drops active content, attributes and global CSS", () => {

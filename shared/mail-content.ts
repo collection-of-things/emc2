@@ -1,6 +1,6 @@
 import { Parser } from "htmlparser2";
 import mailContentPolicy from "./mail-content-policy.json" with { type: "json" };
-import type { Mail } from "./types";
+import { imageSource, type Mail } from "./types";
 
 export const embeddedImageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
 
@@ -312,7 +312,7 @@ export function parseMailContent(html: string, selectors = false): MailContentNo
 }
 
 // CSS values use a small grammar so escapes, functions that fetch, and custom properties never pass.
-export function mailStyle(value: string): Record<string, string | number> {
+export function mailStyle(value: string, allowZeroDimensions = false): Record<string, string | number> {
   const style: Record<string, string | number> = {};
   for (const declaration of value.slice(0, 8_000).split(";")) {
     const colon = declaration.indexOf(":");
@@ -345,7 +345,7 @@ export function mailStyle(value: string): Record<string, string | number> {
     if (/^(width|min-width|max-width|height|max-height)$/.test(name)) {
       output = length(input, 1200, name.includes("width"));
       // Zero boxes hide text (preview lines) and would wrap it one letter per line.
-      if (output !== null && parseFloat(output) === 0) output = null;
+      if (!allowZeroDimensions && output !== null && parseFloat(output) === 0) output = null;
     }
     if (/^(margin|padding)(-(top|right|bottom|left))?$/.test(name)) {
       // `margin: 0 auto` is how most newsletters center their column.
@@ -376,6 +376,40 @@ function length(value: string, maximum: number, percent = false): string | null 
   const scale = { px: 1, pt: 4 / 3, em: 16, rem: 16, ex: 8, ch: 8 }[match[2] as "px"];
   const pixels = Math.round(amount * scale * 100) / 100;
   return pixels <= maximum ? `${pixels}px` : null;
+}
+
+const trackerEndpoints: [host: string, path: RegExp][] = [
+  ["customer.io", /^\/open(?:\/|$)/],
+  ["list-manage.com", /^\/track\/open\.php$/],
+  ["mandrillapp.com", /^\/track\/open\.php$/],
+  ["sendgrid.net", /^\/wf\/open(?:\/|$)/],
+  ["rs6.net", /^\/on\.jsp$/],
+];
+
+export function likelyTrackingImage(src: string, attributes?: Record<string, string>): boolean {
+  const { hostname, pathname } = new URL(src);
+  const path = pathname.toLowerCase();
+  if (trackerEndpoints.some(([host, endpoint]) =>
+    (hostname === host || hostname.endsWith("." + host)) && endpoint.test(path))) return true;
+  if (/(?:^|\/)(?:tracking|open)[_-]pixel(?:\.[a-z]{2,5})?$/.test(path)) return true;
+  if (!attributes) return false;
+  const inline = mailStyle(attributes.style || "", true);
+  const tiny = (value: string | number | undefined) =>
+    /^\s*(?:\d+(?:\.\d+)?|\.\d+)(?:px)?\s*$/i.test(String(value)) && parseFloat(String(value)) <= 2;
+  return tiny(inline.width ?? attributes.width) && tiny(inline.height ?? attributes.height) &&
+    (inline.minWidth === undefined || tiny(inline.minWidth));
+}
+
+export function trackingImageSources(html: string | null): Set<string> {
+  const sources = new Set<string>();
+  if (html && boundedMailHtml(html)) new Parser({
+    onopentag(tag, attributes) {
+      if (tag !== "img") return;
+      const src = imageSource(attributes.src || "");
+      if (src && likelyTrackingImage(src, attributes)) sources.add(src);
+    },
+  }).end(html);
+  return sources;
 }
 // A border shorthand in any word order, as Gmail writes `1px #ccc solid`. The
 // result is always `width style color`, so the renderer can swap the color.

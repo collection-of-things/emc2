@@ -1,6 +1,6 @@
 import { Fragment, createElement, useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { imageSource, type MailAttachment } from "../../shared/types";
-import { embeddedImageTypes, mailLink, mailStyle, mailStylesheet, parseMailContent, privateMailLink, type MailContentNode } from "../../shared/mail-content";
+import { embeddedImageTypes, mailLink, mailStyle, mailStylesheet, parseMailContent, privateMailLink, trackingImageSources, type MailContentNode } from "../../shared/mail-content";
 import { segmentPrivateParts, type PrivacySegment } from "../privacy";
 import { useRemoteImage } from "./remote-image";
 import { useFitWidth, useReadableInk } from "./scoped-mail";
@@ -13,6 +13,8 @@ type Props = {
   attachments?: readonly MailAttachment[];
   html: string | null | undefined;
   showImages: boolean;
+  trackingImages?: ReadonlySet<string>;
+  revealTrackingImages?: boolean;
   renderText: (text: string, segments?: readonly PrivacySegment[]) => ReactNode;
   redactText: (text: string) => string;
   privacy: boolean;
@@ -23,12 +25,13 @@ type Props = {
 
 // Parent owns opening-specific consent and text redaction. Hooks: formatted-mail,
 // formatted-mail-fallback, formatted-mail-image and formatted-mail-image-placeholder.
-export function FormattedMail({ mailId, attachments = [], html, showImages, renderText, redactText, privacy, privateNames = [], fallbackText = "", fallback }: Props) {
+export function FormattedMail({ mailId, attachments = [], html, showImages, trackingImages, revealTrackingImages = false, renderText, redactText, privacy, privateNames = [], fallbackText = "", fallback }: Props) {
   const stylesheet = useMemo(() => mailStylesheet(html || ""), [html]);
   // Mail with supported sender rules keeps its colors and classes; other mail
   // takes the themed reader colors.
   const styled = !!stylesheet.css;
   const nodes = useMemo(() => typeof html === "string" ? parseMailContent(html, styled) : null, [html, styled]);
+  const blockedImages = useMemo(() => trackingImages ?? trackingImageSources(html ?? null), [trackingImages, html]);
   const textParts = nodes ? contentParts(nodes) : [];
   const privateParts = privacy ? segmentPrivateParts(textParts, privateNames) : undefined;
   const embeddedFiles = new Map<string, MailAttachment>();
@@ -99,6 +102,8 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, rend
       const src = imageSource(a.src || "");
       if (privacy && (privateMailLink(a.src || "", redactText) || (src && privateMailLink(src, redactText))))
         return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image unavailable while personal information is hidden." />;
+      if (src && blockedImages.has(src) && (!revealTrackingImages || privacy))
+        return <ImagePlaceholder {...presentation} key={key} style={style} reason="Likely tracking image blocked." />;
       return src ? <FormattedImage {...presentation} key={`${key}:${src}`} mailId={mailId} src={src} alt={redactText(a.alt || "").slice(0, 500)} style={style} /> :
         <ImagePlaceholder {...presentation} key={key} style={style} reason="Unsupported image." />;
     }
@@ -138,7 +143,7 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, rend
   // A callback ref: styled mail mounts its root later, inside the shadow tree.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useReadableInk(root, scoped);
-  useFitWidth(root, [html, showImages, privacy, scoped]);
+  useFitWidth(root, [html, showImages, revealTrackingImages, privacy, scoped]);
   // The mail renders in the reader's own document, so the reader is its only
   // scroller. Wide mail is zoomed to fit; what still overflows scrolls inside
   // this box without a visible bar.

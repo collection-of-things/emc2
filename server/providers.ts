@@ -16,7 +16,7 @@ import { workLimit } from "./resource-limits.js";
 import { canonicalBase64Size, checkMimeSource, decodeGmailSource, gmailResponseLimit, imapSourceQuery, parseMailSource, rawMailLimit } from "./mime-limits.js";
 import { Parser } from "htmlparser2";
 import { imageSource } from "../shared/types.js";
-import { boundedMailHtml, previewText } from "../shared/mail-content.js";
+import { boundedMailHtml, likelyTrackingImage, previewText } from "../shared/mail-content.js";
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { z } from "zod";
@@ -270,18 +270,20 @@ async function parseMessage(
   };
 }
 function extractImages(html: string): MailImage[] {
-  const images: MailImage[] = [];
-  const seen = new Set<string>();
+  const images = new Map<string, MailImage>();
   new Parser({
     onopentag(name, attributes) {
-      if (name !== "img" || images.length >= 50) return;
+      if (name !== "img") return;
       const src = imageSource(attributes.src || "");
-      if (!src || seen.has(src)) return;
-      seen.add(src);
-      images.push({ src, alt: (attributes.alt || "").slice(0, 500) });
+      if (!src) return;
+      const existing = images.get(src);
+      if (!existing && images.size >= 50) return;
+      const image = existing ?? { src, alt: (attributes.alt || "").slice(0, 500) };
+      if (!image.likelyTracking && likelyTrackingImage(src, attributes)) image.likelyTracking = true;
+      if (!existing) images.set(src, image);
     },
   }).end(html);
-  return images;
+  return [...images.values()];
 }
 export async function validateImap(a: StoredAccount) {
   const client = imap(a);

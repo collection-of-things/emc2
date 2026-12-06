@@ -11,6 +11,66 @@ import { imageSource, type MailImage } from "../shared/types";
 
 const image: MailImage = { src: "https://images.example.com/photo.png", alt: "Photo for alice@example.com" };
 
+test("only a deliberate, message-local reveal exposes likely trackers to the image loader", async (t) => {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>");
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [name, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : Reflect.deleteProperty(globalThis, name));
+  }
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const logo = "https://images.example.com/logo.png";
+  const icon = "https://images.example.com/tiny-icon.png";
+  const divider = "https://images.example.com/rule.png";
+  const tiny = "https://images.example.com/message/131";
+  const known = "https://track.customer.io/open/131";
+  const transparent = "https://images.example.com/message/132";
+  const html = `<p>Newsletter</p><table width="600"><tbody><tr><td><img src="${logo}" width="400" style="max-width:100%"><img src="${icon}" width="8" height="8"><img src="${divider}" width="600" height="1"></td></tr></tbody></table>
+    <img src="${tiny}" width="1" height="1"><img src="${known}" width="25" height="25"><img src="${transparent}" style="width: 2px; height: 1px">`;
+  const render = (id: string, imagesOn = true, privacy = false, source: string | null = html) => act(async () => root.render(
+    <RemoteImagesContext.Provider value={imagesOn}>
+      <PrivacyContext.Provider value={{ on: privacy, revealed: new Set(), toggle() {} }}>
+        <ReaderContent mail={{ id, html: source, images: [{ src: logo, alt: "Logo" }, { src: known, alt: "" }, { src: tiny, alt: "", likelyTracking: true }] }}
+          loadImages={async () => { throw new Error("cached metadata must not fetch"); }} />
+      </PrivacyContext.Provider>
+    </RemoteImagesContext.Provider>,
+  ));
+  const imageRequests = () => [...container.querySelectorAll("img[src]")].map((img) => img.getAttribute("src"));
+  const reveal = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Show blocked images");
+  try {
+    await render("first");
+    assert.deepEqual(imageRequests(), [logo, icon, divider]);
+    assert.match(container.textContent!, /likely tracking images blocked/i);
+    reveal()!.focus();
+    assert.equal(dom.window.document.activeElement, reveal());
+    await act(async () => reveal()!.click());
+    assert.deepEqual(imageRequests(), [logo, icon, divider, tiny, known, transparent]);
+    await render("first", false);
+    assert.deepEqual(imageRequests(), []);
+    assert.equal(reveal(), undefined);
+    await render("first");
+    assert.deepEqual(imageRequests(), [logo, icon, divider]);
+    await act(async () => reveal()!.click());
+    await render("first", true, true);
+    assert.deepEqual(imageRequests(), [logo, icon, divider]);
+    assert.equal(reveal(), undefined);
+    await render("first");
+    assert.deepEqual(imageRequests(), [logo, icon, divider]);
+    await act(async () => reveal()!.click());
+    await render("second");
+    assert.deepEqual(imageRequests(), [logo, icon, divider]);
+    await render("fallback", true, false, '<script>not reader content</script>');
+    assert.deepEqual(imageRequests(), [logo]);
+    await act(async () => reveal()!.click());
+    assert.deepEqual(imageRequests(), [logo, known, tiny]);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+});
+
 test("reader uses bounded paragraphs without altering links, indentation or address masking", () => {
   const text = "\r\n\r\nHello\r\n \r\n\t\r\n\u00a0\r\n  Read https://example.com/report\r\nSecond line\r\n\r\n\r\n";
   const html = renderToStaticMarkup(<MessageText text={text} />);
