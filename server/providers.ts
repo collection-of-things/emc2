@@ -425,7 +425,10 @@ function graphRecipients(list?: GraphRecipient | GraphRecipient[]): string {
   return items
     .map((item) => item.emailAddress)
     .filter((addr): addr is { name?: string; address?: string } => Boolean(addr?.address))
-    .map((addr) => addr.name ? `${addr.name} <${addr.address}>` : addr.address!)
+    .map((addr) => {
+      const name = addr.name?.replace(/[\r\n]+/g, " ").trim();
+      return name ? `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}" <${addr.address}>` : addr.address!;
+    })
     .join(", ");
 }
 
