@@ -15,7 +15,10 @@ export function RustBackupNotice({ visible, onOpenBackup }: { visible: boolean; 
   useEffect(() => {
     if (!visible || dialogHost || !restoreShortcutFocus.current) return;
     restoreShortcutFocus.current = false;
-    shortcut.current?.focus();
+    const document = shortcut.current?.ownerDocument;
+    if (document && (!document.activeElement || document.activeElement === document.body)) {
+      shortcut.current?.focus();
+    }
   }, [visible, dialogHost]);
   if (!visible || version !== "0.3.0" || !window.desktop?.workspaceBackup || dismissed) return null;
   const dismiss = () => {

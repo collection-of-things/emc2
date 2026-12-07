@@ -30,6 +30,11 @@ test("the desktop Rust backup reminder opens the backup panel and stays dismisse
   await app.click(app.button("Close settings"));
   assert.equal(app.window.document.activeElement?.textContent?.trim() === "Open backup settings", true,
     `focus should return to Open backup settings, not ${app.window.document.activeElement?.tagName}`);
+  await app.click(app.button("Open backup settings"));
+  await act(async () => app.button("Close settings").dispatchEvent(new app.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true })));
+  assert.equal(app.container.querySelector('[role="dialog"]'), null);
+  assert.equal(app.window.document.activeElement === app.container.querySelector(".app-search-toolbar input"), true,
+    "the search shortcut keeps focus on search when it exits backup settings");
   await app.click(app.button("Dismiss Rust backup reminder"));
   assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
   const saved = Object.entries(app.storage);
