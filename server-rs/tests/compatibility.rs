@@ -461,6 +461,14 @@ fn native_reader_matches_node_for_privacy_phrase_whitespace() {
 }
 
 #[test]
+fn native_reader_matches_node_for_uppercase_tracking_image_dimensions() {
+    let (actual, expected) = native_variant_bodies("native-uppercase-size", "tracking-image", "");
+    assert_eq!(expected["text"], "Stored plain text");
+    assert_eq!(expected["nodes"], serde_json::json!([]));
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn state_matches_node_and_refreshes_after_external_commits() {
     let fixture = Fixture::new("state");
     let db = fixture.profile.join("mail.sqlite");

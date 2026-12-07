@@ -345,7 +345,11 @@ fn style(attrs: &BTreeMap<String, String>) -> Style {
         if value.bytes().all(|b| b.is_ascii_digit()) {
             dimension(&format!("{value}px"), name == "width").flatten()
         } else {
-            dimension(value, name == "width").flatten()
+            dimension(
+                &value.trim_matches(js_whitespace).to_ascii_lowercase(),
+                name == "width",
+            )
+            .flatten()
         }
     };
     let mut style = Style {

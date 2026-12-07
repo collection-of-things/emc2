@@ -84,6 +84,12 @@ if (mode === "seed" || mode === "change") {
     put("mail", "whitespace", mail("whitespace", phrases.join(" | "), {
       body: "", html: `<p>${phrases.join(" | ")}</p>`,
     }));
+  } else if (variant === "native-uppercase-size") {
+    put("mail", "tracking-image", mail("tracking-image", "Tracking image", {
+      body: "Stored plain text",
+      html: '<img src="https://example.org/pixel.gif" width="1PX">',
+      images: [{ src: "https://example.org/pixel.gif", alt: "Synthetic pixel" }],
+    }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
