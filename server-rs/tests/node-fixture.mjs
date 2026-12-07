@@ -65,6 +65,17 @@ if (mode === "seed" || mode === "change") {
         put("mailSummary", "c-stale", { version: 1, sourceDigest: "wrong", rulesDigest: "wrong", summary: { id: "c-stale", inboxTab: "promotions" } });
       });
     }
+  } else if (variant === "draft-reads") {
+    put("account", "first", { id: "first", email: "first@example.test", provider: "imap", credentials: {} });
+    put("account", "second", { id: "second", email: "second@example.test", provider: "imap", credentials: {} });
+    for (const [suffix, accountId, updatedAt] of [[1, "first", 10], [2, "first", 20], [3, "first", 20], [4, "second", 40]]) {
+      const id = `01000000-0000-4000-8000-00000000000${suffix}`;
+      put("draft", id, {
+        id, accountId, revision: 1, updatedAt, to: "reader@example.test", cc: [], subject: "Synthetic draft",
+        body: " \uFEFF" + "x".repeat(198) + "\n\t😀 private end",
+        sendUnknown: suffix === 2, bcc: ["bcc@example.test"], attachments: [{ filename: "synthetic.txt", contentType: "text/plain", content: "c3ludGhldGlj" }],
+      });
+    }
   } else if (variant === "body") {
     put("mail", "synthetic/☀", mail("synthetic/☀", "Local message", { body: "Synthetic body \ud83d" }));
   } else if (variant === "native") {

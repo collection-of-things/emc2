@@ -347,6 +347,62 @@ fn unavailable_or_wrong_keys_do_not_create_storage() {
 }
 
 #[test]
+fn draft_reads_match_node_without_returning_other_accounts() {
+    let fixture = Fixture::new("draft-reads");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    let base = "/api/accounts/first/drafts";
+    let detail = format!("{base}/01000000-0000-4000-8000-000000000002");
+    assert_eq!(
+        rust.request_path("GET", &detail, &[("Host", "localhost")])
+            .0,
+        403
+    );
+    assert_eq!(
+        rust.request_path(
+            "GET",
+            base,
+            &[
+                headers[0],
+                headers[1],
+                ("Origin", "https://untrusted.example.test"),
+            ],
+        )
+        .0,
+        403
+    );
+    for (path, status) in [
+        (base.to_owned(), 200),
+        (detail.clone(), 200),
+        (format!("{base}/01000000-0000-4000-8000-000000000004"), 404),
+        (format!("{base}/not-a-uuid"), 400),
+        ("/api/accounts/missing/drafts".to_owned(), 404),
+        (format!("/api/accounts/{}/drafts", "x".repeat(201)), 400),
+    ] {
+        let (node_status, _, expected) = node.request_path("GET", &path, &headers);
+        let (rust_status, response_headers, actual) = rust.request_path("GET", &path, &headers);
+        assert_eq!(node_status, status, "{expected}");
+        assert_eq!(rust_status, status, "{actual}");
+        assert_eq!(actual, expected);
+        assert!(response_headers.contains("cache-control: no-store"));
+        if path == base {
+            assert!(!actual.contains("private end") && !actual.contains("bcc@example.test"));
+            assert!(actual.contains(r" \ud83d"));
+            assert!(!actual.contains("000000000004"));
+            assert!(actual.find("000000000002") < actual.find("000000000003"));
+            assert!(actual.find("000000000003") < actual.find("000000000001"));
+        } else if path == detail {
+            assert!(actual.contains(r#""to":["reader@example.test"]"#));
+            assert!(actual.contains(r#""sendUnknown":true"#));
+        }
+    }
+}
+
+#[test]
 fn inbox_autopilot_writes_match_node_and_survive_restart() {
     let fixture = Fixture::new("empty");
     let headers = [

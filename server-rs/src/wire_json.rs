@@ -34,6 +34,27 @@ pub fn units(value: &str) -> impl Iterator<Item = u16> + '_ {
     .flatten()
 }
 
+pub fn from_units(units: impl IntoIterator<Item = u16>) -> String {
+    let mut result = String::new();
+    for ch in char::decode_utf16(units) {
+        match ch {
+            Ok(ch) => {
+                result.push(ch);
+                if ch == MARKER {
+                    result.push(ch);
+                }
+            }
+            Err(unit) => {
+                result.push(MARKER);
+                result.push(
+                    char::from_u32(u32::from(unit.unpaired_surrogate()) - 0xd800 + 0xe000).unwrap(),
+                );
+            }
+        }
+    }
+    result
+}
+
 pub fn decode(bytes: &[u8]) -> serde_json::Result<Value> {
     if !bytes.windows(2).any(|pair| pair == b"\\u")
         && !bytes.windows(4).any(|part| part == "\u{f0000}".as_bytes())
