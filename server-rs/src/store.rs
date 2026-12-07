@@ -150,7 +150,7 @@ impl Store {
         all(&self.cipher, &self.reader()?.db, "account")
     }
 
-    pub fn unread_arrivals(&self, account: &Value, fresh: &[String]) -> Result<Vec<Value>> {
+    pub fn unread_arrival_ids(&self, account: &Value, fresh: &[String]) -> Result<Vec<String>> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let id = crate::providers::string(&account["id"])?;
@@ -166,7 +166,7 @@ impl Store {
                 && mail["unread"] == true
                 && mail["handled"].is_null()
             {
-                result.push(mail);
+                result.push(id.clone());
             }
         }
         Ok(result)
@@ -3224,10 +3224,7 @@ mod tests {
         assert_eq!(saved["reason"], "Teach rule");
         assert_eq!(saved["unread"], true);
         assert!(store.decision_mail(&account, id).unwrap().is_none());
-        assert_eq!(
-            store.unread_arrivals(&account, &fresh).unwrap()[0]["id"],
-            id
-        );
+        assert_eq!(store.unread_arrival_ids(&account, &fresh).unwrap(), [id]);
 
         use crate::agent_provider::Step;
         for (kind, record) in [
@@ -3265,7 +3262,36 @@ mod tests {
             .unwrap();
         assert_eq!(saved["reason"], "Teach rule");
         assert_eq!(saved["handled"]["by"], "you");
-        assert!(store.unread_arrivals(&account, &fresh).unwrap().is_empty());
+        assert!(
+            store
+                .unread_arrival_ids(&account, &fresh)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unread_arrival_ids_do_not_carry_cached_content() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        let body = "x".repeat(1024 * 1024);
+        let ids = ["first", "second"].map(str::to_owned);
+        for id in &ids {
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    id,
+                    &json!({
+                        "id":id,"accountId":"synthetic","unread":true,"body":body
+                    }),
+                )
+                .unwrap();
+        }
+        let arrivals: Vec<String> = store.unread_arrival_ids(&account, &ids).unwrap();
+        assert_eq!(arrivals, ids);
     }
 
     #[test]

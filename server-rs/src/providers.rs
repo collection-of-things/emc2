@@ -224,16 +224,19 @@ async fn automate_arrivals(
     }
     let read = store.clone();
     let account = account.clone();
-    let Ok(Ok(arrivals)) =
-        tokio::task::spawn_blocking(move || read.unread_arrivals(&account, &fresh)).await
+    let Ok(Ok(Some((agents, ids)))) = tokio::task::spawn_blocking(move || {
+        let agents = read.automation_agents()?;
+        if agents.is_empty() {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let ids = read.unread_arrival_ids(&account, &fresh)?;
+        Ok(Some((agents, ids)))
+    })
+    .await
     else {
         return;
     };
-    let ids = arrivals
-        .iter()
-        .filter_map(|mail| mail["id"].as_str().map(str::to_owned))
-        .collect::<Vec<_>>();
-    crate::agent_provider::on_new_mail(store, dispatch, &ids).await;
+    crate::agent_provider::on_new_mail(store, dispatch, &agents, &ids).await;
 }
 
 pub async fn sync(
