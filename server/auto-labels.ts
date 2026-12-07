@@ -10,9 +10,9 @@ import { runMailWork, trackMailWork } from "./mail-actions.js";
 import { askJev, SortingUnavailable } from "./sorting.js";
 import { account, all, get, mailRecordVersion, put, remove, syncMailCache, transaction } from "./store.js";
 
-const labelLimit = 12;
+export const labelLimit = 12;
 const nameSchema = z.string().trim().min(1).max(60);
-const definitionSchema = z.object({
+export const definitionSchema = z.object({
   accountId: z.string().min(1).max(500),
   name: nameSchema,
   match: z.discriminatedUnion("kind", [

@@ -1043,7 +1043,7 @@ app.post("/api/messages/:id/inbox-tab", mailRequest(async (req, res) => {
         relevance: input.tab === "primary" ? 3 : 1,
       }), false);
     }
-    put("mail", id, { ...mail, inboxTabOverride: input.tab ?? undefined });
+    put("mail", id, { ...mail, inboxTabOverride: input.tab });
   });
   desktopEvents.emit("mail-changed");
   res.json({ ok: true });

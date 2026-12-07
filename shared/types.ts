@@ -167,7 +167,7 @@ export type Mail = {
   labelIds?: string[];
   autoLabels?: import("./auto-labels").AutoLabelMatch[];
   autoLabelsPending?: string[];
-  inboxTabOverride?: import("./inbox-tabs").InboxTab;
+  inboxTabOverride?: import("./inbox-tabs").InboxTab | null;
   category: Category;
   relevance: 1 | 2 | 3;
   reason: string;

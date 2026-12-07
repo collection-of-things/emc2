@@ -3,13 +3,15 @@ import packageInfo from "../package.json" with { type: "json" };
 import { trackMailWork } from "./mail-actions.js";
 import type express from "express";
 import { z } from "zod";
-import { all, get, put, transaction, workspaceMailFlags, backupUploadContent, restoreBackupUpload, type Records } from "./store.js";
+import { all, get, put, transaction, workspaceMailBackup, workspaceMailIdentityLookup, backupUploadContent, restoreBackupUpload, type Records, type StoredAccount } from "./store.js";
 import { contentSchema, MAX_DRAFTS_PER_ACCOUNT } from "./drafts.js";
 import { canonicalBase64Size } from "./mime-limits.js";
 import { attachmentMetadataSchema } from "./providers.js";
 import { ATTACHMENT_BYTES, ATTACHMENT_COUNT } from "../shared/attachments.js";
 import type { DraftAttachment } from "../shared/types.js";
-
+import { inboxTabs } from "../shared/inbox-tabs.js";
+import { compileMailSearch, remapOwnAccountSearch } from "../shared/mail-search.js";
+import { definitionSchema, labelLimit } from "./auto-labels.js";
 import { ruleSchema } from "./workspace.js";
 import { BACKUP_MAX_BYTES, type BackupPreview } from "../shared/workspace-backup.js";
 
@@ -48,11 +50,17 @@ const schemas = {
   signature: z.object({ accountId: id, body: text }),
   workspaceMailState: z.object({ id, accountId: id, pinned: z.boolean().optional(), snoozedUntil: time.nullable(),
     handled: z.object({ at: time, by: z.enum(["you", "agent", "autopilot"]), agentId: id.optional(), agentName: z.string().max(2000).optional(), reason: z.string().max(500).optional() }).strict().optional() }),
+  autoLabel: definitionSchema.extend({ id: z.uuid(), revision: z.uuid(), createdAt: time }).refine(
+    value => value.match.kind !== "filter" || !compileMailSearch(value.match.query).error),
+  inboxTabOverride: z.object({ id, accountId: id, remoteId: id, tab: z.enum(inboxTabs.map(tab => tab.id)) }).strict()
+    .refine(value => value.id.startsWith(`${value.accountId}:`) && value.id.length > value.accountId.length + 1),
 };
 type Kind = keyof typeof schemas;
 type Entry = { kind: Kind; id: string; value: unknown };
+type PreparedEntry = Entry & { value: Record<string, any>; unresolvedFilter?: boolean };
 const kinds = Object.keys(schemas) as Kind[];
-const accountSchema = z.object({ id, email: z.string().max(320), provider: z.enum(["gmail", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"]) }).strict();
+const accountSchema = z.object({ id, email: z.string().max(320), provider: z.enum(["gmail", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"]),
+  imapIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 const payloadSchema = z.object({
   manifest: z.object({ formatVersion: z.literal(1), appVersion: z.string().max(100), createdAt: z.iso.datetime(), counts: z.record(z.string(), z.number().int().nonnegative()) }).strict(),
   accounts: z.array(accountSchema).max(10000),
@@ -60,6 +68,14 @@ const payloadSchema = z.object({
 }).strict();
 type Payload = z.infer<typeof payloadSchema>;
 const counts = (records: Entry[]) => Object.fromEntries(kinds.map(kind => [kind, records.filter(row => row.kind === kind).length]));
+const inboxKinds = ["autoLabel", "inboxTabOverride"] as const;
+const isInboxKind = (kind: Kind): kind is typeof inboxKinds[number] => kind === "autoLabel" || kind === "inboxTabOverride";
+function imapIdentity({ email, provider, credentials }: StoredAccount) {
+  if (provider !== "imap" || !credentials.imapHost) return undefined;
+  return createHash("sha256").update(JSON.stringify([
+    credentials.imapHost.toLowerCase(), credentials.imapPort || 993, credentials.username || email,
+  ])).digest("hex");
+}
 const invalid = () => new Error("Wrong passphrase or damaged backup file. Nothing was imported.");
 function passphrase(value: unknown): string {
   if (typeof value !== "string" || value.length < 12 || value.length > 1024) throw Error("Use a passphrase of 12 to 1024 characters.");
@@ -81,7 +97,10 @@ function validate(input: unknown): Payload {
     if (("id" in value && value.id !== row.id) || (row.kind === "signature" && (value as { accountId: string }).accountId !== row.id)) throw invalid();
     return { ...row, value };
   });
-  if (JSON.stringify(Object.entries(payload.manifest.counts).sort()) !== JSON.stringify(Object.entries(counts(payload.records)).sort())) throw invalid();
+  const expected = counts(payload.records);
+  if (inboxKinds.every(kind => !Object.hasOwn(payload.manifest.counts, kind) && expected[kind] === 0))
+    for (const kind of inboxKinds) delete expected[kind];
+  if (JSON.stringify(Object.entries(payload.manifest.counts).sort()) !== JSON.stringify(Object.entries(expected).sort())) throw invalid();
   if (new Set(payload.accounts.map(a => a.id)).size !== payload.accounts.length) throw invalid();
   return payload;
 }
@@ -108,8 +127,16 @@ export function captureBackup(): Payload {
   const compose = get("compose", "preferences");
   for (const value of compose?.templates ?? []) records.push({ kind: "template", id: value.id, value });
   for (const [accountId, body] of Object.entries(compose?.signatures ?? {})) records.push({ kind: "signature", id: accountId, value: { accountId, body } });
-  for (const value of workspaceMailFlags()) records.push({ kind: "workspaceMailState", id: value.id, value });
-  const payload = validate({ manifest: { formatVersion: 1, appVersion, createdAt: new Date().toISOString(), counts: counts(records) }, accounts: all("account").map(({ id, email, provider }) => ({ id, email, provider })), records });
+  const { flags, overrides } = workspaceMailBackup();
+  for (const value of flags) records.push({ kind: "workspaceMailState", id: value.id, value });
+  for (const value of overrides) records.push({ kind: "inboxTabOverride", id: value.id, value });
+  for (const value of all("autoLabel")) records.push({ kind: "autoLabel", id: value.id, value });
+  const accounts = all("account").map(account => {
+    const { id, email, provider } = account;
+    const identity = imapIdentity(account);
+    return { id, email, provider, ...(identity ? { imapIdentity: identity } : {}) };
+  });
+  const payload = validate({ manifest: { formatVersion: 1, appVersion, createdAt: new Date().toISOString(), counts: counts(records) }, accounts, records });
   if (prepare(payload).missingAccounts) throw Error("Backup contains retained work for a removed account. Reassign or remove that work before exporting.");
   return payload;
 }
@@ -157,9 +184,20 @@ export async function openBackup(file: unknown, password: unknown): Promise<Payl
 function prepare(payload: Payload) {
   const accounts = all("account");
   const mapping = new Map<string, string>();
+  const inboxMapping = new Map<string, { source: Payload["accounts"][number]; target: StoredAccount }>();
+  const inboxTargets = new Map<string, number>();
+  const imapIdentities = new Map(accounts.map(account => [account.id, imapIdentity(account)]));
   for (const source of payload.accounts) {
     const matches = accounts.filter(a => a.provider === source.provider && a.email.toLowerCase() === source.email.toLowerCase());
     if (matches.length === 1) mapping.set(source.id, matches[0].id);
+    const inboxMatches = source.provider === "imap"
+      ? matches.filter(a => source.imapIdentity && imapIdentities.get(a.id) === source.imapIdentity)
+      : matches;
+    if (inboxMatches.length === 1) {
+      const target = inboxMatches[0];
+      inboxMapping.set(source.id, { source, target });
+      inboxTargets.set(target.id, (inboxTargets.get(target.id) ?? 0) + 1);
+    }
   }
   const accountId = (source: string) => mapping.get(source) ?? source;
   // Account ids may contain ':'; the first listed account whose id prefixes the
@@ -192,9 +230,20 @@ function prepare(payload: Payload) {
   };
   const required = new Set<string>();
   const mapAccount = (source: string) => { required.add(source); return accountId(source); };
-  const records = payload.records.map(row => {
+  const records = payload.records.map<PreparedEntry>(row => {
     // Schemas above whitelist all fields before reaching this identity transform.
     const v = structuredClone(row.value) as Record<string, any>;
+    if (isInboxKind(row.kind)) {
+      const match = inboxMapping.get(v.accountId);
+      const accountId = match && inboxTargets.get(match.target.id) === 1 ? match.target.id : undefined;
+      let unresolvedFilter = false;
+      if (accountId && match && row.kind === "autoLabel" && v.match.kind === "filter") {
+        const query = remapOwnAccountSearch(v.match.query, match.source, match.target);
+        if (query === null || query.length > 500) unresolvedFilter = true;
+        else v.match.query = query;
+      }
+      return { ...row, value: { ...v, accountId }, unresolvedFilter };
+    }
     if (typeof v.accountId === "string") v.accountId = mapAccount(v.accountId);
     if (v.accountIds) v.accountIds = v.accountIds.map(mapAccount);
     for (const field of ["sourceMailId"]) if (v[field]) v[field] = mailId(v[field]);
@@ -217,7 +266,8 @@ function prepare(payload: Payload) {
 export function mergeBackup(payload: Payload, commit = false): BackupPreview {
   return transaction(() => {
     const { records, missingAccounts } = prepare(validate(payload));
-    const result: BackupPreview = { manifest: payload.manifest, added: counts([]), skipped: counts([]), missingAccounts };
+    const result: BackupPreview = { manifest: payload.manifest, added: counts([]), skipped: counts([]), missingAccounts,
+      inboxSkipped: { account: 0, message: 0, local: 0, limit: 0, filter: 0 } };
     if (commit && missingAccounts) throw Error("Connect each backup account first, with one matching email address and provider. Nothing was imported.");
     const compose = structuredClone(get("compose", "preferences") ?? { templates: [], signatures: {} });
     // Preview and commit both check the deduplicated destination inside the transaction.
@@ -232,7 +282,44 @@ export function mergeBackup(payload: Payload, commit = false): BackupPreview {
     if ([...draftCounts.values()].some(count => count > MAX_DRAFTS_PER_ACCOUNT))
       throw Error("Backup would exceed the 100-draft account limit. Remove drafts before importing. Nothing was imported.");
     if (templates.size > 50) throw Error("Backup would exceed the 50-template limit. Remove templates before importing. Nothing was imported.");
+    const labelIds = new Set<string>();
+    const labelsByAccount = new Map<string, { names: Set<string>; count: number }>();
+    const overrides = new Set<string>();
+    const reserveLabel = ({ accountId, name, id }: Records["autoLabel"]) => {
+      labelIds.add(id);
+      const labels = labelsByAccount.get(accountId) ?? { names: new Set<string>(), count: 0 };
+      labels.names.add(name.toLowerCase());
+      labels.count++;
+      labelsByAccount.set(accountId, labels);
+    };
+    for (const label of all("autoLabel")) reserveLabel(label);
+    const findOverrideMail = workspaceMailIdentityLookup(records.flatMap(({ kind, value }) =>
+      kind === "inboxTabOverride" && value.accountId ? [{ accountId: value.accountId, remoteId: value.remoteId }] : []));
     for (const row of records) {
+      if (isInboxKind(row.kind)) {
+        const skip = (reason: keyof BackupPreview["inboxSkipped"]) => {
+          result.skipped[row.kind]++;
+          result.inboxSkipped[reason]++;
+        };
+        if (!row.value.accountId) { skip("account"); continue; }
+        if (row.kind === "autoLabel") {
+          if (row.unresolvedFilter) { skip("filter"); continue; }
+          const label = row.value as Records["autoLabel"];
+          const labels = labelsByAccount.get(label.accountId);
+          if (labelIds.has(label.id) || labels?.names.has(label.name.toLowerCase())) { skip("local"); continue; }
+          if ((labels?.count ?? 0) >= labelLimit) { skip("limit"); continue; }
+          reserveLabel(label);
+          if (commit) put("autoLabel", label.id, label);
+        } else {
+          const mail = findOverrideMail(row.value.accountId, row.value.remoteId);
+          if (!mail) { skip("message"); continue; }
+          if (mail.inboxTabOverride !== undefined || overrides.has(mail.id)) { skip("local"); continue; }
+          overrides.add(mail.id);
+          if (commit) put("mail", mail.id, { ...mail, inboxTabOverride: row.value.tab });
+        }
+        result.added[row.kind]++;
+        continue;
+      }
       let exists: boolean;
       if (row.kind === "template") exists = compose.templates.some(t => t.id === row.id);
       else if (row.kind === "signature") exists = Object.hasOwn(compose.signatures, row.id);
