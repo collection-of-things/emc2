@@ -3313,6 +3313,117 @@ fn pending_outbox_matches_node_and_is_held_after_restart() {
 }
 
 #[test]
+fn desktop_draft_mutations_notify_after_commit_like_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-mutations");
+        let changes = fixture.temp.path().join("mail-changed.jsonl");
+        let service = Service::start(&mut if node {
+            let mut command = fixture.node("serve");
+            command.env("SYNTHETIC_MAIL_CHANGED_EVENTS", &changes);
+            command
+        } else {
+            fixture.command(RUST)
+        });
+        let mut events = (!node).then(|| service.desktop_events(&fixture.token));
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let write = |method, path, input: &Value, expected_status| {
+            let (status, _, body) =
+                service.request_body(method, path, &headers, Some(&input.to_string()));
+            assert_eq!(status, expected_status, "{method} {path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let state = || {
+            let (status, _, body) = service.request_path("GET", "/api/state", &headers[..2]);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let initial = state();
+        let initial_count = initial["draftCount"].as_u64().unwrap();
+        let mut expected_callbacks = String::new();
+        let mut changed = |count| {
+            if let Some(events) = &mut events {
+                assert_eq!(next_event(events), ("mail-changed".into(), Value::Null));
+            } else {
+                expected_callbacks.push_str("[]\n");
+                assert_eq!(
+                    std::fs::read_to_string(&changes).unwrap(),
+                    expected_callbacks
+                );
+            }
+            let state = state();
+            assert_eq!(state["draftCount"], initial_count + count);
+            state["draftToken"].clone()
+        };
+
+        let base = "/api/accounts/first/drafts";
+        let mut content = serde_json::json!({"to":["synthetic@example.test"],"subject":"Subject","body":"Synthetic body"});
+        let draft = write("POST", base, &content, 201);
+        let created = changed(1);
+        assert_ne!(created, initial["draftToken"]);
+        let path = format!("{base}/{}", draft["id"].as_str().unwrap());
+        content["revision"] = 1.into();
+        content["body"] = "Updated synthetic body".into();
+        write("PUT", &path, &content, 200);
+        let saved = changed(1);
+        assert_ne!(saved, created);
+        write("DELETE", &path, &serde_json::json!({"revision":1}), 409);
+        write("DELETE", &path, &serde_json::json!({"revision":2}), 200);
+        assert_ne!(changed(0), saved);
+
+        content.as_object_mut().unwrap().shift_remove("revision");
+        let draft = write("POST", base, &content, 201);
+        let created = changed(1);
+        content["accountId"] = "first".into();
+        let scheduled = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 60_000;
+        let queued = write(
+            "POST",
+            "/api/send",
+            &serde_json::json!({
+                "payload":content,"sourceDraftId":draft["id"],"sourceRevision":1,"scheduleAt":scheduled
+            }),
+            202,
+        );
+        changed(1);
+        let path = format!("/api/outbox/{}", queued["entry"]["id"].as_str().unwrap());
+        write("DELETE", &path, &serde_json::json!({}), 200);
+        assert_ne!(changed(0), created);
+        if let Some(events) = &mut events {
+            events
+                .get_ref()
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            for line in events.lines() {
+                match line {
+                    Ok(line) => assert!(
+                        !line.starts_with("event:"),
+                        "Unexpected desktop event: {line}"
+                    ),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn draft_creation_and_saves_match_node_and_persist() {
     let run = |fixture: &Fixture, mut command: Command| {
         let service = Service::start(&mut command);

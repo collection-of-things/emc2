@@ -802,6 +802,8 @@ The Rust service uses the same scoped MCP grants and draft-only reply
 approvals. Its authenticated desktop event stream carries mail changes, new
 unread arrivals, and Google connection results. The status route retains a
 bounded arrival history for renderer polling.
+Draft saves and deletes and Outbox actions that update drafts notify Electron
+after the store write, so the Drafts count and list refresh without a restart.
 
 Local creation grants are absent from existing grants, default grants and the
 Reply assistant preset. `list_projects` and `list_commitments` require their own
@@ -2691,6 +2693,7 @@ prepared as a draft, and booked after a fresh conflict check.
 
 Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
 before launching to use the bundled Node rollback with the same profile.
+The one-time 0.3.0 backup reminder appears only with the Node service.
 Electron waits for the child's bind announcement before authenticated
 bootstrap. Electron forwards its online state over the parent pipe, and the
 sidecar blocks new sends while quit holds pending mail for review. The sidecar

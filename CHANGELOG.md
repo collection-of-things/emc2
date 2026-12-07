@@ -17,6 +17,7 @@ unversioned history without treating it as a release record.
 - Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile.
 - Electron waits for the Rust service to bind before authenticating, passes it the desktop online state, and holds pending mail during quit. If the service stops, Electron can still quit.
 - The OpenCode replacement prompt no longer blocks Electron from forwarding connectivity changes to the mail service.
+- The 0.3.0 pre-switch backup reminder no longer appears when Electron is already running Rust. It remains available with the Node rollback.
 - Release and nightly installers build the Rust mail service with the same pinned Rust version on Linux, macOS, and Windows.
 
 ### Added
@@ -47,6 +48,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- The Rust mail service refreshes the Drafts badge when drafts are saved, deleted, or removed by the Outbox.
 - The opt-in Rust mail service reapplies restored pin, snooze, and handled flags when a message is first cached, including by a Sent import.
 - The opt-in Rust mail service considers new unread mail for automatic reply preparation even when a Teach rule classified it, unless the message is already Handled.
 - The opt-in Rust mail service returns a draft count and change token from the same database snapshot.

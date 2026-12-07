@@ -240,7 +240,10 @@ await build({
         }
         export class BrowserWindow {
           destroyed = false; visible = false; handlers = new Map(); contentHandlers = new Map();
-          constructor(options) { lastWindow = this; windows++; this.options = options; }
+          constructor(options) {
+            lastWindow = this; windows++; this.options = options;
+            if (config.inspectMailService) console.log(JSON.stringify({ rendererArguments: options.webPreferences.additionalArguments }));
+          }
           webContents = { mainFrame: {}, getURL: () => this.url,
             setWindowOpenHandler() {}, on: (event, handler) => this.contentHandlers.set(event, handler), once() {},
             send: () => { if (this.destroyed) throw Error('Object has been destroyed'); } };
@@ -1012,6 +1015,19 @@ test("OpenCode replacement confirmation keeps the sidecar online check responsiv
   assert.match(result.stdout, /"startup":"passed".*"mailService":"rust"/);
   assert.match(result.stdout, /opencode:offline-during-prompt/);
   preserved(saved.profile, saved);
+});
+
+test("the launcher passes the active mail service to the renderer", () => {
+  for (const mailService of ["rust", "node"]) {
+    const saved = fixture("Emc²");
+    const result = launch(saved.appData, { inspectMailService: true, packaged: false, env: { EMC2_MAIL_SERVICE: mailService === "node" ? "node" : "" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /"startup":"passed"/);
+    const receipt = JSON.parse(result.stdout.match(/\{"rendererArguments"[^\n]+/)?.[0] ?? "{}");
+    assert.deepEqual(receipt.rendererArguments.filter((arg: string) => arg.startsWith("--emc2-mail-service=")),
+      [`--emc2-mail-service=${mailService}`]);
+    preserved(saved.profile, saved);
+  }
 });
 
 for (const chromeCase of ["cancel", "accept"]) test(`caption-control recreation honors draft ${chromeCase} and rejects untrusted IPC`, () => {

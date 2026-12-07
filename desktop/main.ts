@@ -372,10 +372,10 @@ else {
       });
       registerWorkspaceBackupIpc(ipcMain, () => window, rendererOrigin);
       registerNotificationIpc(ipcMain, () => window?.webContents, rendererOrigin, mailNotifications);
-      const nodeRollback = process.env.EMC2_MAIL_SERVICE === "node";
+      const mailService = process.env.EMC2_MAIL_SERVICE === "node" ? "node" : "rust";
       const backend = await (async () => {
         try {
-          if (nodeRollback) {
+          if (mailService === "node") {
             process.env.MAIL_DATA_KEY = key;
             const node = await import("../server/index.js");
             node.setOutboxOnlineCheck(() => net.isOnline());
@@ -493,6 +493,7 @@ else {
             backgroundThrottling: false,
             autoplayPolicy: "no-user-gesture-required",
             additionalArguments: [
+              `--emc2-mail-service=${mailService}`,
               ...(checking ? ["--emc2-disable-updates"] : []),
               ...(nativeControls ? ["--emc2-window-controls=windows"] : []),
               ...(credentialFallback ? [`--emc2-credential-fallback=${FALLBACK_MODE}`] : []),
@@ -710,7 +711,7 @@ else {
           if (blockedProxy.status !== 403)
             throw new Error("Development API isolation failed.");
         }
-        if (!nodeRollback) await backend.quiesceMail(30000);
+        if (mailService === "rust") await backend.quiesceMail(30000);
         // Closing keeps the app hidden, with a tray only outside macOS.
         const checkingWindow = window;
         if (!checkingWindow) throw new Error("The desktop window is unavailable.");
@@ -724,7 +725,7 @@ else {
             packaged: app.isPackaged,
             electron: process.versions.electron,
             database: "opened",
-            mailService: nodeRollback ? "node" : "rust",
+            mailService,
             credentialFallback: credentialFallback ? FALLBACK_MODE : null,
             renderer: "loaded",
             hotReload: developing,

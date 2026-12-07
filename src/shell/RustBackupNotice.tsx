@@ -20,7 +20,7 @@ export function RustBackupNotice({ visible, onOpenBackup }: { visible: boolean; 
       shortcut.current?.focus();
     }
   }, [visible, dialogHost]);
-  if (!visible || version !== "0.3.0" || !window.desktop?.workspaceBackup || dismissed) return null;
+  if (!visible || version !== "0.3.0" || window.desktop?.mailService !== "node" || !window.desktop.workspaceBackup || dismissed) return null;
   const dismiss = () => {
     try { localStorage.setItem(dismissalKey, "yes"); } catch { /* Dismiss for this session. */ }
     setDismissed(true);
