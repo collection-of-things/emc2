@@ -1,0 +1,534 @@
+use std::{
+    collections::HashSet,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, ensure};
+use base64::{
+    Engine,
+    engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
+};
+use reqwest::{Client, RequestBuilder, StatusCode};
+use serde_json::{Value, json};
+
+use super::{IO, mime, string};
+use crate::{
+    app::Settings,
+    mail_actions::RemoteIdentity,
+    outbox::{Delivery, Dispatch},
+    store::Store,
+    wire_json,
+};
+
+const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
+const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+const JSON_LIMIT: usize = 2 * 1024 * 1024;
+
+#[derive(Debug)]
+struct ResponseTooLarge;
+
+impl std::fmt::Display for ResponseTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Google response exceeds its limit")
+    }
+}
+
+impl std::error::Error for ResponseTooLarge {}
+
+fn client() -> Result<&'static Client> {
+    static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .https_only(true)
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .timeout(IO)
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .context("Google transport unavailable")
+}
+
+async fn read(request: RequestBuilder, limit: usize) -> Result<Value> {
+    let mut response = request.send().await?.error_for_status()?;
+    ensure!(
+        response.status().is_success(),
+        "Google request not confirmed"
+    );
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(ResponseTooLarge.into());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > limit - body.len() {
+            return Err(ResponseTooLarge.into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(wire_json::decode(&body)?)
+}
+
+async fn token(credentials: &(String, String), fields: &[(&str, &str)]) -> Result<Value> {
+    let mut form = vec![
+        ("client_id", credentials.0.as_str()),
+        ("client_secret", credentials.1.as_str()),
+    ];
+    form.extend_from_slice(fields);
+    read(client()?.post(GOOGLE_TOKEN).form(&form), JSON_LIMIT).await
+}
+
+pub async fn exchange(
+    credentials: &(String, String),
+    code: &str,
+    redirect: &str,
+) -> Result<(Value, Value)> {
+    let tokens = token(
+        credentials,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", redirect),
+        ],
+    )
+    .await?;
+    let access = string(&tokens["access_token"])?;
+    let profile = read(
+        client()?
+            .get(format!("{GMAIL}/profile"))
+            .bearer_auth(access),
+        JSON_LIMIT,
+    )
+    .await?;
+    Ok((profile, tokens))
+}
+
+async fn authenticate(store: &Store, settings: &Settings, account: &Value) -> Result<String> {
+    let credentials = settings
+        .google_credentials(&store.provider_config()?)
+        .context("Google client is not configured")?;
+    let refresh = string(&account["credentials"]["refreshToken"])?;
+    ensure!(!refresh.is_empty(), "Missing Google refresh token");
+    string(
+        &token(
+            &credentials,
+            &[("grant_type", "refresh_token"), ("refresh_token", &refresh)],
+        )
+        .await?["access_token"],
+    )
+}
+
+fn opaque(value: &Value) -> Result<String> {
+    let id = string(value)?;
+    ensure!(
+        !id.is_empty()
+            && id.len() <= 200
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        "Invalid Gmail message identity"
+    );
+    Ok(id)
+}
+
+async fn profile_revision(access: &str) -> Result<String> {
+    revision_at(client()?, GMAIL, access).await
+}
+
+async fn revision_at(client: &Client, endpoint: &str, access: &str) -> Result<String> {
+    let profile = read(
+        client
+            .get(format!("{endpoint}/profile?fields=historyId"))
+            .bearer_auth(access)
+            .timeout(Duration::from_secs(10)),
+        JSON_LIMIT,
+    )
+    .await?;
+    let revision = string(&profile["historyId"])?;
+    ensure!(
+        !revision.is_empty() && revision.bytes().all(|b| b.is_ascii_digit()),
+        "Invalid Gmail mailbox revision"
+    );
+    Ok(revision)
+}
+
+pub async fn update(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    mail: &Value,
+    action: &str,
+) -> Result<RemoteIdentity> {
+    ensure!(mail["accountId"] == account["id"], "Gmail account changed");
+    let remote = opaque(&mail["remoteId"])?;
+    let access = authenticate(store, settings, account).await?;
+    let (method, body) = match action {
+        "trash" => ("trash", json!({})),
+        "read" => ("modify", json!({"removeLabelIds":["UNREAD"]})),
+        "unread" => ("modify", json!({"addLabelIds":["UNREAD"]})),
+        "archive" => ("modify", json!({"removeLabelIds":["INBOX"]})),
+        "inbox" => ("modify", json!({"addLabelIds":["INBOX"]})),
+        _ => anyhow::bail!("Unsupported Gmail action"),
+    };
+    let result = read(
+        client()?
+            .post(format!("{GMAIL}/messages/{remote}/{method}"))
+            .bearer_auth(access)
+            .json(&body),
+        JSON_LIMIT,
+    )
+    .await?;
+    ensure!(opaque(&result["id"])? == remote, "Gmail identity changed");
+    Ok(RemoteIdentity::default())
+}
+
+pub async fn deliver(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    payload: &Value,
+) -> Delivery {
+    let Ok((raw, _, _)) = mime::compose(account, payload) else {
+        return Delivery::Rejected;
+    };
+    let Ok(access) = authenticate(store, settings, account).await else {
+        return Delivery::Rejected;
+    };
+    let Ok(id) = string(&account["id"]) else {
+        return Delivery::Rejected;
+    };
+    if !store
+        .provider_account(&id)
+        .ok()
+        .flatten()
+        .is_some_and(|current| super::same_account(&current, account))
+    {
+        return Delivery::Rejected;
+    }
+    let mut body = json!({"raw":URL_SAFE_NO_PAD.encode(raw)});
+    if let Some(thread_id) = payload.get("threadId") {
+        let Ok(thread_id) = opaque(thread_id) else {
+            return Delivery::Rejected;
+        };
+        body["threadId"] = thread_id.into();
+    }
+    let Ok(client) = client() else {
+        return Delivery::Rejected;
+    };
+    match client
+        .post(format!("{GMAIL}/messages/send"))
+        .bearer_auth(access)
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(response) => send_outcome(response.status()),
+        Err(_) => Delivery::Unknown,
+    }
+}
+
+fn send_outcome(status: StatusCode) -> Delivery {
+    if status.is_success() {
+        Delivery::Sent(None)
+    } else if matches!(status.as_u16(), 400 | 401 | 403 | 404 | 413 | 429) {
+        Delivery::Rejected
+    } else {
+        Delivery::Unknown
+    }
+}
+
+pub async fn sync(store: Arc<Store>, settings: &Settings, account: &Value) -> Result<()> {
+    let access = authenticate(&store, settings, account).await?;
+    sync_with_access(store, account, &access).await
+}
+
+async fn sync_with_access(store: Arc<Store>, account: &Value, access: &str) -> Result<()> {
+    sync_inbox(client()?, GMAIL, store, account, access).await
+}
+
+async fn sync_inbox(
+    client: &Client,
+    endpoint: &str,
+    store: Arc<Store>,
+    account: &Value,
+    access: &str,
+) -> Result<()> {
+    let revision = revision_at(client, endpoint, access).await?;
+    let cached = Arc::new(
+        tokio::task::spawn_blocking({
+            let store = store.clone();
+            let account = account.clone();
+            move || store.cached_provider_mail(&account)
+        })
+        .await??,
+    );
+    let account_id = &account["id"];
+    let labels = read(
+        client.get(format!("{endpoint}/labels")).bearer_auth(access),
+        JSON_LIMIT,
+    )
+    .await?;
+    let mut label_ids = HashSet::new();
+    let mut label_records = Vec::new();
+    for label in labels["labels"]
+        .as_array()
+        .context("Gmail labels unavailable")?
+    {
+        let id = opaque(&label["id"])?;
+        ensure!(label_ids.insert(id), "Duplicate Gmail label");
+        if label["name"].is_string() && matches!(label["type"].as_str(), Some("user" | "system")) {
+            label_records.push(json!({"id":label["id"],"accountId":account_id,"name":label["name"],"type":label["type"]}));
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut pages = HashSet::new();
+    let mut page_token = None::<String>;
+    loop {
+        let mut params = vec![("labelIds", "INBOX"), ("maxResults", "100")];
+        if let Some(token) = page_token.as_deref() {
+            params.push(("pageToken", token));
+        }
+        let mut url = url::Url::parse(&format!("{endpoint}/messages"))?;
+        url.query_pairs_mut().extend_pairs(params);
+        let page = read(client.get(url).bearer_auth(access), JSON_LIMIT).await?;
+        ensure!(
+            page.get("messages").is_none_or(Value::is_array),
+            "Invalid Gmail listing"
+        );
+        for entry in page["messages"].as_array().into_iter().flatten() {
+            let id = opaque(&entry["id"])?;
+            ensure!(seen.insert(id.clone()), "Duplicate Gmail message");
+            let exists = cached.contains_key(&id);
+            let format = if exists {
+                "metadata&fields=id,threadId,labelIds"
+            } else {
+                "raw"
+            };
+            let message = match read(
+                client
+                    .get(format!("{endpoint}/messages/{id}?format={format}"))
+                    .bearer_auth(access),
+                if exists {
+                    JSON_LIMIT
+                } else {
+                    mime::RAW_LIMIT * 4 / 3 + 65536
+                },
+            )
+            .await
+            {
+                Ok(message) => message,
+                Err(error) if !exists && error.is::<ResponseTooLarge>() => continue,
+                Err(error) => return Err(error),
+            };
+            ensure!(opaque(&message["id"])? == id, "Gmail identity changed");
+            let labels = message["labelIds"]
+                .as_array()
+                .context("Gmail message labels unavailable")?;
+            ensure!(
+                labels.iter().any(|value| value == "INBOX"),
+                "Gmail mailbox changed"
+            );
+            let unread = labels.iter().any(|value| value == "UNREAD");
+            let mut incoming = if exists {
+                mime::Incoming {
+                    mail: json!({}),
+                    attachments: Vec::new(),
+                }
+            } else {
+                let encoded = message["raw"]
+                    .as_str()
+                    .context("Gmail source unavailable")?;
+                let raw = URL_SAFE_NO_PAD
+                    .decode(encoded)
+                    .or_else(|_| URL_SAFE.decode(encoded))?;
+                if raw.len() > mime::RAW_LIMIT {
+                    continue;
+                }
+                let mut incoming = mime::parse(account, &id, &raw, unread)?;
+                if let Some(date) = message["internalDate"]
+                    .as_str()
+                    .and_then(|value| value.parse::<i64>().ok())
+                {
+                    incoming.mail["date"] = date.into();
+                }
+                incoming
+            };
+            incoming.mail["labelIds"] = message["labelIds"].clone();
+            if let Some(thread_id) = message.get("threadId") {
+                incoming.mail["threadId"] = opaque(thread_id)?.into();
+            }
+            let store = store.clone();
+            let account = account.clone();
+            let cached = cached.clone();
+            tokio::task::spawn_blocking(move || {
+                store.save_provider_batch(&account, vec![(id, unread, Some(incoming))], &cached)
+            })
+            .await??;
+        }
+        let Some(token) = page.get("nextPageToken") else {
+            break;
+        };
+        let token = string(token)?;
+        if token.is_empty() {
+            break;
+        }
+        ensure!(
+            token.len() <= 4096 && pages.len() < 10_000 && pages.insert(token.clone()),
+            "Invalid Gmail pagination"
+        );
+        page_token = Some(token);
+    }
+    ensure!(
+        revision_at(client, endpoint, access).await? == revision,
+        "Gmail mailbox changed"
+    );
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || {
+        store.finish_provider_sync(
+            &account,
+            &cached,
+            |id| seen.contains(id),
+            Some(&label_records),
+        )
+    })
+    .await?
+}
+
+pub async fn watch(
+    store: Arc<Store>,
+    dispatch: Arc<Dispatch>,
+    settings: Arc<Settings>,
+    account: Value,
+) {
+    let mut history = None;
+    let mut failures = 0;
+    loop {
+        tokio::time::sleep(Duration::from_secs((15u64 << failures).min(300))).await;
+        let Ok(_attempt) = dispatch.admit() else {
+            continue;
+        };
+        let result = async {
+            let access = authenticate(&store, &settings, &account).await?;
+            let revision = profile_revision(&access).await?;
+            if history.as_ref() != Some(&revision) {
+                sync_with_access(store.clone(), &account, &access).await?;
+                let store = store.clone();
+                tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
+                history = Some(revision);
+            }
+            anyhow::Ok(())
+        }
+        .await;
+        failures = if result.is_ok() {
+            0
+        } else {
+            (failures + 1).min(5)
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn gmail_sync_reads_a_synthetic_inbox_and_persists_labels() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail","email":"reader@example.test"});
+        let store = Arc::new(Store::synthetic_provider_store(profile.path(), &account));
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", peer.local_addr().unwrap());
+        let raw = URL_SAFE_NO_PAD.encode(b"From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Synthetic Gmail\r\n\r\nSynthetic body");
+        let server = tokio::spawn(async move {
+            for (path, data) in [
+                ("/profile?fields=historyId", json!({"historyId":"17"})),
+                (
+                    "/labels",
+                    json!({"labels":[{"id":"INBOX","name":"Inbox","type":"system"}]}),
+                ),
+                (
+                    "/messages?labelIds=INBOX&maxResults=100",
+                    json!({"messages":[{"id":"too-big"},{"id":"msg-1"}]}),
+                ),
+                (
+                    "/messages/too-big?format=raw",
+                    json!({"id":"too-big","labelIds":["INBOX"],"raw":URL_SAFE_NO_PAD.encode(vec![b'x'; mime::RAW_LIMIT + 1])}),
+                ),
+                (
+                    "/messages/msg-1?format=raw",
+                    json!({"id":"msg-1","threadId":"thread-1","labelIds":["INBOX","UNREAD"],"raw":raw}),
+                ),
+                ("/profile?fields=historyId", json!({"historyId":"17"})),
+            ] {
+                let (connection, _) = peer.accept().await.unwrap();
+                let mut stream = BufReader::new(connection);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert_eq!(line.trim_end(), format!("GET {path} HTTP/1.1"));
+                let mut authenticated = false;
+                loop {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    authenticated |= line
+                        .trim_end()
+                        .eq_ignore_ascii_case("authorization: Bearer synthetic");
+                }
+                assert!(authenticated);
+                let body = data.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                stream
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        sync_inbox(&client, &endpoint, store.clone(), &account, "synthetic")
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(
+            store.cached_provider_mail(&account).unwrap()["msg-1"],
+            "synthetic:msg-1"
+        );
+        assert_eq!(
+            store.provider_account("synthetic").unwrap().unwrap()["hasSynced"],
+            true
+        );
+        assert_eq!(
+            store.bootstrap().unwrap().labels,
+            vec![json!({"id":"INBOX","accountId":"synthetic","name":"Inbox","type":"system"})]
+        );
+    }
+
+    #[test]
+    fn gmail_delivery_does_not_retry_or_mark_ambiguous_failures_rejected() {
+        assert!(matches!(send_outcome(StatusCode::OK), Delivery::Sent(None)));
+        assert!(matches!(
+            send_outcome(StatusCode::TOO_MANY_REQUESTS),
+            Delivery::Rejected
+        ));
+        assert!(matches!(
+            send_outcome(StatusCode::BAD_GATEWAY),
+            Delivery::Unknown
+        ));
+        assert!(opaque(&json!("../other/user")).is_err());
+    }
+}

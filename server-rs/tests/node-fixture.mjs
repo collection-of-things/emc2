@@ -120,7 +120,7 @@ if (mode === "seed" || mode === "change") {
   } else if (variant !== "empty") {
     transaction(() => {
       put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: { password: "synthetic-only" } });
-      put("account", "gmail", { id: "gmail", email: "gmail@example.test", provider: "gmail", credentials: { refreshToken: "synthetic-only" } });
+      put("account", "gmail", { id: "gmail", email: "gmail@example.test", provider: "gmail", credentials: {} });
       put("label", "gmail:u", { id: "u", accountId: "gmail", name: "Synthetic" });
       put("rule", "test", { id: "test", sender: "sender@example.test", category: "important" });
       put("compose", "preferences", { templates: [], signatures: { imap: "Synthetic signature" } });

@@ -20,6 +20,7 @@ laravel-rust = { version = "=0.2.0", default-features = false }
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
 mail-parser = { version = "1", features = ["full_encoding"] }
 regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

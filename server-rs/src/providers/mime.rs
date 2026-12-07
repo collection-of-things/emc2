@@ -216,6 +216,9 @@ pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Ve
             from.domain()
         )));
     let mut recipients = Vec::new();
+    if account["provider"] == "gmail" {
+        builder = builder.keep_bcc();
+    }
     for field in ["to", "cc", "bcc"] {
         for address in payload[field].as_array().into_iter().flatten() {
             let address: Address = string(address)?.parse()?;

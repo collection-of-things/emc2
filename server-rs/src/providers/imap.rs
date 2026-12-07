@@ -241,7 +241,7 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
         tokio::task::spawn_blocking({
             let store = store.clone();
             let account = account.clone();
-            move || store.cached_imap(&account)
+            move || store.cached_provider_mail(&account)
         })
         .await??,
     );
@@ -338,8 +338,21 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     ensure!(latest == initial, "IMAP listing changed");
     let _ = timeout(Duration::from_secs(2), session.logout()).await;
     let account = account.clone();
-    tokio::task::spawn_blocking(move || store.finish_imap_sync(&account, validity, &seen, &cached))
-        .await?
+    tokio::task::spawn_blocking(move || {
+        let prefix = format!("{validity}:");
+        store.finish_provider_sync(
+            &account,
+            &cached,
+            |remote| {
+                remote
+                    .strip_prefix(&prefix)
+                    .and_then(|uid| uid.parse::<u32>().ok())
+                    .is_some_and(|uid| seen.contains(&uid))
+            },
+            None,
+        )
+    })
+    .await?
 }
 
 async fn inbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
@@ -443,7 +456,7 @@ async fn save_batch(
     if batch.is_empty() {
         return Ok(());
     }
-    tokio::task::spawn_blocking(move || store.save_imap_batch(&account, batch, &cached)).await?
+    tokio::task::spawn_blocking(move || store.save_provider_batch(&account, batch, &cached)).await?
 }
 
 pub async fn watch_once(account: &Value, reconcile: impl AsyncFnOnce()) -> Result<()> {
