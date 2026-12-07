@@ -216,8 +216,15 @@ or more letters tolerate one typo and the list says it shows close spellings.
 For example, `from:team@example.com is:unread after:2026-10-01
 -subject:newsletter` combines sender, unread state, date and exclusion. Supported
 fields are `from:`, `to:`, `subject:`, `body:`, `account:`, `is:read`,
-`is:unread`, `is:pinned`, `before:` and `after:`. Dates use `YYYY-MM-DD` at
-midnight UTC; before excludes that day and after includes it.
+`is:unread`, `is:pinned`, `has:attachment`, `filename:`, `before:` and
+`after:`. Dates use `YYYY-MM-DD` at midnight UTC; before excludes that day and
+after includes it.
+
+`has:attachment` finds mail with at least one attachment and `filename:report`
+finds mail with an attachment whose name contains that text, ignoring case and
+accents. Both read the attachment names Emc² already stored, never the files,
+so they need no download. Mail cached before its attachment details were
+stored matches neither the filter nor its `-` exclusion until you open it.
 
 Account matches the full account ID, email address or custom label. After search
 starts, account, mailbox and mail filters can narrow results. Draft dates use the
@@ -225,6 +232,16 @@ last saved time.
 
 Read/pin predicates and mail-only filters exclude drafts. Only imported mail and
 local drafts are searched; this does not fetch complete provider history.
+
+With one account selected, Search older mail asks the provider for up to 100
+more matches. The result line says how many it found, how many were new, the
+dates they span and whether more remain on the server. Gmail applies
+`has:attachment` and `filename:` itself, matching whole words of a name, so
+part of a word can find fewer older messages than the same search on this
+device. IMAP has no attachment search: Emc² searches the other terms and the
+result line says the attachment and file name filters were checked on this
+device. An IMAP search of only attachment terms asks you to add a word,
+sender, subject or date.
 
 ### Save a view
 

@@ -1712,7 +1712,18 @@ same encrypted record shape as sync and never overwrite existing records or
 change mailbox flags. Cancelling aborts requests and the connection and
 imports nothing. The coverage line names the searched scope and remainder,
 and `account:`, `is:pinned` and excluded `body:` terms are applied locally
-after import. See [ADR 0081](adr/0081-provider-search-beyond-cache.md).
+after import. `has:attachment` and `filename:` match cached attachment
+metadata (`MailSummary.attachments`) without fetching full mail or files; mail
+without that metadata matches neither a term nor its exclusion. Gmail receives
+both operators; IMAP has no attachment SEARCH key, so they are reported as
+applied after import. An attachment-only IMAP query shows a hint in place of
+the Search older mail button, and the server refuses it before connecting. The
+result's optional `dates` spans every examined match whose date is known;
+IMAP mail without a `Date` header takes the server's received date. A match
+over the raw size limit is imported from its headers and attachment names, as
+sync does, instead of failing the search.
+See [ADR 0081](adr/0081-provider-search-beyond-cache.md) and
+[ADR 0205](adr/0205-attachment-search-and-history-coverage.md).
 
 `src/dialogs/CommandPalette.tsx` consumes existing action callbacks from App. The modal uses the shared Dialog focus trap; the underlying frame is inert. The updater closes the palette before installation. The fixed Command/Control+K binding and list Up/Down behavior leave saved j/k preferences intact. Commands carry a typed id, a group (selected-email actions or navigation) and optional aliases; exact label matches rank first, then alias matches, then substrings. Disabled commands show their reason beside the label and announce it through `aria-description`; selected-email actions stay listed, disabled, with Select an email first when no mail is selected. The Commands button and entry shortcuts show the platform's real modifier through `commandModifier()`/`commandsChord()` in `src/interaction.ts`.
 

@@ -208,6 +208,7 @@ export const providerSearchLimit = 100;
 // Coverage of one provider search. Matches already in the cache count toward
 // `examined` but not `imported`. `narrowed` names operators the provider could
 // not apply exactly; the cached search applies them to the imported mail.
+// `dates` spans the examined matches whose dates are known.
 export type ProviderSearchResult = {
   accountId: string;
   source: "gmail" | "imap";
@@ -216,7 +217,8 @@ export type ProviderSearchResult = {
   imported: number;
   complete: boolean;
   mailboxes?: ("archive" | "all" | "sent")[];
-  narrowed: ("account:" | "is:pinned" | "body:")[];
+  narrowed: ("account:" | "is:pinned" | "body:" | "has:attachment" | "filename:")[];
+  dates?: { oldest: number; newest: number };
 };
 export type Rule = {
   createdAt?: number;

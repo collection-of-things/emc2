@@ -33,6 +33,37 @@ test("account aliases, state filters, and unknown prefixes", () => {
   assert.equal(compileMailSearch("label:Quarterly", accounts).matches(mail), false);
 });
 
+test("attachment filters read stored attachment metadata and treat unknown metadata as unmatched", () => {
+  const file = (filename: string) => ({ id: filename, filename, contentType: "application/pdf", size: 10 });
+  const attached = { ...mail, attachments: [file("Q3 Plan.PDF"), { ...file("Résumé.docx"), unavailable: true }] };
+  const plain = { ...mail, attachments: [] };
+  const unknown = { ...mail, attachments: undefined };
+  const cases: [string, boolean, boolean, boolean][] = [
+    ["has:attachment", true, false, false],
+    ["-has:attachment", false, true, false],
+    ["filename:plan", true, false, false],
+    ['filename:"q3 plan.pdf"', true, false, false],
+    ["filename:resume", true, false, false],
+    ["-filename:plan", false, true, false],
+    ["filename:invoice", false, false, false],
+    ["-filename:invoice", true, true, false],
+    ["has:attachment account:work-id after:2025-03-01 quarterly", true, false, false],
+    ["has:attachment account:home-id", false, false, false],
+  ];
+  for (const [query, withFiles, without, missing] of cases) {
+    const search = compileMailSearch(query, accounts);
+    assert.deepEqual([search.matches(attached), search.matches(plain), search.matches(unknown)], [withFiles, without, missing], query);
+    const { body: _body, ...summary } = attached;
+    assert.equal(search.matchesSummary({ ...summary, contentVersion: "1", inboxTab: "primary" }), withFiles, `${query} resolves from a summary without the body`);
+  }
+  for (const query of ["has:", "has:file", "filename:", 'filename:"  "'])
+    assert.ok(compileMailSearch(query, accounts).error, query);
+  const draft = { id: "d", accountId: "work-id", revision: 1, updatedAt: mail.date, sendUnknown: false, to: [], cc: [], subject: "Plan", body: "",
+    attachments: [{ filename: "budget.xlsx", contentType: "application/vnd.ms-excel", content: "" }] };
+  assert.equal(compileMailSearch("filename:budget").matchesDraft(draft, accounts[0]), true);
+  assert.equal(compileMailSearch("-has:attachment").matchesDraft({ ...draft, attachments: undefined }, accounts[0]), true);
+});
+
 test("date bounds use UTC day starts with before exclusive and after inclusive", () => {
   const before = Date.UTC(2025, 2, 1) - 1;
   const start = Date.UTC(2025, 2, 1);
