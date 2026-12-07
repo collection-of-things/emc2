@@ -4,6 +4,8 @@ mod drafts;
 mod http;
 mod mail_actions;
 mod mail_summary;
+mod native_privacy;
+mod native_reader;
 mod outbox;
 mod providers;
 mod routes;
