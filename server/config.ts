@@ -13,6 +13,7 @@ type Settings = Partial<Record<(typeof names)[number], string>>;
 const inherited = new Set(Object.keys(process.env));
 const inheritedKeyProvider = jevProviderOf(process.env.TYPESAFE_PROVIDER);
 const configPath = process.env.MAIL_CONFIG_PATH || ".env";
+const readOnly = process.env.EMC2_PREVIEW_READ_ONLY_CONFIG === "1";
 
 function legacySettings() {
   const text = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
@@ -90,8 +91,10 @@ export function loadConfiguration() {
   if (!inherited.has("TYPESAFE_API_KEY") && settings.TYPESAFE_API_KEY &&
       jevProviderOf(savedProvider) !== jevProviderOf(effectiveProvider))
     throw new Error("The saved decision-model key belongs to another provider. Change the inherited provider and credential together.");
-  if (!isDeepStrictEqual(saved ?? {}, settings)) persist(settings);
-  cleanLegacy(legacy.text, cleaned);
+  if (!readOnly) {
+    if (!isDeepStrictEqual(saved ?? {}, settings)) persist(settings);
+    cleanLegacy(legacy.text, cleaned);
+  }
   for (const [name, value] of Object.entries({ ...legacy.values, ...settings })) {
     if (!inherited.has(name) && !retired.includes(name)) process.env[name] = value;
   }
@@ -99,6 +102,7 @@ export function loadConfiguration() {
 
 /** Save settings after checking provider and credential pairing under launch precedence. */
 export function saveConfiguration(updates: Settings) {
+  if (readOnly) throw new Error("Change connection settings in the Electron app.");
   const legacy = legacySettings();
   const cleaned = withoutManagedSettings(legacy.text, legacy.values);
   const settings: Settings = { ...get("config", "connection") };

@@ -1,0 +1,875 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{collections::HashSet, env, error::Error, fmt::Write, time::Duration};
+
+use crate::reader_model::Reader;
+
+pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+/// Talks to the per-run loopback service that the launcher owns.
+#[derive(Clone)]
+pub struct MailApi {
+    port: u16,
+    token: String,
+    client: ureq::Agent,
+}
+
+/// The response uses the same mail-summary snapshot as the React interface.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub messages: Vec<Summary>,
+    pub accounts: Vec<Account>,
+    pub mail_cursor: String,
+    mail_mode: MailMode,
+    removed_mail_ids: Vec<String>,
+    pub csrf: String,
+    pub syncing: bool,
+    pub last_sync: Option<u64>,
+    pub draft_count: Option<usize>,
+    pub google_configured: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MailMode {
+    Snapshot,
+    Delta,
+}
+
+impl Snapshot {
+    pub fn merge(&mut self, mut next: Snapshot) {
+        if matches!(next.mail_mode, MailMode::Delta) {
+            let changed: HashSet<_> = next
+                .messages
+                .iter()
+                .map(|mail| mail.id.as_str())
+                .chain(next.removed_mail_ids.iter().map(String::as_str))
+                .collect();
+            self.messages
+                .retain(|mail| !changed.contains(mail.id.as_str()));
+            self.messages.append(&mut next.messages);
+            next.messages = std::mem::take(&mut self.messages);
+        }
+        *self = next;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub name: Option<String>,
+    pub email: String,
+    pub sync_status: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SyncResult {
+    pub errors: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthLaunch {
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct ApiError {
+    error: String,
+}
+
+/// Stores envelope data. The body arrives only when a message is opened.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub id: String,
+    pub account_id: String,
+    pub content_version: String,
+    pub sender: String,
+    pub address: Option<String>,
+    pub reply_to: Option<String>,
+    pub message_id: Option<String>,
+    pub thread_id: Option<String>,
+    pub references: Option<Vec<String>>,
+    pub to: Option<String>,
+    pub subject: String,
+    pub preview: String,
+    pub date: u64,
+    pub unread: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub relevance: u8,
+    pub archived: bool,
+    pub snoozed_until: Option<u64>,
+    pub direction: Option<String>,
+    pub inbox_tab: String,
+    pub handled: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct SearchResult {
+    matches: Vec<SearchMatch>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum SearchMatch {
+    #[serde(rename_all = "camelCase")]
+    Mail {
+        id: String,
+        account_id: String,
+    },
+    Draft,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MailView {
+    Primary,
+    Social,
+    Promotions,
+    Newsletters,
+    Transactions,
+    Updates,
+    Snoozed,
+    Done,
+    Handled,
+    Sent,
+    Cached,
+}
+
+impl MailView {
+    pub const INBOX: [Self; 6] = [
+        Self::Primary,
+        Self::Social,
+        Self::Promotions,
+        Self::Newsletters,
+        Self::Transactions,
+        Self::Updates,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Primary => "Primary",
+            Self::Social => "Social",
+            Self::Promotions => "Promotions",
+            Self::Newsletters => "Newsletters",
+            Self::Transactions => "Transactions",
+            Self::Updates => "Updates",
+            Self::Snoozed => "Snoozed",
+            Self::Done => "Archive",
+            Self::Handled => "Handled",
+            Self::Sent => "Sent",
+            Self::Cached => "All cached",
+        }
+    }
+
+    pub fn inbox_tab(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Primary => "primary",
+            Self::Social => "social",
+            Self::Promotions => "promotions",
+            Self::Newsletters => "newsletters",
+            Self::Transactions => "transactions",
+            Self::Updates => "updates",
+            Self::Snoozed | Self::Done | Self::Handled | Self::Sent | Self::Cached => return None,
+        })
+    }
+
+    pub fn includes(self, mail: &Summary, now: u64) -> bool {
+        let sent = mail.direction.as_deref() == Some("sent");
+        if self == Self::Cached || self == Self::Sent {
+            return self == Self::Cached || sent;
+        }
+        if sent {
+            return false;
+        }
+        let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
+        match self {
+            Self::Snoozed => !mail.archived && snoozed,
+            Self::Done => mail.archived,
+            Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
+            tab => {
+                !mail.archived
+                    && !snoozed
+                    && mail.handled.is_none()
+                    && tab.inbox_tab() == Some(mail.inbox_tab.as_str())
+            }
+        }
+    }
+
+    pub fn allows(self, mail: &Summary, action: MailAction, now: u64) -> bool {
+        if matches!(action, MailAction::Pin | MailAction::Unpin) {
+            return mail.pinned == matches!(action, MailAction::Unpin);
+        }
+        if mail.direction.as_deref() == Some("sent") {
+            return matches!(action, MailAction::Trash);
+        }
+        let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
+        match action {
+            MailAction::Archive => !mail.archived,
+            MailAction::Inbox => mail.archived,
+            MailAction::Snooze { .. } => !mail.archived && !snoozed && self != Self::Snoozed,
+            MailAction::Unsnooze => !mail.archived && snoozed && self == Self::Snoozed,
+            MailAction::Read => mail.unread,
+            MailAction::Unread => !mail.unread,
+            MailAction::Trash => true,
+            MailAction::Pin | MailAction::Unpin => unreachable!(),
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Copy)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum MailAction {
+    Read,
+    Unread,
+    Archive,
+    Inbox,
+    Snooze { until: u64 },
+    Unsnooze,
+    Trash,
+    Pin,
+    Unpin,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Undo {
+    #[serde(skip_serializing)]
+    id: String,
+    account_id: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+pub struct ActionReceipt {
+    pub undo: Option<Undo>,
+}
+
+#[derive(Deserialize)]
+struct BatchResult {
+    results: Vec<BatchItemResult>,
+}
+
+#[derive(Serialize)]
+struct BatchAction<'a> {
+    items: Vec<BatchItem<'a>>,
+    operation: MailAction,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchItem<'a> {
+    id: &'a str,
+    account_id: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchItemResult {
+    id: String,
+    account_id: String,
+    status: String,
+}
+
+impl MailApi {
+    pub fn batch(
+        &self,
+        csrf: &str,
+        targets: &[(String, String)],
+        operation: MailAction,
+    ) -> Result<usize> {
+        let response: BatchResult = self.write(
+            "POST",
+            "messages/batch",
+            csrf,
+            &BatchAction {
+                items: targets
+                    .iter()
+                    .map(|(id, account_id)| BatchItem { id, account_id })
+                    .collect(),
+                operation,
+            },
+        )?;
+        let done = response
+            .results
+            .into_iter()
+            .filter(|entry| entry.status == "done")
+            .map(|entry| (entry.id, entry.account_id))
+            .collect::<HashSet<_>>();
+        Ok(targets
+            .iter()
+            .filter(|identity| done.contains(*identity))
+            .count())
+    }
+    pub fn search(&self, query: &str) -> Result<HashSet<(String, String)>> {
+        let result: SearchResult = self.get("messages/search", &[("query", query)])?;
+        if let Some(error) = result.error {
+            return Err(error.into());
+        }
+        Ok(result
+            .matches
+            .into_iter()
+            .filter_map(|entry| match entry {
+                SearchMatch::Mail { id, account_id } => Some((account_id, id)),
+                SearchMatch::Draft => None,
+            })
+            .collect())
+    }
+    pub fn drafts(&self, accounts: &[String]) -> Result<Vec<crate::compose::DraftSummary>> {
+        crate::compose::collect_drafts(accounts, |account| {
+            self.get(&draft_route(account, None)?, &[])
+        })
+    }
+
+    pub fn open_draft(&self, account: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.get(&draft_route(account, Some(id))?, &[])
+    }
+
+    pub fn save_draft(
+        &self,
+        csrf: &str,
+        account: &str,
+        draft: Option<&crate::compose::Draft>,
+        content: &crate::compose::Content,
+    ) -> Result<crate::compose::Draft> {
+        match draft {
+            Some(draft) => self.write(
+                "PUT",
+                &draft_route(account, Some(&draft.id))?,
+                csrf,
+                &crate::compose::Save {
+                    revision: draft.revision,
+                    content,
+                },
+            ),
+            None => self.write("POST", &draft_route(account, None)?, csrf, content),
+        }
+    }
+
+    pub fn queue_draft(
+        &self,
+        csrf: &str,
+        draft: &crate::compose::Draft,
+        schedule_at: Option<u64>,
+    ) -> Result<crate::compose::Outbox> {
+        let receipt: crate::compose::QueueReceipt = self.write(
+            "POST",
+            "send",
+            csrf,
+            &crate::compose::Enqueue {
+                source_draft_id: &draft.id,
+                source_revision: draft.revision,
+                schedule_at,
+                payload: crate::compose::Payload {
+                    account_id: &draft.account_id,
+                    content: &draft.content,
+                },
+            },
+        )?;
+        if receipt.queued {
+            Ok(receipt.entry)
+        } else {
+            Err("Queue acknowledgement missing.".into())
+        }
+    }
+
+    pub fn forward(&self, csrf: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.write(
+            "POST",
+            &format!("{}/forward", message_route(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+
+    pub fn delete_draft(
+        &self,
+        csrf: &str,
+        draft: &crate::compose::Draft,
+    ) -> Result<serde_json::Value> {
+        self.write(
+            "DELETE",
+            &draft_route(&draft.account_id, Some(&draft.id))?,
+            csrf,
+            &serde_json::json!({"revision": draft.revision}),
+        )
+    }
+
+    pub fn preferences(&self) -> Result<serde_json::Value> {
+        self.get("compose-preferences", &[])
+    }
+
+    pub fn reschedule(&self, csrf: &str, id: &str, at: u64) -> Result<serde_json::Value> {
+        self.write(
+            "POST",
+            &format!("outbox/{}/reschedule", segment(id)?),
+            csrf,
+            &serde_json::json!({"at": at}),
+        )
+    }
+
+    pub fn upload(
+        &self,
+        csrf: &str,
+        account: &str,
+        path: &std::path::Path,
+        remaining: u64,
+    ) -> Result<crate::compose::Attachment> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        if !file.metadata()?.is_file() || size > remaining {
+            return Err("Attachments must be regular files and total at most 25 MiB.".into());
+        }
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Unsupported filename.")?;
+        let mut bytes = Vec::new();
+        file.take(size + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != size {
+            return Err("The selected file changed while it was being read.".into());
+        }
+        Ok(self
+            .client
+            .post(format!(
+                "http://127.0.0.1:{}/api/accounts/{}/attachments",
+                self.port,
+                segment(account)?
+            ))
+            .header("X-Desktop-Token", &self.token)
+            .header("X-CSRF-Token", csrf)
+            .header("Content-Type", "application/octet-stream")
+            .query("filename", filename)
+            .query("contentType", attachment_type(path))
+            .send(&bytes[..])?
+            .body_mut()
+            .with_config()
+            .limit(8192)
+            .read_json()?)
+    }
+
+    pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
+        self.get("outbox", &[])
+    }
+    pub fn edit_outbox(
+        &self,
+        csrf: &str,
+        id: &str,
+        account_id: &str,
+        draft_id: &str,
+    ) -> Result<Option<crate::compose::Draft>> {
+        if !self.open_draft(account_id, draft_id)?.is_supported() {
+            return Ok(None);
+        }
+        self.write(
+            "POST",
+            &format!("outbox/{}/edit", segment(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+        .map(Some)
+    }
+    pub fn send_outbox(&self, csrf: &str, id: &str) -> Result<serde_json::Value> {
+        self.write(
+            "POST",
+            &format!("outbox/{}/send", segment(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+    pub fn discard_outbox(&self, csrf: &str, id: &str) -> Result<serde_json::Value> {
+        self.write(
+            "DELETE",
+            &format!("outbox/{}", segment(id)?),
+            csrf,
+            &serde_json::json!({}),
+        )
+    }
+    pub fn act(
+        &self,
+        csrf: &str,
+        id: &str,
+        account_id: &str,
+        action: MailAction,
+    ) -> Result<ActionReceipt> {
+        if matches!(
+            action,
+            MailAction::Snooze { .. } | MailAction::Unsnooze | MailAction::Pin | MailAction::Unpin
+        ) {
+            return self.write("PATCH", &message_route(id)?, csrf, &action);
+        }
+        let response: BatchResult = self.write(
+            "POST",
+            "messages/batch",
+            csrf,
+            &BatchAction {
+                items: vec![BatchItem { id, account_id }],
+                operation: action,
+            },
+        )?;
+        match response.results.as_slice() {
+            [result] if result.id == id && result.account_id == account_id => match result
+                .status
+                .as_str()
+            {
+                "done" => Ok(ActionReceipt { undo: None }),
+                "failed" => Err("The message changed or the action is no longer available.".into()),
+                _ => Err(
+                    "Provider outcome is unknown. Check the refreshed mailbox before trying again."
+                        .into(),
+                ),
+            },
+            _ => Err("The service returned an unexpected action result.".into()),
+        }
+    }
+
+    pub fn undo(&self, csrf: &str, undo: &Undo) -> Result<()> {
+        let _: serde::de::IgnoredAny = self.write(
+            "POST",
+            &format!("{}/undo", message_route(&undo.id)?),
+            csrf,
+            undo,
+        )?;
+        Ok(())
+    }
+    /// Connects only to the explicit launcher's authenticated loopback session.
+    pub fn from_launcher() -> Result<Self> {
+        let port: u16 = env::var("EMC2_PROTOTYPE_PORT")?.parse()?;
+        let token = env::var("MAIL_DESKTOP_TOKEN")?;
+        if port == 0 || token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("Use the GPUI preview or benchmark launcher.".into());
+        }
+        let client = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        Ok(Self {
+            port,
+            token,
+            client,
+        })
+    }
+
+    /// Loads the mailbox index during startup.
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        self.get("state", &[])
+    }
+
+    pub fn refresh(&self, cursor: &str) -> Result<Snapshot> {
+        self.get("state", &[("mailCursor", cursor)])
+    }
+
+    pub fn sync(&self, csrf: &str) -> Result<SyncResult> {
+        self.write(
+            "POST",
+            "sync",
+            csrf,
+            &std::collections::BTreeMap::<String, String>::new(),
+        )
+    }
+
+    pub fn add_imap(&self, csrf: &str, input: &crate::account::ImapSetup<'_>) -> Result<()> {
+        let _: serde::de::IgnoredAny = self.write("POST", "accounts/imap", csrf, input)?;
+        Ok(())
+    }
+
+    pub fn oauth_launch(&self, csrf: &str) -> Result<String> {
+        let launch: OAuthLaunch = self.write(
+            "POST",
+            "oauth/google/start",
+            csrf,
+            &std::collections::BTreeMap::<String, String>::new(),
+        )?;
+        let base = format!("http://127.0.0.1:{}", self.port);
+        let url = url::Url::parse(&base)?.join(&launch.url)?;
+        if url.origin().ascii_serialization() != base
+            || url.path() != "/api/oauth/google"
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Invalid Google sign-in link.".into());
+        }
+        Ok(url.into())
+    }
+
+    pub fn write<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        route: &str,
+        csrf: &str,
+        body: &impl Serialize,
+    ) -> Result<T> {
+        let client = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .new_agent();
+        let url = format!("http://127.0.0.1:{}/api/{route}", self.port);
+        let request = match method {
+            "POST" => client.post(url),
+            "PATCH" => client.patch(url),
+            "PUT" => client.put(url),
+            "DELETE" => client.delete(url).force_send_body(),
+            _ => return Err("Unsupported write method.".into()),
+        };
+        let mut response = request
+            .header("X-Desktop-Token", &self.token)
+            .header("X-CSRF-Token", csrf)
+            .send_json(body)?;
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(response
+                .body_mut()
+                .with_config()
+                .limit(8192)
+                .read_json::<ApiError>()
+                .map(|body| body.error)
+                .unwrap_or_else(|_| format!("Mail service returned {status}."))
+                .into());
+        }
+        Ok(response
+            .body_mut()
+            .with_config()
+            .limit(2 * 1024 * 1024)
+            .read_json()?)
+    }
+
+    /// Fetches a body tied to the exact summary the inbox displayed.
+    pub fn body(
+        &self,
+        id: &str,
+        account: &str,
+        version: &str,
+        privacy: bool,
+        images: bool,
+    ) -> Result<Reader> {
+        self.get(
+            &body_route(id)?,
+            &[
+                ("accountId", account),
+                ("contentVersion", version),
+                ("view", "native"),
+                ("privacy", if privacy { "1" } else { "0" }),
+                ("images", if images { "1" } else { "0" }),
+            ],
+        )
+    }
+
+    pub fn image(&self, id: &str, source: &str) -> Result<(String, Vec<u8>)> {
+        let mut response = self
+            .client
+            .get(format!(
+                "http://127.0.0.1:{}/api/{}/remote-image",
+                self.port,
+                message_route(id)?
+            ))
+            .header("X-Desktop-Token", &self.token)
+            .query("src", source)
+            .call()?;
+        let mime = response
+            .headers()
+            .get("content-type")
+            .ok_or("Image has no type.")?
+            .to_str()?
+            .to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(5 * 1024 * 1024)
+            .read_to_vec()?;
+        Ok((mime, bytes))
+    }
+
+    /// Uses GET and the same per-run desktop token as the baseline.
+    fn get<T: DeserializeOwned>(&self, route: &str, query: &[(&str, &str)]) -> Result<T> {
+        Ok(self
+            .client
+            .get(format!("http://127.0.0.1:{}/api/{route}", self.port))
+            .header("X-Desktop-Token", &self.token)
+            .query_pairs(query.iter().copied())
+            .call()?
+            .body_mut()
+            .with_config()
+            .limit(12 * 1024 * 1024)
+            .read_json()?)
+    }
+}
+
+fn attachment_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+fn body_route(id: &str) -> Result<String> {
+    Ok(format!("{}/body", message_route(id)?))
+}
+
+fn message_route(id: &str) -> Result<String> {
+    Ok(format!("messages/{}", segment(id)?))
+}
+
+fn draft_route(account: &str, id: Option<&str>) -> Result<String> {
+    let root = format!("accounts/{}/drafts", segment(account)?);
+    Ok(match id {
+        Some(id) => format!("{root}/{}", segment(id)?),
+        None => root,
+    })
+}
+
+fn segment(id: &str) -> Result<String> {
+    if matches!(id, "" | "." | "..") {
+        return Err("Invalid message ID.".into());
+    }
+    let mut route = String::new();
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            route.push(char::from(byte));
+        } else {
+            write!(route, "%{byte:02X}").unwrap();
+        }
+    }
+    Ok(route)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn outbox_edit_does_not_release_an_unsupported_calendar_draft() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let api = super::MailApi {
+            port: listener.local_addr().unwrap().port(),
+            token: "fixture".into(),
+            client: ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_secs(2)))
+                .build()
+                .new_agent(),
+        };
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            drop(listener);
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(request.starts_with("GET /api/accounts/account/drafts/draft "));
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                    break;
+                }
+            }
+            let body = r#"{"id":"draft","accountId":"account","revision":1,"sendUnknown":false,"to":[],"subject":"Meeting","body":"Invite","invitation":{}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        assert!(
+            api.edit_outbox("csrf", "send", "account", "draft")
+                .unwrap()
+                .is_none()
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn cached_and_specialized_views_gate_actions_by_message_state() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": true, "inboxTab": "primary"
+        }))
+        .unwrap();
+        let snooze = MailAction::Snooze { until: 200 };
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Archive, 100));
+        assert!(MailView::Cached.allows(&mail, MailAction::Inbox, 100));
+        mail.archived = false;
+        assert!(MailView::Cached.allows(&mail, snooze, 100));
+        mail.snoozed_until = Some(200);
+        assert!(!MailView::Cached.allows(&mail, snooze, 100));
+        assert!(!MailView::Cached.allows(&mail, MailAction::Unsnooze, 100));
+        assert!(MailView::Snoozed.allows(&mail, MailAction::Unsnooze, 100));
+        mail.direction = Some("sent".into());
+        assert!(!MailView::Sent.allows(&mail, MailAction::Read, 100));
+        assert!(MailView::Sent.allows(&mail, MailAction::Trash, 100));
+    }
+
+    #[test]
+    fn inbox_categories_use_disjoint_server_tabs_and_existing_visibility_rules() {
+        let mut mail: Summary = serde_json::from_value(serde_json::json!({
+            "id": "mail", "accountId": "account", "contentVersion": "v1", "sender": "Synthetic",
+            "subject": "Subject", "preview": "", "date": 100, "unread": true,
+            "archived": false, "inboxTab": "transactions"
+        }))
+        .unwrap();
+        for tab in MailView::INBOX {
+            assert_eq!(tab.includes(&mail, 100), tab == MailView::Transactions);
+        }
+        mail.snoozed_until = Some(200);
+        assert!(MailView::Snoozed.includes(&mail, 100));
+        assert!(!MailView::Transactions.includes(&mail, 100));
+        assert!(MailView::Transactions.includes(&mail, 200));
+        mail.archived = true;
+        assert!(MailView::Done.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+        assert!(MailView::Cached.includes(&mail, 200));
+        mail.archived = false;
+        mail.handled = Some(serde::de::IgnoredAny);
+        assert!(MailView::Handled.includes(&mail, 200));
+        assert!(!MailView::Transactions.includes(&mail, 200));
+        mail.direction = Some("sent".into());
+        assert!(MailView::Sent.includes(&mail, 200));
+        assert!(!MailView::Handled.includes(&mail, 200));
+    }
+
+    #[test]
+    fn message_ids_are_single_opaque_segments() {
+        assert_eq!(body_route("mail-123").unwrap(), "messages/mail-123/body");
+        assert_eq!(
+            body_route("abc:inbox/1%?#+é").unwrap(),
+            "messages/abc%3Ainbox%2F1%25%3F%23%2B%C3%A9/body"
+        );
+        for id in ["", ".", ".."] {
+            assert!(body_route(id).is_err());
+        }
+    }
+}
