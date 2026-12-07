@@ -1705,9 +1705,7 @@ impl Store {
                         self.put_record(&db, "attachment", &id, &attachment)?;
                     }
                     let mut mail = incoming.mail;
-                    if !mail_summary::has_matching_rule(&mail, &rules) {
-                        fresh.push(id.clone());
-                    }
+                    fresh.push(id.clone());
                     mail_summary::sort_incoming(&mut mail, &rules);
                     mail["snoozedUntil"] = Value::Null;
                     mail
@@ -3174,6 +3172,36 @@ mod tests {
         for field in ["pinned", "snoozedUntil", "handled"] {
             assert_eq!(inbox[field], flags[field], "{field}");
         }
+    }
+
+    #[test]
+    fn provider_regression_teach_rule_excludes_classification_but_not_fresh_mail() {
+        use crate::providers::Incoming;
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "rule",
+                "teach",
+                &json!({
+                    "id":"teach","accountId":"synthetic","sender":"sender@example.test",
+                    "category":"important","relevance":2,"instruction":"Teach rule"
+                }),
+            )
+            .unwrap();
+        let id = "synthetic:remote";
+        let fresh = store.save_provider_batch(&account, vec![("remote".into(), true, Some(Incoming {
+            mail: json!({"id":id,"accountId":"synthetic","remoteId":"remote","address":"sender@example.test","subject":"Synthetic"}),
+            attachments: vec![],
+        }))], &Default::default()).unwrap();
+        assert_eq!(fresh, [id]);
+        let saved = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        assert_eq!(saved["reason"], "Teach rule");
+        assert_eq!(saved["unread"], true);
+        assert!(store.decision_mail(&account, id).unwrap().is_none());
     }
 
     #[test]

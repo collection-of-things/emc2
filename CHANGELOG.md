@@ -48,6 +48,7 @@ unversioned history without treating it as a release record.
 ### Fixed
 
 - The opt-in Rust mail service reapplies restored pin, snooze, and handled flags when a message is first cached, including by a Sent import.
+- The opt-in Rust mail service considers new unread mail for automatic reply preparation even when a Teach rule classified it.
 - The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
 - Body search results no longer vanish while opening or refreshing mail revalidates their changed content version.
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
