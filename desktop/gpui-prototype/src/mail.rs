@@ -182,6 +182,59 @@ struct BatchItemResult {
 }
 
 impl MailApi {
+    pub fn drafts(&self, account: &str) -> Result<Vec<crate::compose::DraftSummary>> {
+        self.get(&draft_route(account, None)?, &[])
+    }
+
+    pub fn open_draft(&self, account: &str, id: &str) -> Result<crate::compose::Draft> {
+        self.get(&draft_route(account, Some(id))?, &[])
+    }
+
+    pub fn save_draft(
+        &self,
+        csrf: &str,
+        account: &str,
+        draft: Option<&crate::compose::Draft>,
+        content: &crate::compose::Content,
+    ) -> Result<crate::compose::Draft> {
+        match draft {
+            Some(draft) => self.write(
+                "PUT",
+                &draft_route(account, Some(&draft.id))?,
+                csrf,
+                &crate::compose::Save {
+                    revision: draft.revision,
+                    content,
+                },
+            ),
+            None => self.write("POST", &draft_route(account, None)?, csrf, content),
+        }
+    }
+
+    pub fn queue_draft(&self, csrf: &str, draft: &crate::compose::Draft) -> Result<()> {
+        let receipt: crate::compose::QueueReceipt = self.write(
+            "POST",
+            "send",
+            csrf,
+            &crate::compose::Enqueue {
+                source_draft_id: &draft.id,
+                source_revision: draft.revision,
+                payload: crate::compose::Payload {
+                    account_id: &draft.account_id,
+                    content: &draft.content,
+                },
+            },
+        )?;
+        if receipt.queued {
+            Ok(())
+        } else {
+            Err("Queue acknowledgement missing.".into())
+        }
+    }
+
+    pub fn outbox(&self) -> Result<Vec<crate::compose::Outbox>> {
+        self.get("outbox", &[])
+    }
     pub fn act(
         &self,
         csrf: &str,
@@ -399,10 +452,22 @@ fn body_route(id: &str) -> Result<String> {
 }
 
 fn message_route(id: &str) -> Result<String> {
+    Ok(format!("messages/{}", segment(id)?))
+}
+
+fn draft_route(account: &str, id: Option<&str>) -> Result<String> {
+    let root = format!("accounts/{}/drafts", segment(account)?);
+    Ok(match id {
+        Some(id) => format!("{root}/{}", segment(id)?),
+        None => root,
+    })
+}
+
+fn segment(id: &str) -> Result<String> {
     if matches!(id, "" | "." | "..") {
         return Err("Invalid message ID.".into());
     }
-    let mut route = String::from("messages/");
+    let mut route = String::new();
     for byte in id.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
             route.push(char::from(byte));

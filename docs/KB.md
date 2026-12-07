@@ -1,5 +1,27 @@
 # Repository knowledge
 
+## GPUI preview compose and Outbox
+
+Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
+The three fields use GPUI's platform text input for typing and IME, with
+grapheme-aware selection and caret movement. Save draft and Queue send wait
+for the focused field's IME composition to end. Leaving a field with an open
+Windows IME commits the marked text and cancels the IME session. The window
+drops at most one stale result; new input or the deferred expiry clears the
+guard. If the Windows IME is closed, the field discards the pending dead key
+without touching OS keyboard state.
+The Windows preview handles IME-On at the native window before GPUI key
+translation; the IME still owns its conversion mode and candidate text.
+A pending standalone dead-key accent is dropped from the field without
+changing the OS keyboard state.
+**Save draft** (Ctrl+S) stores the current revision through the encrypted
+draft API. **Queue send** submits that exact revision to the Node Outbox;
+**Refresh** shows queued, submitting, delivered, rejected, or unknown
+status. A delivered message can still have a Sent-copy warning. An
+unacknowledged save or queue freezes the editor for review rather than
+retrying. The preview never sends real mail. Use `unknown@example.test`
+or `sent-copy-warning@example.test` to exercise those synthetic outcomes.
+
 ## GPUI preview mail actions
 
 The synthetic preview's Done action archives without deleting. Snooze
