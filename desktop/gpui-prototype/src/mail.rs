@@ -1,9 +1,9 @@
-use serde::{Deserialize, de::DeserializeOwned};
-use std::{env, error::Error, fmt::Write, time::Duration};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{collections::HashSet, env, error::Error, fmt::Write, time::Duration};
 
 use crate::reader_model::Reader;
 
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 /// Talks to the per-run loopback service that the launcher owns.
 #[derive(Clone)]
@@ -15,15 +15,66 @@ pub struct MailApi {
 
 /// The response uses the same mail-summary snapshot as the React interface.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub messages: Vec<Summary>,
     pub accounts: Vec<Account>,
+    pub mail_cursor: String,
+    mail_mode: MailMode,
+    removed_mail_ids: Vec<String>,
+    pub csrf: String,
+    pub syncing: bool,
+    pub google_configured: bool,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MailMode {
+    Snapshot,
+    Delta,
+}
+
+impl Snapshot {
+    pub fn merge(&mut self, mut next: Snapshot) {
+        if matches!(next.mail_mode, MailMode::Delta) {
+            let changed: HashSet<_> = next
+                .messages
+                .iter()
+                .map(|mail| mail.id.as_str())
+                .chain(next.removed_mail_ids.iter().map(String::as_str))
+                .collect();
+            self.messages
+                .retain(|mail| !changed.contains(mail.id.as_str()));
+            self.messages.append(&mut next.messages);
+            next.messages = std::mem::take(&mut self.messages);
+        }
+        *self = next;
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Account {
+    pub id: String,
     pub name: Option<String>,
     pub email: String,
+    pub sync_status: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SyncResult {
+    pub errors: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct OAuthLaunch {
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct ApiError {
+    error: String,
 }
 
 /// Stores envelope data. The body arrives only when a message is opened.
@@ -80,6 +131,88 @@ impl MailApi {
     /// Loads the mailbox index during startup.
     pub fn snapshot(&self) -> Result<Snapshot> {
         self.get("state", &[])
+    }
+
+    pub fn refresh(&self, cursor: &str) -> Result<Snapshot> {
+        self.get("state", &[("mailCursor", cursor)])
+    }
+
+    pub fn sync(&self, csrf: &str) -> Result<SyncResult> {
+        self.write(
+            "POST",
+            "sync",
+            csrf,
+            &std::collections::BTreeMap::<String, String>::new(),
+        )
+    }
+
+    pub fn add_imap(&self, csrf: &str, input: &crate::account::ImapSetup<'_>) -> Result<()> {
+        let _: serde::de::IgnoredAny = self.write("POST", "accounts/imap", csrf, input)?;
+        Ok(())
+    }
+
+    pub fn oauth_launch(&self, csrf: &str) -> Result<String> {
+        let launch: OAuthLaunch = self.write(
+            "POST",
+            "oauth/google/start",
+            csrf,
+            &std::collections::BTreeMap::<String, String>::new(),
+        )?;
+        let base = format!("http://127.0.0.1:{}", self.port);
+        let url = url::Url::parse(&base)?.join(&launch.url)?;
+        if url.origin().ascii_serialization() != base
+            || url.path() != "/api/oauth/google"
+            || url.fragment().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Invalid Google sign-in link.".into());
+        }
+        Ok(url.into())
+    }
+
+    pub fn write<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        route: &str,
+        csrf: &str,
+        body: &impl Serialize,
+    ) -> Result<T> {
+        let client = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .new_agent();
+        let url = format!("http://127.0.0.1:{}/api/{route}", self.port);
+        let request = match method {
+            "POST" => client.post(url),
+            "PATCH" => client.patch(url),
+            "PUT" => client.put(url),
+            "DELETE" => client.delete(url).force_send_body(),
+            _ => return Err("Unsupported write method.".into()),
+        };
+        let mut response = request
+            .header("X-Desktop-Token", &self.token)
+            .header("X-CSRF-Token", csrf)
+            .send_json(body)?;
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(response
+                .body_mut()
+                .with_config()
+                .limit(8192)
+                .read_json::<ApiError>()
+                .map(|body| body.error)
+                .unwrap_or_else(|_| format!("Mail service returned {status}."))
+                .into());
+        }
+        Ok(response
+            .body_mut()
+            .with_config()
+            .limit(2 * 1024 * 1024)
+            .read_json()?)
     }
 
     /// Fetches a body tied to the exact summary the inbox displayed.

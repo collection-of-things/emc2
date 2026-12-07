@@ -11,27 +11,86 @@ const directory = process.cwd();
 process.env.MAIL_DATA_DIR = path.join(directory, "mail");
 process.env.MAIL_CONFIG_PATH = path.join(directory, "settings.env");
 process.env.MAIL_STATIC_DIR = path.join(directory, "no-web-assets");
-process.env.APP_URL = "http://127.0.0.1";
+const callbackPort = process.env.EMC2_PREVIEW_REGISTERED_CALLBACK === "1" ? 32145 : 0;
+process.env.APP_URL = "http://127.0.0.1:32145";
+process.env.GOOGLE_CLIENT_ID = "synthetic-preview";
+process.env.GOOGLE_CLIENT_SECRET = "synthetic-preview";
 
-const { closeStore, put, transaction } = await import("../../server/store.ts");
+const { closeStore, get, put, transaction } = await import("../../server/store.ts");
 delete process.env.MAIL_DATA_KEY;
 const { quiesceMail, setOutboxOnlineCheck, startServer } = await import("../../server/index.ts");
 const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
+const { providers, parse } = await import("../../server/providers.ts");
+const { google } = await import("../../server/google-api.ts");
+const { ImapFlow } = await import("imapflow");
+const { default: nodemailer } = await import("nodemailer");
+
+ImapFlow.prototype.connect = async () => {};
+ImapFlow.prototype.mailboxOpen = async () => ({});
+ImapFlow.prototype.close = () => {};
+nodemailer.createTransport = () => ({ verify: async () => true });
+google.auth.OAuth2.prototype.generateAuthUrl = function ({ state }) {
+  return `${this.redirectUri}?${new URLSearchParams({ state, code: "synthetic-preview" })}`;
+};
+google.auth.OAuth2.prototype.getToken = async (code) => {
+  if (code !== "synthetic-preview") throw new Error("Synthetic OAuth code required.");
+  return { tokens: { refresh_token: "synthetic-preview" } };
+};
+google.gmail = () => ({ users: {
+  getProfile: async () => ({ data: { emailAddress: "gmail-preview@example.test" } }),
+  labels: { list: async () => ({ data: { labels: [] } }) },
+} });
 
 const accountId = randomUUID();
 const id = `${accountId}:inbox/1`;
+const fixtureDate = "Wed, 02 Dec 2026 12:00:00 +0000";
 const body = "This is cached synthetic mail. The preview has not opened or connected a real account.";
+const unavailable = async () => { throw new Error("Unavailable in the synthetic preview."); };
+for (const provider of Object.keys(providers)) {
+  providers[provider] = {
+    async list(account) {
+      const cached = get("mail", id);
+      if (account.id === accountId) return cached ? [cached] : [];
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return [await parse(account, "1", Buffer.from(
+        `From: Example Sender <sender@example.test>\r\nTo: ${account.email}\r\nDate: ${fixtureDate}\r\nSubject: Synthetic sync\r\n\r\n${body}`
+      ), true)];
+    },
+    sent: async () => ({ messages: [], truncated: false }),
+    search: unavailable, thread: unavailable, images: unavailable, content: unavailable,
+    update: unavailable, updateFlags: unavailable, send: unavailable,
+  };
+}
 transaction(() => {
   put("account", accountId, { id: accountId, email: "preview@example.test", provider: "imap", credentials: {} });
   put("mail", id, {
     id, accountId, remoteId: "1", sender: "Example Sender", address: "sender@example.test",
-    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.now(),
+    to: "preview@example.test", subject: "Welcome to the GPUI preview", date: Date.parse(fixtureDate),
     preview: body, body, html: `<h2>Welcome to the GPUI preview</h2><p>${body}</p>`,
     unread: true, archived: false, category: "important", relevance: 3, snoozedUntil: null, reason: "",
   });
 });
 setOutboxOnlineCheck(() => false);
-const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+const server = await startServer(callbackPort, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+const [handle] = server.listeners("request");
+server.removeListener("request", handle);
+server.on("request", (request, response) => {
+  let route;
+  try {
+    route = new URL(request.url, "http://127.0.0.1").pathname;
+  } catch {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end('{"error":"Invalid request target."}');
+    return;
+  }
+  const read = /^(?:state|csrf|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
+  const write = /^(?:accounts\/imap|oauth\/google\/start|sync|inbox-autopilot)$/;
+  const api = route.startsWith("/api/") && route.slice(5);
+  if (api && (request.method === "GET" && read.test(api) || request.method === "POST" && write.test(api) ||
+    request.method === "PUT" && api === "inbox-autopilot")) return handle(request, response);
+  response.writeHead(403, { "Content-Type": "application/json" });
+  response.end('{"error":"Unavailable in the synthetic preview."}');
+});
 if (process.connected) {
   const { address, port } = server.address();
   process.send({ address, port }, () => {});
