@@ -16,7 +16,6 @@ unversioned history without treating it as a release record.
 
 ### Added
 
-- An opt-in Laravel for Rust mail service reads desktop bootstrap status from an existing encrypted profile. Electron and the GPUI preview still use the Node service.
 - Added an opt-in Windows GPUI preview that opens an isolated synthetic inbox through the existing mail service. The default Electron app and saved profiles are unchanged.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
@@ -41,7 +40,6 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
-- The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
 - Fixed a GPUI debug-build crash when displaying the composer and its Send button.
 - GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
 
