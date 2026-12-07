@@ -103,6 +103,26 @@ impl Store {
                     .map_err(|_| anyhow!("The existing mail store key is unavailable"))?
             }
         });
+        if env::var("MAIL_DESKTOP_SIDECAR").as_deref() == Ok("1") {
+            ensure!(key.len() == 32, "The existing mail store key is invalid");
+            let path = directory.join("mail.sqlite");
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => {
+                    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                    db.execute_batch(
+                        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+                         CREATE TABLE records (kind TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY(kind,id));
+                         CREATE TABLE attachment_chunks (id TEXT, seq INTEGER, value TEXT NOT NULL, PRIMARY KEY(id,seq));",
+                    )?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
         Self::open(directory, &key)
     }
 
@@ -2640,7 +2660,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn hold_outbox(&self, recover: bool) -> Result<()> {
+    pub fn hold_outbox(&self, recover: bool) -> Result<usize> {
         {
             let reader = self.reader()?;
             if !all(&self.cipher, &reader.db, "outbox")?
@@ -2649,15 +2669,16 @@ impl Store {
                     entry["state"] == "pending" || (recover && entry["state"] == "submitting")
                 })
             {
-                return Ok(());
+                return Ok(0);
             }
         }
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = now_millis()?;
+        let mut pending = 0;
         for mut entry in all(&self.cipher, &db, "outbox")? {
             match entry["state"].as_str() {
-                Some("pending") => {}
+                Some("pending") => pending += 1,
                 Some("submitting") if recover => entry["state"] = "unknown".into(),
                 _ => continue,
             }
@@ -2671,7 +2692,7 @@ impl Store {
             )?;
         }
         db.commit()?;
-        Ok(())
+        Ok(pending)
     }
 
     fn put_record(&self, db: &Connection, kind: &str, id: &str, value: &Value) -> Result<()> {

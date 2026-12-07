@@ -44,8 +44,20 @@ async fn main() -> Result<()> {
     let settings = app::Settings::from_env(port)?;
     let store = store::Store::from_env()?;
     store.hold_outbox(true)?;
-    app::configure(settings, store, port)
-        .serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
-        .await?;
+    let service = app::configure(settings, store, port)
+        .serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    if std::env::var("MAIL_DESKTOP_SIDECAR").as_deref() == Ok("1") {
+        let (parent_closed, closed) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            let _ = parent_closed.send(());
+        });
+        tokio::select! {
+            result = service => result?,
+            _ = closed => std::process::exit(0),
+        }
+    } else {
+        service.await?;
+    }
     Ok(())
 }

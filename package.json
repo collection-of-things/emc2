@@ -81,6 +81,7 @@
     },
     "files": [
       ".desktop/**",
+      "!.desktop/emc2-mail-service{,.exe}",
       "dist/**",
       "package.json",
       "build/icon.png",
@@ -89,6 +90,10 @@
       "!**/{.data,.handoff,.ssh,.aws}/**"
     ],
     "asar": true,
+    "asarUnpack": ["dist/**"],
+    "extraResources": [
+      { "from": ".desktop", "to": ".", "filter": ["emc2-mail-service", "emc2-mail-service.exe"] }
+    ],
     "afterPack": "scripts/sign-mac.cjs",
     "mac": {
       "category": "public.app-category.productivity",

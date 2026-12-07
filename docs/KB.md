@@ -2685,9 +2685,16 @@ rechecks the reviewed draft and calendar context before generating calendar
 MIME. The service refreshes selected Google calendars and records reviewed
 meeting and attendee writes before submitting them. An uncertain write can be
 reconciled explicitly without resubmission. Availability offers can be checked,
-prepared as a draft, and booked after a fresh conflict check. The Node
-launcher remains the default. See [ADR 0224](adr/0224-rust-mcp-and-desktop-events.md)
-for Rust MCP and desktop events.
+prepared as a draft, and booked after a fresh conflict check.
+
+Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
+before launching to use the bundled Node rollback with the same profile.
+The sidecar serves the renderer and API after authenticated bootstrap and is
+drained before quit and update. A failed Rust startup is not retried in Node.
+Rust desktop builds require Cargo and a toolchain that supports the crate's
+minimum Rust version. Build each installer on its target OS and architecture.
+The Node browser host and GPUI are unchanged. See
+[ADR 0224](adr/0224-rust-mcp-and-desktop-events.md) for Rust MCP and desktop events.
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the

@@ -14,6 +14,8 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+- Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile.
+
 ### Added
 
 - The opt-in Rust mail service supports scoped MCP tools and publishes new-mail and Google sign-in events to Electron. MCP is off by default, and replies remain drafts until the user explicitly sends them.

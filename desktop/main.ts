@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import { DatabaseSync, backup } from "node:sqlite";
 import path from "node:path";
-import type { Server } from "node:http";
+import { startMailSidecar } from "./mail-sidecar.js";
 import { MailNotifications, registerNotificationIpc } from "./notifications.js";
 import { editingMenu } from "./context-menu.js";
 import { menuPosition, nativeMenuItems, overlayColors, readWindowControls, writeWindowControls, type WindowControls } from "./window-chrome.js";
@@ -78,13 +78,18 @@ let confirmedIdentity = false;
 let currentRecord: CurrentRecord | undefined;
 let selectionError: Error | undefined;
 let window: BrowserWindow | null = null;
-let server: Server | undefined;
+let closeMailService: (() => Promise<void> | void) | undefined;
+let mailServiceClosing: Promise<void> | undefined;
 let tray: Tray | undefined;
 let syncTimer: ReturnType<typeof setInterval> | undefined;
 let quitting = false;
 let quitDrainComplete = false;
 let quitDrainRunning = false;
-let quitBackend: Pick<typeof import("../server/index.js"), "holdPendingOutbox" | "quiesceMail" | "resumeMail"> | undefined;
+let quitBackend: {
+  holdPendingOutbox: () => number | Promise<number>;
+  quiesceMail: (timeout: number) => Promise<void>;
+  resumeMail: () => void;
+} | undefined;
 let updates: Updates | undefined;
 let updateDisposal: Promise<void> | undefined;
 let updatesDisposed = false;
@@ -345,19 +350,13 @@ else {
       if (credentialFallback) process.env.MAIL_CREDENTIAL_FALLBACK = FALLBACK_MODE;
       else delete process.env.MAIL_CREDENTIAL_FALLBACK;
       process.env.MAIL_DATA_DIR = mailPath;
-      process.env.MAIL_DATA_KEY = key;
-      process.env.MAIL_CONFIG_PATH = path.join(dataPath, "settings.env");
+      const configPath = path.join(dataPath, "settings.env");
+      process.env.MAIL_CONFIG_PATH = configPath;
       process.env.MAIL_STATIC_DIR = path.join(app.getAppPath(), "dist");
       process.env.MAIL_DESKTOP_TOKEN = token;
       process.env.APP_URL = origin;
       if (developing) process.env.MAIL_RENDERER_ORIGIN = rendererOrigin;
       else delete process.env.MAIL_RENDERER_ORIGIN;
-      const backend = await import("../server/index.js");
-      quitBackend = backend;
-      backend.setOutboxOnlineCheck(() => net.isOnline());
-      powerMonitor.on("suspend", () => backend.holdPendingOutbox());
-      powerMonitor.on("resume", () => backend.holdPendingOutbox());
-      delete process.env.MAIL_DATA_KEY;
       const mailNotifications = new MailNotifications(path.join(dataPath, "notifications.json"), {
         create: (options) => Notification.isSupported() ? new Notification(options) : undefined,
         send: (channel, value) => window?.webContents.send(channel, value),
@@ -372,15 +371,70 @@ else {
       });
       registerWorkspaceBackupIpc(ipcMain, () => window, rendererOrigin);
       registerNotificationIpc(ipcMain, () => window?.webContents, rendererOrigin, mailNotifications);
-      server = await backend.startServer(
-        32145,
-        (error) => {
-          window?.webContents.send("account-connected", error || null);
-          showWindow();
-        },
-        notifyMailChanged,
-        (_count, messages) => { if (!checking) mailNotifications.arrive(messages); },
-      );
+      const nodeRollback = process.env.EMC2_MAIL_SERVICE === "node";
+      const backend = await (async () => {
+        try {
+          if (nodeRollback) {
+            process.env.MAIL_DATA_KEY = key;
+            const node = await import("../server/index.js");
+            node.setOutboxOnlineCheck(() => net.isOnline());
+            const server = await node.startServer(
+              32145,
+              (error) => {
+                window?.webContents.send("account-connected", error || null);
+                showWindow();
+              },
+              notifyMailChanged,
+              (_count, messages) => { if (!checking) mailNotifications.arrive(messages); },
+            );
+            closeMailService = () => { server.close(); };
+            return node;
+          }
+          if (existsSync(configPath)) {
+            const managed = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TYPESAFE_API_KEY", "TYPESAFE_PROVIDER"];
+            const inherited = new Set(managed.filter((name) => process.env[name] !== undefined));
+            process.env.MAIL_DATA_KEY = key;
+            const { closeStore } = await import("../server/store.js");
+            try {
+              const { loadConfiguration } = await import("../server/config.js");
+              loadConfiguration();
+            } finally {
+              closeStore();
+              delete process.env.MAIL_DATA_KEY;
+            }
+            for (const name of managed) if (!inherited.has(name)) delete process.env[name];
+          }
+          const binary = process.platform === "win32" ? "emc2-mail-service.exe" : "emc2-mail-service";
+          const sidecar = await startMailSidecar(
+            path.join(app.isPackaged ? process.resourcesPath : __dirname, binary),
+            origin, token, {
+              ...process.env,
+              MAIL_DATA_KEY: key,
+              MAIL_DESKTOP_SIDECAR: "1",
+              SERVER_PORT: "32145",
+              MAIL_STATIC_DIR: path.join(app.isPackaged ? `${app.getAppPath()}.unpacked` : app.getAppPath(), "dist"),
+            },
+            {
+              changed: notifyMailChanged,
+              arrived: (messages) => { if (!checking) mailNotifications.arrive(messages); },
+              oauth: (error) => {
+                window?.webContents.send("account-connected", error || null);
+                showWindow();
+              },
+            },
+          );
+          closeMailService = sidecar.close;
+          return sidecar;
+        } finally {
+          delete process.env.MAIL_DATA_KEY;
+        }
+      })();
+      quitBackend = backend;
+      const hold = () => { void Promise.resolve().then(() => backend.holdPendingOutbox()).catch(() => {
+        console.error("Pending mail could not be held.");
+      }); };
+      powerMonitor.on("suspend", hold);
+      powerMonitor.on("resume", hold);
       const localSession = session.fromPartition("persist:aggregate");
       localSession.webRequest.onBeforeSendHeaders(
         { urls: [`${origin}/api/*`, `${rendererOrigin}/api/*`] },
@@ -649,6 +703,7 @@ else {
           if (blockedProxy.status !== 403)
             throw new Error("Development API isolation failed.");
         }
+        if (!nodeRollback) await backend.quiesceMail(30000);
         // Closing keeps the app hidden, with a tray only outside macOS.
         const checkingWindow = window;
         if (!checkingWindow) throw new Error("The desktop window is unavailable.");
@@ -662,6 +717,7 @@ else {
             packaged: app.isPackaged,
             electron: process.versions.electron,
             database: "opened",
+            mailService: nodeRollback ? "node" : "rust",
             credentialFallback: credentialFallback ? FALLBACK_MODE : null,
             renderer: "loaded",
             hotReload: developing,
@@ -675,6 +731,10 @@ else {
       }
     })
     .catch((error: unknown) => {
+      const close = closeMailService;
+      closeMailService = undefined;
+      if (close) void close();
+      quitBackend = undefined;
       if (checking) {
         console.error(error instanceof Error ? error.stack : error);
         app.exit(1);
@@ -692,14 +752,14 @@ else {
       event.preventDefault();
       if (quitDrainRunning) return;
       const backend = quitBackend;
-      const pending = backend.holdPendingOutbox();
-      if (pending && dialog.showMessageBoxSync({
-        type: "question", buttons: ["Keep app open", "Quit and keep pending mail"], defaultId: 0, cancelId: 0,
-        message: "Pending mail has not been sent.",
-        detail: "Quit keeps it encrypted on this device for review next time. Nothing pending will be sent while quitting.",
-      }) !== 1) { quitting = false; return; }
       quitDrainRunning = true;
-      void backend.quiesceMail(30000).then(() => {
+      void Promise.resolve().then(() => backend.holdPendingOutbox()).then(async (pending) => {
+        if (pending && dialog.showMessageBoxSync({
+          type: "question", buttons: ["Keep app open", "Quit and keep pending mail"], defaultId: 0, cancelId: 0,
+          message: "Pending mail has not been sent.",
+          detail: "Quit keeps it encrypted on this device for review next time. Nothing pending will be sent while quitting.",
+        }) !== 1) { quitting = false; quitDrainRunning = false; return; }
+        await backend.quiesceMail(30000);
         quitDrainRunning = false;
         quitDrainComplete = true;
         setImmediate(() => app.quit());
@@ -725,9 +785,21 @@ else {
       });
       return;
     }
+    if (closeMailService) {
+      const closed = mailServiceClosing ?? closeMailService();
+      if (closed) {
+        event.preventDefault();
+        clearInterval(syncTimer);
+        mailServiceClosing ??= closed.finally(() => {
+          closeMailService = undefined;
+          setImmediate(() => app.quit());
+        });
+        return;
+      }
+      closeMailService = undefined;
+    }
     if (!updatesDisposed) updates?.stop();
     clearInterval(syncTimer);
     tray?.destroy();
-    server?.close();
   });
 }

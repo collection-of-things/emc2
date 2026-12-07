@@ -448,7 +448,7 @@ function fixture(identity: string, location = "Emc²", plaintext?: string) {
 
 function launch(appData: string, options: Record<string, unknown> = {}, args: string[] = [], checking = true) {
   return spawnSync(process.execPath, [bundle, ...(checking ? ["--check-startup"] : []), ...args], {
-    env: { ...process.env, TEST_STARTUP: JSON.stringify({ appData, ...options }), ...((options.env as Record<string, string>) || {}) },
+    env: { ...process.env, EMC2_MAIL_SERVICE: "node", TEST_STARTUP: JSON.stringify({ appData, ...options }), ...((options.env as Record<string, string>) || {}) },
     encoding: "utf8", timeout: 10000,
   });
 }
@@ -551,7 +551,7 @@ test("fresh explicit profile never imports default legacy or development data", 
   writeFileSync(path.join(development, ".data/mail.sqlite"), "must not be opened");
   const result = spawnSync(process.execPath, [bundle, "--check-startup", `--user-data-dir=${temporary}`], {
     cwd: development,
-    env: { ...process.env, TEST_STARTUP: JSON.stringify({ appData: old.appData, packaged: false }) },
+    env: { ...process.env, EMC2_MAIL_SERVICE: "node", TEST_STARTUP: JSON.stringify({ appData: old.appData, packaged: false }) },
     encoding: "utf8", timeout: 10000,
   });
   passed(result, 0);

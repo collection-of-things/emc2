@@ -224,7 +224,7 @@ impl Dispatch {
                 let hold = store.clone();
                 if !matches!(
                     tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await,
-                    Ok(Ok(()))
+                    Ok(Ok(_))
                 ) {
                     dispatch.pause();
                 }
@@ -300,6 +300,13 @@ pub async fn drain(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response
             StatusCode::INTERNAL_SERVER_ERROR,
             "Mail work could not be drained.",
         ),
+    }
+}
+
+pub async fn hold(store: Inject<Store>) -> Response {
+    match tokio::task::spawn_blocking(move || store.hold_outbox(false)).await {
+        Ok(Ok(pending)) => json_body(json!({"pending":pending}).to_string()),
+        _ => unreadable_store(),
     }
 }
 

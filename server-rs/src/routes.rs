@@ -78,6 +78,7 @@ pub fn api(route: &mut Router) {
     route.post("/api/outbox/{id}/edit", outbox::edit);
     route.delete("/api/outbox/{id}", outbox::discard);
     route.post("/api/lifecycle/drain", outbox::drain);
+    route.post("/api/lifecycle/hold", outbox::hold);
     route.post("/api/lifecycle/resume", outbox::resume);
 }
 

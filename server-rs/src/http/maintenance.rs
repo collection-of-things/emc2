@@ -29,7 +29,7 @@ pub async fn compact(
         let holding = store.clone();
         if !matches!(
             tokio::task::spawn_blocking(move || holding.hold_outbox(false)).await,
-            Ok(Ok(()))
+            Ok(Ok(_))
         ) {
             return unreadable_store();
         }
