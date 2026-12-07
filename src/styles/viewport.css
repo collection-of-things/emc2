@@ -104,7 +104,7 @@
 }
 
 
-/* Zen-inspired calm chrome (ADR 0151): slimmer window chrome, quieter
+/* Zen-inspired calm chrome (ADR 0172): slimmer window chrome, quieter
    navigation, monochrome category icons, hidden resting checkboxes and inset
    row pills. Layout heights and virtual row slots are unchanged. */
 @media (width >= 760px) {

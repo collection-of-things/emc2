@@ -1,4 +1,4 @@
-# ADR 0151 — Zen-calm inbox chrome and inset row pills
+# ADR 0172 — Zen-calm inbox chrome and inset row pills
 
 Date 2026-12-02
 
