@@ -2724,9 +2724,16 @@ The Rust draft list and detail routes are read-only. Get the list at
 The opt-in service also saves and deletes drafts with revision checks, applies
 local pin, handle and snooze actions with undo, and persists the encrypted outbox.
 `POST /api/lifecycle/drain` pauses writes, holds pending mail and waits for
-active mail work; resuming does not restart held countdowns. Provider delivery
-and remote mail actions still require the provider layers. See
+active mail work; resuming does not restart held countdowns. See
 [ADR 0219](adr/0219-rust-local-mutations-and-outbox.md).
+
+The opt-in binary can sync IMAP Inbox mail and dispatch the durable outbox
+over TLS SMTP for IMAP-family accounts. IMAP watches prompt reconciliation;
+missing Inbox entries are archived locally only after a complete listing.
+Read, unread, archive, restore to Inbox, and trash use the provider directly.
+A failed Sent copy changes the delivery warning, not the sent state. Gmail API
+accounts are not covered by this layer. See
+[ADR 0220](adr/0220-rust-imap-smtp.md).
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the

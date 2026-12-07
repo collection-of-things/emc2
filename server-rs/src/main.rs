@@ -7,6 +7,7 @@ mod mail_summary;
 mod native_privacy;
 mod native_reader;
 mod outbox;
+mod providers;
 mod routes;
 mod store;
 mod wire_json;

@@ -133,6 +133,216 @@ impl Store {
         Ok(self.read(None, None)?.status)
     }
 
+    pub fn provider_accounts(&self) -> Result<Vec<Value>> {
+        all(&self.cipher, &self.reader()?.db, "account")
+    }
+
+    #[cfg(test)]
+    pub fn synthetic_provider_store(directory: &Path, account: &Value) -> Self {
+        let db = Connection::open(directory.join("mail.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id));").unwrap();
+        let store = Self::open(directory, &[7; 32]).unwrap();
+        store
+            .put_record(&db, "account", account["id"].as_str().unwrap(), account)
+            .unwrap();
+        store
+    }
+
+    pub fn delivery_input(&self, payload: &Value) -> Result<(Value, Value)> {
+        let id = crate::providers::string(&payload["accountId"])?;
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let account = get(&self.cipher, &db, "account", &id)?.context("Missing mail account")?;
+        let mut result = payload.clone();
+        if let Some(files) = result.get_mut("attachments").and_then(Value::as_array_mut) {
+            for file in files {
+                let Some(id) = file["id"].as_str() else {
+                    continue;
+                };
+                let meta = get(&self.cipher, &db, "upload", id)?.context("Attachment changed")?;
+                ensure!(
+                    meta["complete"] == true
+                        && meta["accountId"] == payload["accountId"]
+                        && ["filename", "contentType", "size"]
+                            .into_iter()
+                            .all(|field| meta[field] == file[field]),
+                    "Attachment changed"
+                );
+                let size = file["size"].as_u64().context("Invalid attachment size")? as usize;
+                ensure!(size <= 25 * 1024 * 1024, "Attachment exceeds its limit");
+                let mut bytes = Vec::with_capacity(size);
+                let mut statement = db.prepare_cached(
+                    "SELECT seq, value FROM attachment_chunks WHERE id = ? ORDER BY seq",
+                )?;
+                let mut rows = statement.query([id])?;
+                let mut seq = 0;
+                while let Some(row) = rows.next()? {
+                    ensure!(
+                        row.get::<_, i64>(0)? == seq && seq < 401,
+                        "Attachment chunks changed"
+                    );
+                    let encoded = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+                    let chunk = STANDARD
+                        .decode(encoded.as_str().context("Attachment bytes unavailable")?)?;
+                    ensure!(
+                        chunk.len() <= 65536 && bytes.len() + chunk.len() <= size,
+                        "Invalid attachment chunk"
+                    );
+                    bytes.extend(chunk);
+                    seq += 1;
+                }
+                ensure!(bytes.len() == size, "Incomplete attachment");
+                file["content"] = STANDARD.encode(bytes).into();
+            }
+        }
+        db.commit()?;
+        Ok((account, result))
+    }
+
+    pub fn cached_imap(
+        &self,
+        account: &Value,
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let reader = self.reader()?;
+        let mut statement = reader
+            .db
+            .prepare_cached("SELECT id, value FROM records WHERE kind = 'mail'")?;
+        let mut rows = statement.query([])?;
+        let mut remotes = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+            if mail["accountId"] == account["id"] && mail["direction"] != "sent" {
+                ensure!(
+                    remotes
+                        .insert(crate::providers::string(&mail["remoteId"])?, row.get(0)?)
+                        .is_none(),
+                    "Duplicate cached IMAP identity"
+                );
+            }
+        }
+        Ok(remotes)
+    }
+
+    pub fn save_imap_batch(
+        &self,
+        account: &Value,
+        batch: Vec<(String, bool, Option<crate::providers::Incoming>)>,
+        cached: &std::collections::HashMap<String, String>,
+    ) -> Result<()> {
+        let account_id = crate::providers::string(&account["id"])?;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            get(&self.cipher, &db, "account", &account_id)?
+                .is_some_and(|current| crate::providers::same_account(&current, account)),
+            "Account changed"
+        );
+        let rules = all(&self.cipher, &db, "rule")?;
+        for (remote, unread, incoming) in batch {
+            let id = cached
+                .get(&remote)
+                .cloned()
+                .unwrap_or_else(|| format!("{account_id}:{remote}"));
+            let previous = get(&self.cipher, &db, "mail", &id)?;
+            ensure!(
+                previous
+                    .as_ref()
+                    .is_none_or(|mail| mail["accountId"] == account["id"]
+                        && mail["remoteId"] == wire_json::literal(&remote)),
+                "Cached mail changed"
+            );
+            let mut mail = match (previous.as_ref(), incoming) {
+                (Some(mail), _) => {
+                    if mail["unread"] == unread && mail["archived"] == false {
+                        continue;
+                    }
+                    mail.clone()
+                }
+                (None, Some(incoming)) => {
+                    for (id, attachment) in incoming.attachments {
+                        self.put_record(&db, "attachment", &id, &attachment)?;
+                    }
+                    let mut mail = incoming.mail;
+                    mail_summary::sort_incoming(&mut mail, &rules);
+                    mail["snoozedUntil"] = Value::Null;
+                    if let Some(flags) = get(&self.cipher, &db, "workspaceMailState", &id)?
+                        .filter(|flags| flags["accountId"] == account["id"])
+                    {
+                        for field in ["pinned", "handled", "snoozedUntil"] {
+                            if let Some(value) = flags.get(field) {
+                                mail[field] = value.clone();
+                            }
+                        }
+                        remove_record(&db, "workspaceMailState", &id)?;
+                    }
+                    mail
+                }
+                (None, None) => anyhow::bail!("Cached mail changed"),
+            };
+            mail["unread"] = unread.into();
+            mail["archived"] = false.into();
+            mail.as_object_mut()
+                .context("Invalid mail record")?
+                .shift_remove("mailbox");
+            self.put_record(&db, "mail", &id, &mail)?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
+    pub fn finish_imap_sync(
+        &self,
+        account: &Value,
+        validity: u32,
+        received: &std::collections::HashSet<u32>,
+        cached: &std::collections::HashMap<String, String>,
+    ) -> Result<()> {
+        let account_id = crate::providers::string(&account["id"])?;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut current) = get(&self.cipher, &db, "account", &account_id)?
+            .filter(|current| crate::providers::same_account(current, account))
+        else {
+            anyhow::bail!("Account changed");
+        };
+        let validity = format!("{validity}:");
+        for (remote, id) in cached {
+            if remote
+                .strip_prefix(&validity)
+                .and_then(|uid| uid.parse::<u32>().ok())
+                .is_some_and(|uid| received.contains(&uid))
+            {
+                continue;
+            }
+            let Some(mut mail) = get(&self.cipher, &db, "mail", id)?.filter(|mail| {
+                mail["accountId"] == account["id"]
+                    && mail["remoteId"] == wire_json::literal(remote)
+                    && mail["archived"] != true
+                    && mail["direction"] != "sent"
+            }) else {
+                continue;
+            };
+            mail["archived"] = true.into();
+            if let Some(labels) = mail.get_mut("labelIds").and_then(Value::as_array_mut) {
+                labels.retain(|label| label != "INBOX");
+            }
+            self.put_record(&db, "mail", id, &mail)?;
+        }
+        current["hasSynced"] = true.into();
+        if let Some(fields) = current.as_object_mut() {
+            fields.shift_remove("error");
+            fields.shift_remove("syncFailure");
+        }
+        self.put_record(&db, "account", &account_id, &current)?;
+        db.commit()?;
+        Ok(())
+    }
+
+    pub fn record_sync_time(&self) -> Result<()> {
+        let writer = self.open_writer()?;
+        self.put_record(&writer, "meta", "sync", &json!({"lastSync":now_millis()?}))
+    }
+
     pub fn drafts(&self, account: &str, id: Option<&str>) -> Result<drafts::Read> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
@@ -365,6 +575,7 @@ impl Store {
         &self,
         id: &str,
         action: &str,
+        account: &Value,
         original: &Value,
         identity: mail_actions::RemoteIdentity,
     ) -> Result<mail_actions::Outcome> {
@@ -374,7 +585,17 @@ impl Store {
         let Some(mut mail) = get(&self.cipher, &db, "mail", id)? else {
             return Ok(Outcome::Missing);
         };
-        if ["accountId", "remoteId", "messageId", "mailbox"]
+        let account_id = crate::providers::string(&account["id"])?;
+        if !get(&self.cipher, &db, "account", &account_id)?
+            .is_some_and(|current| crate::providers::same_account(&current, account))
+            || [
+                "accountId",
+                "remoteId",
+                "messageId",
+                "mailbox",
+                "archived",
+                "direction",
+            ]
             .into_iter()
             .any(|field| original.get(field) != mail.get(field))
         {
@@ -736,6 +957,35 @@ impl Store {
                 .flatten()
             })
             .collect())
+    }
+
+    pub fn hold_due_scheduled_outbox(&self, now: u64) -> Result<()> {
+        let is_due = |entry: &Value| {
+            entry["state"] == "pending"
+                && entry["review"] == false
+                && entry.get("scheduledFor").is_some()
+                && entry["dueAt"].as_u64().is_some_and(|due| due <= now)
+        };
+        {
+            let reader = self.reader()?;
+            if !all(&self.cipher, &reader.db, "outbox")?.iter().any(is_due) {
+                return Ok(());
+            }
+        }
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for mut entry in all(&self.cipher, &db, "outbox")?.into_iter().filter(is_due) {
+            entry["review"] = true.into();
+            entry["updatedAt"] = now.into();
+            self.put_record(
+                &db,
+                "outbox",
+                entry["id"].as_str().context("Invalid outbox ID")?,
+                &entry,
+            )?;
+        }
+        db.commit()?;
+        Ok(())
     }
 
     pub fn begin_submission(&self, id: &str, scheduled: Option<bool>) -> Result<outbox::Outcome> {
@@ -1280,6 +1530,225 @@ mod tests {
             ));
         }
         0
+    }
+
+    #[test]
+    fn imap_sync_keeps_restored_identity_and_archives_only_missing_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                    PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let store = Store::open(profile.path(), &[7; 32]).unwrap();
+        let account = json!({"id":"synthetic","provider":"imap"});
+        store
+            .put_record(&db, "account", "synthetic", &account)
+            .unwrap();
+        for (id, account_id, remote, direction) in [
+            ("synthetic:1:1", "synthetic", "2:7", "received"),
+            ("synthetic:1:2", "synthetic", "1:2", "received"),
+            ("synthetic:sent", "synthetic", "sent:1:1", "sent"),
+            ("synthetic:other:1", "synthetic:other", "1:1", "received"),
+        ] {
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    id,
+                    &json!({
+                        "id": id, "accountId": account_id, "direction": direction,
+                        "remoteId": remote, "pinned": true, "unread": true, "archived": id == "synthetic:1:1"
+                    }),
+                )
+                .unwrap();
+        }
+        let mut restored = get(&store.cipher, &db, "mail", "synthetic:1:1")
+            .unwrap()
+            .unwrap();
+        restored["mailbox"] = json!({"path":"Archive","uidValidity":"10","uid":12});
+        store
+            .put_record(&db, "mail", "synthetic:1:1", &restored)
+            .unwrap();
+        let cached = store.cached_imap(&account).unwrap();
+        store
+            .save_imap_batch(&account, vec![("2:7".into(), false, None)], &cached)
+            .unwrap();
+        store
+            .finish_imap_sync(&account, 2, &[7].into_iter().collect(), &cached)
+            .unwrap();
+        let mail = |id| get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        assert_eq!(mail("synthetic:1:1")["unread"], false);
+        assert_eq!(mail("synthetic:1:1")["pinned"], true);
+        assert_eq!(mail("synthetic:1:1")["archived"], false);
+        assert!(mail("synthetic:1:1").get("mailbox").is_none());
+        assert_eq!(mail("synthetic:1:2")["archived"], true);
+        assert_eq!(mail("synthetic:sent")["archived"], false);
+        assert_eq!(mail("synthetic:other:1")["archived"], false);
+        assert!(
+            get(&store.cipher, &db, "mail", "synthetic:2:7")
+                .unwrap()
+                .is_none()
+        );
+        let original = mail("synthetic:1:1");
+        let mut replacement = account.clone();
+        replacement["credentials"] = json!({"username": "replacement"});
+        store
+            .put_record(&db, "account", "synthetic", &replacement)
+            .unwrap();
+        assert!(matches!(
+            store
+                .save_remote_action(
+                    "synthetic:1:1",
+                    "unread",
+                    &account,
+                    &original,
+                    Default::default(),
+                )
+                .unwrap(),
+            mail_actions::Outcome::RemoteChanged
+        ));
+        assert_eq!(mail("synthetic:1:1")["unread"], false);
+    }
+
+    #[tokio::test]
+    async fn slow_delivery_does_not_hold_other_scheduled_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        for (id, due) in [("first", now), ("second", now + 700)] {
+            store.put_record(&store.open_writer().unwrap(), "outbox", id, &json!({
+                "id":id, "state":"pending", "review":false, "dueAt":due, "scheduledFor":due,
+                "sourceDraftId":id, "sourceRevision":1, "accountId":"synthetic",
+                "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+            })).unwrap();
+        }
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+                outbox::Delivery::Sent(None)
+            })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), Arc::new(dispatch)));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            let db = store.open_writer().unwrap();
+            loop {
+                let second = get(&store.cipher, &db, "outbox", "second")
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    second["state"] != "pending" || second["review"] == false,
+                    "{second}"
+                );
+                if second["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        worker.abort();
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn due_mail_retries_admission_after_background_work() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        store.put_record(&db, "outbox", "due", &json!({
+            "id":"due", "state":"pending", "review":false, "dueAt":now, "scheduledFor":now,
+            "sourceDraftId":"due", "sourceRevision":1, "accountId":"synthetic",
+            "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+        })).unwrap();
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let pending = get(&store.cipher, &db, "outbox", "due").unwrap().unwrap();
+        assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["review"], false);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if get(&store.cipher, &db, "outbox", "due").unwrap().unwrap()["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn offline_busy_dispatch_holds_only_due_scheduled_mail() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        for (id, due, scheduled) in [
+            ("countdown", now, false),
+            ("scheduled", now, true),
+            ("future", now + 60000, true),
+        ] {
+            let mut record = json!({
+                "id":id, "state":"pending", "review":false, "dueAt":due,
+                "sourceDraftId":id, "sourceRevision":1, "accountId":"synthetic",
+                "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+            });
+            if scheduled {
+                record["scheduledFor"] = due.into();
+            }
+            store.put_record(&db, "outbox", id, &record).unwrap();
+        }
+        let online = Arc::new(AtomicBool::new(false));
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        let state = online.clone();
+        dispatch.online = Some(Arc::new(move || state.load(Ordering::Relaxed)));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let record = |id| get(&store.cipher, &db, "outbox", id).unwrap().unwrap();
+        assert_eq!(record("scheduled")["review"], true);
+        assert_eq!(record("countdown")["review"], false);
+        assert_eq!(record("future")["review"], false);
+        online.store(true, Ordering::Relaxed);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while record("countdown")["state"] != "sent" {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(record("scheduled")["state"], "pending");
+        assert_eq!(record("scheduled")["review"], true);
+        worker.abort();
     }
 
     #[test]

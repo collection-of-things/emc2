@@ -3,7 +3,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::http::middleware::{HandleCors, PreventRequestForgery, SpoofMethods, TrustHosts};
 use serde_json::{Value, json};
-use std::env;
+use std::{env, sync::Arc};
 use url::Url;
 
 use crate::{
@@ -112,18 +112,23 @@ fn setting<'a>(explicit: &'a Option<String>, saved: &'a Value, name: &str) -> Op
 }
 
 pub fn configure(settings: Settings, store: Store) -> Application {
+    let store = Arc::new(store);
     Application::configure()
         .replace_env(Env::default())
         .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
         .with_services(move |services| {
-            services.instance(crate::outbox::Dispatch::default());
-            services.instance(settings).instance(store);
+            services.instance(crate::providers::dispatch(store.clone()));
+            services.instance(settings).instance_as::<Store>(store);
         })
         .booted(|app| async move {
             let dispatch = app.resolve::<crate::outbox::Dispatch>().await?;
             if dispatch.deliver.is_some() {
                 let store = app.resolve::<Store>().await?;
-                laravel::task::spawn(crate::outbox::Dispatch::run(store, dispatch));
+                laravel::task::spawn(crate::outbox::Dispatch::run(
+                    store.clone(),
+                    dispatch.clone(),
+                ));
+                laravel::task::spawn(crate::providers::watch(store, dispatch));
             }
             Ok(())
         })

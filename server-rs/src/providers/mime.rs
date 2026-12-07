@@ -1,0 +1,293 @@
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use lettre::{
+    Address, Message,
+    message::{
+        Attachment, MultiPart, SinglePart,
+        header::{ContentTransferEncoding, ContentType},
+    },
+};
+use mail_parser::{AddressList, MessageParser};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::string;
+use crate::{store::now_millis, wire_json};
+
+pub const RAW_LIMIT: usize = 8 * 1024 * 1024;
+
+pub struct Incoming {
+    pub mail: Value,
+    pub attachments: Vec<(String, Value)>,
+}
+
+pub fn parse_headers(account: &Value, remote: &str, raw: &[u8], unread: bool) -> Result<Incoming> {
+    let header_end = raw
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .context("Invalid IMAP header")?;
+    let mut source = Vec::new();
+    let mut keep = false;
+    for line in raw[..header_end].split(|&byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if !matches!(line.first(), Some(b' ' | b'\t')) {
+            keep = line
+                .iter()
+                .position(|&byte| byte == b':')
+                .is_some_and(|colon| {
+                    [
+                        "from",
+                        "to",
+                        "cc",
+                        "reply-to",
+                        "subject",
+                        "date",
+                        "message-id",
+                        "in-reply-to",
+                        "references",
+                    ]
+                    .iter()
+                    .any(|name| line[..colon].eq_ignore_ascii_case(name.as_bytes()))
+                });
+        }
+        if keep {
+            source.extend_from_slice(line);
+            source.extend_from_slice(b"\r\n");
+        }
+    }
+    source.extend_from_slice(b"Content-Type: text/plain; charset=utf-8\r\n\r\nMessage body was not parsed because the source exceeds the automatic import limit.");
+    let mut incoming = parse(account, remote, &source, unread)?;
+    incoming.mail["bodyUnavailable"] = true.into();
+    incoming.mail["html"] = Value::Null;
+    Ok(incoming)
+}
+
+fn addresses(list: AddressList<'_>) -> String {
+    list.mailboxes()
+        .filter_map(|mailbox| {
+            let addr = mailbox.address()?;
+            Some(match mailbox.name() {
+                Some(name) if !name.is_empty() => {
+                    format!("\"{}\" <{addr}>", name.replace('"', "\\\""))
+                }
+                _ => addr.to_owned(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn message_id(id: &str) -> String {
+    if id.starts_with('<') {
+        id.to_owned()
+    } else {
+        format!("<{id}>")
+    }
+}
+
+pub fn parse(account: &Value, remote: &str, raw: &[u8], unread: bool) -> Result<Incoming> {
+    ensure!(raw.len() <= RAW_LIMIT, "Email source exceeds its limit");
+    let parsed = MessageParser::default()
+        .parse(raw)
+        .context("Email source unavailable")?;
+    ensure!(
+        parsed.headers().len() <= 512 && parsed.attachments().len() <= 128,
+        "Email exceeds MIME limits"
+    );
+    let from = parsed.from().and_then(|from| from.first());
+    let address = from
+        .as_ref()
+        .and_then(|from| from.address())
+        .unwrap_or_default();
+    let sender = from
+        .as_ref()
+        .and_then(|from| from.name())
+        .filter(|name| !name.is_empty())
+        .or((!address.is_empty()).then_some(address))
+        .unwrap_or("Unknown sender");
+    let body = parsed.body_text(0).unwrap_or_default();
+    let html = parsed.body_html(0).filter(|html| {
+        !html.trim().is_empty() && html.encode_utf16().take(256001).count() <= 256000
+    });
+    let date = parsed
+        .date()
+        .map(|date| date.to_timestamp() * 1000)
+        .filter(|date| *date != 0)
+        .unwrap_or(now_millis()? as i64);
+    let account_id = string(&account["id"])?;
+    let id = format!("{account_id}:{remote}");
+    let mut attachments = Vec::new();
+    let mut metadata = Vec::new();
+    let mut bytes = 0;
+    for (index, part) in parsed.attachments().enumerate() {
+        let content = part.decoded();
+        let mut digest = Sha256::new();
+        digest.update(format!("{id}:{index}:"));
+        digest.update(&*content);
+        let attachment_id = hex::encode(digest.finalize());
+        let filename = part.attachment_name().unwrap_or("attachment");
+        let content_type = part
+            .content_type()
+            .and_then(|ct| Some(format!("{}/{}", ct.ctype(), ct.subtype()?)))
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let eligible = attachments.len() < 10
+            && content.len() <= 524288
+            && bytes + content.len() <= 1048576
+            && !filename.is_empty()
+            && filename.encode_utf16().count() <= 255
+            && !matches!(filename, "." | "..")
+            && !filename
+                .chars()
+                .any(|ch| ch.is_ascii_control() || matches!(ch, '/' | '\\' | ':'))
+            && ContentType::parse(&content_type).is_ok();
+        let display = filename.replace(
+            |ch: char| ch.is_ascii_control() || matches!(ch, '/' | '\\'),
+            "_",
+        );
+        let mut file = json!({"id":attachment_id,"sourceIndex":index,"contentId":part.content_id().filter(|s| s.encode_utf16().count() <= 500).map(wire_json::literal),
+            "filename":wire_json::from_units(display.encode_utf16().take(255)), "contentType":wire_json::literal(&content_type),"size":content.len()});
+        if eligible {
+            bytes += content.len();
+            attachments.push((
+                format!("{id}:{attachment_id}"),
+                json!({"accountId":account["id"],"content":STANDARD.encode(&*content)}),
+            ));
+        } else {
+            file["unavailable"] = true.into();
+        }
+        metadata.push(file);
+    }
+    static IMAGE_MARKER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)\[(https?:|cid:)[^\]\s]*(\]|$)").unwrap());
+    let prefix = String::from_utf16_lossy(&body.encode_utf16().take(8192).collect::<Vec<_>>());
+    let preview = IMAGE_MARKER
+        .replace_all(&prefix, " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut mail = json!({
+        "id":wire_json::literal(&id),"accountId":account["id"],"remoteId":wire_json::literal(remote),
+        "sender":wire_json::literal(sender),"address":wire_json::literal(address),
+        "to":parsed.to().map(addresses).filter(|to| !to.is_empty()).map(|to| wire_json::literal(&to)).map(Value::from).unwrap_or_else(|| account["email"].clone()),
+        "subject":wire_json::literal(parsed.subject().filter(|subject| !subject.is_empty()).unwrap_or("(No subject)")),
+        "preview":wire_json::from_units(preview.encode_utf16().take(220)),"body":wire_json::literal(&body),
+        "images":[],"html":html.map(|html| wire_json::literal(&html)),"date":date,"unread":unread,"attachments":metadata,
+    });
+    if let Some(id) = parsed.message_id() {
+        mail["messageId"] = wire_json::literal(&message_id(id)).into();
+    }
+    if let Some(id) = parsed.in_reply_to().and_then(|values| values.first()) {
+        mail["inReplyTo"] = wire_json::literal(&message_id(id)).into();
+    }
+    if let Some(ids) = parsed.references() {
+        mail["references"] = json!(
+            ids.iter()
+                .map(|id| wire_json::literal(&message_id(id)))
+                .collect::<Vec<_>>()
+        );
+    }
+    if let Some(cc) = parsed.cc() {
+        mail["cc"] = wire_json::literal(&addresses(cc)).into();
+    }
+    if let Some(reply) = parsed
+        .reply_to()
+        .and_then(|values| values.first())
+        .and_then(|from| from.address())
+    {
+        mail["replyTo"] = wire_json::literal(reply).into();
+    }
+    Ok(Incoming { mail, attachments })
+}
+
+pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Vec<Address>)> {
+    ensure!(
+        payload.get("calendarDraft").is_none(),
+        "Calendar MIME is unavailable"
+    );
+    let from: Address = string(&account["email"])?.parse()?;
+    let mut builder = Message::builder()
+        .from(lettre::message::Mailbox::new(None, from.clone()))
+        .subject(string(&payload["subject"])?)
+        .message_id(Some(format!(
+            "<{}@{}>",
+            uuid::Uuid::new_v4(),
+            from.domain()
+        )));
+    let mut recipients = Vec::new();
+    for field in ["to", "cc", "bcc"] {
+        for address in payload[field].as_array().into_iter().flatten() {
+            let address: Address = string(address)?.parse()?;
+            let mailbox = lettre::message::Mailbox::new(None, address.clone());
+            builder = match field {
+                "to" => builder.to(mailbox),
+                "cc" => builder.cc(mailbox),
+                _ => builder.bcc(mailbox),
+            };
+            recipients.push(address);
+        }
+    }
+    if let Some(value) = payload.get("inReplyTo") {
+        builder = builder.in_reply_to(string(value)?);
+    }
+    if let Some(values) = payload["references"].as_array() {
+        builder = builder.references(
+            values
+                .iter()
+                .map(string)
+                .collect::<Result<Vec<_>>>()?
+                .join(" "),
+        );
+    } else if let Some(value) = payload.get("inReplyTo") {
+        builder = builder.references(string(value)?);
+    }
+    let part = |body, content_type| {
+        SinglePart::builder()
+            .header(content_type)
+            .header(ContentTransferEncoding::QuotedPrintable)
+            .body(body)
+    };
+    let plain = part(string(&payload["body"])?, ContentType::TEXT_PLAIN);
+    let html = payload.get("html").map(string).transpose()?;
+    let files = payload["attachments"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let message = match (html, files.is_empty()) {
+        (Some(html), true) => builder.multipart(
+            MultiPart::alternative()
+                .singlepart(plain)
+                .singlepart(part(html, ContentType::TEXT_HTML)),
+        )?,
+        (None, true) => builder.singlepart(plain)?,
+        (html, false) => {
+            let mut body = match html {
+                Some(html) => MultiPart::mixed().multipart(
+                    MultiPart::alternative()
+                        .singlepart(plain)
+                        .singlepart(part(html, ContentType::TEXT_HTML)),
+                ),
+                None => MultiPart::mixed().singlepart(plain),
+            };
+            for file in files {
+                let data = STANDARD.decode(
+                    file["content"]
+                        .as_str()
+                        .context("Attachment bytes unavailable")?,
+                )?;
+                body = body.singlepart(
+                    Attachment::new(string(&file["filename"])?)
+                        .body(data, ContentType::parse(&string(&file["contentType"])?)?),
+                );
+            }
+            builder.multipart(body)?
+        }
+    };
+    let raw = message.formatted();
+    ensure!(
+        raw.len() <= 35 * 1024 * 1024,
+        "MIME message exceeds its limit"
+    );
+    Ok((raw, from, recipients))
+}

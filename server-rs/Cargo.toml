@@ -8,18 +8,26 @@ publish = false
 [dependencies]
 aes-gcm = "0.10.3"
 anyhow = "1"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.22"
 getrandom = "0.4"
 html5gum = "0.9.2"
 hex = "0.4"
 icu_collator = "2.4"
+if-addrs = "0.15"
+imap-proto = "0.17"
 laravel-rust = { version = "=0.2.0", default-features = false }
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
+mail-parser = { version = "1", features = ["full_encoding"] }
 regex = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
 subtle = "2"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
