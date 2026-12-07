@@ -870,6 +870,44 @@ fn compose_and_privacy_settings_match_node_and_persist() {
 }
 
 #[test]
+fn preview_rejects_connection_updates_like_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(command.env("EMC2_PREVIEW_READ_ONLY_CONFIG", "1"));
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let before: Value = serde_json::from_str(&service.request("GET", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", before["csrf"].as_str().unwrap()),
+        ];
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/config",
+            &headers,
+            Some(r#"{"jevProvider":"vercel"}"#),
+        );
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            serde_json::json!({"error":"Change connection settings in the Electron app."})
+        );
+        drop(service);
+        let service = Service::start(command.env_remove("EMC2_PREVIEW_READ_ONLY_CONFIG"));
+        let after: Value = serde_json::from_str(&service.request("GET", &desktop).2).unwrap();
+        assert_eq!(after["jevProvider"], before["jevProvider"]);
+    }
+}
+
+#[test]
 fn connection_settings_match_node_and_do_not_reuse_another_vendors_key() {
     for node in [true, false] {
         let fixture = Fixture::new("empty");
@@ -2141,6 +2179,49 @@ fn unsubscribe_requires_current_confirmation_and_creates_only_a_draft() {
             1
         );
     }
+}
+
+#[test]
+fn forward_uses_html_only_when_cached_plain_text_is_missing_like_node() {
+    let run = |node| {
+        let fixture = Fixture::new("forward-html");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        [
+            ("plain-forward", "\n\n  "),
+            ("html-forward", "\n\nComplete & formatted\nsecond line"),
+            ("preview-forward", "\n\nPreview"),
+        ]
+        .map(|(id, expected)| {
+            let path = format!("/api/messages/{id}/forward");
+            let (status, _, body) = service.request_body("POST", &path, &auth, Some("{}"));
+            assert_eq!(status, 201, "{body}");
+            let mut draft: Value = serde_json::from_str(&body).unwrap();
+            assert!(
+                draft["body"].as_str().unwrap().ends_with(expected),
+                "{draft}"
+            );
+            for field in ["id", "updatedAt"] {
+                draft.as_object_mut().unwrap().shift_remove(field);
+            }
+            draft
+        })
+    };
+    assert_eq!(run(true), run(false));
 }
 
 #[test]

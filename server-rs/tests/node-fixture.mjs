@@ -216,6 +216,12 @@ if (mode === "seed" || mode === "change") {
     }));
     put("mail", "plain", mail("plain", "Plain message", { to, body: "Details for Indigo Lane", html: "<div>".repeat(60),
       images: [{ src: "https://example.org/hero.png", alt: "Private project" }] }));
+  } else if (variant === "forward-html") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
+    const html = "<p>Complete &amp; formatted<br>second line</p><script>Not forwarded</script>";
+    put("mail", "plain-forward", mail("plain-forward", "Plain wins", { body: "  ", html }));
+    put("mail", "html-forward", mail("html-forward", "HTML fallback", { body: "", html }));
+    put("mail", "preview-forward", mail("preview-forward", "Preview fallback", { body: "", html: "<div>".repeat(60) }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
