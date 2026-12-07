@@ -128,8 +128,10 @@ encrypted SQLite. The installed app needs no separate browser, terminal or Node.
   or report a result you did not observe.
 - For a bug, reproduce first. After one diagnosed fix, if the check still
   fails, stop and report the evidence.
-- Update CHANGELOG.md and the relevant doc. Current facts go in docs/KB.md;
-  new decisions go in numbered `docs/adr/` records. Never rewrite accepted ADRs.
+- Add a [changelog fragment](changes/README.md) for changes that need release
+  notes. Update existing docs only where the change makes them inaccurate.
+  Put new durable facts in a topic guide (see [documentation guidance](CONTRIBUTING.md#repository-knowledge))
+  and new decisions in numbered `docs/adr/` records. Never rewrite accepted ADRs.
 - Follow [PR requirements](CONTRIBUTING.md#pull-requests) for stack dependencies,
   latest-target fetch/rebase and exact-current-input verification and review.
   After a fix merges, follow [closure requirements](CONTRIBUTING.md#closing-issues-and-pull-requests)
