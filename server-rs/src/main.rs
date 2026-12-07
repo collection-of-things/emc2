@@ -1,5 +1,6 @@
 mod app;
 mod http;
+mod mail_summary;
 mod routes;
 mod store;
 mod wire_json;

@@ -2695,13 +2695,13 @@ physical input, real consent, provider access or delivery.
 ### Opt-in Laravel for Rust status service
 
 `server-rs/` is a separate Laravel for Rust 0.2.0 beta binary; Electron and the
-GPUI preview still use Node. It serves only authenticated desktop
-`GET /api/bootstrap`, on `127.0.0.1` (`SERVER_PORT` defaults to 32145; use 0 for
+GPUI preview still use Node. It serves authenticated desktop
+`GET /api/bootstrap` and `GET /api/state` on `127.0.0.1` (`SERVER_PORT` defaults to 32145; use 0 for
 an ephemeral port). Supply an existing synthetic `MAIL_DATA_DIR` and a
 per-launch `MAIL_DESKTOP_TOKEN`. Pass the original base64 `MAIL_DATA_KEY` from
 the launcher, or use the original raw `key` only if `key.protected` is absent. It does
 not open protected OS keys itself, create a profile or key, migrate plaintext
-configuration, sync mail, or serve `/api/state`. SQLite opens read-only;
+configuration, or sync mail. SQLite opens read-only;
 SQLite may still use WAL shared-memory sidecars.
 
 From the repository root with the project's Node dependencies and Rust 1.99+
@@ -2721,6 +2721,28 @@ uses a prebuilt CJS service bundle with external dependencies, no `tsx` loader.
 Compilation and fixture preparation are excluded; filesystem caches are
 not flushed. Do not use this test to compare full mailbox or renderer startup.
 See [ADR 0214](adr/0214-opt-in-laravel-rust-mail-service.md).
+
+For the cold metadata benchmark, add `--state` to the benchmark command:
+
+```sh
+"$FLEET_BIN" verification bounded --memory-mib 8192 --timeout 1500 -- sh -c 'cargo build --manifest-path server-rs/Cargo.toml --release --locked -j 1 && node server-rs/benchmark.mjs --state'
+```
+
+This uses 34,000 Node-seeded synthetic messages and measures the first complete
+`/api/state` snapshot after authenticated bootstrap and the idle memory sample.
+Both backends send identity-encoded JSON. The Rust service uses valid encrypted
+summary companions and recomputes stale or missing ones without rewriting them.
+A matching cursor yields an empty delta; an external commit forces a new
+snapshot. See [ADR 0215](adr/0215-read-only-rust-mail-state.md).
+
+On Linux x86-64, seven alternating runs per backend (fresh processes, filesystem
+caches not flushed) measured:
+
+| Metric | Bundled Node | Rust release |
+| --- | ---: | ---: |
+| Spawn to first authenticated bootstrap 200, median (range) | 705.1 ms (484.6–1097.1) | 10.0 ms (7.7–15.7) |
+| Idle RSS / private resident, median | 136.43 / 90.83 MiB | 15.04 / 13.05 MiB |
+| First complete `/api/state`, median (range) | 1157.5 ms (873.4–1410.5) | 902.8 ms (743.9–1066.2) |
 
 ### Status and full state
 

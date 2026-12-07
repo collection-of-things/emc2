@@ -19,6 +19,7 @@ const directory = mkdtempSync(path.join(tmpdir(), "emc2-rust-benchmark-"));
 const profile = path.join(directory, "mail");
 const bundle = path.join(directory, "node-service.cjs");
 const token = randomBytes(32).toString("hex");
+const mailboxSize = process.argv.includes("--state") ? 34000 : 0;
 const env = {
   PATH: process.env.PATH,
   HOME: directory,
@@ -29,13 +30,15 @@ const env = {
   SERVER_PORT: "0",
 };
 
-function bootstrap(port) {
+function request(port, endpoint, collect = false) {
   return new Promise((resolve, reject) => {
     const request = http.get({
-      host: "127.0.0.1", port, path: "/api/bootstrap", agent: false, headers: { "X-Desktop-Token": token },
+      host: "127.0.0.1", port, path: endpoint, agent: false, headers: { "X-Desktop-Token": token },
     }, response => {
-      response.resume();
-      response.on("end", () => response.statusCode === 200 ? resolve() : reject(new Error(`Bootstrap returned ${response.statusCode}`)));
+      const chunks = [];
+      if (collect) response.on("data", chunk => chunks.push(chunk));
+      else response.resume();
+      response.on("end", () => response.statusCode === 200 ? resolve(chunks) : reject(new Error(`${endpoint} returned ${response.statusCode}`)));
       response.on("error", reject);
     });
     request.on("error", reject);
@@ -66,10 +69,19 @@ async function sample(program, args, rust = false) {
       })(),
       exited.then(([code]) => { throw new Error(`Service exited before readiness: ${code}`); }),
     ]);
-    await bootstrap(port);
+    await request(port, "/api/bootstrap");
     const bootstrapMs = performance.now() - start;
     await delay(500);
-    return { bootstrapMs, ...memory(child.pid) };
+    const result = { bootstrapMs, ...memory(child.pid) };
+    if (mailboxSize) {
+      const stateStart = performance.now();
+      const chunks = await request(port, "/api/state", true);
+      result.coldStateMs = performance.now() - stateStart;
+      const state = JSON.parse(Buffer.concat(chunks));
+      assert.equal(state.mailMode, "snapshot");
+      assert.equal(state.messages.length, mailboxSize);
+    }
+    return result;
   } finally {
     output.close();
     readiness.resume();
@@ -80,7 +92,8 @@ async function sample(program, args, rust = false) {
 }
 
 try {
-  const seed = spawnSync(process.execPath, ["--import", "tsx", fixture, "seed", profile], { cwd: root, env, stdio: "inherit" });
+  const seedArgs = mailboxSize ? ["state", String(mailboxSize)] : [];
+  const seed = spawnSync(process.execPath, ["--import", "tsx", fixture, "seed", profile, ...seedArgs], { cwd: root, env, stdio: "inherit" });
   assert.equal(seed.status, 0);
   await build({ entryPoints: [fixture], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", packages: "external" });
   const results = { node: [], rust: [] };
@@ -95,7 +108,7 @@ try {
       return [key, { median: sorted[3], min: sorted[0], max: sorted.at(-1) }];
     })),
   ]));
-  console.log(JSON.stringify({ runsPerArm: 7, summary, results }));
+  console.log(JSON.stringify({ runsPerArm: 7, mailboxSize, summary, results }));
 } finally {
   rmSync(directory, { recursive: true, force: true });
 }

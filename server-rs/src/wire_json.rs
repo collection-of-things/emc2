@@ -10,6 +10,30 @@ pub fn literal(value: &str) -> String {
     value.replace(MARKER, "\u{f0000}\u{f0000}")
 }
 
+pub fn units(value: &str) -> impl Iterator<Item = u16> + '_ {
+    let mut chars = value.chars().peekable();
+    std::iter::from_fn(move || {
+        let ch = chars.next()?;
+        if ch == MARKER {
+            match chars.peek().copied() {
+                Some(MARKER) => {
+                    chars.next();
+                }
+                Some(unit @ '\u{e000}'..='\u{e7ff}') => {
+                    chars.next();
+                    return Some([Some(unit as u16 - 0xe000 + 0xd800), None]);
+                }
+                _ => {}
+            }
+        }
+        let mut pair = [0; 2];
+        let encoded = ch.encode_utf16(&mut pair);
+        Some([Some(encoded[0]), encoded.get(1).copied()])
+    })
+    .flatten()
+    .flatten()
+}
+
 pub fn decode(bytes: &[u8]) -> serde_json::Result<Value> {
     if !bytes.windows(2).any(|pair| pair == b"\\u")
         && !bytes.windows(4).any(|part| part == "\u{f0000}".as_bytes())

@@ -6,7 +6,12 @@ use serde_json::{Value, json};
 use std::env;
 use url::Url;
 
-use crate::{http::middleware::desktop_session, routes, store::Store, wire_json};
+use crate::{
+    http::middleware::desktop_session,
+    routes,
+    store::{Bootstrap, Store},
+    wire_json,
+};
 
 pub struct Settings {
     pub desktop_token: String,
@@ -54,8 +59,7 @@ impl Settings {
         })
     }
 
-    pub fn bootstrap(&self, store: &Store) -> Result<Value> {
-        let rows = store.bootstrap()?;
+    pub fn bootstrap(&self, rows: Bootstrap) -> Result<Value> {
         let saved = &rows.config;
         let google_id =
             setting(&self.google_client_id, saved, "GOOGLE_CLIENT_ID").filter(|s| !s.is_empty());
