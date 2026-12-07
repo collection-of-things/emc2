@@ -15,13 +15,19 @@ pub const SELECTED: u32 = 0x29292a;
 pub const ACCENT: u32 = 0x7aa2ff;
 pub const ACCENT_WASH: u32 = 0x27334e;
 pub const TEXT_SELECTION: u32 = 0x30456d;
-pub const PRIMARY: u32 = 0x286cf2;
-pub const PRIMARY_HOVER: u32 = 0x407cf4;
+pub const PRIMARY: u32 = 0x2459c2;
+pub const PRIMARY_HOVER: u32 = 0x2e62ce;
 pub const PRIMARY_INK: u32 = 0xffffff;
+pub const CONTROL_BORDER: u32 = 0x858590;
+pub const CONTROL_DISABLED: u32 = 0x9a9aa3;
+pub const CONTROL_HOVER: u32 = 0x33333a;
 pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
 
 pub const SIDEBAR_WIDTH: f32 = 216.;
 pub const HEADER_HEIGHT: f32 = 52.;
+pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
+pub const BRAND_WIDTH: f32 = 122.;
+pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
 pub const NAV_HEIGHT: f32 = 30.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
@@ -47,6 +53,10 @@ pub const LIST_MAX: f32 = 448.;
 pub const SPLITTER_WIDTH: f32 = 5.;
 pub const ROW_INSET: f32 = 16.;
 pub const COMPOSE_BODY_MIN: f32 = 180.;
+pub const COMPOSE_QUOTE_BAR: f32 = 2.;
+pub const COMPOSE_QUOTE_PADDING: f32 = 12.;
+pub const COMPOSE_LIST_GAP: f32 = 6.;
+pub const COMPOSE_LIST_MARKER_MIN: f32 = 18.;
 pub const COMPOSE_LABEL_WIDTH: f32 = 74.;
 pub const COMPOSE_WIDTH: f32 = 720.;
 pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
@@ -74,6 +84,17 @@ const BRAND: &str = "brand/lockup-lumen.svg";
 
 fn icon_markup(name: &str) -> Option<&'static str> {
     Some(match name {
+        "search" => "<circle cx='10' cy='10' r='6'/><path d='m14.5 14.5 5 5'/>",
+        "more" => "<path d='M5 12h.01m7 0h.01m7 0h.01' stroke-width='3'/>",
+        "star" => {
+            "<path d='m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z'/>"
+        }
+        "reply" => "<path d='m9 5-6 6 6 6m-6-6h9c5 0 8 3 8 8'/>",
+        "prev" => "<path d='m6 15 6-6 6 6'/>",
+        "next" => "<path d='m6 9 6 6 6-6'/>",
+        "check" => "<path d='m6 12 4 4 8-8'/>",
+        "filter" => "<path d='M3 6h18M6 12h12m-9 6h6'/>",
+        "forward" => "<path d='m14 5 7 7-7 7m7-7H3'/>",
         "today" => "<path d='m5 12 4 4L19 6'/>",
         "calendar" => {
             "<rect x='3' y='5' width='18' height='16' rx='2'/><path d='M3 10h18M8 3v4m8-4v4'/>"
@@ -107,6 +128,23 @@ fn icon_markup(name: &str) -> Option<&'static str> {
         "undo" => "<path d='m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10h-3'/>",
         "close" => "<path d='m6 6 12 12M18 6 6 18'/>",
         "chevron" => "<path d='m6 9 6 6 6-6'/>",
+        "bold" => "<path d='M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z'/>",
+        "italic" => "<path d='M19 4h-9m4 16H5m10-16L9 20'/>",
+        "underline" => "<path d='M6 4v7a6 6 0 0 0 12 0V4M4 21h16'/>",
+        "link" => {
+            "<path d='M10 13l4-4m-6 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1'/>"
+        }
+        "bullets" => "<path d='M4 6h1m-1 6h1m-1 6h1M9 6h11M9 12h11M9 18h11'/>",
+        "numbers" => "<path d='M4 4h1v5m-1 4h2l-2 4h2m3-11h11M9 12h11M9 18h11'/>",
+        "quote" => "<path d='M10 6c-4 2-5 5-5 9h5v-5H6m13-4c-4 2-5 5-5 9h5v-5h-4'/>",
+        "paperclip" => {
+            "<path d='m20 11-8 8a5 5 0 0 1-7-7l9-9a3 3 0 0 1 4 4l-9 9a1 1 0 0 1-2-2l8-8'/>"
+        }
+        "expand" => "<path d='M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6'/>",
+        "minimize" => "<path d='M5 17h14'/>",
+        "commands" => {
+            "<path d='M9 9H6a3 3 0 1 1 3-3zm0 0h6V6a3 3 0 1 1 3 3zm0 0v6h6V9M9 15H6a3 3 0 1 0 3 3zm6 0h3a3 3 0 1 1-3 3z'/>"
+        }
         _ => return None,
     })
 }
@@ -144,7 +182,66 @@ impl AssetSource for Assets {
 }
 
 pub fn brand() -> gpui::Svg {
-    svg().path(BRAND).w(px(94.)).h(px(24.)).text_color(rgb(INK))
+    svg()
+        .path(BRAND)
+        .w(px(BRAND_WIDTH))
+        .h(px(BRAND_HEIGHT))
+        .flex_none()
+        .text_color(rgb(INK))
+}
+
+pub fn toolbar_group() -> Div {
+    gpui::div().flex_none().flex().items_center().gap_0p5()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: u32) -> f64 {
+        let linear = |shift| {
+            let s = f64::from((color >> shift) & 0xffu32) / 255.;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    }
+
+    #[test]
+    fn graphite_controls_meet_aa_contrast() {
+        let contrast = |fg, bg| {
+            let (fg, bg) = (luminance(fg), luminance(bg));
+            (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+        };
+        for (fg, bg) in [
+            (PRIMARY_INK, PRIMARY),
+            (PRIMARY_INK, PRIMARY_HOVER),
+            (INK, RAISED),
+            (INK, PANE),
+            (INK, CONTROL_HOVER),
+            (INK, ACCENT_WASH),
+            (CONTROL_DISABLED, RAISED),
+            (CONTROL_DISABLED, PANE),
+            (MUTED, RAISED),
+            (ACCENT, ACCENT_WASH),
+        ] {
+            assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
+        }
+        for (fg, bg) in [
+            (CONTROL_BORDER, PANE),
+            (CONTROL_BORDER, RAISED),
+            (CONTROL_BORDER, CONTROL_HOVER),
+            (CONTROL_BORDER, ACCENT_WASH),
+            (ACCENT, PANE),
+            (ACCENT, CONTROL_HOVER),
+            (ACCENT, RAISED),
+        ] {
+            assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
+        }
+    }
 }
 
 pub fn mark_corners<T: Styled>(element: T, small: f32, large: f32) -> T {

@@ -1,0 +1,746 @@
+use super::*;
+use std::{cmp::Ordering, collections::HashSet};
+
+const BATCH_LIMIT: usize = 200;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Sort {
+    #[default]
+    Newest,
+    Oldest,
+    Relevance,
+}
+
+pub(super) struct Controls {
+    header_focus: [FocusHandle; 3],
+    history: Vec<MailView>,
+    location: usize,
+    query: String,
+    search_version: u64,
+    matches: Option<HashSet<(String, String)>>,
+    error: Option<String>,
+    filter_open: bool,
+    unread: bool,
+    pinned: bool,
+    relevance: u8,
+    sort: Sort,
+    checked: HashSet<(String, String)>,
+    batch_trash: bool,
+    reader_focus: [FocusHandle; 5],
+    more_open: bool,
+    history_reader: Option<String>,
+}
+
+impl Controls {
+    pub fn new(cx: &mut Context<Inbox>) -> Self {
+        Self {
+            header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            history: vec![MailView::Primary],
+            location: 0,
+            query: String::new(),
+            search_version: 0,
+            matches: None,
+            error: None,
+            filter_open: false,
+            unread: false,
+            pinned: false,
+            relevance: 0,
+            sort: Sort::Newest,
+            checked: HashSet::new(),
+            batch_trash: false,
+            reader_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            more_open: false,
+            history_reader: None,
+        }
+    }
+
+    pub fn visit(&mut self, view: MailView) {
+        if self.history[self.location] != view {
+            self.checked.clear();
+            self.history_reader = None;
+            self.history.truncate(self.location + 1);
+            self.history.push(view);
+            self.location += 1;
+        }
+    }
+
+    pub fn includes(&self, view: MailView, mail: &Summary, now: u64) -> bool {
+        let scope = if self.query.is_empty() {
+            view.includes(mail, now)
+        } else {
+            self.matches.as_ref().is_some_and(|matches| {
+                matches.contains(&(mail.account_id.clone(), mail.id.clone()))
+            })
+        };
+        scope
+            && (!self.unread || mail.unread)
+            && (!self.pinned || mail.pinned)
+            && (self.relevance == 0 || self.relevance == mail.relevance)
+    }
+
+    pub fn compare(&self, a: &Summary, b: &Summary) -> Ordering {
+        let date = match self.sort {
+            Sort::Newest | Sort::Relevance => b.date.cmp(&a.date),
+            Sort::Oldest => a.date.cmp(&b.date),
+        };
+        if self.sort == Sort::Relevance {
+            b.relevance.cmp(&a.relevance).then(date)
+        } else {
+            date
+        }
+        .then_with(|| a.id.cmp(&b.id))
+    }
+}
+
+impl Inbox {
+    pub fn reader_heading(
+        &self,
+        row: usize,
+        mail: &Summary,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Stateful<Div>> {
+        let action = if mail.pinned {
+            MailAction::Unpin
+        } else {
+            MailAction::Pin
+        };
+        let mut buttons = vec![
+            reader_icon(
+                "reader-pin",
+                "star",
+                if mail.pinned {
+                    "Unpin email"
+                } else {
+                    "Pin email"
+                },
+                &self.controls.reader_focus[3],
+            )
+            .when(mail.pinned, |button| {
+                button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
+            })
+            .on_click(cx.listener(move |inbox, _, _, cx| inbox.act_on(row, action, cx))),
+        ];
+        if self.reply_available(false) {
+            buttons.push(
+                reader_icon(
+                    "reader-reply",
+                    "reply",
+                    "Reply",
+                    &self.controls.reader_focus[4],
+                )
+                .on_click(
+                    cx.listener(|inbox, _, window, cx| {
+                        inbox.compose_from_reader(false, window, cx)
+                    }),
+                ),
+            );
+        }
+        buttons
+    }
+
+    pub fn reader_reply_actions(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .gap_2()
+            .when(self.reply_available(false), |row| {
+                row.child(reader_button("reply-under-body", "Reply").on_click(
+                    cx.listener(|inbox, _, window, cx| {
+                        inbox.compose_from_reader(false, window, cx)
+                    }),
+                ))
+            })
+            .when(self.reply_available(true), |row| {
+                row.child(reader_button("forward-under-body", "Forward").on_click(
+                    cx.listener(|inbox, _, window, cx| inbox.compose_from_reader(true, window, cx)),
+                ))
+            })
+    }
+
+    pub fn reader_navigation(&self, cx: &mut Context<Self>) -> Div {
+        let row = self.open.unwrap_or(0);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .border_b_1()
+            .border_color(rgb(RULE))
+            .child(
+                reader_icon(
+                    "reader-more",
+                    "more",
+                    "More email actions",
+                    &self.controls.reader_focus[0],
+                )
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    inbox.controls.more_open = !inbox.controls.more_open;
+                    cx.notify();
+                })),
+            )
+            .when(self.controls.more_open, |bar| {
+                let mut bar = bar;
+                if let Some(mail) = self.selected_mail() {
+                    for (id, label, action) in [
+                        ("reader-read", "Mark read", MailAction::Read),
+                        ("reader-unread", "Mark unread", MailAction::Unread),
+                        ("reader-inbox", "Move to Inbox", MailAction::Inbox),
+                        ("reader-unsnooze", "Unsnooze", MailAction::Unsnooze),
+                    ] {
+                        if self.view.allows(mail, action, now_millis()) {
+                            bar = bar.child(reader_button(id, label).on_click(cx.listener(
+                                move |inbox, _, window, cx| {
+                                    inbox.controls.more_open = false;
+                                    inbox.controls.reader_focus[0].focus(window);
+                                    inbox.act(action, cx);
+                                },
+                            )));
+                        }
+                    }
+                }
+                bar
+            })
+            .child(div().flex_1())
+            .child(
+                toolbar_icon(
+                    "reader-prev",
+                    "prev",
+                    "Previous email",
+                    &self.controls.reader_focus[1],
+                    row != 0,
+                )
+                .border_color(rgb(theme::CONTROL_BORDER))
+                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
+            )
+            .child(
+                toolbar_icon(
+                    "reader-next",
+                    "next",
+                    "Next email",
+                    &self.controls.reader_focus[2],
+                    row + 1 < self.rows.len(),
+                )
+                .border_color(rgb(theme::CONTROL_BORDER))
+                .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+            )
+    }
+
+    fn step_reader(&mut self, direction: isize, cx: &mut Context<Self>) {
+        if let Some(row) = self.open.and_then(|row| row.checked_add_signed(direction))
+            && row < self.rows.len()
+        {
+            self.selected = row;
+            self.open_row(row, cx);
+            self.reveal_mail_row(row, ScrollStrategy::Center);
+        }
+    }
+    fn visible_batch(&self) -> impl Iterator<Item = &Summary> {
+        self.snapshot
+            .iter()
+            .flat_map(|snapshot| self.rows.iter().map(|&row| &snapshot.messages[row]))
+    }
+
+    pub fn checkbox(&self, row: usize, mail: &Summary, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let identity = (mail.id.clone(), mail.account_id.clone());
+        let checked = self.controls.checked.contains(&identity);
+        div()
+            .id(("select-message", row))
+            .tab_index(0)
+            .size(px(18.))
+            .flex_none()
+            .border_1()
+            .rounded(px(3.))
+            .border_color(rgb(MUTED))
+            .focus(|button| button.border_color(rgb(ACCENT)))
+            .when(checked, |button| {
+                button
+                    .bg(rgb(theme::ACCENT_WASH))
+                    .child(theme::icon("check"))
+            })
+            .on_click(cx.listener(move |inbox, _, _, cx| {
+                cx.stop_propagation();
+                if inbox.action_pending {
+                    return;
+                }
+                if !inbox.controls.checked.remove(&identity) {
+                    if inbox.controls.checked.len() == BATCH_LIMIT {
+                        inbox.status = Some("Selection limited to 200 messages.".into());
+                    } else {
+                        inbox.controls.checked.insert(identity.clone());
+                    }
+                }
+                cx.notify();
+            }))
+    }
+
+    pub fn batch_bar(&self, cx: &mut Context<Self>) -> Div {
+        let count = self.controls.checked.len();
+        let all = count > 0
+            && self.visible_batch().take(BATCH_LIMIT).all(|mail| {
+                self.controls
+                    .checked
+                    .contains(&(mail.id.clone(), mail.account_id.clone()))
+            });
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .border_b_1()
+            .border_color(rgb(RULE))
+            .child(
+                filter_button(
+                    "bulk-select-all",
+                    if all {
+                        "☑ Select all"
+                    } else {
+                        "☐ Select all"
+                    },
+                )
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    if inbox.action_pending {
+                        return;
+                    }
+                    let visible = inbox
+                        .visible_batch()
+                        .take(BATCH_LIMIT + 1)
+                        .map(|mail| (mail.id.clone(), mail.account_id.clone()))
+                        .collect::<Vec<_>>();
+                    if visible
+                        .iter()
+                        .take(BATCH_LIMIT)
+                        .all(|id| inbox.controls.checked.contains(id))
+                    {
+                        inbox.controls.checked.clear();
+                    } else {
+                        inbox.controls.checked =
+                            visible.iter().take(BATCH_LIMIT).cloned().collect();
+                        if visible.len() > BATCH_LIMIT {
+                            inbox.status = Some("Selection limited to 200 messages.".into());
+                        }
+                    }
+                    cx.notify();
+                })),
+            );
+        if count > 0 {
+            bar = bar.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child(format!("{count} selected")),
+            );
+            for (id, label, action) in [
+                ("batch-done", "Done", MailAction::Archive),
+                ("batch-read", "Read", MailAction::Read),
+                (
+                    "batch-snooze",
+                    "Snooze",
+                    MailAction::Snooze {
+                        until: now_millis() + 3_600_000,
+                    },
+                ),
+                ("batch-trash", "Trash", MailAction::Trash),
+            ] {
+                if self.visible_batch().any(|mail| {
+                    self.controls
+                        .checked
+                        .contains(&(mail.id.clone(), mail.account_id.clone()))
+                        && self.view.allows(mail, action, now_millis())
+                }) {
+                    bar = bar.child(filter_button(id, label).on_click(cx.listener(
+                        move |inbox, _, window, cx| {
+                            if matches!(action, MailAction::Trash) {
+                                if inbox.action_pending {
+                                    return;
+                                }
+                                inbox.controls.batch_trash = true;
+                                inbox.mail_control_focus[5].focus(window);
+                                cx.notify();
+                            } else {
+                                inbox.act_checked(action, cx);
+                            }
+                        },
+                    )));
+                }
+            }
+        }
+        bar
+    }
+
+    pub fn batch_trash(&self) -> bool {
+        self.controls.batch_trash
+    }
+
+    pub fn clear_batch_trash(&mut self) {
+        self.controls.batch_trash = false;
+    }
+
+    pub fn act_checked(&mut self, action: MailAction, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        if self.action_pending || self.sync_pending || snapshot.syncing {
+            return;
+        }
+        let items = self
+            .visible_batch()
+            .filter_map(|mail| {
+                let identity = (mail.id.clone(), mail.account_id.clone());
+                (self.controls.checked.contains(&identity)
+                    && self.view.allows(mail, action, now_millis()))
+                .then_some(identity)
+            })
+            .collect::<Vec<_>>();
+        if items.is_empty() {
+            return;
+        }
+        let api = self.api.clone();
+        let csrf = snapshot.csrf.clone();
+        let count = items.len();
+        self.action_pending = true;
+        let work = cx
+            .background_executor()
+            .spawn(async move { api.batch(&csrf, &items, action) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.action_pending = false;
+                inbox.controls.checked.clear();
+                inbox.status = Some(match result {
+                    Ok(done) if done == count => format!("{done} messages updated."),
+                    Ok(done) => format!(
+                        "{done} of {count} updates confirmed. Check refreshed mail before retrying."
+                    ),
+                    Err(_) => {
+                        "Batch update not confirmed. Check refreshed mail before retrying.".into()
+                    }
+                });
+                inbox.refresh(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_controls(&mut self, cx: &mut Context<Self>) {
+        let (selected, opened) = self.row_identities();
+        self.rebuild_rows(selected, opened, cx);
+        self.reveal_mail_row(self.selected, ScrollStrategy::Center);
+        cx.notify();
+    }
+
+    pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.controls.query == query {
+            return;
+        }
+        self.controls.query = query.clone();
+        self.controls.checked.clear();
+        self.controls.error = None;
+        self.controls.matches = None;
+        self.apply_controls(cx);
+        self.refresh_search(cx);
+    }
+
+    pub fn refresh_search(&mut self, cx: &mut Context<Self>) {
+        self.controls.search_version += 1;
+        let version = self.controls.search_version;
+        let query = self.controls.query.clone();
+        if query.is_empty() {
+            return;
+        }
+        let api = self.api.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            executor.timer(Duration::from_millis(200)).await;
+            if !this
+                .update(cx, |inbox, _| inbox.controls.search_version == version)
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let result = executor.spawn(async move { api.search(&query) }).await;
+            this.update(cx, |inbox, cx| {
+                if inbox.controls.search_version != version {
+                    return;
+                }
+                match result {
+                    Ok(matches) => {
+                        inbox.controls.error = None;
+                        inbox.controls.matches = Some(matches);
+                    }
+                    Err(_) => {
+                        inbox.controls.error =
+                            Some("Search unavailable. Check the search terms and try again.".into())
+                    }
+                }
+                inbox.apply_controls(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if direction == -1
+            && let Some(row) = self.open
+        {
+            self.controls.history_reader = self.snapshot.as_ref().and_then(|snapshot| {
+                self.rows
+                    .get(row)
+                    .map(|&index| snapshot.messages[index].id.clone())
+            });
+            self.close_reader();
+            self.reveal_mail_row(self.selected, ScrollStrategy::Center);
+            self.focus.focus(window);
+            cx.notify();
+            return;
+        }
+        if direction == 1
+            && self.open.is_none()
+            && let Some(id) = self.controls.history_reader.take()
+        {
+            let row = self.visible_batch().position(|mail| mail.id == id);
+            if let Some(row) = row {
+                self.selected = row;
+                self.open_row(row, cx);
+                self.reveal_mail_row(row, ScrollStrategy::Center);
+                self.focus.focus(window);
+                return;
+            }
+        }
+        let Some(next) = self.controls.location.checked_add_signed(direction) else {
+            return;
+        };
+        let Some(&view) = self.controls.history.get(next) else {
+            return;
+        };
+        self.controls.location = next;
+        self.controls.checked.clear();
+        self.search_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.search(String::new(), cx);
+        self.display_view(view, cx);
+        self.focus.focus(window);
+    }
+
+    pub fn search_keys(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let focus = self.search_input.read(cx).focus.clone();
+        let key = &event.keystroke;
+        if focus.is_focused(window) {
+            if key.key == "escape"
+                || key.key == "enter" && !self.search_input.read(cx).field.is_composing()
+            {
+                if key.key == "escape" {
+                    self.search_input
+                        .update(cx, |input, cx| input.set_text(String::new(), cx));
+                }
+                self.focus.focus(window);
+                cx.stop_propagation();
+            }
+            return true;
+        }
+        if self.composer.is_none() && key.key == "/" && !key.modifiers.modified() {
+            focus.focus(window);
+            cx.stop_propagation();
+            return true;
+        }
+        if self.controls.filter_open && key.key == "escape" {
+            self.controls.filter_open = false;
+            self.controls.header_focus[2].focus(window);
+            cx.notify();
+            cx.stop_propagation();
+            return true;
+        }
+        false
+    }
+
+    pub fn header_controls(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let controls = &self.controls;
+        let back = self.open.is_some() || controls.location > 0;
+        let forward = (self.open.is_none() && controls.history_reader.is_some())
+            || controls.location + 1 < controls.history.len();
+        let filter = controls.filter_open
+            || controls.unread
+            || controls.pinned
+            || controls.relevance > 0
+            || controls.sort != Sort::Newest;
+        vec![
+            theme::toolbar_group()
+                .child(
+                    toolbar_icon(
+                        "navigation-back",
+                        "back",
+                        "Back",
+                        &controls.header_focus[0],
+                        back,
+                    )
+                    .on_click(
+                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(-1, window, cx)),
+                    ),
+                )
+                .child(
+                    toolbar_icon(
+                        "navigation-forward",
+                        "forward",
+                        "Forward",
+                        &controls.header_focus[1],
+                        forward,
+                    )
+                    .on_click(
+                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(1, window, cx)),
+                    ),
+                )
+                .into_any_element(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .max_w(px(theme::READER_MEASURE))
+                .child(self.search_input.clone())
+                .into_any_element(),
+            theme::toolbar_group()
+                .child(self.commands_button(cx))
+                .child(
+                    toolbar_icon(
+                        "mail-filter",
+                        "filter",
+                        "Filters and sort",
+                        &controls.header_focus[2],
+                        true,
+                    )
+                    .when(filter, |button| button.bg(rgb(theme::ACCENT_WASH)))
+                    .on_click(cx.listener(|inbox, _, _, cx| {
+                        inbox.controls.filter_open = !inbox.controls.filter_open;
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+            div().flex_1().into_any_element(),
+        ]
+    }
+
+    pub fn search_feedback(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut rows = Vec::new();
+        if let Some(error) = self.controls.error.as_ref() {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_2()
+                    .text_color(rgb(MUTED))
+                    .child(error.clone()),
+            );
+        } else if !self.controls.query.is_empty() && self.controls.matches.is_none() {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_2()
+                    .text_color(rgb(MUTED))
+                    .child("Searching…"),
+            );
+        }
+        if self.controls.filter_open {
+            rows.push(
+                div()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(rgb(RULE))
+                    .child(
+                        filter_button(
+                            "unread-filter",
+                            if self.controls.unread {
+                                "Unread"
+                            } else {
+                                "All mail"
+                            },
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.controls.unread = !inbox.controls.unread;
+                            inbox.apply_controls(cx);
+                        })),
+                    )
+                    .child(
+                        filter_button(
+                            "relevance-filter",
+                            match self.controls.relevance {
+                                1 => "Low relevance",
+                                2 => "Medium relevance",
+                                3 => "High relevance",
+                                _ => "All relevance",
+                            },
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.controls.relevance = (inbox.controls.relevance + 1) % 4;
+                            inbox.apply_controls(cx);
+                        })),
+                    )
+                    .child(
+                        filter_button(
+                            "sort-filter",
+                            match self.controls.sort {
+                                Sort::Newest => "Newest",
+                                Sort::Oldest => "Oldest",
+                                Sort::Relevance => "Relevance",
+                            },
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.controls.sort = match inbox.controls.sort {
+                                Sort::Newest => Sort::Oldest,
+                                Sort::Oldest => Sort::Relevance,
+                                Sort::Relevance => Sort::Newest,
+                            };
+                            inbox.apply_controls(cx);
+                        })),
+                    )
+                    .child(
+                        filter_button(
+                            "pinned-filter",
+                            if self.controls.pinned {
+                                "Pinned only"
+                            } else {
+                                "Include unpinned"
+                            },
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.controls.pinned = !inbox.controls.pinned;
+                            inbox.apply_controls(cx);
+                        })),
+                    )
+                    .child(
+                        filter_button("reset-mail-filters", "Reset filters and sort").on_click(
+                            cx.listener(|inbox, _, _, cx| {
+                                inbox.controls.unread = false;
+                                inbox.controls.pinned = false;
+                                inbox.controls.relevance = 0;
+                                inbox.controls.sort = Sort::Newest;
+                                inbox.apply_controls(cx);
+                            }),
+                        ),
+                    ),
+            );
+        }
+        rows
+    }
+}
+
+fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    toolbar_button(id, label, label, true)
+        .tab_index(0)
+        .border_color(rgb(theme::CONTROL_BORDER))
+        .text_color(rgb(INK))
+}
+
+fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control(id, label)
+        .tab_index(0)
+        .focus(|button| button.border_color(rgb(ACCENT)))
+}

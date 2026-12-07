@@ -36,6 +36,48 @@ pub enum Node {
 }
 
 impl Reader {
+    pub fn quote_text(&self) -> String {
+        fn collect(nodes: &[Node], out: &mut String) {
+            for node in nodes {
+                match node {
+                    Node::Text { text } => out.push_str(text),
+                    Node::Element { tag, children, .. } => {
+                        let block = matches!(
+                            tag.as_str(),
+                            "div"
+                                | "p"
+                                | "h1"
+                                | "h2"
+                                | "h3"
+                                | "h4"
+                                | "h5"
+                                | "h6"
+                                | "pre"
+                                | "blockquote"
+                                | "li"
+                                | "tr"
+                                | "hr"
+                        );
+                        if block && !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        collect(children, out);
+                        if tag == "br" || block && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                    }
+                    Node::Image { .. } => {}
+                }
+            }
+        }
+        if self.nodes.is_empty() {
+            return self.text.clone();
+        }
+        let mut out = String::new();
+        collect(&self.nodes, &mut out);
+        out.trim().to_owned()
+    }
+
     pub fn image_sources(&self) -> Vec<String> {
         fn collect(nodes: &[Node], sources: &mut Vec<String>) {
             for node in nodes {
@@ -118,6 +160,18 @@ impl ReaderSettings {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reply_quotes_formatted_reader_text() {
+        let reader: super::Reader = serde_json::from_str(
+            r#"{
+            "subject":"","sender":"","address":"","text":"","images":[],
+            "nodes":[{"kind":"element","tag":"p","children":[{"kind":"text","text":"First"},
+            {"kind":"element","tag":"br","children":[]},{"kind":"text","text":"Second"}]}]
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(reader.quote_text(), "First\nSecond");
+    }
     use super::*;
 
     #[test]

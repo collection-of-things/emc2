@@ -2,6 +2,8 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::compose_format::Styles;
+
 #[derive(Clone, Copy)]
 pub enum Movement {
     Left,
@@ -19,7 +21,8 @@ pub struct ComposeText {
     caret: usize,
     goal_column: Option<f32>,
     pub marked: Option<Range<usize>>,
-    original: Option<(String, usize, usize)>,
+    pub styles: Styles,
+    original: Option<(String, usize, usize, Styles)>,
 }
 
 impl From<String> for ComposeText {
@@ -31,6 +34,7 @@ impl From<String> for ComposeText {
             caret: end,
             goal_column: None,
             marked: None,
+            styles: Styles::default(),
             original: None,
         }
     }
@@ -51,7 +55,13 @@ impl ComposeText {
     pub fn committed(&self) -> &str {
         self.original
             .as_ref()
-            .map_or(&self.text, |(text, _, _)| text)
+            .map_or(&self.text, |(text, _, _, _)| text)
+    }
+
+    pub fn committed_styles(&self) -> &Styles {
+        self.original
+            .as_ref()
+            .map_or(&self.styles, |(_, _, _, styles)| styles)
     }
 
     pub fn is_composing(&self) -> bool {
@@ -77,10 +87,11 @@ impl ComposeText {
     }
 
     fn cancel_composition(&mut self) {
-        if let Some((text, anchor, caret)) = self.original.take() {
+        if let Some((text, anchor, caret, styles)) = self.original.take() {
             self.text = text;
             self.anchor = anchor;
             self.caret = caret;
+            self.styles = styles;
             self.marked = None;
             self.goal_column = None;
         }
@@ -215,11 +226,18 @@ impl ComposeText {
         let start = range.start;
         let end = start + new_text.len();
         if composition.is_some() && !self.is_composing() {
-            self.original = Some((self.text.clone(), self.anchor, self.caret));
+            self.original = Some((
+                self.text.clone(),
+                self.anchor,
+                self.caret,
+                self.styles.clone(),
+            ));
         } else if composition.is_none() {
             self.original = None;
         }
+        let style_range = range.clone();
         self.text.replace_range(range, &new_text);
+        self.styles.replace(style_range, new_text.len(), &self.text);
         self.goal_column = None;
         self.marked = (composition.is_some() && start != end).then_some(start..end);
         if let Some(Some(selection)) = composition {
