@@ -407,15 +407,15 @@ test("blocked images keep their size as an empty box and carry the reason as a l
   assert.equal(box.getAttribute("aria-label"), "Image hidden. Use Show images in the toolbar to load it.");
 });
 
-test("hidden images keep the sender's line layout and tracking pixels draw nothing", () => {
+test("hidden ordinary images keep the sender's line layout and thin spacers draw nothing", () => {
   const document = documentOf(render('<p><img src="https://images.example.com/logo.png" width="32" height="32" style="display:block;margin:0 0 8px">' +
-    'Comment text</p><p>Because you were mentioned.<img src="https://images.example.com/beacon.gif" width="1" height="1">Message ID</p>'));
-  const [logo, beacon] = document.querySelectorAll<HTMLElement>(".formatted-mail-image-placeholder");
+    'Comment text</p><p>Because you were mentioned.<img src="https://images.example.com/spacer.gif" width="1" height="12">Message ID</p>'));
+  const [logo, spacer] = document.querySelectorAll<HTMLElement>(".formatted-mail-image-placeholder");
   assert.equal(logo.style.display, "block", "a block-level image keeps its own line");
   assert.equal(logo.style.margin, "0px 0px 8px");
   assert.equal(logo.hasAttribute("data-spacer"), false);
-  assert.equal(beacon.hasAttribute("data-spacer"), true, "a 1px pixel keeps its size but no visible box");
-  assert.equal(beacon.style.width, "min(1px, 100%)");
+  assert.equal(spacer.hasAttribute("data-spacer"), true, "a 1px spacer keeps its size but no visible box");
+  assert.equal(spacer.style.width, "min(1px, 100%)");
   const inline = documentOf(render('<p>Icon <img src="https://images.example.com/i.png" width="16" height="16" style="display:inline"> text</p>'))
     .querySelector<HTMLElement>(".formatted-mail-image-placeholder")!;
   assert.equal(inline.style.display, "inline-block", "an inline image keeps a sized box");

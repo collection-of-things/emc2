@@ -138,7 +138,7 @@ export function logoDomain(value: string) {
     return null;
   return personalMailDomains.has(domain) ? null : domain;
 }
-export type MailImage = { src: string; alt: string };
+export type MailImage = { src: string; alt: string; likelyTracking?: true };
 // Local-only: handled mail leaves the Inbox without changing the provider mailbox.
 export type MailHandled = { at: number; by: "you" | "agent" | "autopilot"; agentId?: string; agentName?: string; reason?: string };
 export type Mail = {

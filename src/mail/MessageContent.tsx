@@ -2,7 +2,7 @@ import { Notice } from "../ui/Toasts";
 import type { Api } from "../api";
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { imageSource, type Mail, type MailImage, type MailAttachment } from "../../shared/types";
-import { privateMailLink, needsEmbeddedContentRecovery, parsePlainTextQuotes, type PlainTextBlock } from "../../shared/mail-content";
+import { privateMailLink, needsEmbeddedContentRecovery, parsePlainTextQuotes, likelyTrackingImage, trackingImageSources, type PlainTextBlock } from "../../shared/mail-content";
 import { redactPrivateText } from "../privacy";
 import { PrivacyContext, Redact } from "../ui/Privacy";
 import { RemoteImagesContext } from "../ui/RemoteImages";
@@ -116,12 +116,16 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
   const imagesOn = useContext(RemoteImagesContext);
   const [status, setStatus] = useState("blocked");
   const [images, setImages] = useState<MailImage[]>([]);
+  const [revealTrackers, setRevealTrackers] = useState(false);
   const [content, setContent] = useState<ContentResult>({ html: mail.html ?? null, images: mail.images, attachments: mail.attachments });
   const [contentStatus, setContentStatus] = useState((mail.html === undefined || mail.attachments === undefined || needsEmbeddedContentRecovery(mail)) && loadContent ? "loading" : "ready");
   const active = useRef(true);
   const imageRequest = useRef(0);
   const contentRequest = useRef(0);
   const region = useId();
+  const canRevealTrackers = imagesOn && !privacy;
+  const trackersRevealed = canRevealTrackers && revealTrackers;
+  useEffect(() => { if (!canRevealTrackers) setRevealTrackers(false); }, [canRevealTrackers]);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; imageRequest.current++; contentRequest.current++; };
@@ -148,7 +152,7 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
       if (!active.current || request !== imageRequest.current) return;
       setImages(result.flatMap((image) => {
         const src = imageSource(image.src);
-        return src ? [{ src, alt: image.alt }] : [];
+        return src ? [{ ...image, src }] : [];
       }));
       setStatus("shown");
     } catch {
@@ -164,9 +168,14 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
   // text, the image-only view and HTML the formatter rejects (which falls back
   // to plain text), so only those may ask the provider for image metadata;
   // formatted mail uses metadata it already has.
-  const formattedHtml = useMemo(() => !!content.html && rendersFormatted(content.html, content.attachments),
-    [content.html, content.attachments]);
+  const htmlTrackers = useMemo(() => trackingImageSources(content.html), [content.html]);
+  const blockedHtmlTrackers = trackersRevealed ? undefined : htmlTrackers;
+  const formattedHtml = useMemo(() => !!content.html && rendersFormatted(content.html, content.attachments, blockedHtmlTrackers),
+    [content.html, content.attachments, blockedHtmlTrackers]);
   const needsGallery = !body || !formattedHtml;
+  // Older caches kept only the URL and alt text, including images inside discarded markup.
+  const galleryTrackers = useMemo(() => images.length > 0 ? trackingImageSources(content.html, true) : htmlTrackers,
+    [images.length, content.html, htmlTrackers]);
   useEffect(() => {
     if (!imagesOn) { imageRequest.current++; setStatus("blocked"); setImages([]); return; }
     // Failed formatting recovery still shows the cached text, so known gallery
@@ -175,8 +184,11 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     if (!settled || noImages || (!needsGallery && !knownImages)) return;
     void show();
   }, [imagesOn, contentStatus, noImages, needsGallery, knownImages]);
-  const gallery = imagesOn && status === "shown" && images.length > 0 && images.map((image, index) =>
-    <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
+  const isTracker = (image: MailImage) => image.likelyTracking || galleryTrackers.has(image.src) || likelyTrackingImage(image.src);
+  const gallery = (inlineTrackers?: ReadonlySet<string>) => imagesOn && status === "shown" && images.map((image, index) =>
+    !inlineTrackers?.has(image.src) && (!isTracker(image) || trackersRevealed) &&
+      <ReaderImage key={image.src} mailId={mail.id} image={image} index={index} />);
+  const hasTrackers = (body && htmlTrackers.size > 0) || (needsGallery && images.some(isTracker));
   const textBody = <MessageText text={mail.body || "This email has no plain-text body."} />;
   return <section className="message-images" aria-label="Email content">
     {body && mail.bodyUnavailable && <Notice text="Message body could not be parsed within the import limit. Downloadable attachment metadata is shown separately." />}
@@ -184,6 +196,13 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
     {body && contentStatus === "error" && <><Notice text="Formatted email is unavailable. The text is shown instead." /><button type="button" className="link" onClick={() => void recoverContent()}>Retry formatted email</button></>}
     {body && !!content.attachments?.length && <Attachments api={api} mailId={mail.id} files={content.attachments} />}
     <div id={region}>
+      {imagesOn && hasTrackers && <div className="image-retry">
+        <span role="status">{trackersRevealed ? "Likely tracking images shown." :
+          "Likely tracking images blocked. Loading them can tell the sender you opened this email."}</span>
+        {canRevealTrackers && <button type="button" className="button" onClick={() => setRevealTrackers(value => !value)}>
+          {trackersRevealed ? "Hide tracking images" : "Show blocked images"}
+        </button>}
+      </div>}
       {/* Images load on their own, so a failure is a quiet status, not an alert. */}
       {imagesOn && status === "error" && <p className="image-retry" role="status">
         Images could not be loaded. The email may be unavailable or archived.
@@ -191,10 +210,11 @@ function ImageConsent({ mail, loadImages, loadContent, body, api, paper }: Image
       </p>}
       {body && <div className={paper ? "message-body paper" : "message-body"}>
         {content.html ? <FormattedMail mailId={mail.id} attachments={content.attachments} html={content.html} showImages={imagesOn} privacy={privacy} privateNames={names}
+          trackingImages={htmlTrackers} revealTrackingImages={trackersRevealed}
           renderText={(text, segments) => <Redact text={text} segments={segments} />} redactText={(text) => redactPrivateText(text, names)}
-          fallback={<>{textBody}{gallery}</>} /> : textBody}
+          fallback={inlineTrackers => <>{textBody}{gallery(inlineTrackers)}</>} /> : textBody}
       </div>}
-      {(!body || !content.html) && gallery}
+      {(!body || !content.html) && gallery()}
     </div>
   </section>;
 }

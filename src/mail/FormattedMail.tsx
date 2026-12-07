@@ -1,6 +1,6 @@
 import { Fragment, createElement, useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { imageSource, type MailAttachment } from "../../shared/types";
-import { embeddedImageTypes, mailLink, mailStyle, mailStylesheet, parseMailContent, privateMailLink, type MailContentNode } from "../../shared/mail-content";
+import { embeddedImageTypes, mailLink, mailStyle, mailStylesheet, parseMailContent, privateMailLink, trackingImageSources, type MailContentNode } from "../../shared/mail-content";
 import { segmentPrivateParts, type PrivacySegment } from "../privacy";
 import { useRemoteImage } from "./remote-image";
 import { useFitWidth, useReadableInk } from "./scoped-mail";
@@ -13,22 +13,26 @@ type Props = {
   attachments?: readonly MailAttachment[];
   html: string | null | undefined;
   showImages: boolean;
+  trackingImages?: ReadonlySet<string>;
+  revealTrackingImages?: boolean;
   renderText: (text: string, segments?: readonly PrivacySegment[]) => ReactNode;
   redactText: (text: string) => string;
   privacy: boolean;
   privateNames?: readonly string[];
   fallbackText?: string;
-  fallback?: ReactNode;
+  fallback?: (inlineTrackers?: ReadonlySet<string>) => ReactNode;
 };
 
 // Parent owns opening-specific consent and text redaction. Hooks: formatted-mail,
 // formatted-mail-fallback, formatted-mail-image and formatted-mail-image-placeholder.
-export function FormattedMail({ mailId, attachments = [], html, showImages, renderText, redactText, privacy, privateNames = [], fallbackText = "", fallback }: Props) {
+export function FormattedMail({ mailId, attachments = [], html, showImages, trackingImages, revealTrackingImages = false, renderText, redactText, privacy, privateNames = [], fallbackText = "", fallback }: Props) {
   const stylesheet = useMemo(() => mailStylesheet(html || ""), [html]);
   // Mail with supported sender rules keeps its colors and classes; other mail
   // takes the themed reader colors.
   const styled = !!stylesheet.css;
   const nodes = useMemo(() => typeof html === "string" ? parseMailContent(html, styled) : null, [html, styled]);
+  const trackers = useMemo(() => trackingImages ?? trackingImageSources(html ?? null), [trackingImages, html]);
+  const blockedImages = showImages && revealTrackingImages && !privacy ? undefined : trackers;
   const textParts = nodes ? contentParts(nodes) : [];
   const privateParts = privacy ? segmentPrivateParts(textParts, privateNames) : undefined;
   const embeddedFiles = new Map<string, MailAttachment>();
@@ -84,6 +88,8 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, rend
       id: a.id ? stylesheet.identifiers.get('#' + a.id) : undefined,
     } : {};
     if (tag === "img") {
+      const src = imageSource(a.src || "");
+      if (src && blockedImages?.has(src)) return null;
       // An empty box at the image's size keeps the sender layout; small icon
       // cells would otherwise wrap the reason one letter per line.
       if (!showImages) return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image hidden. Use Show images in the toolbar to load it." />;
@@ -96,7 +102,6 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, rend
         return source?.src ? <FormattedImage {...presentation} key={`${key}:${source.src}`} src={source.src} alt={redactText(a.alt || "").slice(0, 500)} style={style} /> :
           <ImagePlaceholder {...presentation} key={key} style={style} reason={source?.failed ? "Embedded image could not be loaded." : "Loading embedded image…"} />;
       }
-      const src = imageSource(a.src || "");
       if (privacy && (privateMailLink(a.src || "", redactText) || (src && privateMailLink(src, redactText))))
         return <ImagePlaceholder {...presentation} key={key} style={style} reason="Image unavailable while personal information is hidden." />;
       return src ? <FormattedImage {...presentation} key={`${key}:${src}`} mailId={mailId} src={src} alt={redactText(a.alt || "").slice(0, 500)} style={style} /> :
@@ -132,27 +137,34 @@ export function FormattedMail({ mailId, attachments = [], html, showImages, rend
     if (["br", "hr", "col"].includes(tag)) return createElement(element, props);
     return createElement(element, props, content);
   };
-  const formatted = !!nodes && isFormatted(nodes, attachments);
-  const scoped = styled && formatted;
+  const hasReadableFormat = !!nodes && isFormatted(nodes, attachments, trackers);
+  const formattedNodes = nodes && (hasReadableFormat || !blockedImages && hasImage(nodes, attachments)) ? nodes : null;
+  const scoped = styled && !!formattedNodes;
   const scope = useId();
   // A callback ref: styled mail mounts its root later, inside the shadow tree.
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useReadableInk(root, scoped);
-  useFitWidth(root, [html, showImages, privacy, scoped]);
+  useFitWidth(root, [html, showImages, revealTrackingImages, privacy, scoped]);
   // The mail renders in the reader's own document, so the reader is its only
   // scroller. Wide mail is zoomed to fit; what still overflows scrolls inside
   // this box without a visible bar.
-  const body = <div ref={setRoot} className={formatted ? "formatted-mail" : "formatted-mail formatted-mail-fallback"} data-mail-scope={scoped ? scope : undefined}
-    style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: formatted ? "break-word" : "anywhere", contain: "layout paint", isolation: "isolate", whiteSpace: formatted ? "normal" : "pre-wrap" }}>
-    {formatted ? nodes.map(render) : fallback ?? renderText(fallbackText)}
+  const body = formattedNodes && <div ref={setRoot} className="formatted-mail" data-mail-scope={scoped ? scope : undefined}
+    style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: "break-word", contain: "layout paint", isolation: "isolate", whiteSpace: "normal" }}>
+    {formattedNodes.map(render)}
   </div>;
-  return scoped ? <ShadowMail css={stylesheet.css} scope={scope}
-    fallback={<div className="formatted-mail formatted-mail-fallback">{fallback ?? renderText(fallbackText || textParts.join(''))}</div>}>{body}</ShadowMail> : body;
+  return <>
+    {!hasReadableFormat && <div className="formatted-mail formatted-mail-fallback"
+      style={{ maxWidth: "100%", minWidth: 0, overflowX: "auto", overflowWrap: "anywhere", contain: "layout paint", isolation: "isolate", whiteSpace: "pre-wrap" }}>
+      {fallback?.(formattedNodes ? trackers : undefined) ?? renderText(fallbackText)}
+    </div>}
+    {scoped ? <ShadowMail css={stylesheet.css} scope={scope}
+      fallback={hasReadableFormat ? <div className="formatted-mail formatted-mail-fallback">{fallback?.() ?? renderText(fallbackText || textParts.join(''))}</div> : null}>{body}</ShadowMail> : body}
+  </>;
 }
 
 // Holds a blocked image's place at its own size (24px when unsized); the reason
 // is a label and tooltip because a small icon cell cannot fit it as text.
-// Tracking pixels and spacers (2px or less on a side) keep their size but draw
+// Spacers (2px or less on a side) keep their size but draw
 // nothing, so hidden images never leave specks in the text.
 function ImagePlaceholder({ style, reason, className, id }: { style: CSSProperties; reason: string } & Presentation) {
   const width = Number(pxLength(style.width) ?? Infinity), height = Number(pxLength(style.height) ?? Infinity);
@@ -264,25 +276,29 @@ function contentParts(nodes: MailContentNode[]): string[] {
 
 // Whether parsed mail has readable text or a supported image; otherwise the
 // reader falls back to plain text and its image gallery.
-function isFormatted(nodes: MailContentNode[], attachments: readonly MailAttachment[]): boolean {
-  return !!contentParts(nodes).join("").trim() || hasImage(nodes, attachments);
+function isFormatted(nodes: MailContentNode[], attachments: readonly MailAttachment[], blockedImages?: ReadonlySet<string>): boolean {
+  return !!contentParts(nodes).join("").trim() || hasImage(nodes, attachments, blockedImages);
 }
 
 // The reader uses this to decide whether HTML renders as formatted mail or
 // falls back to plain text, using the same parse and test as FormattedMail.
-export function rendersFormatted(html: string, attachments: readonly MailAttachment[] = []): boolean {
+export function rendersFormatted(html: string, attachments: readonly MailAttachment[] = [], blockedImages?: ReadonlySet<string>): boolean {
   const nodes = parseMailContent(html, !!mailStylesheet(html).css);
-  return !!nodes && isFormatted(nodes, attachments);
+  return !!nodes && isFormatted(nodes, attachments, blockedImages);
 }
 
 function hasText(nodes: readonly MailContentNode[]): boolean {
   return nodes.some((node) => typeof node === "string" ? !!node.trim() : hasText(node.children));
 }
 
-function hasImage(nodes: MailContentNode[], attachments: readonly MailAttachment[] = []): boolean {
+function hasImage(nodes: MailContentNode[], attachments: readonly MailAttachment[], blockedImages?: ReadonlySet<string>): boolean {
   return nodes.some((node) => {
     if (typeof node === "string") return false;
-    const embedded = !!embeddedAttachment(node.attributes.src || "", attachments);
-    return node.tag === "img" && (!!imageSource(node.attributes.src || "") || embedded) || hasImage(node.children, attachments);
+    if (node.tag === "img") {
+      const raw = node.attributes.src || "";
+      const src = imageSource(raw);
+      return src ? !blockedImages?.has(src) : !!embeddedAttachment(raw, attachments);
+    }
+    return hasImage(node.children, attachments, blockedImages);
   });
 }
