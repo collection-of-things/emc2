@@ -208,7 +208,59 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
           assert.equal((await request("/commitments/task", { revision: 2, status: "done", text: "Changed" }, "PATCH")).status, 409);
         } finally { release.resolve(); await pending; }
       });
-      await t.test("fetched Gmail batches are visible while later fetching and every configured AI judgement are pending", async () => {
+      for (const partialFailure of [false, true]) await t.test(`catch-up publishes fetched mail at provider settle (${partialFailure ? "partial failure" : "success"})`, async () => {
+        const a = { ...fixture("catch-up", "gmail"), hasSynced: !partialFailure };
+        put("account", a.id, a);
+        const cached = mail(a, "cached");
+        const first = mail(a, "first"), second = mail(a, "second");
+        put("mail", cached.id, cached);
+        const firstSaved = deferred(), fetchSecond = deferred(), secondSaved = deferred(), finishFetch = deferred();
+        const sorting = deferred(), finishSorting = deferred();
+        providers.gmail.list = async (_account, _cache, onBatch) => {
+          onBatch?.([cached, first]); firstSaved.resolve();
+          await fetchSecond.promise;
+          onBatch?.([second]); secondSaved.resolve();
+          await finishFetch.promise;
+          if (partialFailure) throw Object.assign(new Error(), { code: "READ_FAILED" });
+          return [];
+        };
+        process.env.TYPESAFE_API_KEY = "synthetic-key";
+        globalThis.fetch = async (url, init) => {
+          if (String(url).startsWith(origin)) return networkFetch(url, init);
+          assert.equal(String(url), "https://api.typesafe.ai/v1/systemone");
+          sorting.resolve(); await finishSorting.promise;
+          return aiAnswer();
+        };
+        const publications: ReturnType<typeof state>[] = [];
+        onMailChanged = () => { publications.push(state()); };
+        const pending = request("/sync");
+        try {
+          await firstSaved.promise;
+          assert.ok(all("mail").some(m => m.id === first.id), "first batch is committed before fetching again");
+          await Promise.all(publications);
+          fetchSecond.resolve(); await secondSaved.promise;
+          assert.ok(all("mail").some(m => m.id === second.id), "second batch is committed before provider settle");
+          await Promise.all(publications);
+          const duringFetch = publications.length;
+          finishFetch.resolve(); await sorting.promise;
+          const views = await Promise.all(publications);
+          console.log(`synthetic catch-up (${partialFailure ? "partial failure" : "success"}): ${duringFetch} mail-changed updates during fetch, ${views.length} before AI completed`);
+          assert.equal(views.length, 1, "provider fetch yields one publication before AI completes");
+          assert.equal(duringFetch, 0, "no publication for individual fetch batches");
+          assert.deepEqual(views[0].messages.map(m => m.id).sort(), [cached.id, first.id, second.id]);
+          assert.equal(views[0].messages.find(m => m.id === first.id)?.reason, "May need your attention");
+          assert.equal(views[0].syncing, true);
+        } finally {
+          fetchSecond.resolve(); finishFetch.resolve(); finishSorting.resolve();
+          try { await pending; await Promise.all(publications); }
+          finally { onMailChanged = undefined; globalThis.fetch = networkFetch; process.env.TYPESAFE_API_KEY = ""; }
+        }
+        const final = await state();
+        assert.deepEqual(final.messages.map(m => m.id).sort(), [cached.id, first.id, second.id]);
+        assert.equal(Boolean(final.accounts[0].error), partialFailure);
+        assert.equal(final.messages.find(m => m.id === first.id)?.reason, "Newsletter");
+      });
+      await t.test("first sync into an empty cache shows fetched Gmail batches while later fetching and AI are pending", async () => {
         const a = fixture("progress", "gmail"); put("account", a.id, a);
         const fetched = deferred(), finishFetch = deferred(), sorting = deferred(), finishSorting = deferred();
         providers.gmail.list = async (account, _cached, onBatch) => {
@@ -224,9 +276,12 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
           modelCalls++; modelPeak = Math.max(modelPeak, ++modelActive); sorting.resolve(); await finishSorting.promise;
           modelActive--; return aiAnswer();
         };
+        let publications = 0;
+        onMailChanged = () => { publications++; };
         const pending = request("/sync");
         await fetched.promise;
         try {
+          assert.equal(publications, 1, "the first batch notifies the desktop before fetching finishes");
           assert.equal((await state()).messages.length, 1);
           assert.equal((await state()).messages[0].reason, "May need your attention");
           finishFetch.resolve(); await sorting.promise;
@@ -235,7 +290,7 @@ if (!process.env.EMC2_SYNC_TEST_CHILD) {
           assert.equal((await request(`/messages/${a.id}:one`, { action: "pin" }, "PATCH")).status, 200);
         } finally {
           finishFetch.resolve(); finishSorting.resolve(); await pending;
-          globalThis.fetch = networkFetch; process.env.TYPESAFE_API_KEY = "";
+          onMailChanged = undefined; globalThis.fetch = networkFetch; process.env.TYPESAFE_API_KEY = "";
         }
         assert.equal(modelCalls, 18); assert.equal(modelPeak, 6);
         console.log("synthetic Gmail first sync: 1 visible during fetch, 18 visible during AI, 18 AI calls, peak 6");

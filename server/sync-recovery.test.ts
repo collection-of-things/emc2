@@ -193,7 +193,7 @@ if (!process.env.EMC2_RECOVERY_TEST_CHILD) {
         assert.equal(final.accounts.find((a) => a.id === "target")?.error, undefined);
         assert.ok(final.accounts.find((a) => a.id === "a")?.error);
       });
-      await t.test("fresh Gmail batches stay visible while a later group in the same page stalls", async () => {
+      await t.test("Gmail catch-up commits partial batches without notifying until a stalled fetch settles", async () => {
         const a = fixture("progress", "gmail"), cached = mail(a, "cached");
         put("account", a.id, a); put("mail", cached.id, cached);
         const stalled = deferred(), release = deferred();
@@ -214,10 +214,11 @@ if (!process.env.EMC2_RECOVERY_TEST_CHILD) {
           const pending = await state();
           assert.equal(pending.syncing, true);
           assert.equal(pending.messages.length, 3, "the first two fresh messages must be saved before later downloads settle");
-          assert.equal(events, 1); assert.equal(gets, 4);
+          assert.equal(events, 0); assert.equal(gets, 4);
         } finally { release.resolve(); await run; }
         const final = await state();
         assert.equal(final.messages.length, 4); assert.equal(gets, 4);
+        assert.equal(events, 2, "one notification for the fetched rows, then one for sync completion");
         assert.equal(final.accounts[0].syncFailure?.kind, "transient");
         assert.equal(final.messages.find((m) => m.id === cached.id)?.archived, false);
         assert.deepEqual(all("account")[0].credentials, a.credentials);
@@ -477,7 +478,7 @@ if (!process.env.EMC2_RECOVERY_TEST_CHILD) {
           } } }), {});
           writes = 0; commits = 0; events = 0; lists = 0;
           assert.deepEqual((await sync()).errors, []);
-          assert.equal(writes, size); assert.equal(commits, 250); assert.equal(events, 251); assert.equal(gets, 0); assert.equal(lists, 300);
+          assert.equal(writes, size); assert.equal(commits, 250); assert.equal(events, 2); assert.equal(gets, 0); assert.equal(lists, 300);
           const final = all("mail"); assert.equal(final.length, size); assert.ok(final.every((m) => m.unread && !m.archived && m.reason === "Taught sorting" && m.snoozedUntil === 1800000000000));
           console.log(`changed 25000: ${writes} mail writes, ${commits} batch commits, ${events} events, ${gets} body reads`);
           countPrepare.mock.restore();
