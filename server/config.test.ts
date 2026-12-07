@@ -84,6 +84,31 @@ function isolatedConfig(directory: string, source: string, prototype?: "ordinary
   assert.equal(child.status, 0, child.stdout + child.stderr);
 }
 
+test("preview loads saved and legacy settings without persisting or cleaning either", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "emc2-config-preview-"));
+  const legacy = "GOOGLE_CLIENT_ID=legacy-client\nGOOGLE_CLIENT_SECRET=synthetic-legacy\nOPENAI_API_KEY=retired\n";
+  try {
+    writeFileSync(path.join(directory, "settings.env"), legacy);
+    isolatedConfig(directory, `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      process.env.EMC2_PREVIEW_READ_ONLY_CONFIG = '1';
+      process.env.MAIL_DESKTOP_TOKEN = 'synthetic-preview';
+      const s = await import('./server/store.ts');
+      s.put('config', 'connection', { GOOGLE_CLIENT_ID: 'saved-client' });
+      await import('./server/index.ts');
+      assert.equal(process.env.GOOGLE_CLIENT_ID, 'saved-client');
+      assert.equal(process.env.GOOGLE_CLIENT_SECRET, 'synthetic-legacy');
+      assert.equal(process.env.OPENAI_API_KEY, undefined);
+      const c = await import('./server/config.ts');
+      assert.throws(() => c.saveConfiguration({ GOOGLE_CLIENT_ID: 'must-not-save' }), /Electron/);
+      assert.deepEqual(s.get('config', 'connection'), { GOOGLE_CLIENT_ID: 'saved-client' });
+      assert.equal(fs.readFileSync(process.env.MAIL_CONFIG_PATH, 'utf8'), ${JSON.stringify(legacy)});
+      s.closeStore();
+    `);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
 test("a retired OpenAI key from an older version is erased and never exported", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "emc2-config-retired-"));
   try {

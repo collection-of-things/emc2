@@ -22,6 +22,7 @@ test("bootstrap is authenticated, scan-free and independent of corrupt mail", as
   const prepare = DatabaseSync.prototype.prepare;
   let blockedMailReads = 0;
   try {
+    await assert.rejects(startServer(address.port, undefined, undefined, undefined, quietImapWatch, quietGmailRevision), { code: "EADDRINUSE" });
     assert.equal((await fetch(`${origin}/api/bootstrap`)).status, 403);
     assert.equal((await fetch(`${origin}/api/bootstrap`, { headers: { ...headers, Origin: "https://untrusted.example" } })).status, 403);
     DatabaseSync.prototype.prepare = function(sql: string) {

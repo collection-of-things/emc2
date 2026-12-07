@@ -1,5 +1,83 @@
 # Repository knowledge
 
+## GPUI preview shell
+
+The native preview ports the Electron renderer's dark Graphite tokens in
+`desktop/gpui-prototype/src/theme.rs`. The rail keeps Workspace, Mail and
+Accounts in that order; unavailable Workspace views are labels, not controls.
+Inbox categories and the Inbox and Drafts counts use the existing snapshot.
+New message floats above the list; Drafts opens saved drafts and Outbox for
+all accounts in the same card. Rows show the account address or a numbered
+label in Privacy. The Sync icon lives beside the account count and sync status.
+The top bar keeps history beside cached-mail search with its `/` shortcut hint,
+then Commands and Filters, with Privacy and Images at the right. The preview
+does not expose Electron's application updater; Sync refreshes mail, not the
+app.
+The reader's action and navigation rows, message-header Pin and Reply icons,
+and bottom Reply and Forward buttons use the toolbar's rounded hover, accent
+focus, and tooltip treatment with high-contrast control outlines.
+Date groups and reader timestamps are hidden in Privacy, and the reader
+masks recipient addresses. Trash opens a separate confirmation; Tab stays
+inside it and Escape cancels.
+Mail actions target the highlighted row, even if another message is open
+beside it. See ADR 0156 for remaining layout differences.
+Clicking a different Inbox category or Mail view returns focus to the
+list. Opening a message from the full-width list keeps the opened row
+visible when the list switches to taller cards.
+
+## GPUI preview compose and Outbox
+
+The controls preview searches cached mail with `/`. `Ctrl+K` opens Commands,
+including selected-email actions with shortcut hints and disabled reasons.
+The native preview uses the
+same service as Electron for batch actions, pins and forwards. Select all
+selects at most 200 visible messages. The compose card supports attachment
+uploads (20 files, 25 MiB total), delayed sends, and quoted replies. See
+[ADR 0157](adr/0157-native-preview-mail-controls.md) for scope and differences.
+Active search reruns when the mail cursor changes. During the undo delay,
+**Undo send** in the compose status or on the matching Outbox row removes
+the pending entry and restores the draft without replacing unsaved edits.
+The synthetic service dispatches scheduled sends without network access.
+Send later offers tomorrow or Monday at 9 AM and a custom local date and
+time (YYYY-MM-DDTHH:MM). Undo delay defaults to 10 seconds and the dropdown
+can set Off, 5 seconds, 10 seconds or 30 seconds. Replies start below the open message
+and can expand into a window; forwards and new messages float over the list.
+The native composer stores styles as text ranges, updates them through text
+edits and IME, and generates the paired HTML and plain body when saving.
+Reopening a draft rebuilds editable ranges; an unchanged body keeps its
+original saved representation. Blank lines around quotes and lists survive
+that round trip. Editing linked text updates its destination or removes the
+link if the new text is not an allowed URL.
+Quotes and lists render a gutter beside the editable text; the markers are
+not included in selection, clipboard or IME offsets.
+
+Use **New message** or `c` to write a synthetic message.
+The fields use GPUI's platform text input for typing and IME, with
+grapheme-aware selection and caret movement. Save draft and Send wait
+for the focused field's IME composition to end. Leaving a field with an open
+Windows IME commits the marked text and cancels the IME session. The window
+drops at most one stale result; new input or the deferred expiry clears the
+guard. If the Windows IME is closed, the field discards the pending dead key
+without touching OS keyboard state.
+The Windows preview handles IME-On at the native window before GPUI key
+translation; the IME still owns its conversion mode and candidate text.
+A pending standalone dead-key accent is dropped from the field without
+changing the OS keyboard state.
+**Save draft** (Ctrl+S) stores the current revision through the encrypted
+draft API. **Send** queues that exact revision in the Node Outbox;
+**Refresh** shows queued, submitting, delivered, rejected, or unknown
+status. A delivered message can still have a Sent-copy warning. An
+unacknowledged save or queue freezes the editor for review rather than
+retrying. The preview never sends real mail. Use `unknown@example.test`
+or `sent-copy-warning@example.test` to exercise those synthetic outcomes.
+
+## GPUI preview mail actions
+
+The synthetic preview's Done action archives without deleting. Snooze
+stays local and uses the existing single-message Undo receipt. Provider
+actions use account-bound batch results; an unknown result is shown without
+an automatic retry.
+
 ## Workspace save failures
 
 Explicit HTTP 4xx rejections keep the assistant access form editable and display the
@@ -1630,6 +1708,15 @@ Require a `startup: passed` JSON result and process exit, then remove only the t
 
 The repository has no `scripts/documentation.py`; documentation checks currently require link and diff review.
 
+The Windows GPUI prototype's [profile-access module](../desktop/gpui-prototype/README.md#existing-electron-profile-access)
+resolves the existing Electron install key while holding the Chromium
+singleton lock. Pass `--profile` to opt into the current Windows user's
+existing Emc² store with Electron closed. The service reads connection settings
+without migrating or cleaning them; the default preview remains synthetic.
+See [ADR 0152](adr/0152-windows-preview-profile-access.md) for the format and lock contract.
+Run the ignored Windows acceptance cases serially; their disposable profiles
+are separate, but their production startup checks both bind port 32145.
+
 ## Send outcomes
 
 Compose retains the draft after an untyped queue failure, including transport loss, an unreadable response or HTTP 400. Review the Outbox to reconcile a possible committed queue entry before sending again. HTTP 400 alone does not establish rejection: the API uses that status for provider exceptions too. The draft shows "Send status unknown" and possible delivery. Editing fields does not clear this status. All form submissions share a duplicate-risk confirmation; canceling it makes no send request. Native form validation blocks invalid input before submission. The in-flight send lock prevents overlapping submissions before the busy state renders.
@@ -3082,6 +3169,65 @@ refresh the sidebar count and return focus to the next row or Refresh.
 Rows reserve delete-button clearance at every width and pointer type so dates
 and attachment counts remain visible. Account labels and colour dots match the
 inbox; privacy-safe custom names remain visible while addresses stay hidden.
+
+## Windows GPUI inbox prototype
+
+The opt-in `node desktop/gpui-prototype/preview.mjs` command starts a native
+Windows tray host and the existing Node mail API with no frontend. The GPUI
+window opens from **Open** or a left-click and exits on close; sync continues.
+Like Electron, the tray service requests sync every five minutes, which also
+lets IMAP watchers recover after they have exhausted reconnect retries.
+Repeat launches open or focus the active preview. **Quit** holds scheduled
+and undo-delay entries for review, waits for admitted mail work, then stops
+the backend. Both window close and **Quit** confirm before discarding unsaved
+edits; **Keep editing** cancels either and leaves sync running.
+The host retains the Electron singleton lock until shutdown
+in profile mode. See [ADR 0159](adr/0159-gpui-preview-tray.md).
+The backend uses the normal desktop
+token and CSRF guards with a fresh encrypted synthetic profile; it does not
+open saved profiles unless explicitly opted in with `--profile`, and does not
+replace the default Electron launch. The benchmark
+harness remains separate.
+
+The native reader requests an account/version-bound view of the body from the
+desktop-token-authenticated API. The service applies the shared HTML allowlist
+and privacy rules and returns native text and formatting data, not raw HTML.
+Remote images use the existing message-scoped proxy without a referrer; native
+links go to the system browser after HTTP(S) validation. The preview stores only
+its normal image preference in local app data. Privacy starts off, and its
+separate image override resets when Privacy is toggled. See
+[ADR 0151](adr/0151-native-desktop-reader.md).
+
+Native account setup uses the existing IMAP validation and Google OAuth
+launch/callback routes with process-local synthetic providers. The synthetic
+tray binds an ephemeral loopback port and sends it to each window. Only
+`--profile` uses the registered desktop callback port (32145); close Electron
+before launching that mode. Sync progress and mail changes come from authenticated
+cursor refreshes; the benchmark does not poll after its initial load.
+
+The Graphite inbox uses one line per message at full width and three lines per
+message in split view. Category underlines, unread dots, and a left-edge marker
+distinguish category, unread, and row selection respectively. Select all shares
+the list action bar; the reader's Reply to sender… prompt opens the inline
+composer. The sidebar and header share the Graphite frame around an inset mail
+viewport, following [ADR 0141](adr/0141-inset-working-viewport.md). The Windows
+header contains the native caption controls and a drag area. See
+[ADR 0160](adr/0160-gpui-mail-list-and-reader-polish.md).
+
+The standalone read-only prototype and reproducible comparison are in
+[desktop/gpui-prototype](../desktop/gpui-prototype/README.md). On Windows x64,
+three matched runs per frontend used a 1440 × 900 viewport, 5,000 synthetic
+messages, and a fresh instance of the same Node mail service for each launch.
+Median private working set, including the service, was 216.6 MiB in Electron
+and 109.6 MiB in GPUI at idle. With the same formatted message open it was
+222.4 MiB in Electron and 111.4 MiB in GPUI. Native keyboard smoke opened the
+message in both apps. The GPUI smoke also opened the next row and a Windows
+pointer check verified that the pane divider moved.
+
+The Electron baseline runs the production React renderer inside a test wrapper.
+The prototype renders a native subset of shared mail formatting. The figures
+describe the earlier Windows inbox workload, without installed-app, live sync, or full reader
+parity evidence.
 
 ## Workspace proposal refresh memory
 

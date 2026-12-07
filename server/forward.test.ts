@@ -39,5 +39,8 @@ test("forward uses cached plain text, local bounded attachments and explicit omi
     assert.deepEqual(JSON.parse(restart.stdout), draft);
     assert.deepEqual(forwardContent({ ...mail, subject: "Fwd: Already", body: "", attachments: [] }).body.endsWith("Preview"), true);
     assert.equal(forwardContent({ ...mail, subject: "Fwd: Already" }).subject, "Fwd: Already");
+    assert.match(forwardContent({ ...mail, body: "", preview: "", attachments: [],
+      html: "<p>Formatted <b>only</b></p><p>Second line</p><script>not quoted</script>" }).body,
+    /\nFormatted only\nSecond line$/);
   } finally { store.closeStore(); rmSync(directory, { recursive: true, force: true }); }
 });
