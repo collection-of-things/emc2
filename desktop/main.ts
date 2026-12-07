@@ -430,6 +430,7 @@ else {
         }
       })();
       quitBackend = backend;
+      const serviceAlive = () => !("isAlive" in backend) || backend.isAlive();
       const hold = () => { void Promise.resolve().then(() => backend.holdPendingOutbox()).catch(() => {
         console.error("Pending mail could not be held.");
       }); };
@@ -439,7 +440,7 @@ else {
       localSession.webRequest.onBeforeSendHeaders(
         { urls: [`${origin}/api/*`, `${rendererOrigin}/api/*`] },
         (details, callback) =>
-          callback({
+          callback(!serviceAlive() ? { cancel: true } : {
             requestHeaders: {
               ...details.requestHeaders,
               "X-Desktop-Token": token,
@@ -559,7 +560,7 @@ else {
           return { action: "deny" };
         });
         window.webContents.on("will-navigate", (event, url) => {
-          if (isLocalNavigation(url, rendererOrigin)) return;
+          if (serviceAlive() && isLocalNavigation(url, rendererOrigin)) return;
           event.preventDefault();
           if (isExternalLink(url, origin)) void shell.openExternal(url);
         });
@@ -591,6 +592,7 @@ else {
         };
         window.once("ready-to-show", reveal);
         window.webContents.once("did-finish-load", reveal);
+        if (!serviceAlive()) throw new Error("The Rust mail service has stopped.");
         await window.loadURL(rendererOrigin);
       };
       const closeWindow = () => new Promise<boolean>((resolve) => {
