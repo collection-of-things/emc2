@@ -21,6 +21,7 @@ import {
 import { createPortal } from "react-dom";
 import { correspondents, inboxDecision, inboxTabs, isCorrespondent, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
 import type { Commitment, SentCoverage } from "../shared/workspace";
+import type { HistoryImportActionResponse } from "../shared/history-import";
 import type { Draft, ImapFolder, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../shared/mail-features";
 import { initialCompose } from "./compose/ComposePreferences";
@@ -121,6 +122,7 @@ export function App() {
   const settingsSearchPending = useRef(false);
   const settings = page === "settings";
   const [accountSettingsTarget, setAccountSettingsTarget] = useState<string>();
+  const [historySettingsTarget, setHistorySettingsTarget] = useState(false);
   const inlineWorkView = view === "actions" || view === "projects" || view === "calendar";
   const contactsView = view === "contacts";
   const workView = view === "actions" || view === "calendar" || view === "projects" || view === "agents";
@@ -569,18 +571,19 @@ export function App() {
       }
     }
   }, [api, reload]);
+  const historyImportRunning = state.historyImports?.some(item => item.status === "running") ?? false;
   useEffect(() => {
-    if (!syncing || window.desktop?.onMailChanged) return;
+    if ((!syncing && !historyImportRunning) || window.desktop?.onMailChanged) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try { await reload(); }
-      catch (error) { if (!stopped) setNotice(error instanceof Error ? error.message : "Sync failed."); }
+      catch (error) { if (!stopped && syncing) setNotice(error instanceof Error ? error.message : "Sync failed."); }
       if (!stopped) timer = setTimeout(() => void poll(), 1000);
     };
     timer = setTimeout(() => void poll(), 1000);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [syncing, reload]);
+  }, [syncing, historyImportRunning, reload]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("error")) {
@@ -1641,6 +1644,7 @@ export function App() {
               onSettings: () => fromSidebar(() => setSettings(true)),
               onAccountSettings: (id) => fromSidebar(() => {
                 setAccountSettingsTarget(id);
+                setHistorySettingsTarget(false);
                 navigate({ page: "settings", settingsSection: "accounts" });
               }),
               shortcut,
@@ -1703,9 +1707,12 @@ export function App() {
               <Notice text={!settings && !nonMailView ? search.error || "" : ""} />
               <span id="mail-search-help" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{search.error || (search.pending ? "Searching cached mail and saved drafts…" : `${filtered.length} mail results${search.typos ? " with close spellings, no exact match" : ""}${showSearchDrafts ? `, ${search.drafts.filter(draft => accountFilter === "all" || draft.accountId === accountFilter).length} saved drafts` : ""}. ${mailSearchScope(navigation.location, state.accounts, activeLabel, privacy, showSearchDrafts, ambientPrivateNames)}`)}</span>
               {searchOptions && <div className="search-help" id="search-options">
-              <ProviderSearch api={api} query={query} account={searchAccount} accountName={searchAccount ? accountLabel(searchAccount, state.accounts.indexOf(searchAccount), privacy, state.accounts) : ""} blocked={toolbarBlocked || composeBusy} visible={!settings && !nonMailView && view !== "drafts" && !search.error && !search.pending} reload={reload} />
-              <p>Use from:, to:, subject:, body:, account:, is:unread, is:pinned, has:attachment, filename:, before:YYYY-MM-DD or after:YYYY-MM-DD. Words match anywhere in sender, recipients, subject or text. When nothing matches exactly, unquoted words of 4 or more letters allow one typo. Searches imported mail and saved drafts on this device, including Sent, Archive and Snoozed. Provider history may be incomplete. With one account selected, searching older mail asks the provider for up to 100 more matches: Gmail uses Gmail search, IMAP searches Archive (or All Mail) and Sent, and account: and is:pinned apply only on this device, as do has:attachment and filename: for IMAP.</p></div>}
+              <p>Use from:, to:, subject:, body:, account:, is:unread, is:pinned, has:attachment, filename:, before:YYYY-MM-DD or after:YYYY-MM-DD. Words match anywhere in sender, recipients, subject or text. When nothing matches exactly, unquoted words of 4 or more letters allow one typo. Searches imported mail and saved drafts on this device, including Sent, Archive and Snoozed. Provider history may be incomplete.</p></div>}
             </div>
+            <ProviderSearch api={api} query={query} account={searchAccount}
+              accountName={searchAccount ? accountLabel(searchAccount, state.accounts.indexOf(searchAccount), privacy, state.accounts) : ""}
+              choices={state.accounts.map((account, index) => ({ account, label: accountLabel(account, index, privacy, state.accounts) }))}
+              blocked={toolbarBlocked || composeBusy} visible={loaded && state.accounts.length > 0 && !settings && !nonMailView && view !== "drafts" && !search.error && !search.pending} reload={reload} />
         {contactsView ? (
           <div className="contacts-pane" inert={!!compose}><ContactsPage key={accountFilter} api={api} accounts={state.accounts} accountFilter={accountFilter} busy={composeBusy} /></div>
         ) : waitingView ? (
@@ -1752,7 +1759,13 @@ export function App() {
                       throw new Error("Some Sent imports failed. Existing cached mail remains available.");
                     }
                   }, "Sent cache refreshed.");
-                }}>Fetch Sent</button></div>}
+                }}>Fetch Sent</button>
+                <button type="button" className="button" disabled={toolbarBlocked || !state.accounts.length} onClick={() => {
+                  const target = state.accounts.find(account => account.id === accountFilter) ?? state.accounts[0];
+                  setAccountSettingsTarget(target?.id);
+                  setHistorySettingsTarget(true);
+                  navigate({ page: "settings", settingsSection: "accounts" });
+                }}>History import</button></div>}
               </PaneHeader>}
               {((!fullReader && view !== "sent" && view !== "all") || showInboxCategories || combinedReaderToolbar) && <div className="mail-category-bar">
                 {fullReader || view === "sent" || view === "all" ? null : <div className="rail-select" ref={setRailSelect} />}
@@ -1812,6 +1825,7 @@ export function App() {
                   />
                 ) : hasSearchDrafts ? null : (
                   <ListEmpty
+                    searching={!!query.trim()}
                     searchPending={search.pending}
                     includesDrafts={showSearchDrafts}
                     loaded={loaded}
@@ -1922,6 +1936,11 @@ export function App() {
                 if (!saveInteraction(value)) setNotice("Interaction settings could not be saved on this device.");
               }}
               accountTarget={accountSettingsTarget}
+              historyTarget={historySettingsTarget}
+              onHistoryAction={async (accountId, folder, action) => {
+                try { await api<HistoryImportActionResponse>(`/accounts/${encodeURIComponent(accountId)}/history-import/${folder}/${action}`, "POST"); }
+                finally { await reload(); }
+              }}
               section={settingsSection}
               onSection={setSettingsSection}
               assistants={<Workbench mode="assistants" state={state} api={api} work={work} accountFilter={accountFilter}

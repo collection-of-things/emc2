@@ -63,6 +63,7 @@ export type Records = {
   project: import("../shared/workspace.js").Project;
   decision: import("../shared/workspace.js").ProjectDecision;
   coverage: import("../shared/workspace.js").SentCoverage;
+  historyImport: import("./history-import.js").HistoryCheckpoint;
   proposal: import("../shared/workspace.js").AgentProposal;
   agent: import("../shared/workspace.js").AgentGrant;
   agentProvider: import("./agent-provider.js").StoredAgentProvider;
@@ -147,6 +148,17 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 const ruleDigest = (rules: Rule[]) => digest(JSON.stringify([...rules].sort((a, b) => a.id.localeCompare(b.id))));
 // Retain metadata only. Full ciphertext and search documents live for one row scan.
 type MailRow = { summary: MailSummary; revision: number };
+type IdentityCounts = { total: number; sent: number };
+const messageIdentities = new WeakMap<Map<string, MailRow>, Map<string, IdentityCounts>>();
+function indexMessageIdentity(index: Map<string, IdentityCounts>, mail: MailSummary | undefined, change: 1 | -1) {
+  if (!mail?.messageId) return;
+  const key = `${mail.accountId}\0${mail.messageId}`;
+  const counts = index.get(key) ?? { total: 0, sent: 0 };
+  counts.total += change;
+  if (mail.direction === "sent") counts.sent += change;
+  if (counts.total) index.set(key, counts);
+  else index.delete(key);
+}
 let mailRows: Map<string, MailRow> | undefined;
 let loadingMail: Promise<void> | undefined;
 let generation = randomUUID();
@@ -181,6 +193,11 @@ function publishMail(id: string, row: Omit<MailRow, "revision"> | null) {
   const revision = ++mailRevision;
   const next = row ? { ...row, revision } : null;
   if (mailRows) {
+    const identities = messageIdentities.get(mailRows);
+    if (identities) {
+      indexMessageIdentity(identities, mailRows.get(id)?.summary, -1);
+      indexMessageIdentity(identities, next?.summary, 1);
+    }
     if (next) mailRows.set(id, next);
     else mailRows.delete(id);
   } else coldWrites.set(id, next);
@@ -247,6 +264,17 @@ async function captureMailRows<T>(capture: (rows: Map<string, MailRow>) => T | P
     if (mailRows) return capture(mailRows);
   }
   throw new Error("Mail changed during cache initialization. Reload the app and try again.");
+}
+export function withMailIdentities<T>(accountId: string, work: (known: (id: string, messageId?: string) => boolean) => T, scope: "sent" | "total" = "total"): Promise<T> {
+  return captureMailRows(rows => {
+    let identities = messageIdentities.get(rows);
+    if (!identities) {
+      identities = new Map();
+      for (const { summary } of rows.values()) indexMessageIdentity(identities, summary, 1);
+      messageIdentities.set(rows, identities);
+    }
+    return work((id, messageId) => rows.has(id) || (!!messageId && !!identities.get(`${accountId}\0${messageId}`)?.[scope]));
+  });
 }
 async function scanMail<T>(ids: string[], visit: (mail: Mail) => T | undefined, signal?: AbortSignal): Promise<T[]> {
   const expectedGeneration = generation;

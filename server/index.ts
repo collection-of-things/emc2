@@ -31,6 +31,7 @@ import { autoLabelMatcher, mountAutoLabels, orderedAutoLabels } from "./auto-lab
 import { mountAgentProvider, runAgentAutomations } from "./agent-provider.js";
 import { mountProviderSearch } from "./provider-search.js";
 import { mountImapFolders } from "./imap-folders.js";
+import { HistoryImports, mountHistoryImport } from "./history-import.js";
 import { mountDrafts } from "./drafts.js";
 import { mountContacts, removeAccountContacts } from "./contacts.js";
 import { mountSavedViews } from "./saved-views.js";
@@ -72,6 +73,7 @@ import { loadConfiguration, saveConfiguration } from "./config.js";
 loadConfiguration();
 const desktopEvents = new EventEmitter();
 const outbox = new Outbox(() => desktopEvents.emit("mail-changed"));
+const historyImports = new HistoryImports(() => desktopEvents.emit("mail-changed"));
 export function setOutboxOnlineCheck(check: () => boolean) { outbox.setOnlineCheck(check); }
 export function holdPendingOutbox() { return outbox.hold(); }
 const app = express();
@@ -160,6 +162,7 @@ app.use("/api", (req, res, next) => {
     syncing &&
     !["GET", "HEAD"].includes(req.method) &&
     !/^\/accounts\/[^/]+\/drafts(?:\/[^/]+)?\/?$/.test(req.path) &&
+    !(req.method === "POST" && /^\/accounts\/[^/]+\/history-import\/(sent|archive)\/(start|stop|resume)\/?$/.test(req.path)) &&
     !req.path.startsWith("/calendar/") &&
     !req.path.startsWith("/contacts") &&
     !req.path.startsWith("/send") &&
@@ -280,7 +283,9 @@ mountUnsubscribe(app);
 mountRemoteImage(app);
 mountProviderSearch(app, () => desktopEvents.emit("mail-changed"));
 mountImapFolders(app, () => desktopEvents.emit("mail-changed"), assertNotSyncing);
+mountHistoryImport(app, historyImports);
 function stateStatus(req: express.Request, includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
+  const accounts = all("account");
   return {
     draftCount: count("draft"),
     draftToken: draftChangeToken(),
@@ -288,7 +293,8 @@ function stateStatus(req: express.Request, includeArrivals = true): BootstrapRes
     privacyWords: get("privacyWords", "words") ?? emptyPrivacyWords,
     ...(includeArrivals ? { unreadArrivals, mailArrivals } : {}),
     csrf,
-    accounts: all("account").map(({ credentials: _credentials, ...a }) => ({ ...a, syncStatus: accountSyncStatus(a.id) })),
+    accounts: accounts.map(({ credentials: _credentials, ...a }) => ({ ...a, syncStatus: accountSyncStatus(a.id) })),
+    historyImports: accounts.flatMap(a => historyImports.status(a)).filter(progress => progress.status !== "idle"),
     labels: all("label"),
     autoLabels: all("autoLabel"),
     autoLabelRuns: all("autoLabelRun").map(({ mailIds: _mailIds, ...run }) => run),
@@ -663,12 +669,16 @@ app.get("/api/oauth/google/callback", mailRequest(async (req, res) => {
     if (!refreshToken)
       refuse("Google did not return offline access. Reconnect and grant consent.");
     const id = old?.id || randomUUID();
-    put("account", id, {
+    const connected: StoredAccount = {
       ...old,
       id,
       email,
       provider: "gmail",
       credentials: { refreshToken },
+    };
+    transaction(() => {
+      put("account", id, connected);
+      if (old && !sameImapAccount(old, connected)) historyImports.forget(id);
     });
     saveCalendarAccess(id, tokens.scope, consent.calendar);
     if (!mailIsQuiesced()) gmailWatch?.reconcile(all("account"));
@@ -902,7 +912,10 @@ app.post("/api/accounts/imap", mailRequest(async (req, res) => {
   // Validation awaits the network; another connection can finish meanwhile.
   const current = existingAccount(input.email, input.provider);
   a.id = current?.id || id;
-  put("account", a.id, { ...current, ...a });
+  transaction(() => {
+    put("account", a.id, { ...current, ...a });
+    if (current && !sameImapAccount(current, a)) historyImports.forget(a.id);
+  });
   if (!mailIsQuiesced()) imapWatch?.reconcile(all("account"));
   void requestSync([a.id], true);
   res.json({ ok: true });
@@ -936,6 +949,7 @@ app.delete("/api/accounts/:id", (req, res) => {
     for (const entry of all("outbox")) if (entry.accountId === req.params.id) remove("outbox", entry.id);
     remove("account", req.params.id);
     remove("notificationPolicy", req.params.id);
+    historyImports.forget(req.params.id);
     const preferences = all("compose")[0];
     if (preferences && Object.hasOwn(preferences.signatures, req.params.id)) {
       const signatures = { ...preferences.signatures };
@@ -1423,6 +1437,7 @@ export function startServer(
       if (onNewMail) desktopEvents.on("new-mail", onNewMail);
       mailServerStopping = false;
       outbox.start();
+      historyImports.resume();
       imapWatch = new ImapWatch((a) => {
         if (all("account").some((current) => sameImapAccount(current, a)))
           void requestSync([a.id], true);
@@ -1472,6 +1487,7 @@ export function startServer(
       phoneListener?.closeAllConnections();
       mailServerStopping = true;
       outbox.close();
+      historyImports.suspend();
       automaticMaintenance?.close();
       imapWatch?.close();
       imapWatch = undefined;
@@ -1490,6 +1506,7 @@ export async function quiesceMail(timeout: number) {
 async function drainMail(timeout: number) {
   // Block admission before closing watchers, including already queued sync and MCP sends.
   outbox.hold();
+  historyImports.suspend();
   const drained = quiesceMailWork(timeout);
   imapWatch?.close();
   gmailWatch?.close();
@@ -1498,6 +1515,7 @@ async function drainMail(timeout: number) {
 export function resumeMail() {
   if (storageMaintenance) return;
   resumeMailWork();
+  if (!mailServerStopping) historyImports.resume();
   imapWatch?.reconcile(all("account"));
   gmailWatch?.reconcile(all("account"));
 }

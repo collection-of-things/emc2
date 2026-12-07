@@ -1,5 +1,11 @@
 import { providerSearchPlan } from "../shared/mail-search";
-import type { ProviderSearchResult } from "../shared/types";
+import { providerSearchLimit, type Account, type ProviderSearchResult } from "../shared/types";
+
+export function providerSearchScope(provider: Account["provider"]): string {
+  const scope = provider === "gmail" ? "Gmail search" : provider === "microsoft" ? "Outlook search"
+    : provider === "gmail-imap" ? "All Mail, when available" : "Archive and Sent, when declared";
+  return `${scope}. Up to ${providerSearchLimit} provider matches per search.`;
+}
 
 // IMAP SEARCH has no attachment key, so these queries leave nothing to send.
 export function imapAttachmentOnly(query: string): boolean {
@@ -12,6 +18,7 @@ export function imapAttachmentOnly(query: string): boolean {
 export function providerSearchCoverage(result: ProviderSearchResult): string {
   const mailboxes = { archive: "Archive", all: "All Mail", sent: "Sent" } as const;
   const label = result.source === "gmail" ? "Searched older mail in Gmail"
+    : result.source === "microsoft" ? "Searched older mail in Outlook"
     : result.mailboxes?.length ? `Searched older mail in ${result.mailboxes.map((mailbox) => mailboxes[mailbox]).join(" and ")}`
     : "Searched older mail over IMAP";
   const local = { "account:": "Account", "is:pinned": "Pinned", "body:": "Excluded body", "has:attachment": "Attachment", "filename:": "File name" } as const;

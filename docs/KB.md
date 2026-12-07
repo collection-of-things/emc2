@@ -1773,13 +1773,45 @@ metadata (`MailSummary.attachments`) without fetching full mail or files; mail
 without that metadata matches neither a term nor its exclusion. Gmail receives
 both operators; IMAP has no attachment SEARCH key, so they are reported as
 applied after import. An attachment-only IMAP query shows a hint in place of
-the Search older mail button, and the server refuses it before connecting. The
+the Search older mail button, and the server refuses it before connecting.
+Outlook can fetch recent provider matches for attachment-only queries and
+applies the attachment terms on this device. The
 result's optional `dates` spans every examined match whose date is known;
 IMAP mail without a `Date` header takes the server's received date. A match
 over the raw size limit is imported from its headers and attachment names, as
 sync does, instead of failing the search.
 See [ADR 0081](adr/0081-provider-search-beyond-cache.md) and
 [ADR 0205](adr/0205-attachment-search-and-history-coverage.md).
+
+The results header offers this action independently of the syntax disclosure.
+Picking a provider account does not narrow cached results. The header shows
+possible provider scope and the cap before searching, then the account and
+folders actually searched, the cap, and terms applied after import.
+For device-only queries such as `is:pinned`, the header asks for a term the
+provider can match instead of offering a request.
+
+Open **History import** from Sent or All cached, or go to Settings → Accounts.
+Each account shows Sent and Archive (All Mail on Gmail IMAP), the imported
+count, and any unavailable-folder or failure explanation. If a raw message
+or provider response exceeds the size limit, the import continues and counts
+the skipped read separately from cached mail. Settings reports completion
+with omissions when any reads were skipped. Start, stop, or
+resume one folder without leaving the current Inbox sync blocked. Resumable
+history import is unavailable for Outlook and Microsoft 365; their existing
+Fetch Sent and older-mail search still work.
+`/api/accounts/:id/history-import` exposes status and the three actions. Each
+bounded read-only page commits mail, eligible attachment bytes and the encrypted
+checkpoint together. The service resumes running jobs after restart; explicit
+stops persist. For IMAP, Sent history shares mailbox-qualified IDs with Fetch
+Sent and can deduplicate against another Sent record. An Inbox or All Mail
+Message-ID match does not replace a read from the Sent folder. Archive and
+All Mail still skip Message-IDs already cached for the account.
+Provider retrieval does not hold the Inbox sync queue. A changed
+IMAP path or UIDVALIDITY prevents continuation from an old cursor. The
+separate bounded Sent evidence refresh remains available. Desktop batches
+progress into the existing mail-changed event; the browser refreshes while
+server status reports a running import, even after leaving Settings. Imports
+do not generate Inbox arrival notifications. See [ADR 0211](adr/0211-resumable-mail-history.md).
 
 `src/dialogs/CommandPalette.tsx` consumes existing action callbacks from App. The modal uses the shared Dialog focus trap; the underlying frame is inert. The updater closes the palette before installation. The fixed Command/Control+K binding and list Up/Down behavior leave saved j/k preferences intact. Commands carry a typed id, a group (selected-email actions or navigation) and optional aliases; exact label matches rank first, then alias matches, then substrings. Disabled commands show their reason beside the label and announce it through `aria-description`; selected-email actions stay listed, disabled, with Select an email first when no mail is selected. The Commands button and entry shortcuts show the platform's real modifier through `commandModifier()`/`commandsChord()` in `src/interaction.ts`.
 

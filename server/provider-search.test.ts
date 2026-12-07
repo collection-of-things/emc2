@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ImapFlow } from "imapflow";
 import { google, type gmail_v1 } from "./google-api.js";
+import { rawMailLimit } from "./mime-limits.js";
 import { providerSearchPlan } from "../shared/mail-search.js";
 import type { Mail } from "../shared/types.js";
 
@@ -14,9 +15,107 @@ process.env.MAIL_DATA_DIR = directory;
 process.env.MAIL_DATA_KEY = Buffer.alloc(32, 59).toString("base64");
 const { get, put, searchMail } = await import("./store.js");
 const { searchProviderMail } = await import("./provider-search.js");
-const { microsoftSearchQuery } = await import("./providers.js");
+const { microsoftSearchQuery, fetchHistoryPage } = await import("./providers.js");
 
 const full = 'invoice "due soon" -draft from:alice@example.test to:bob subject:"q3 plan" body:total is:unread before:2026-01-02 -after:2025-12-01 account:a -is:pinned';
+
+test("Gmail history uses read-only bounded Sent and Archive queries and replays expired pages", async (t) => {
+  const a = { id: "history-gmail", email: "history@example.test", provider: "gmail" as const, credentials: { refreshToken: "synthetic" } };
+  const lists: gmail_v1.Params$Resource$Users$Messages$List[] = [];
+  const reads: string[] = [];
+  t.mock.method(google, "gmail", () => ({ users: { messages: {
+    list: async (params: gmail_v1.Params$Resource$Users$Messages$List) => {
+      lists.push(params);
+      if (params.pageToken === "expired") throw { response: { status: 400, data: { error: { message: "Invalid page token" } } } };
+      return { data: { messages: [{ id: "g1" }, { id: "g2" }], nextPageToken: "next" } };
+    },
+    get: async ({ id, format }: gmail_v1.Params$Resource$Users$Messages$Get) => {
+      assert.equal(format, "raw");
+      reads.push(id!);
+      return { data: { id, labelIds: ["SENT"], raw: Buffer.from("Subject: History\r\n\r\nSynthetic mail").toString("base64url") } };
+    },
+  } } }), {});
+  const signal = new AbortController().signal;
+  const sent = await fetchHistoryPage(a, "sent", undefined, signal, () => false);
+  assert.deepEqual(lists[0].labelIds, ["SENT"]);
+  assert.equal(lists[0].maxResults, 10);
+  assert.deepEqual(sent.messages.map(mail => mail.id), ["history-gmail:g1", "history-gmail:g2"]);
+  reads.length = 0;
+  const archive = await fetchHistoryPage(a, "archive", { kind: "gmail", token: "expired" }, signal, id => id.endsWith(":g1"));
+  assert.deepEqual(lists.slice(1).map(item => [item.q, item.pageToken]), [["in:archive", "expired"], ["in:archive", undefined]]);
+  assert.deepEqual(reads, ["g2"]);
+  assert.deepEqual(archive.next, { kind: "gmail", token: "next", rejectedToken: "expired" });
+});
+
+test("IMAP history pages through sparse UIDs with read-only body retrieval", async (t) => {
+  const a = { id: "history-imap", email: "history@example.test", provider: "gmail-imap" as const, credentials: { imapHost: "imap.example.test" } };
+  const uids = Array.from({ length: 10005 }, (_, index) => 1000 * (index + 1));
+  let folders = [{ path: "All", flags: new Set(["\\All"]) }];
+  let uidValidity = 9n;
+  let exists = uids.length;
+  let oversizedUid: number | undefined;
+  t.mock.method(ImapFlow.prototype, "connect", async function (this: ImapFlow) { this.usable = true; });
+  t.mock.method(ImapFlow.prototype, "logout", async () => {});
+  t.mock.method(ImapFlow.prototype, "list", async () => folders);
+  t.mock.method(ImapFlow.prototype, "getMailboxLock", async function (this: ImapFlow, name: string, options: unknown) {
+    assert.equal(name, "All");
+    assert.deepEqual(options, { readOnly: true });
+    this.mailbox = { path: name, delimiter: "/", flags: new Set(), exists, uidValidity, uidNext: uids.at(-1)! + 1 };
+    return { release() {} };
+  });
+  t.mock.method(ImapFlow.prototype, "fetchOne", async (sequence: string) => ({ uid: uids[Number(sequence) - 1] }));
+  t.mock.method(ImapFlow.prototype, "fetch", async function* (range: string, query: { envelope?: boolean; source?: unknown }, options?: { uid?: boolean }) {
+    if (query.envelope) {
+      const [first, last] = range.split(":").map(Number);
+      assert.ok(last - first < 10);
+      for (const uid of uids.slice(first - 1, last)) yield { uid, envelope: { messageId: `<${uid}@example.test>` } };
+    } else {
+      assert.equal(options?.uid, true);
+      assert.ok(query.source);
+      for (const uid of range.split(",").map(Number)) yield { uid, flags: new Set(["\\Seen"]), source: uid === oversizedUid
+        ? Buffer.alloc(rawMailLimit + 1) : Buffer.from(`Message-ID: <${uid}@example.test>\r\nSubject: History\r\n\r\nSynthetic mail`) };
+    }
+  });
+  for (const method of ["messageFlagsAdd", "messageFlagsRemove", "messageFlagsSet", "messageMove", "messageDelete"] as const)
+    t.mock.method(ImapFlow.prototype, method, async () => assert.fail("history import cannot mutate provider mail"));
+  const signal = new AbortController().signal;
+  const first = await fetchHistoryPage(a, "archive", undefined, signal, (_id, messageId) => messageId === `<${uids.at(-1)}@example.test>`);
+  assert.deepEqual(first.messages.map(mail => mail.mailbox?.uid), uids.slice(-10, -1));
+  assert.deepEqual(first.next, { kind: "imap", path: "All", uidValidity: "9", throughUid: uids.at(-10)! - 1 });
+  assert.equal(first.messages[0].id, `history-imap:mailbox:${Buffer.from("All").toString("base64url")}:9:${uids.at(-10)}`);
+  oversizedUid = uids.at(-20);
+  const second = await fetchHistoryPage(a, "archive", first.next, signal, () => false);
+  assert.equal(second.examined, 10);
+  assert.equal(second.skippedOversized, 1);
+  assert.deepEqual(second.messages.map(mail => mail.mailbox?.uid), uids.slice(-19, -10));
+  assert.ok(second.next);
+  const last = await fetchHistoryPage(a, "archive", { ...first.next!, kind: "imap", path: "All", uidValidity: "9", throughUid: 5000 }, signal, () => false);
+  assert.deepEqual(last.messages.map(mail => mail.mailbox?.uid), uids.slice(0, 5));
+  assert.equal(last.next, undefined);
+  uidValidity = 10n;
+  await assert.rejects(fetchHistoryPage(a, "archive", first.next, signal, () => false), /All Mail mailbox identity changed/);
+  exists = 0;
+  assert.deepEqual(await fetchHistoryPage(a, "archive", undefined, signal, () => false), { messages: [], examined: 0 });
+  folders = [];
+  await assert.rejects(fetchHistoryPage(a, "archive", undefined, signal, () => false), /unique selectable All Mail folder is unavailable/);
+});
+
+test("Gmail history skips raw and HTTP size limits without losing the rest of the page", async (t) => {
+  const a = { id: "large-gmail", email: "history@example.test", provider: "gmail" as const, credentials: { refreshToken: "synthetic" } };
+  t.mock.method(google, "gmail", () => ({ users: { messages: {
+    list: async () => ({ data: { messages: [{ id: "raw-limit" }, { id: "http-limit" }, { id: "ordinary" }], nextPageToken: "next" } }),
+    get: async ({ id }: gmail_v1.Params$Resource$Users$Messages$Get) => {
+      if (id === "http-limit") throw new Error("Response's `Content-Length` is over the limit.");
+      return { data: { id, labelIds: ["SENT"], raw: id === "raw-limit"
+        ? Buffer.alloc(rawMailLimit + 1).toString("base64url") : Buffer.from("Subject: History\r\n\r\nOrdinary mail").toString("base64url") } };
+    },
+  } } }), {});
+  const page = await fetchHistoryPage(a, "sent", undefined, new AbortController().signal, () => false);
+  assert.equal(page.examined, 3);
+  assert.equal(page.skippedOversized, 2);
+  assert.deepEqual(page.messages.map(mail => mail.remoteId), ["ordinary"]);
+  assert.equal(page.next?.kind === "gmail" && page.next.token, "next");
+});
 
 test("provider search plan maps cached-search syntax and names device-only operators", () => {
   assert.deepEqual(providerSearchPlan(full), {

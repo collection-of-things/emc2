@@ -36,6 +36,8 @@ export function reuseMailState<T extends State>(current: T, incoming: T & Partia
       current.replyReminderPreferences?.time === incoming.replyReminderPreferences.time &&
       current.replyReminderPreferences?.weekdaysOnly === incoming.replyReminderPreferences.weekdaysOnly
         ? current.replyReminderPreferences : incoming.replyReminderPreferences } : {}),
+    ...(incoming.historyImports ? { historyImports:
+      reuseRecords(current.historyImports ?? [], incoming.historyImports, item => `${item.accountId}:${item.folder}`) } : {}),
     accounts: reuseRecords(current.accounts, incoming.accounts, (account) => account.id),
     messages,
     labels: reuseRecords(current.labels, incoming.labels, (label) => `${label.accountId}:${label.id}`),

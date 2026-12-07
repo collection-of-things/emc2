@@ -3,7 +3,7 @@ import { ArrowRight } from "../ui/icons";
 const skeletonRows = Array.from({ length: 8 }, (_, index) => index);
 
 /** What an empty mail list says: loading, no accounts, no matches or nothing in this view. */
-export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName, syncing, searchPending = false, includesDrafts = false, loadError, clearName, onRetry, onConnect, onReset, onSync, onWiden, widenLabel }: {
+export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName, syncing, searching = false, searchPending = false, includesDrafts = false, loadError, clearName, onRetry, onConnect, onReset, onSync, onWiden, widenLabel }: {
   onWiden?: () => void;
   widenLabel?: string;
   loaded: boolean;
@@ -13,6 +13,7 @@ export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName
   body?: string;
   viewName: string;
   syncing: boolean;
+  searching?: boolean;
   searchPending?: boolean;
   includesDrafts?: boolean;
   loadError?: string;
@@ -49,7 +50,7 @@ export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName
       </div>
     );
   }
-  if (hasAccounts && !searchPending && !filtered && clearName) {
+  if (hasAccounts && !searching && !searchPending && !filtered && clearName) {
     return (
       <div className="empty empty-clear">
         <div className="empty-mark" aria-hidden="true"><span className="empty-mark-glyph" /></div>
@@ -63,9 +64,10 @@ export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName
   return (
     <div className="empty" role={searchPending ? "status" : undefined}>
       <p className="empty-title">
-        {!hasAccounts ? "No accounts connected" : searchPending ? "Searching cached mail" : filtered ? includesDrafts ? "No matching mail or saved drafts" : "No matching mail" : title}
+        {!hasAccounts ? "No accounts connected" : searchPending ? "Searching cached mail" : searching ? includesDrafts ? "No matching mail in the cache or saved drafts" : "No matching mail in the cache" : filtered ? "No matching mail" : title}
       </p>
-      {hasAccounts && !searchPending && !filtered && body && <p className="empty-copy">{body}</p>}
+      {hasAccounts && !searchPending && searching && <p className="empty-copy">Older mail may still be available from your provider.</p>}
+      {hasAccounts && !searchPending && !searching && !filtered && body && <p className="empty-copy">{body}</p>}
       {hasAccounts ? null : (
         <button className="link" onClick={onConnect}>
           Connect an account <ArrowRight color="currentColor" size={11} />
@@ -77,7 +79,7 @@ export function ListEmpty({ loaded, hasAccounts, filtered, title, body, viewName
           <button type="button" className="link" onClick={onReset}>Reset filters and sort</button>
         </>
       )}
-      {hasAccounts && !searchPending && !filtered && !clearName && (
+      {hasAccounts && !searchPending && !searching && !filtered && !clearName && (
         <button className="link" disabled={syncing} onClick={onSync}>
           {syncing ? "Syncing" : "Sync now"}
         </button>
