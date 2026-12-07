@@ -579,8 +579,10 @@ derives the OpenCode user directory in the main process and edits only
 `mcp.emc2` through `desktop/opencode.ts` with `jsonc-parser`: it stages private
 files, keeps a private backup and never guesses between two config files. It
 refuses an ambiguous or unsafe location and reports codes only, never a path or
-credential. The renderer enables MCP on the same click through the existing
-settings API. The `copy-opencode-config` clipboard action and the fixed-endpoint
+credential. The replacement prompt is asynchronous so Electron still forwards
+connectivity changes while it is open. The renderer enables MCP on the same
+click through the existing settings API. The `copy-opencode-config` clipboard
+action and the fixed-endpoint
 fragment stay for the Advanced: manual setup fallback: it composes the same
 `emc2` entry for the loopback endpoint the running app verifies, validates the
 credential before writing and keeps the on-screen preview and notices free of
