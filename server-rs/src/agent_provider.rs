@@ -175,14 +175,17 @@ pub fn limit_message(limit: u64) -> String {
     )
 }
 
-pub async fn on_new_mail(store: Arc<Store>, dispatch: &Dispatch, ids: &[String]) {
+pub async fn on_new_mail(
+    store: Arc<Store>,
+    dispatch: &Dispatch,
+    agents: &[String],
+    ids: &[String],
+) {
     if ids.is_empty() {
         return;
     }
-    if let Ok(agents) = store.automation_agents() {
-        for id in agents {
-            automate(&store, dispatch, &id, ids, false).await;
-        }
+    for id in agents {
+        automate(&store, dispatch, id, ids, false).await;
     }
 }
 
