@@ -76,6 +76,14 @@ if (mode === "seed" || mode === "change") {
     }));
     put("mail", "plain", mail("plain", "Plain message", { to, body: "Details for Indigo Lane", html: "<div>".repeat(60),
       images: [{ src: "https://example.org/hero.png", alt: "Private project" }] }));
+  } else if (variant === "native-whitespace") {
+    put("privacyWords", "words", { hidden: ["Private project"], visible: [] });
+    const separators = Array.from({ length: 0x3001 }, (_, code) => String.fromCharCode(code))
+      .filter(char => /\s/u.test(char)).concat("\uFEFF", "\u0085", "+");
+    const phrases = separators.map(char => `Private${char}project`);
+    put("mail", "whitespace", mail("whitespace", phrases.join(" | "), {
+      body: "", html: `<p>${phrases.join(" | ")}</p>`,
+    }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
