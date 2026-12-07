@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { act } from "react";
 import { JSDOM } from "jsdom";
+import { version } from "../package.json";
 import { defaults } from "./interaction";
 import { compileMailSearch } from "./mail-search";
 import { savedViewSchema, type SavedView } from "../shared/saved-views";
@@ -12,6 +13,29 @@ import { inboxTabs } from "../shared/inbox-tabs";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
+
+test("the desktop Rust backup reminder opens the backup panel and stays dismissed across launches", { skip: version !== "0.3.0" }, async () => {
+  const bridge = { workspaceBackup: { save: async () => true, open: async () => null } };
+  const app = await mount(true, undefined, bridge);
+  assert.match(app.container.textContent!, /The next update moves to Rust/);
+  await app.click(app.button("Open backup settings"));
+  assert.equal(app.container.querySelector('[role="dialog"] h2')?.textContent, "Settings");
+  assert.ok(app.button("Export encrypted backup"));
+  await app.click(app.button("Close settings"));
+  await app.click(app.button("Dismiss Rust backup reminder"));
+  assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
+  const saved = Object.entries(app.storage);
+  await app.close();
+
+  const restarted = await mount(true, (_state, storage) => {
+    for (const [key, value] of saved) storage.setItem(key, value);
+  }, bridge);
+  assert.doesNotMatch(restarted.container.textContent!, /The next update moves to Rust/);
+  await restarted.close();
+
+  const browser = await mount(false, undefined, {}, [], 1280);
+  assert.doesNotMatch(browser.container.textContent!, /The next update moves to Rust/);
+});
 
 test("window opacity applies immediately, persists and disables with transparency off", async () => {
   const app = await mount(true, undefined, { platform: "darwin", materials: true });

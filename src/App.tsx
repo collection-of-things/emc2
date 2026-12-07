@@ -76,6 +76,7 @@ import { drawsWindowControls, systemCaption } from "./ui/TrafficLights";
 import { useMedia } from "./ui/useMedia";
 import { useSwipe } from "./ui/useSwipe";
 import { CredentialFallbackNotice } from "./shell/CredentialFallbackNotice";
+import { RustBackupNotice } from "./shell/RustBackupNotice";
 import { Notice, NotificationProvider, ToastStack, useToasts } from "./ui/Toasts";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Image as ImageIcon, ImageOff, SidebarIcon } from "./ui/icons";
 
@@ -1517,7 +1518,9 @@ export function App() {
         data-view={settings ? "settings" : view}
         style={{ "--text-scale": textScale, "--radius-window": window.desktop?.windowRadius === undefined ? undefined : `${window.desktop.windowRadius}px` } as React.CSSProperties}
       >
-        <ToastStack outbox={<OutboxNotices api={api} refreshKey={outboxRefresh} enabled={loaded} onScheduled={() => setScheduledOpen(true)} onMissed={notifyMissedSchedules} blocked={composeBusy || updateInstalling || scheduledOpen || !!compose || settingsModal || workModal} onEdit={openOutboxDraft} onNotice={outboxNotice} onChanged={() => { void reload().catch(() => {}); }} />} toasts={toasts} onDismiss={dismissToast} position={notifications.position} preferences={notifications} onOpen={requestNotificationMail} onUndo={receipt => void undoLocalAction(receipt)} undoDisabled={composeBusy || syncing || toolbarBlocked} undoPending={mailBusy} />
+        <ToastStack outbox={<OutboxNotices api={api} refreshKey={outboxRefresh} enabled={loaded} onScheduled={() => setScheduledOpen(true)} onMissed={notifyMissedSchedules} blocked={composeBusy || updateInstalling || scheduledOpen || !!compose || settingsModal || workModal} onEdit={openOutboxDraft} onNotice={outboxNotice} onChanged={() => { void reload().catch(() => {}); }} />}
+          notice={<RustBackupNotice visible={ready && !navigationBlocked && !palette && !contextMenu} onOpenBackup={() => navigate({ page: "settings", settingsSection: "about" })} />}
+          toasts={toasts} onDismiss={dismissToast} position={notifications.position} preferences={notifications} onOpen={requestNotificationMail} onUndo={receipt => void undoLocalAction(receipt)} undoDisabled={composeBusy || syncing || toolbarBlocked} undoPending={mailBusy} />
         {scheduledOpen && <Dialog title="Scheduled" onClose={() => setScheduledOpen(false)}>
           <p className="dialog-copy">Emc² must be running and online. Sleep, restart and missed offline schedules require review. Unknown outcomes are never retried automatically.</p>
           <OutboxNotices api={api} scheduledOnly enabled={loaded} blocked={composeBusy || updateInstalling}
