@@ -10,6 +10,7 @@ import { savedViewSchema, type SavedView } from "../shared/saved-views";
 import type { Draft, Mail, State } from "../shared/types";
 import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme } from "./themes";
 import { inboxTabs } from "../shared/inbox-tabs";
+import { mailSummary } from "../server/store";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
@@ -1162,15 +1163,82 @@ test("Needs attention opens first and Move to tab takes one email out without ar
   } finally { await app.close(); }
 });
 
+test("the reader explains Inbox placement and opens the one-message correction", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Inbox"));
+    await app.open("a:1");
+    const placement = app.container.querySelector('[aria-label="Inbox placement"]')!;
+    assert.ok(placement.classList.contains("from-to"));
+    assert.equal(placement.querySelector("strong"), null);
+    assert.match(placement.textContent!, /In Primary because it didn’t fit another tab/);
+    const changeTab = app.button("Change tab");
+    assert.ok(changeTab.classList.contains("link"));
+    await app.click(changeTab);
+    const dialog = app.container.querySelector('[role="dialog"][aria-label="Move to tab"]')!;
+    assert.equal(dialog.querySelector('input[type="checkbox"]:checked'), null);
+    assert.match(dialog.textContent!, /Only this email will move/);
+  } finally { await app.close(); }
+});
+
+test("an expanded conversation email explains its own placement without becoming the action target", async () => {
+  const app = await mount(false, state => {
+    const [selected, sibling] = state.messages;
+    Object.assign(selected, { unread: false, threadId: "shared-thread" });
+    Object.assign(sibling, { unread: false, threadId: "shared-thread", category: "other", reason: "Newsletter" });
+  });
+  const request = globalThis.fetch;
+  globalThis.fetch = async (input, options) => String(input) === "/api/messages/a%3A1/conversation"
+    ? Response.json({ accountId: "a", messages: app.state.messages.slice(0, 2), gaps: [] }) : request(input, options);
+  try {
+    await app.click(app.button("Inbox"));
+    await app.open("a:1");
+    const sibling = app.container.querySelector('[data-message-id="a:2"]')!;
+    assert.equal(sibling.querySelector(".message-placement"), null);
+    await app.click(sibling.querySelector<HTMLButtonElement>(".conversation-toggle")!);
+    assert.match(sibling.querySelector(".message-placement")?.textContent ?? "", /In Newsletters because it looks like a newsletter/);
+    assert.equal(sibling.querySelector(".message-placement button"), null, "correction still acts only on the selected email");
+    assert.ok(app.container.querySelector('[data-message-id="a:1"] .message-placement button'));
+  } finally { await app.close(); }
+});
+
+for (const known of [true, false]) test(`a body-matched Sort by type Teach rule explains newsletter placement for a ${known ? "known" : "new"} sender`, async () => {
+  const app = await mount(false, state => {
+    const [newsletter, unmatched, sent] = state.messages;
+    Object.assign(newsletter, { subject: "Weekly newsletter", body: "zephyrmint", preview: "Truncated", category: "other" });
+    Object.assign(unmatched, { subject: "Monthly newsletter", body: "Ordinary update", category: "other" });
+    Object.assign(sent, { accountId: newsletter.accountId, to: known ? newsletter.address : "someone-else@example.test", direction: "sent" });
+    state.rules = [{ id: "user", sender: newsletter.address, accountId: newsletter.accountId, instruction: "Ana newsletter body match", category: "other", relevance: 2,
+      condition: { field: "body", contains: "zephyrmint" } }];
+    for (const mail of [newsletter, unmatched]) {
+      Object.assign(mail, mailSummary(mail, state.rules));
+      Reflect.deleteProperty(mail, "body");
+    }
+  });
+  try {
+    await app.click(app.button("Inbox"));
+    const rows = [...app.container.querySelectorAll(".row")].map(row => row.id);
+    assert.equal(rows.includes("mail-a:2"), known, "only correspondent protection keeps the unmatched newsletter in Primary");
+    assert.ok(!rows.includes("mail-a:1"), "the body-matched newsletter is not in Primary");
+    await app.click(app.button("Newsletters"));
+    await app.open("a:1");
+    assert.match(app.container.querySelector('[aria-label="Inbox placement"]')!.textContent!, known
+      ? /In Newsletters because of your Teach rule “Ana newsletter body match”/
+      : /In Newsletters because it looks like a newsletter/);
+  } finally { await app.close(); }
+});
+
 test("Auto Labels require a fresh preview and open their matched mail from Settings", async () => {
   const app = await mount();
   const request = globalThis.fetch;
   let previews = 0;
   globalThis.fetch = async (input, options) => {
     if (String(input) === "/api/auto-labels/preview") {
-      const { definition } = JSON.parse(String(options?.body));
+      const { definition, bulk } = JSON.parse(String(options?.body));
       assert.equal(definition.accountId, "a");
       assert.deepEqual(definition.match, { kind: "filter", query: "subject:alpha" });
+      if (bulk) return Response.json({ token: "bulk", examined: 3, matches: [{ id: "a:1", subject: "Alpha" }, { id: "a:2", subject: "Beta" }],
+        changes: [{ id: "a:2", subject: "Beta", date: new Date(2020, 0, 14, 13, 45).getTime() }] });
       return Response.json({ token: `preview-${++previews}`, examined: 3, matches: [{ id: "a:1", subject: "Alpha" }] });
     }
     if (String(input) === "/api/auto-labels") {
@@ -1199,9 +1267,55 @@ test("Auto Labels require a fresh preview and open their matched mail from Setti
     await app.click(app.button("Preview matches"));
     await app.click(editor.querySelector<HTMLInputElement>('input[type="checkbox"]')!);
     await app.click(app.button("Save Auto Label"));
+    const more = app.button("More actions for Alpha match");
+    const row = more.closest(".rule-row")!;
+    assert.deepEqual([...row.querySelectorAll("button")], [app.button("View mail"), more]);
+    await app.click(more);
+    const menu = app.container.querySelector('[role="menu"][aria-label="Actions for Alpha match"]')!;
+    assert.deepEqual([...menu.querySelectorAll('[role="menuitem"]')].map(item => item.textContent),
+      ["Edit", "Pause", "Move up", "Move down", "Preview cached mail", "Remove"]);
+    assert.equal(menu.querySelector<HTMLButtonElement>("button:nth-child(3)")!.disabled, true);
+    assert.equal(menu.querySelector<HTMLButtonElement>("button:nth-child(4)")!.disabled, true);
+    await act(async () => app.window.document.activeElement!.dispatchEvent(
+      new app.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(more.getAttribute("aria-expanded"), "false");
+    assert.equal(app.window.document.activeElement, more);
+    await app.click(more);
+    await app.click(app.button("Preview cached mail"));
+    const bulk = app.container.querySelector('[aria-labelledby="cached-mail-preview-heading"]')!;
+    assert.match(bulk.querySelector(".note")!.textContent!, /Checked 3 of up to 10/);
+    const affected = bulk.querySelectorAll(".settings-group .rule-row");
+    assert.equal(affected.length, 1);
+    assert.equal(affected[0].querySelector("p")!.textContent, "Beta");
+    const date = new Date(2020, 0, 14, 13, 45);
+    assert.equal(affected[0].querySelector("time")!.dateTime, date.toISOString());
+    assert.equal(affected[0].querySelector("time")!.textContent, date.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+    await app.click(app.button("Cancel preview"));
     await app.click(app.button("View mail"));
     assert.equal(app.container.querySelector(".settings"), null);
     assert.deepEqual([...app.container.querySelectorAll(".row")].map(row => row.id), ["mail-a:1"]);
+    await app.open("a:1");
+    assert.match(app.container.querySelector(".reader-labels .row-label")!.textContent!, /Alpha match/);
+    assert.ok(app.button("Remove Alpha match from this email").classList.contains("icon"));
+  } finally { await app.close(); }
+});
+
+test("Auto Label runs show the reader's local date format and a button for undo", async () => {
+  const at = new Date();
+  at.setHours(13, 45, 37, 0);
+  const app = await mount(false, state => {
+    state.autoLabelRuns = [{ id: "run", labelId: "removed", accountId: "a", count: 2, at: +at }];
+  });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Sorting and Teach"));
+    const group = app.container.querySelector('[aria-labelledby="auto-label-runs-heading"].settings-group')!;
+    assert.equal(group.previousElementSibling?.textContent, "Recent runs");
+    const row = group.querySelector(".rule-row")!;
+    const time = row.querySelector("time")!;
+    assert.equal(time.dateTime, at.toISOString());
+    assert.equal(time.textContent, at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }));
+    assert.ok(app.button("Undo run").classList.contains("button"));
   } finally { await app.close(); }
 });
 

@@ -130,6 +130,18 @@ Choose **Label only** to keep normal sorting, or pick a tab. Your manual moves
 and sender rules take precedence. Automatic routing respects the protections
 for known correspondents and security notices.
 
+In an opened email, **Inbox placement** explains the current tab. **Correct
+placement** moves just that email unless you also choose to teach a rule for
+future mail from the sender. **Remove from this email** removes an Auto Label
+without changing the rule or other messages.
+
+In **Sorting and Teach**, use **Move up** or **Move down** to choose which
+matching rule routes first for that account. **Pause** stops future matches
+and keeps existing labels. Use **Except when** to exclude matches using a
+search filter. **Preview cached mail** shows exactly which of the recent Inbox
+emails would receive the label. After applying, use **Undo run** in **Recent
+runs** to remove the labels added by that run.
+
 Choose **View mail** next to a label or find it in **Filters**. The labels are
 stored in Emc² and apply across supported mail providers.
 

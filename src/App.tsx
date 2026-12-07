@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { correspondents, inboxTab, inboxTabs, protectCorrespondent, type InboxTab } from "../shared/inbox-tabs";
+import { correspondents, inboxDecision, inboxTabs, isCorrespondent, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
 import type { Commitment, SentCoverage } from "../shared/workspace";
 import type { Draft, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../shared/mail-features";
@@ -704,10 +704,20 @@ export function App() {
   const isSnoozed = (m: Mail) =>
     m.snoozedUntil !== null && m.snoozedUntil > now;
   const known = useMemo(() => correspondents(state.messages), [state.messages]);
-  const sortedTab = (mail: Mail) => protectCorrespondent("inboxTab" in mail ? mail.inboxTab : inboxTab(mail, state.rules), mail, known, state.rules);
-  const tabs = useMemo(() => new Map(state.messages.map((mail) => [mail.id, sortedTab(mail)])),
+  const decisionFor = (mail: Mail): InboxDecision => {
+    const summaryDecision = "inboxDecision" in mail ? mail.inboxDecision : undefined;
+    const decision = summaryDecision ?? inboxDecision(mail, state.rules);
+    const teachId = decision.matchedUserTeachId;
+    const tab = protectCorrespondent("inboxTab" in mail ? mail.inboxTab : decision.tab, mail, known, state.rules, !!teachId);
+    if (teachId && tab !== "primary" && mail.direction !== "sent" && isCorrespondent(known, mail)) {
+      return { tab, source: "teach", detail: teachId };
+    }
+    return tab === decision.tab ? decision : { tab, source: tab === "primary" ? "correspondent" : "pattern" };
+  };
+  const decisions = useMemo(() => new Map(state.messages.map((mail) => [mail.id, decisionFor(mail)])),
     [state.messages, state.rules, known]);
-  const tabOf = (mail: Mail) => tabs.get(mail.id) ?? sortedTab(mail);
+  const inboxPlacement = (mail: Mail) => decisions.get(mail.id) ?? decisionFor(mail);
+  const tabOf = (mail: Mail) => inboxPlacement(mail).tab;
   const search = useMailSearch(query, state.accounts, state.messages, api, state.draftToken);
   const searchAccount = accountFilter === "all" ? undefined : state.accounts.find((a) => a.id === accountFilter);
   const showSearchDrafts = !!query.trim() && (view === "all" || view === "drafts") &&
@@ -740,7 +750,7 @@ export function App() {
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
   const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, tabs, search.matches, expiredSnooze]);
+    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
@@ -1400,6 +1410,11 @@ export function App() {
       onReplyHost={setReplyHost}
       paper={paper}
       onLabels={() => setLabelMail(selected)}
+      decisionFor={inboxPlacement}
+      onCorrectPlacement={() => setMoveTabMail(selected)}
+      onRemoveAutoLabel={labelId => void performMail(selected, () => api(
+        `/messages/${encodeURIComponent(selected.id)}/auto-label-exception`, "POST",
+        { accountId: selected.accountId, labelId }), "Auto Label removed from this email.")}
       onUnsnooze={() => void changeMessage(selected, "unsnooze")}
       onUnhandle={() => void changeMessage(selected, "unhandle")}
       onChangeTime={(event) => showSnooze(selected, event)}

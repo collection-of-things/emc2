@@ -1,5 +1,6 @@
 import { useContext, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { Draft, GmailLabel, RendererMail as Mail, Provider, RendererState as State } from "../../shared/types";
+import type { InboxDecision } from "../../shared/inbox-tabs";
 import type { Api } from "../api";
 import { customLabels } from "../mail-ui";
 import { Address, MailPrivacy, PrivacyContext, Redact } from "../ui/Privacy";
@@ -10,32 +11,53 @@ import { InvitationPanel } from "../work/InvitationActions";
 import { ReaderContent } from "./MessageContent";
 import { mailBodyKey, useMailBody } from "../mail-body";
 import { UnsubscribeAction } from "./UnsubscribeAction";
-import { More, Reply, Star } from "../ui/icons";
+import { Close, More, Reply, Star } from "../ui/icons";
+import { readerDate, tabName } from "./format";
 
-// Today's mail shows its time, this year's its day and time, older mail the full date.
-function readerDate(date: number) {
-  const value = new Date(date);
-  const now = new Date();
-  const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  if (value.toDateString() === now.toDateString()) return value.toLocaleTimeString(undefined, time);
-  return value.toLocaleString(undefined, {
-    month: "short", day: "numeric", ...(value.getFullYear() === now.getFullYear() ? time : { year: "numeric" }),
-  });
+function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
+  const placement = `In ${tabName(decision.tab)}`;
+  switch (decision.source) {
+    case "manual": return `${placement} because you moved this email`;
+    case "teach": return teachRule ? `${placement} because of your Teach rule “${teachRule}”` : `${placement} because of a Teach rule`;
+    case "correspondent": return `${placement} because you’ve written to this sender`;
+    case "protected": return `${placement} so you don’t miss a reply or an important alert`;
+    case "auto-label": return autoLabel ? `${placement} because of your Auto Label “${autoLabel}”` : `${placement} because of an Auto Label`;
+    case "gmail": return `${placement} because of how Gmail categorized this email`;
+    case "sorting":
+      switch (decision.detail) {
+        case "Security alert": return `${placement} because it looks like a security alert`;
+        case "Needs a reply": return `${placement} because it looks like it needs a reply`;
+        case "Action needed": return `${placement} because it looks like it needs your attention`;
+        case "Scheduling": return `${placement} because it looks like scheduling mail`;
+        case "Newsletter or promotion": return `${placement} because it looks like a newsletter or promotion`;
+      }
+      break;
+    case "default": return `${placement} because it didn’t fit another tab`;
+  }
+  const type = {
+    primary: "a personal email", social: "a social notification", promotions: "a promotion",
+    newsletters: "a newsletter", transactions: "a transaction", updates: "an automated alert",
+  }[decision.tab];
+  return `${placement} because it looks like ${type}`;
 }
 
 /**
  * An opened email: subject, then one sender line with the recipient beneath
  * and the date at the right, Gmail labels, and the body with its image consent.
  */
-function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, fromMeta, paper }: {
+function SingleReader({ mail, provider, labels, busy, isMutationPending, api, onLabels, decision, onCorrectPlacement, onRemoveAutoLabel, onMenu, onMenuKey, onOpen, onChanged, onReply, onReplyAll, onForward, onPin, replyHostId, onReplyHost, onOpenDraft, onUnsnooze, onUnhandle, onChangeTime, onReviewingUnsubscribe, state, actionTarget = true, fromMeta, paper }: {
   mail: Mail;
   state?: State;
+  actionTarget?: boolean;
   provider?: Provider;
   labels: GmailLabel[];
   busy: boolean;
   isMutationPending?: (mail: Mail) => boolean;
   api: Api;
   onLabels: () => void;
+  decision?: InboxDecision;
+  onCorrectPlacement?: () => void;
+  onRemoveAutoLabel?: (labelId: string) => void;
   onOpen?: (mail: Mail) => void;
   onChanged?: () => Promise<unknown>;
   onReply?: () => void;
@@ -62,6 +84,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
   const { on: privacy } = useContext(PrivacyContext);
   const autoLabels = (state?.autoLabels ?? []).flatMap((label, index) => mail.autoLabels?.some(match => match.id === label.id)
     ? [{ id: label.id, name: privacy ? `Auto Label ${index + 1}` : label.name }] : []);
+  const canCorrect = !mail.archived && !mail.handled && mail.direction !== "sent" && !(mail.snoozedUntil && mail.snoozedUntil > Date.now());
   const content = useMailBody(mail, api);
   const hydrated = content.mail;
   return (
@@ -88,6 +111,11 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
             <button type="button" className="icon" aria-label="More email actions" title="More" disabled={busy} onClick={(event) => onMenu(event, mail)}><More size={18} color="currentColor" /></button>
           </span>}
         </div>
+        {decision && !mail.archived && mail.direction !== "sent" && <div className="message-placement from-to" role="group" aria-label="Inbox placement">
+          <span><Redact text={placementReason(decision, autoLabels.find(label => label.id === decision.detail)?.name,
+            privacy ? undefined : state?.rules.find(rule => rule.id === decision.detail)?.instruction)} /></span>
+          {canCorrect && onCorrectPlacement && <button type="button" className="link" disabled={mutationBusy} onClick={onCorrectPlacement}>Change tab</button>}
+        </div>}
         {mail.handled && <p className="message-return">
           Handled {mail.handled.by === "agent" ? <>by <Redact text={mail.handled.agentName || "an assistant"} /></> : mail.handled.by === "autopilot" ? "by Inbox autopilot" : "by you"} <time dateTime={new Date(mail.handled.at).toISOString()}>{new Date(mail.handled.at).toLocaleString()}</time>
           {mail.handled.reason && <>: <Redact text={mail.handled.reason} /></>}
@@ -105,10 +133,14 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
           loadImages={(id) => api(`/messages/${encodeURIComponent(id)}/images`, "POST")} />}
         <footer className="reader-secondary-tools">
         {hydrated && <UnsubscribeAction key={`unsubscribe:${mailBodyKey(mail)}`} mail={hydrated} api={api} busy={mutationBusy} onOpenDraft={onOpenDraft} onReviewing={onReviewingUnsubscribe} />}
-        {state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
+        {actionTarget && state && onOpenDraft && <OfferTimes key={`offers:${mail.id}`} mail={mail} state={state} api={api} onOpenDraft={onOpenDraft} />}
         {autoLabels.length > 0 && <div className="message-labels">
           <span className="reader-labels" aria-label="Auto Labels">
-            {autoLabels.map(label => <span className="reader-label" key={label.id}>{label.name}</span>)}
+            {autoLabels.map(label => <span className="row-label reader-auto-label" key={label.id}>
+              <Redact text={label.name} />
+              {canCorrect && onRemoveAutoLabel && <button type="button" className="icon" aria-label={`Remove ${label.name} from this email`}
+                title="Remove from this email" disabled={mutationBusy} onClick={() => onRemoveAutoLabel(label.id)}><Close size={14} /></button>}
+            </span>)}
           </span>
         </div>}
         {provider === "gmail" && (
@@ -141,8 +173,10 @@ function ReplyAllGlyph() {
 }
 
 // Only the selected message receives callbacks that close over the App action target.
-export function Reader(props: Parameters<typeof SingleReader>[0]) {
-  if (!props.onOpen || !props.onChanged) return <SingleReader {...props} />;
+export function Reader({ decisionFor, ...props }: Omit<Parameters<typeof SingleReader>[0], "actionTarget" | "decision"> & {
+  decisionFor?: (mail: Mail) => InboxDecision;
+}) {
+  if (!props.onOpen || !props.onChanged) return <SingleReader {...props} decision={decisionFor?.(props.mail)} />;
   return <ConversationReader key={JSON.stringify([props.mail.accountId, props.mail.id])}
     mail={props.mail} gmail={props.provider === "gmail"} api={props.api} busy={props.busy}
     onChanged={props.onChanged} onSelect={props.onOpen} onMenu={props.onMenu} onMenuKey={props.onMenuKey}
@@ -155,7 +189,10 @@ export function Reader(props: Parameters<typeof SingleReader>[0]) {
       onUnsnooze={mail.id === props.mail.id ? props.onUnsnooze : undefined}
       onUnhandle={mail.id === props.mail.id ? props.onUnhandle : undefined}
       onChangeTime={mail.id === props.mail.id ? props.onChangeTime : undefined}
-      state={mail.id === props.mail.id ? props.state : undefined}
+      actionTarget={mail.id === props.mail.id}
+      decision={decisionFor?.(mail)}
+      onCorrectPlacement={mail.id === props.mail.id ? props.onCorrectPlacement : undefined}
+      onRemoveAutoLabel={mail.id === props.mail.id ? props.onRemoveAutoLabel : undefined}
       fromMeta={fromMeta} />} />;
 }
 

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { AutoLabel, AutoLabelDefinition, AutoLabelPreview } from "../shared/auto-labels.js";
+import type { AutoLabel, AutoLabelDefinition, AutoLabelPreview, AutoLabelRun } from "../shared/auto-labels.js";
 import type { Mail } from "../shared/types.js";
 
 test("Inbox moves and Auto Labels stay local, account scoped and correct across sync", async t => {
@@ -15,7 +15,7 @@ test("Inbox moves and Auto Labels stay local, account scoped and correct across 
   const store = await import("./store.js");
   const { providers } = await import("./providers.js");
   const { startServer, syncMail } = await import("./index.js");
-  const { inboxTab } = await import("../shared/inbox-tabs.js");
+  const { correspondents, inboxDecision, inboxTab, protectCorrespondent } = await import("../shared/inbox-tabs.js");
   const server = await startServer(0);
   t.after(async () => {
     delete process.env.TYPESAFE_API_KEY;
@@ -135,4 +135,58 @@ test("Inbox moves and Auto Labels stay local, account scoped and correct across 
   assert.deepEqual(await syncMail(), { errors: [] });
   assert.ok(store.get("mail", hire.id)?.autoLabels?.length);
   assert.equal(store.get("mail", hire.id)?.autoLabelsPending, undefined);
+
+  delete process.env.TYPESAFE_API_KEY;
+  const newsletter = mail("a", "digest", "Weekly newsletter", "digest@example.test");
+  const alert = mail("a", "alert", "Automated deployment alert", "notify@example.test");
+  const newPerson = mail("a", "new-person", "Hello from your new neighbor", "neighbor@example.test");
+  const knownPerson = mail("a", "known-person", "Weekly newsletter", "friend@example.test");
+  const sent = { ...mail("a", "sent", "Hello"), to: knownPerson.address, direction: "sent" as const };
+  for (const value of [newsletter, alert, newPerson, knownPerson, sent]) store.put("mail", value.id, value);
+  const decision = (id: string) => inboxDecision(store.get("mail", id)!, store.all("rule"));
+  assert.deepEqual(decision(newsletter.id), { tab: "newsletters", source: "pattern" });
+  assert.deepEqual(decision(alert.id), { tab: "updates", source: "pattern" });
+  assert.deepEqual(decision(newPerson.id), { tab: "primary", source: "default" });
+  assert.equal(protectCorrespondent(tab(knownPerson.id), knownPerson, correspondents([sent])), "primary");
+  const add = async (value: AutoLabelDefinition, apply = false) => {
+    const response = await save((await preview(value)).token, apply);
+    assert.equal(response.status, 200);
+    return await response.json() as AutoLabel;
+  };
+  const firstRule = await add({ ...definition, name: "Weekly", match: { kind: "filter", query: "subject:weekly" }, tab: "promotions" }, true);
+  const secondRule = await add({ ...definition, name: "Digest", match: { kind: "filter", query: "subject:weekly" }, except: "from:friend@example.test", tab: "updates" });
+  const control = (rule: AutoLabel, action: string, position: number) =>
+    call(`/auto-labels/${rule.id}/control`, "PATCH", { revision: rule.revision, action, position });
+  const bulk = async (label: AutoLabel) => {
+    const { name, tab, accountId, match, except, id, revision } = label;
+    const response = await call("/auto-labels/preview", "POST", { definition: { name, tab, accountId, match, except }, edit: { id, revision }, bulk: true });
+    assert.equal(response.status, 200);
+    return await response.json() as AutoLabelPreview;
+  };
+  const stale = await bulk(secondRule);
+  assert.deepEqual(stale.changes?.map(item => item.id), [newsletter.id]);
+  assert.deepEqual(stale.changes?.[0], { id: newsletter.id, subject: newsletter.subject, date: newsletter.date });
+  assert.equal((await control(secondRule, "up", 2)).status, 200);
+  assert.equal((await save(stale.token)).status, 409);
+  assert.equal((await save((await bulk(secondRule)).token)).status, 200);
+  assert.deepEqual(decision(newsletter.id), { tab: "updates", source: "auto-label", detail: secondRule.id });
+  assert.equal(store.get("mail", other.id)?.autoLabels, undefined);
+  const run = store.all("autoLabelRun").find(item => item.labelId === secondRule.id) as AutoLabelRun;
+  assert.equal(run.count, 1);
+  assert.equal((await call(`/auto-label-runs/${run.id}/undo`, "POST", { accountId: "b" })).status, 409);
+  store.put("mail", newsletter.id, { ...store.get("mail", newsletter.id)!, unread: false });
+  assert.equal((await call(`/auto-label-runs/${run.id}/undo`, "POST", { accountId: "a" })).status, 200);
+  assert.equal(store.get("mail", newsletter.id)?.unread, false);
+  assert.equal(decision(newsletter.id).detail, firstRule.id);
+
+  assert.equal((await call(`/messages/${newsletter.id}/auto-label-exception`, "POST", { accountId: "a", labelId: firstRule.id })).status, 200);
+  assert.equal(tab(newsletter.id), "newsletters");
+  assert.equal((await control(store.get("autoLabel", firstRule.id)!, "pause", 2)).status, 200);
+  const pausedMatch = mail("a", "paused", "Weekly newsletter briefing", "friend@example.test");
+  newMail.set("a", [pausedMatch]);
+  assert.deepEqual(await syncMail(), { errors: [] });
+  assert.equal(store.get("mail", pausedMatch.id)?.autoLabels, undefined, "paused rule and sender exception prevent future matches");
+  assert.deepEqual((await bulk(secondRule)).changes?.map(item => item.id), [newsletter.id]);
+  assert.deepEqual(store.get("mail", newsletter.id)?.autoLabelExceptions, [firstRule.id]);
+  assert.equal(tab(security.id), "primary");
 });

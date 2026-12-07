@@ -11,6 +11,9 @@ export const inboxTabs = [
   { id: "updates", label: "Updates" },
 ] as const;
 export type InboxTab = (typeof inboxTabs)[number]["id"];
+export type InboxDecision = { tab: InboxTab; source: "manual" | "teach" | "correspondent" | "protected" | "auto-label" | "gmail" | "sorting" | "pattern" | "default"; detail?: string; matchedUserTeachId?: string };
+
+type InboxRule = RuleMatch & Pick<Rule, "category">;
 
 type Classified = RuleMail & Pick<Mail, "sender" | "reason" | "labelIds" | "inboxTabOverride" | "autoLabels">;
 
@@ -111,32 +114,42 @@ export function isCorrespondent(known: Map<string, Set<string>>, mail: Pick<Mail
  * like. Only your own Teach rule can move them; assistant rules cannot.
  */
 export function protectCorrespondent(tab: InboxTab, mail: RuleMail & Pick<Mail, "accountId"> & Partial<Pick<Mail, "direction" | "inboxTabOverride">>,
-  known: Map<string, Set<string>>, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
+  known: Map<string, Set<string>>, rules: InboxRule[] = [], matchedUserTeach?: boolean): InboxTab {
   if (tab === "primary" || mail.inboxTabOverride || mail.direction === "sent" || !isCorrespondent(known, { accountId: mail.accountId ?? "", address: mail.address })) return tab;
+  if (matchedUserTeach !== undefined) return matchedUserTeach ? tab : "primary";
   const rule = matchingRule(mail, rules);
   return rule && !rule.agentId ? tab : "primary";
 }
 
-export function inboxTab(mail: Classified, rules: (RuleMatch & Pick<Rule, "category">)[] = []): InboxTab {
-  if (mail.inboxTabOverride) return mail.inboxTabOverride;
-  const address = mail.address.toLowerCase();
+export function inboxDecision(mail: Classified, rules: InboxRule[] = []): InboxDecision {
+  if (mail.inboxTabOverride) return { tab: mail.inboxTabOverride, source: "manual" };
   const rule = matchingRule(mail, rules);
-  if (rule?.tab && inboxTabs.some(tab => tab.id === rule.tab)) return rule.tab;
-  if (rule?.category === "important") return "primary";
+  const decision = classifyInbox(mail, rule);
+  return decision.tab !== "primary" && rule?.id && !rule.agentId ? { ...decision, matchedUserTeachId: rule.id } : decision;
+}
+
+function classifyInbox(mail: Classified, rule?: InboxRule): InboxDecision {
+  const address = mail.address.toLowerCase();
+  if (rule?.tab && inboxTabs.some(tab => tab.id === rule.tab)) return { tab: rule.tab, source: "teach", detail: rule.id };
+  if (rule?.category === "important") return { tab: "primary", source: "teach", detail: rule.id };
   const subject = mail.subject.slice(0, classifyTextLimit);
   const text = `${subject} ${mail.preview}`.slice(0, classifyTextLimit);
-  if (personal.test(subject) || personal.test(text) || passwordNotice(subject) || passwordNotice(text) || codeNearDigits(subject) || codeNearDigits(text)) return "primary";
+  if (personal.test(subject) || personal.test(text) || passwordNotice(subject) || passwordNotice(text) || codeNearDigits(subject) || codeNearDigits(text)) return { tab: "primary", source: "protected" };
   if (!rule) {
-    const routed = mail.autoLabels?.find(label => label.tab)?.tab;
-    if (routed) return routed;
+    const routed = mail.autoLabels?.find(label => label.tab);
+    if (routed?.tab) return { tab: routed.tab, source: "auto-label", detail: routed.id };
   }
-  for (const id of mail.labelIds || []) if (gmailCategories[id]) return gmailCategories[id];
-  if (reasonTabs[mail.reason]) return reasonTabs[mail.reason];
-  if (transactions.test(text)) return "transactions";
-  if (socialSenders.test(address) || social.test(text)) return "social";
-  if (newsletterSenders.test(address) || newsletters.test(subject)) return "newsletters";
-  if (promotions.test(text)) return "promotions";
-  if (automatedSenders.test(address) || updates.test(subject)) return "updates";
-  if (/newsletter or promotion/i.test(mail.reason)) return "newsletters";
-  return "primary";
+  for (const id of mail.labelIds || []) if (Object.hasOwn(gmailCategories, id)) return { tab: gmailCategories[id], source: "gmail", detail: id };
+  if (Object.hasOwn(reasonTabs, mail.reason)) return { tab: reasonTabs[mail.reason], source: "sorting", detail: mail.reason };
+  if (transactions.test(text)) return { tab: "transactions", source: "pattern" };
+  if (socialSenders.test(address) || social.test(text)) return { tab: "social", source: "pattern" };
+  if (newsletterSenders.test(address) || newsletters.test(subject)) return { tab: "newsletters", source: "pattern" };
+  if (promotions.test(text)) return { tab: "promotions", source: "pattern" };
+  if (automatedSenders.test(address) || updates.test(subject)) return { tab: "updates", source: "pattern" };
+  if (/newsletter or promotion/i.test(mail.reason)) return { tab: "newsletters", source: "sorting", detail: "Newsletter or promotion" };
+  return { tab: "primary", source: "default" };
+}
+
+export function inboxTab(mail: Classified, rules: InboxRule[] = []): InboxTab {
+  return inboxDecision(mail, rules).tab;
 }
