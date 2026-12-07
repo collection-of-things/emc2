@@ -229,9 +229,8 @@ The architecture is recorded in [ADR 0079](adr/0079-standalone-android-client.md
 
 ## Source release version
 
-The source package and both lockfile version fields are 0.3.0. The changelog
-section covers changes since v0.2.45 and links to the
-[workspace backup guide](storage-and-backups.md#encrypted-workspace-backups).
+The source package and both lockfile version fields are 0.4.0. The changelog
+section covers the Electron switch to Rust and other changes since v0.3.0.
 The automatic main-push lane chooses the next unused patch above both the
 source version and stable tags. Use the existing manual-tag release path in
 [CONTRIBUTING.md](../CONTRIBUTING.md#ci-and-releases) to publish the exact minor
@@ -2693,7 +2692,7 @@ prepared as a draft, and booked after a fresh conflict check.
 
 Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
 before launching to use the bundled Node rollback with the same profile.
-The one-time 0.3.0 backup reminder appears only with the Node service.
+The one-time backup reminder is limited to 0.3.0 builds using the Node service.
 Electron waits for the child's bind announcement before authenticated
 bootstrap. Electron forwards its online state over the parent pipe, and the
 sidecar blocks new sends while quit holds pending mail for review. The sidecar
