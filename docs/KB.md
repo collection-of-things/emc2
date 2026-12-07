@@ -3593,7 +3593,7 @@ The format, exclusions and merge rules are recorded in
 requires a single-use preview receipt and writes through `store.transaction`.
 Templates/signatures merge within the existing compose record. Uncached flags
 use encrypted `workspaceMailState` records and apply once when the exact mail
-ID is first cached. Account identity hints map typed references to a uniquely
+ID is first cached, including by a Sent evidence import. Account identity hints map typed references to a uniquely
 matching connected email/provider. Pending/executing proposals become unknown
 history; no grants or credentials are imported. Calendar and provider cache
 recovery are outside this format. Reload after import for all views to refresh.

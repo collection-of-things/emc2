@@ -1705,21 +1705,9 @@ impl Store {
                         self.put_record(&db, "attachment", &id, &attachment)?;
                     }
                     let mut mail = incoming.mail;
-                    if !mail_summary::has_matching_rule(&mail, &rules) {
-                        fresh.push(id.clone());
-                    }
+                    fresh.push(id.clone());
                     mail_summary::sort_incoming(&mut mail, &rules);
                     mail["snoozedUntil"] = Value::Null;
-                    if let Some(flags) = get(&self.cipher, &db, "workspaceMailState", &id)?
-                        .filter(|flags| flags["accountId"] == account["id"])
-                    {
-                        for field in ["pinned", "handled", "snoozedUntil"] {
-                            if let Some(value) = flags.get(field) {
-                                mail[field] = value.clone();
-                            }
-                        }
-                        remove_record(&db, "workspaceMailState", &id)?;
-                    }
                     mail
                 }
                 (None, None) => anyhow::bail!("Cached mail changed"),
@@ -2640,6 +2628,21 @@ impl Store {
     }
 
     fn put_record(&self, db: &Connection, kind: &str, id: &str, value: &Value) -> Result<()> {
+        if kind == "mail"
+            && let Some(flags) = get(&self.cipher, db, "workspaceMailState", id)?
+                .filter(|flags| flags["accountId"] == value["accountId"])
+            && get(&self.cipher, db, "mail", id)?.is_none()
+        {
+            let mut mail = value.clone();
+            for field in ["pinned", "handled", "snoozedUntil"] {
+                if let Some(value) = flags.get(field) {
+                    mail[field] = value.clone();
+                }
+            }
+            let ciphertext = encrypt(&self.cipher, &mail)?;
+            put_ciphertext(db, kind, id, &ciphertext)?;
+            return remove_record(db, "workspaceMailState", id);
+        }
         let ciphertext = encrypt(&self.cipher, value)?;
         put_ciphertext(db, kind, id, &ciphertext)
     }
@@ -3135,6 +3138,71 @@ mod tests {
         ffi::{CStr, c_int, c_uint, c_void},
         ptr,
     };
+
+    #[test]
+    fn provider_regression_sent_import_consumes_deferred_workspace_flags() {
+        use crate::providers::Incoming;
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        let id = "synthetic:remote";
+        let flags = json!({"id":id,"accountId":"synthetic","pinned":true,"snoozedUntil":1800000000000_u64,"handled":{"at":1700000000000_u64,"by":"you"}});
+        store
+            .put_record(&db, "workspaceMailState", id, &flags)
+            .unwrap();
+        store.save_sent_evidence(&account, 50, Some((vec![Incoming {
+            mail: json!({"id":id,"accountId":"synthetic","remoteId":"remote","date":1700000000000_u64}),
+            attachments: vec![],
+        }], false))).unwrap();
+        let sent = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        for field in ["pinned", "snoozedUntil", "handled"] {
+            assert_eq!(sent[field], flags[field], "{field}");
+        }
+        assert!(
+            get(&store.cipher, &db, "workspaceMailState", id)
+                .unwrap()
+                .is_none()
+        );
+        let cached = store.cached_provider_mail(&account).unwrap();
+        store
+            .save_provider_batch(&account, vec![("remote".into(), true, None)], &cached)
+            .unwrap();
+        let inbox = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        for field in ["pinned", "snoozedUntil", "handled"] {
+            assert_eq!(inbox[field], flags[field], "{field}");
+        }
+    }
+
+    #[test]
+    fn provider_regression_teach_rule_excludes_classification_but_not_fresh_mail() {
+        use crate::providers::Incoming;
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "rule",
+                "teach",
+                &json!({
+                    "id":"teach","accountId":"synthetic","sender":"sender@example.test",
+                    "category":"important","relevance":2,"instruction":"Teach rule"
+                }),
+            )
+            .unwrap();
+        let id = "synthetic:remote";
+        let fresh = store.save_provider_batch(&account, vec![("remote".into(), true, Some(Incoming {
+            mail: json!({"id":id,"accountId":"synthetic","remoteId":"remote","address":"sender@example.test","subject":"Synthetic"}),
+            attachments: vec![],
+        }))], &Default::default()).unwrap();
+        assert_eq!(fresh, [id]);
+        let saved = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        assert_eq!(saved["reason"], "Teach rule");
+        assert_eq!(saved["unread"], true);
+        assert!(store.decision_mail(&account, id).unwrap().is_none());
+    }
 
     #[test]
     fn provider_refresh_does_not_recreate_deleted_cached_gmail() {

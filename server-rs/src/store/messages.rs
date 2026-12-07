@@ -254,7 +254,7 @@ impl Store {
                         .cloned()
                         .unwrap_or(default);
                 }
-                for field in ["pinned", "labelIds"] {
+                for field in ["pinned", "handled", "labelIds"] {
                     if let Some(value) = old.get(field) {
                         mail[field] = value.clone();
                     }
