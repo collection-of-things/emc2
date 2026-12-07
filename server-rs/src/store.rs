@@ -1078,6 +1078,35 @@ impl Store {
             .collect())
     }
 
+    pub fn hold_due_scheduled_outbox(&self, now: u64) -> Result<()> {
+        let is_due = |entry: &Value| {
+            entry["state"] == "pending"
+                && entry["review"] == false
+                && entry.get("scheduledFor").is_some()
+                && entry["dueAt"].as_u64().is_some_and(|due| due <= now)
+        };
+        {
+            let reader = self.reader()?;
+            if !all(&self.cipher, &reader.db, "outbox")?.iter().any(is_due) {
+                return Ok(());
+            }
+        }
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for mut entry in all(&self.cipher, &db, "outbox")?.into_iter().filter(is_due) {
+            entry["review"] = true.into();
+            entry["updatedAt"] = now.into();
+            self.put_record(
+                &db,
+                "outbox",
+                entry["id"].as_str().context("Invalid outbox ID")?,
+                &entry,
+            )?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
     pub fn begin_submission(&self, id: &str, scheduled: Option<bool>) -> Result<outbox::Outcome> {
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1818,6 +1847,60 @@ mod tests {
         })
         .await
         .unwrap();
+        worker.abort();
+    }
+
+    #[tokio::test]
+    async fn offline_busy_dispatch_holds_only_due_scheduled_mail() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        for (id, due, scheduled) in [
+            ("countdown", now, false),
+            ("scheduled", now, true),
+            ("future", now + 60000, true),
+        ] {
+            let mut record = json!({
+                "id":id, "state":"pending", "review":false, "dueAt":due,
+                "sourceDraftId":id, "sourceRevision":1, "accountId":"synthetic",
+                "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+            });
+            if scheduled {
+                record["scheduledFor"] = due.into();
+            }
+            store.put_record(&db, "outbox", id, &record).unwrap();
+        }
+        let online = Arc::new(AtomicBool::new(false));
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        let state = online.clone();
+        dispatch.online = Some(Arc::new(move || state.load(Ordering::Relaxed)));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let record = |id| get(&store.cipher, &db, "outbox", id).unwrap().unwrap();
+        assert_eq!(record("scheduled")["review"], true);
+        assert_eq!(record("countdown")["review"], false);
+        assert_eq!(record("future")["review"], false);
+        online.store(true, Ordering::Relaxed);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while record("countdown")["state"] != "sent" {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(record("scheduled")["state"], "pending");
+        assert_eq!(record("scheduled")["review"], true);
         worker.abort();
     }
 
