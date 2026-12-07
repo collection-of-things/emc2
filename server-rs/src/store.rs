@@ -2592,7 +2592,12 @@ impl Store {
         Ok(())
     }
 
-    pub fn begin_submission(&self, id: &str, scheduled: Option<bool>) -> Result<outbox::Outcome> {
+    pub fn begin_submission(
+        &self,
+        id: &str,
+        scheduled: Option<bool>,
+        may_start: impl FnOnce() -> bool,
+    ) -> Result<outbox::Outcome> {
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(mut entry) = get(&self.cipher, &db, "outbox", id)? else {
@@ -2627,6 +2632,9 @@ impl Store {
             .to_owned();
         let revision =
             drafts::revision(&entry["sourceRevision"]).context("Invalid source draft revision")?;
+        if !may_start() {
+            return Ok(Err(outbox::PAUSED));
+        }
         entry["state"] = "submitting".into();
         entry["updatedAt"] = now.into();
         self.put_record(&db, "outbox", id, &entry)?;
@@ -3735,10 +3743,24 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                store.begin_submission(entry, None).unwrap().unwrap(),
+                {
+                    assert_eq!(
+                        store.begin_submission(entry, None, || false).unwrap(),
+                        Err(outbox::PAUSED)
+                    );
+                    store
+                        .begin_submission(entry, None, || true)
+                        .unwrap()
+                        .unwrap()
+                },
                 payload
             );
-            assert!(store.begin_submission(entry, None).unwrap().is_err());
+            assert!(
+                store
+                    .begin_submission(entry, None, || true)
+                    .unwrap()
+                    .is_err()
+            );
             assert_eq!(
                 get(&store.cipher, &db, "draft", draft).unwrap().unwrap()["sendUnknown"],
                 true
@@ -3771,7 +3793,12 @@ mod tests {
             let saved = get(&store.cipher, &db, "outbox", entry).unwrap().unwrap();
             assert_eq!(saved["state"], state);
             assert_eq!(saved["review"], true);
-            assert!(store.begin_submission(entry, None).unwrap().is_err());
+            assert!(
+                store
+                    .begin_submission(entry, None, || true)
+                    .unwrap()
+                    .is_err()
+            );
         }
         assert!(get(&store.cipher, &db, "draft", "a").unwrap().is_none());
         assert!(get(&store.cipher, &db, "draft", "b").unwrap().is_some());

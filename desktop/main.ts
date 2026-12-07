@@ -86,7 +86,7 @@ let quitting = false;
 let quitDrainComplete = false;
 let quitDrainRunning = false;
 let quitBackend: {
-  holdPendingOutbox: () => number | Promise<number>;
+  holdPendingOutbox: (quit?: boolean) => number | Promise<number>;
   quiesceMail: (timeout: number) => Promise<void>;
   resumeMail: () => void;
 } | undefined;
@@ -755,12 +755,17 @@ else {
       if (quitDrainRunning) return;
       const backend = quitBackend;
       quitDrainRunning = true;
-      void Promise.resolve().then(() => backend.holdPendingOutbox()).then(async (pending) => {
+      void Promise.resolve().then(() => backend.holdPendingOutbox(true)).then(async (pending) => {
         if (pending && dialog.showMessageBoxSync({
           type: "question", buttons: ["Keep app open", "Quit and keep pending mail"], defaultId: 0, cancelId: 0,
           message: "Pending mail has not been sent.",
           detail: "Quit keeps it encrypted on this device for review next time. Nothing pending will be sent while quitting.",
-        }) !== 1) { quitting = false; quitDrainRunning = false; return; }
+        }) !== 1) {
+          if ("isAlive" in backend) backend.resumeMail();
+          quitting = false;
+          quitDrainRunning = false;
+          return;
+        }
         await backend.quiesceMail(30000);
         quitDrainRunning = false;
         quitDrainComplete = true;

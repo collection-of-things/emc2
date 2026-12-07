@@ -118,7 +118,8 @@ export async function startMailSidecar(
     return {
       close,
       isAlive,
-      holdPendingOutbox: async (): Promise<number> => (await mutation("/api/lifecycle/hold", 5000)).pending,
+      holdPendingOutbox: async (quit = false): Promise<number> =>
+        (await mutation(quit ? "/api/lifecycle/hold?quit=1" : "/api/lifecycle/hold", 5000)).pending,
       quiesceMail: async (timeout: number) => { await mutation("/api/lifecycle/drain", timeout + 2000); },
       resumeMail: () => { void mutation("/api/lifecycle/resume", 5000).catch(() => {
         if (!stopped) console.error("The Rust mail service could not resume.");

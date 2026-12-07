@@ -9,6 +9,42 @@ use tempfile::TempDir;
 const RUST: &str = env!("CARGO_BIN_EXE_emc2-mail-service");
 
 #[test]
+fn quit_hold_blocks_admission_until_resumed() {
+    let fixture = Fixture::new("empty");
+    let service = Service::start(&mut fixture.command(RUST));
+    let desktop = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let bootstrap: Value = serde_json::from_str(&service.request("GET", &desktop).2).unwrap();
+    let authenticated = [
+        desktop[0],
+        desktop[1],
+        ("X-CSRF-Token", bootstrap["csrf"].as_str().unwrap()),
+    ];
+    assert_eq!(
+        service
+            .request_path("POST", "/api/lifecycle/hold?quit=1", &authenticated)
+            .0,
+        200
+    );
+    assert_eq!(
+        service.request_path("POST", "/api/sync", &authenticated).0,
+        503
+    );
+    assert_eq!(
+        service
+            .request_path("POST", "/api/lifecycle/resume", &authenticated)
+            .0,
+        200
+    );
+    assert_eq!(
+        service.request_path("POST", "/api/sync", &authenticated).0,
+        200
+    );
+}
+
+#[test]
 fn desktop_sidecar_opens_a_fresh_profile_and_exits_when_its_parent_pipe_closes() {
     let fixture = Fixture::new("empty");
     let profile = fixture.temp.path().join("fresh");
