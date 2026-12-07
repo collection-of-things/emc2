@@ -15,6 +15,7 @@ unversioned history without treating it as a release record.
 ## Unreleased
 
 - Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile.
+- Release and nightly installers build the Rust mail service with the same pinned Rust version on Linux, macOS, and Windows.
 
 ### Added
 

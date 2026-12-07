@@ -7,6 +7,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
 test("only the budgeted CI, nightly and release workflows remain", () => {
@@ -101,6 +102,33 @@ test("every platform tests and packages with its existing architecture and runne
   assert.match(job("macos-x64"), /NODE_ARCH: x64/);
 });
 
+test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {
+  const manifest = readFileSync(new URL("../server-rs/Cargo.toml", import.meta.url), "utf8");
+  const [, minimum] = manifest.match(/^rust-version = "([\d.]+)"$/m);
+  const releaseSteps = job("linux");
+  const nightlySteps = nightly.split("\n  package:\n")[1].split("\n  publish:\n")[0];
+  for (const [config, steps] of [[workflow, releaseSteps], [nightly, nightlySteps]]) {
+    assert.ok(config.includes(`RUSTUP_TOOLCHAIN: "${minimum}.0"`));
+    const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
+    assert.ok(steps.includes(install));
+    assert.ok(steps.indexOf(install) < steps.indexOf("run: npm run build"));
+    assert.match(steps, /key: cargo-registry-\$\{\{ runner\.os \}\}-\$\{\{ env\.RUST_TARGET \}\}-\$\{\{ env\.RUSTUP_TOOLCHAIN \}\}-\$\{\{ hashFiles\('server-rs\/Cargo\.lock'\) \}\}/);
+  }
+  for (const [name, platform, target] of [
+    ["linux", "linux-x64", "x86_64-unknown-linux-gnu"],
+    ["windows", "windows-x64", "x86_64-pc-windows-msvc"],
+    ["macos-arm64", "macos-arm64", "aarch64-apple-darwin"],
+    ["macos-x64", null, "x86_64-apple-darwin"],
+  ]) {
+    assert.ok(job(name).includes(`RUST_TARGET: ${target}\n`), name);
+    if (platform) {
+      const row = nightlySteps.split(`- platform: ${platform}\n`)[1].split(/\n          - |\n    defaults:/)[0];
+      assert.ok(row.includes(`rust-target: ${target}\n`), platform);
+    }
+  }
+  assert.match(nightlySteps, /RUST_TARGET: \$\{\{ matrix\.rust-target \}\}/);
+});
+
 test("failed workflow or tag checks fail the required Linux job before checkout", () => {
   const linux = job("linux");
   assert.match(linux, /needs: checks\n    if: always\(\) && needs\.checks\.result != 'skipped'/);
@@ -192,7 +220,6 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
 });
 
 test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {
-  const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(nightly, /\non:\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/);
   assert.doesNotMatch(nightly, /\n  (push|pull_request|pull_request_target|workflow_call):/);
   assert.match(nightly, /\npermissions:\n  contents: read\n/);

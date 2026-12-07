@@ -2692,7 +2692,9 @@ before launching to use the bundled Node rollback with the same profile.
 The sidecar serves the renderer and API after authenticated bootstrap and is
 drained before quit and update. A failed Rust startup is not retried in Node.
 Rust desktop builds require Cargo and a toolchain that supports the crate's
-minimum Rust version. Build each installer on its target OS and architecture.
+minimum Rust version. The release and nightly workflows install Rust 1.99.0
+and the installer architecture's target before building. Build each installer
+on its target OS and architecture.
 The Node browser host and GPUI are unchanged. See
 [ADR 0224](adr/0224-rust-mcp-and-desktop-events.md) for Rust MCP and desktop events.
 
