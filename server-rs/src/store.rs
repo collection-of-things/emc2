@@ -3,12 +3,12 @@ use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
@@ -18,6 +18,7 @@ use crate::{mail_summary, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
+    path: PathBuf,
     state: Mutex<Reader>,
     mailbox: Mutex<Connection>,
 }
@@ -112,6 +113,7 @@ impl Store {
         Ok(Self {
             cipher,
             mailbox: Mutex::new(open()?),
+            path,
             state: Mutex::new(Reader {
                 db,
                 data_version,
@@ -124,6 +126,39 @@ impl Store {
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
         Ok(self.read(None, None)?.status)
+    }
+
+    pub fn inbox_autopilot(&self) -> Result<Value> {
+        let reader = self.reader()?;
+        Ok(inbox_autopilot(first(
+            &self.cipher,
+            &reader.db,
+            "inboxAutopilot",
+        )?))
+    }
+
+    pub fn save_inbox_autopilot(&self, value: &Value) -> Result<()> {
+        let ciphertext = encrypt(&self.cipher, value)?;
+        let mut reader = self.reader()?;
+        let mut writer =
+            Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        writer.pragma_update(None, "synchronous", "FULL")?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let reader_before = data_version(&reader.db)?;
+        let writer_before = data_version(&db)?;
+        db.execute(
+            "INSERT OR REPLACE INTO records (kind, id, value) VALUES ('inboxAutopilot', 'settings', ?)",
+            [ciphertext],
+        )?;
+        db.commit()?;
+        // Another connection's commit advances the writer's version, but its own does not.
+        if reader.data_version == reader_before
+            && let Ok(reader_after) = data_version(&reader.db)
+            && data_version(&writer).is_ok_and(|version| version == writer_before)
+        {
+            reader.data_version = reader_after;
+        }
+        Ok(())
     }
 
     pub fn mail_body(&self, id: &str, account: &str, version: &str) -> Result<MailBody> {
@@ -353,6 +388,12 @@ impl Store {
     }
 }
 
+pub fn inbox_autopilot(saved: Option<Value>) -> Value {
+    saved
+        .filter(|value| !value.is_null())
+        .unwrap_or_else(|| json!({"enabled": false, "tabs": ["newsletters", "promotions"]}))
+}
+
 fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -423,6 +464,20 @@ fn decrypt(cipher: &Aes256Gcm, raw: &str) -> Result<Value> {
     Ok(wire_json::decode(&authenticate(cipher, raw)?)?)
 }
 
+fn encrypt(cipher: &Aes256Gcm, value: &Value) -> Result<String> {
+    let mut iv = [0; 12];
+    getrandom::fill(&mut iv).map_err(|_| anyhow!("Cannot generate a mail record nonce"))?;
+    let mut payload = Zeroizing::new(wire_json::encode(value).into_bytes());
+    let tag = cipher
+        .encrypt_in_place_detached(Nonce::from_slice(&iv), b"", &mut payload)
+        .map_err(|_| anyhow!("Cannot encrypt the mail record"))?;
+    let mut wire = Vec::with_capacity(iv.len() + tag.len() + payload.len());
+    wire.extend_from_slice(&iv);
+    wire.extend_from_slice(&tag);
+    wire.extend_from_slice(&payload);
+    Ok(STANDARD.encode(wire))
+}
+
 fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
     let bytes = STANDARD.decode(raw)?;
     ensure!(bytes.len() >= 28, "Invalid encrypted mail record");
@@ -468,6 +523,35 @@ mod tests {
             ));
         }
         0
+    }
+
+    #[test]
+    fn settings_writer_leaves_both_read_connections_read_only() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                   PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let store = Store::open(profile.path(), &[7; 32]).unwrap();
+        let insert = "INSERT INTO records VALUES ('draft', 'synthetic', 'unused by bootstrap')";
+        for reader in [&store.reader().unwrap().db, &*store.mailbox.lock().unwrap()] {
+            let error = reader.execute(insert, []).unwrap_err();
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ReadOnly)
+            );
+        }
+        let before = store.bootstrap().unwrap();
+        db.execute(insert, []).unwrap();
+        let settings = json!({"enabled": true, "tabs": ["social"]});
+        store.save_inbox_autopilot(&settings).unwrap();
+        assert_eq!(store.inbox_autopilot().unwrap(), settings);
+        let after = store.bootstrap().unwrap();
+        assert_eq!(after.draft_count, 1);
+        assert_ne!(after.draft_token, before.draft_token);
     }
 
     #[test]

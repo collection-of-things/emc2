@@ -9,7 +9,7 @@ use url::Url;
 use crate::{
     http::middleware::desktop_session,
     routes,
-    store::{Bootstrap, Store},
+    store::{Bootstrap, Store, inbox_autopilot},
     wire_json,
 };
 
@@ -92,7 +92,7 @@ impl Settings {
             "googleClientId": google_id,
             "jevConfigured": jev_key.is_some_and(|s| !s.is_empty()),
             "jevProvider": provider,
-            "inboxAutopilot": rows.autopilot.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"enabled": false, "tabs": ["newsletters", "promotions"]})),
+            "inboxAutopilot": inbox_autopilot(rows.autopilot),
             "lastSync": rows.last_sync,
             "syncing": false,
         }))

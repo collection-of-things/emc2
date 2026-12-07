@@ -2701,13 +2701,20 @@ an ephemeral port). Supply an existing synthetic `MAIL_DATA_DIR` and a
 per-launch `MAIL_DESKTOP_TOKEN`. Pass the original base64 `MAIL_DATA_KEY` from
 the launcher, or use the original raw `key` only if `key.protected` is absent. It does
 not open protected OS keys itself, create a profile or key, migrate plaintext
-configuration, or sync mail. SQLite opens read-only;
-SQLite may still use WAL shared-memory sidecars.
+configuration, or sync mail. Unless the caller uses a supported settings
+mutation, the service does not change records. SQLite may use WAL
+shared-memory sidecars while reading.
 
 The service also provides `GET /api/csrf` and
 `GET /api/messages/:id/body?accountId=…&contentVersion=…`. The body endpoint
 uses the version in `/api/state` and reads only the matching local encrypted
 record. See [ADR 0216](adr/0216-rust-local-mail-content.md).
+
+`GET /api/inbox-autopilot` reads the setting with the Node defaults.
+`PUT /api/inbox-autopilot` requires the desktop CSRF token and saves just
+that encrypted setting through a separate write connection. The status and
+mailbox connections stay read-only. The route does not run autopilot or sync mail.
+See [ADR 0217](adr/0217-rust-encrypted-inbox-settings.md).
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
