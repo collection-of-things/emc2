@@ -21,8 +21,9 @@ CORS defaults. Enforce the existing desktop Host, Origin, per-launch token,
 and mutation CSRF rules. The service has no provider, OAuth, or mail mutation
 routes.
 
-Require an explicit existing mail directory and the original `MAIL_DATA_KEY`
-or Node's raw 32-byte `key` file. Open SQLite read-only and decrypt the existing
+Require an explicit existing mail directory and the original `MAIL_DATA_KEY`.
+Allow Node's raw 32-byte `key` file only when `key.protected` is absent.
+Open SQLite read-only and decrypt the existing
 base64 AES-256-GCM records without changing the schema, keys, or journal
 policy. Never use a framework-generated key to read mail. Read status from
 encrypted configuration and launch overrides, without importing legacy

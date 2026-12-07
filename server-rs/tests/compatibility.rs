@@ -271,6 +271,34 @@ fn desktop_guards_match_node_errors_and_do_not_grant_cors() {
 }
 
 #[test]
+fn protected_profile_requires_the_handed_off_key() {
+    let fixture = Fixture::new("full");
+    std::fs::write(fixture.profile.join("key"), fixture.key).unwrap();
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let raw = Service::start(fixture.command(RUST).env_remove("MAIL_DATA_KEY"));
+    assert_eq!(raw.request("GET", &headers).0, 200);
+    let protected = fixture.profile.join("key.protected");
+    std::fs::write(&protected, "synthetic protected key").unwrap();
+    let rejected = fixture
+        .command(RUST)
+        .env_remove("MAIL_DATA_KEY")
+        .env("SERVER_PORT", raw.port.to_string())
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    let error = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        error.contains("The protected mail store requires MAIL_DATA_KEY"),
+        "{error}"
+    );
+    let handed_off = Service::start(&mut fixture.command(RUST));
+    assert_eq!(handed_off.request("GET", &headers).0, 200);
+}
+
+#[test]
 fn unavailable_or_wrong_keys_do_not_create_storage() {
     let fixture = Fixture::new("full");
     let missing_key = fixture

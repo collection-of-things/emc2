@@ -68,8 +68,17 @@ impl Store {
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(anyhow!("The existing mail store key is invalid"));
             }
-            _ => fs::read(directory.join("key"))
-                .map_err(|_| anyhow!("The existing mail store key is unavailable"))?,
+            _ => {
+                match fs::symlink_metadata(directory.join("key.protected")) {
+                    Ok(_) => {
+                        return Err(anyhow!("The protected mail store requires MAIL_DATA_KEY"));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(anyhow!("The existing mail store key is unavailable")),
+                }
+                fs::read(directory.join("key"))
+                    .map_err(|_| anyhow!("The existing mail store key is unavailable"))?
+            }
         });
         Self::open(directory, &key)
     }
@@ -132,15 +141,26 @@ impl Store {
     ) -> Result<MailState> {
         for _ in 0..2 {
             let mut reader = self.reader()?;
-            let current = data_version(&reader.db)?;
-            if current != reader.data_version {
-                reader.data_version = current;
-                reader.draft_token = Uuid::new_v4();
-                reader.generation = Uuid::new_v4();
-                reader.messages = None;
-            }
-            let draft_token = reader.draft_token;
-            let generation = reader.generation;
+            let Reader {
+                db,
+                data_version: previous,
+                draft_token,
+                generation: previous_generation,
+                messages,
+            } = &mut *reader;
+            let db = db.transaction()?;
+            let draft_count = db.query_row(
+                "SELECT count(*) FROM records WHERE kind = 'draft'",
+                [],
+                |row| row.get(0),
+            )?;
+            let current = data_version(&db)?;
+            let changed = current != *previous;
+            let (token, generation, cached) = if changed {
+                (Uuid::new_v4(), Uuid::new_v4(), None)
+            } else {
+                (*draft_token, *previous_generation, messages.clone())
+            };
             let delta = cursor
                 .and_then(|cursor| cursor.split_once(':'))
                 .is_some_and(|(id, revision)| {
@@ -148,16 +168,28 @@ impl Store {
                         && !revision.is_empty()
                         && revision.bytes().all(|byte| byte == b'0')
                 });
-            let cached = reader.messages.clone();
-            let db = reader.db.transaction()?;
             let (rules, rules_digest) = if mailbox.is_some() && !delta && cached.is_none() {
                 let (rules, digest) = read_rules(&self.cipher, &db)?;
                 (rules, Some(digest))
             } else {
                 (all(&self.cipher, &db, "rule")?, None)
             };
-            let status = self.read_status(&db, draft_token, rules)?;
+            let status = self.read_status(&db, draft_count, token, rules)?;
             db.commit()?;
+            *previous = current;
+            *draft_token = token;
+            *previous_generation = generation;
+            if changed {
+                *messages = None;
+            }
+            let cursor_value = format!("{generation}:0");
+            if mailbox.is_none() {
+                return Ok(MailState {
+                    status,
+                    cursor: cursor_value,
+                    messages: None,
+                });
+            }
             drop(reader);
             let messages = if let Some(mailbox) = mailbox.as_deref_mut().filter(|_| !delta) {
                 Some(match cached {
@@ -183,7 +215,7 @@ impl Store {
                 }
                 return Ok(MailState {
                     status,
-                    cursor: format!("{generation}:0"),
+                    cursor: cursor_value,
                     messages,
                 });
             }
@@ -196,6 +228,7 @@ impl Store {
     fn read_status(
         &self,
         db: &Connection,
+        draft_count: i64,
         draft_token: Uuid,
         rules: Vec<Value>,
     ) -> Result<Bootstrap> {
@@ -214,11 +247,6 @@ impl Store {
                 _ => true,
             })
             .unwrap_or(Value::Null);
-        let draft_count = db.query_row(
-            "SELECT count(*) FROM records WHERE kind = 'draft'",
-            [],
-            |row| row.get(0),
-        )?;
         Ok(Bootstrap {
             accounts,
             labels: all(&self.cipher, db, "label")?,
@@ -362,4 +390,78 @@ fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
         )
         .map_err(|_| anyhow!("Invalid encrypted mail record"))?;
     Ok(plaintext)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+    use std::{
+        ffi::{CStr, c_int, c_uint, c_void},
+        ptr,
+    };
+
+    struct DraftWriter {
+        db: Connection,
+        inserted: Option<rusqlite::Result<usize>>,
+    }
+
+    unsafe extern "C" fn insert_draft_before_accounts(
+        _: c_uint,
+        context: *mut c_void,
+        _: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        let writer = unsafe { &mut *context.cast::<DraftWriter>() };
+        if writer.inserted.is_none()
+            && unsafe { CStr::from_ptr(sql.cast()) } == c"SELECT value FROM records WHERE kind = ?"
+        {
+            writer.inserted = Some(writer.db.execute(
+                "INSERT INTO records VALUES ('draft', 'synthetic', 'unused by bootstrap')",
+                [],
+            ));
+        }
+        0
+    }
+
+    #[test]
+    fn bootstrap_draft_token_and_count_share_a_snapshot() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                   PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let store = Store::open(profile.path(), &[7; 32]).unwrap();
+        let before = store.bootstrap().unwrap();
+        assert_eq!(before.draft_count, 0);
+        let mut writer = DraftWriter { db, inserted: None };
+        let reader_db = unsafe { store.state.lock().unwrap().db.handle() };
+        // The reader stays alive and the callback is removed before its context goes out of scope.
+        let result = unsafe {
+            assert_eq!(
+                ffi::sqlite3_trace_v2(
+                    reader_db,
+                    ffi::SQLITE_TRACE_STMT as c_uint,
+                    Some(insert_draft_before_accounts),
+                    ptr::from_mut(&mut writer).cast(),
+                ),
+                ffi::SQLITE_OK
+            );
+            let result = store.bootstrap();
+            ffi::sqlite3_trace_v2(reader_db, 0, None, ptr::null_mut());
+            result
+        };
+        assert_eq!(writer.inserted.unwrap().unwrap(), 1);
+        let concurrent = result.unwrap();
+        assert_eq!(concurrent.draft_count, 0, "the read snapshot moved");
+        assert_eq!(concurrent.draft_token, before.draft_token);
+
+        let after = store.bootstrap().unwrap();
+        assert_eq!(after.draft_count, 1);
+        assert_ne!(after.draft_token, before.draft_token);
+        assert_eq!(store.bootstrap().unwrap().draft_token, after.draft_token);
+    }
 }

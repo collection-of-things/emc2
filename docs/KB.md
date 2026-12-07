@@ -2588,7 +2588,7 @@ GPUI preview still use Node. It serves authenticated desktop
 `GET /api/bootstrap` and `GET /api/state` on `127.0.0.1` (`SERVER_PORT` defaults to 32145; use 0 for
 an ephemeral port). Supply an existing synthetic `MAIL_DATA_DIR` and a
 per-launch `MAIL_DESKTOP_TOKEN`. Pass the original base64 `MAIL_DATA_KEY` from
-the launcher, or use the original raw `key` file in that directory. It does
+the launcher, or use the original raw `key` only if `key.protected` is absent. It does
 not open protected OS keys itself, create a profile or key, migrate plaintext
 configuration, or sync mail. SQLite opens read-only;
 SQLite may still use WAL shared-memory sidecars.
