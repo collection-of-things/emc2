@@ -1,10 +1,28 @@
 # Repository knowledge
 
+## GPUI preview shell
+
+The native preview ports the Electron renderer's dark Graphite tokens in
+`desktop/gpui-prototype/src/theme.rs`. The rail keeps Workspace, Mail and
+Accounts in that order; unavailable Workspace views are labels, not controls.
+Inbox categories and the Inbox and Drafts counts use the existing snapshot.
+New message floats above the list; Drafts opens saved drafts and Outbox for
+all accounts in the same card. Rows show the account address or a numbered
+label in Privacy. The Sync icon lives beside the account count and sync status.
+Date groups and reader timestamps are hidden in Privacy, and the reader
+masks recipient addresses. Trash opens a separate confirmation; Tab stays
+inside it and Escape cancels.
+Mail actions target the highlighted row, even if another message is open
+beside it. See ADR 0156 for remaining layout differences.
+Clicking a different Inbox category or Mail view returns focus to the
+list. Opening a message from the full-width list keeps the opened row
+visible when the list switches to taller cards.
+
 ## GPUI preview compose and Outbox
 
-Use **Compose / Outbox** or `c` to write a plain-text synthetic message.
+Use **New message** or `c` to write a plain-text synthetic message.
 The three fields use GPUI's platform text input for typing and IME, with
-grapheme-aware selection and caret movement. Save draft and Queue send wait
+grapheme-aware selection and caret movement. Save draft and Send wait
 for the focused field's IME composition to end. Leaving a field with an open
 Windows IME commits the marked text and cancels the IME session. The window
 drops at most one stale result; new input or the deferred expiry clears the
@@ -15,7 +33,7 @@ translation; the IME still owns its conversion mode and candidate text.
 A pending standalone dead-key accent is dropped from the field without
 changing the OS keyboard state.
 **Save draft** (Ctrl+S) stores the current revision through the encrypted
-draft API. **Queue send** submits that exact revision to the Node Outbox;
+draft API. **Send** queues that exact revision in the Node Outbox;
 **Refresh** shows queued, submitting, delivered, rejected, or unknown
 status. A delivered message can still have a Sent-copy warning. An
 unacknowledged save or queue freezes the editor for review rather than

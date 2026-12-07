@@ -20,10 +20,16 @@ unversioned history without treating it as a release record.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
 - The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
+- The native Graphite preview adds icon navigation and Privacy/Image controls, full-width date-grouped mail, reader metadata and icon actions, a floating composer, and a keyboard-accessible Trash confirmation.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 
 ### Fixed
 
+- GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
+- GPUI Drafts now shows saved drafts and Outbox entries across all accounts, labelled by account.
+
+- In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
+- Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
 - Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
 - The Windows GPUI preview keeps Japanese IME marks on field changes and no longer waits for a new composition before accepting input in the next field.
 - Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.

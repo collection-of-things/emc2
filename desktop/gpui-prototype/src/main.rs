@@ -2,6 +2,7 @@
 mod compose_input;
 mod composer;
 mod reader;
+mod theme;
 
 use std::{
     env, fs,
@@ -16,28 +17,25 @@ use std::{
 use emc2_gpui_prototype::{
     account::imap_setup,
     mail::{MailAction, MailApi, MailView, Snapshot, Summary, Undo},
+    mail_date,
     reader_model::{Reader, ReaderSettings},
 };
 use gpui::{
     App, Application, Bounds, ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight,
     KeyDownEvent, MouseButton, Pixels, ScrollStrategy, Styled, TitlebarOptions,
-    UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
-    uniform_list,
+    UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*, px, relative,
+    rgb, size, uniform_list,
 };
 
-const BG: u32 = 0x0c0c0e;
-const PANE: u32 = 0x111113;
-const INK: u32 = 0xf5f5f7;
-const MUTED: u32 = 0xa1a1aa;
-const RULE: u32 = 0x2c2c30;
-const SELECTED: u32 = 0x242428;
-const ACCENT: u32 = 0x7aa2ff;
+use theme::{ACCENT, BG, INK, MUTED, PANE, RULE, SELECTED};
 
 /// Owns one read-only inbox, its cursor, and at most one open message.
 struct Inbox {
     api: MailApi,
     snapshot: Option<Snapshot>,
     rows: Vec<usize>,
+    list_rows: Vec<ListRow>,
+    list_positions: Vec<usize>,
     selected: usize,
     open: Option<usize>,
     body: Option<Reader>,
@@ -50,11 +48,11 @@ struct Inbox {
     body_error: Option<String>,
     focus: FocusHandle,
     reader_toggles: [FocusHandle; 2],
-    mail_control_focus: [FocusHandle; 7],
+    mail_control_focus: [FocusHandle; 8],
     account_fields: [FocusHandle; 7],
     account_buttons: [FocusHandle; 5],
     scroll: UniformListScrollHandle,
-    list_width: Pixels,
+    list_width: Option<Pixels>,
     drag_start: Option<(Pixels, Pixels)>,
     body_request: u64,
     reported_ready: bool,
@@ -72,7 +70,14 @@ struct Inbox {
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
     compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 3],
+    compose_from_focus: FocusHandle,
+    compose_close_focus: FocusHandle,
     _compose_subscriptions: Vec<gpui::Subscription>,
+}
+
+enum ListRow {
+    Date(time::Date),
+    Mail(usize),
 }
 
 struct AccountForm {
@@ -84,10 +89,13 @@ fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .px_2()
-        .py_1()
-        .rounded_md()
+        .h(px(theme::CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .text_size(px(theme::LABEL_SIZE))
+        .rounded(px(theme::CONTROL_RADIUS))
         .border_1()
-        .border_color(rgb(RULE))
+        .border_color(gpui::transparent_black())
         .cursor_pointer()
         .hover(|button| button.bg(rgb(SELECTED)))
         .child(label)
@@ -108,6 +116,60 @@ fn focused_control(
     control(id, label)
         .track_focus(focus)
         .focus(|button| button.border_color(rgb(ACCENT)))
+}
+
+fn rail_heading(label: &'static str) -> Div {
+    div()
+        .h(px(theme::NAV_HEADING_HEIGHT))
+        .flex()
+        .items_center()
+        .px_2()
+        .text_size(px(theme::META_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(MUTED))
+        .child(label)
+}
+
+fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    theme::mark(control(id, ""))
+        .w_full()
+        .h(px(theme::NAV_HEIGHT))
+        .text_color(rgb(theme::NAV_INK))
+        .gap_2()
+        .child(theme::icon(icon))
+        .child(div().flex_1().child(label))
+}
+
+struct ControlTooltip(&'static str);
+
+impl Render for ControlTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .bg(rgb(theme::RAISED))
+            .text_color(rgb(INK))
+            .text_size(px(theme::PREVIEW_SIZE))
+            .border_1()
+            .border_color(rgb(RULE))
+            .child(self.0)
+    }
+}
+
+fn icon_control(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+) -> gpui::Stateful<Div> {
+    focused_control(id, "", focus)
+        .p_0()
+        .size(px(theme::ICON_CELL))
+        .flex_none()
+        .justify_center()
+        .child(theme::icon(icon))
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
 }
 
 impl AccountForm {
@@ -202,6 +264,8 @@ impl Inbox {
             api,
             snapshot: None,
             rows: Vec::new(),
+            list_rows: Vec::new(),
+            list_positions: Vec::new(),
             selected: 0,
             open: None,
             body: None,
@@ -221,7 +285,7 @@ impl Inbox {
             account_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             account_buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             scroll: UniformListScrollHandle::new(),
-            list_width: px(550.),
+            list_width: None,
             drag_start: None,
             body_request: 0,
             reported_ready: false,
@@ -239,6 +303,8 @@ impl Inbox {
             confirm_trash: None,
             composer: None,
             compose_inputs,
+            compose_from_focus: cx.focus_handle().tab_stop(true),
+            compose_close_focus: cx.focus_handle().tab_stop(true),
             _compose_subscriptions: compose_subscriptions,
         }
     }
@@ -266,6 +332,8 @@ impl Inbox {
             let (a, b) = (&snapshot.messages[a], &snapshot.messages[b]);
             b.date.cmp(&a.date).then_with(|| a.id.cmp(&b.id))
         });
+        self.rebuild_list_rows();
+        let snapshot = self.snapshot.as_ref().unwrap();
         let row_for = |id: &str| {
             self.rows
                 .iter()
@@ -297,6 +365,32 @@ impl Inbox {
         self.confirm_trash = None;
     }
 
+    fn rebuild_list_rows(&mut self) {
+        self.list_rows.clear();
+        self.list_positions.clear();
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let mut previous_day = None;
+        for (row, &index) in self.rows.iter().enumerate() {
+            if !self.settings.privacy {
+                let day = mail_date::day(snapshot.messages[index].date);
+                if previous_day != Some(day) {
+                    self.list_rows.push(ListRow::Date(day));
+                    previous_day = Some(day);
+                }
+            }
+            self.list_positions.push(self.list_rows.len());
+            self.list_rows.push(ListRow::Mail(row));
+        }
+    }
+
+    fn reveal_mail_row(&self, row: usize, strategy: ScrollStrategy) {
+        if let Some(&position) = self.list_positions.get(row) {
+            self.scroll.scroll_to_item(position, strategy);
+        }
+    }
+
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.close_reader();
         self.selected = 0;
@@ -307,6 +401,24 @@ impl Inbox {
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
+    }
+
+    fn activate_mail_view(
+        &mut self,
+        view: MailView,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.view != view {
+            self.switch_view(view, cx);
+            if matches!(event, ClickEvent::Mouse(_))
+                && self.composer.is_none()
+                && self.setup.is_none()
+            {
+                self.focus.focus(window);
+            }
+        }
     }
 
     fn selected_mail(&self) -> Option<&Summary> {
@@ -335,6 +447,9 @@ impl Inbox {
         let Some(mail) = self.selected_mail() else {
             return;
         };
+        if !self.view.allows(mail, action, now_millis()) {
+            return;
+        }
         let id = mail.id.clone();
         let account_id = mail.account_id.clone();
         if matches!(action, MailAction::Trash) && !self.trash_armed(mail) {
@@ -402,15 +517,31 @@ impl Inbox {
         cx.notify();
     }
 
-    fn mail_controls(&self, cx: &mut Context<Self>) -> Div {
+    fn mail_controls(&self, reader: bool, cx: &mut Context<Self>) -> Div {
         let mut bar = div()
-            .px_4()
-            .py_2()
+            .px_3()
+            .py_1()
             .flex()
             .flex_wrap()
             .gap_2()
             .border_b_1()
             .border_color(rgb(RULE));
+        if reader {
+            bar = bar.child(
+                icon_control(
+                    "reader-back",
+                    "back",
+                    "Back to list",
+                    &self.mail_control_focus[7],
+                )
+                .on_click(cx.listener(|inbox, _, window, cx| {
+                    inbox.close_reader();
+                    inbox.reveal_mail_row(inbox.selected, ScrollStrategy::Center);
+                    inbox.focus.focus(window);
+                    cx.notify();
+                })),
+            );
+        }
         if let Some(snapshot) = &self.snapshot {
             if self.action_pending || snapshot.syncing || self.sync_pending {
                 return bar.text_color(rgb(MUTED)).child(if self.action_pending {
@@ -462,11 +593,17 @@ impl Inbox {
                     ),
                 ];
                 for (index, (id, label, action)) in actions.into_iter().enumerate() {
-                    if id == "snooze" && mail.archived {
+                    if !self.view.allows(mail, action, now_millis()) {
                         continue;
                     }
+                    let icon = match id {
+                        "done" if mail.archived => "inbox",
+                        "done" => "done",
+                        "snooze" => "snooze",
+                        _ => "read",
+                    };
                     bar = bar.child(
-                        focused_control(id, label, &self.mail_control_focus[index]).on_click(
+                        icon_control(id, icon, label, &self.mail_control_focus[index]).on_click(
                             cx.listener(move |inbox, _, window, cx| {
                                 inbox.focus.focus(window);
                                 let action = if id == "snooze"
@@ -484,65 +621,67 @@ impl Inbox {
                     );
                 }
                 bar = bar.child(
-                    focused_control("trash", "Move to Trash", &self.mail_control_focus[3])
-                        .on_click(cx.listener(|inbox, _, window, cx| {
-                            inbox.mail_control_focus[3].focus(window);
-                            inbox.confirm_trash = inbox
-                                .selected_mail()
-                                .map(|mail| (mail.id.clone(), mail.account_id.clone()));
-                            cx.notify();
-                        })),
+                    icon_control(
+                        "trash",
+                        "trash",
+                        "Move to Trash",
+                        &self.mail_control_focus[3],
+                    )
+                    .on_click(cx.listener(|inbox, _, window, cx| {
+                        inbox.confirm_trash = inbox
+                            .selected_mail()
+                            .map(|mail| (mail.id.clone(), mail.account_id.clone()));
+                        inbox.mail_control_focus[5].focus(window);
+                        cx.notify();
+                    })),
                 );
-                if self.trash_armed(mail) {
-                    bar = bar.child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                focused_control(
-                                    "confirm-trash",
-                                    "Confirm Move to Trash",
-                                    &self.mail_control_focus[4],
-                                )
-                                .on_click(cx.listener(
-                                    |inbox, event: &ClickEvent, window, cx| {
-                                        if event.click_count() == 1 {
-                                            inbox.focus.focus(window);
-                                            inbox.act(MailAction::Trash, cx);
-                                        }
-                                    },
-                                )),
-                            )
-                            .child(
-                                focused_control(
-                                    "cancel-trash",
-                                    "Cancel",
-                                    &self.mail_control_focus[5],
-                                )
-                                .on_click(cx.listener(
-                                    |inbox, _, window, cx| {
-                                        inbox.mail_control_focus[3].focus(window);
-                                        inbox.confirm_trash = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    );
-                }
             }
         }
         if self.undo.is_some() {
             bar = bar.child(
-                focused_control("undo", "Undo", &self.mail_control_focus[6]).on_click(cx.listener(
-                    |inbox, _, window, cx| {
+                icon_control("undo", "undo", "Undo", &self.mail_control_focus[6]).on_click(
+                    cx.listener(|inbox, _, window, cx| {
                         inbox.focus.focus(window);
                         inbox.undo_action(cx);
-                    },
-                )),
+                    }),
+                ),
             );
         }
         bar
+    }
+
+    fn dismiss_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_trash = None;
+        self.mail_control_focus[3].focus(window);
+        cx.notify();
+    }
+
+    fn trash_modal(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        div().id("trash-overlay").absolute().inset_0().occlude()
+            .bg(gpui::rgba(theme::BACKDROP)).flex().items_center().justify_center()
+            .child(div().w(px(theme::TRASH_DIALOG_WIDTH)).max_w(relative(0.9))
+                .rounded(px(theme::DIALOG_RADIUS)).border_1().border_color(rgb(RULE))
+                .bg(rgb(PANE)).p_4().flex().flex_col().gap_3().shadow_lg()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Move to Trash"))
+                .child(div().text_color(rgb(MUTED)).child(
+                    "Move this email to your provider’s Trash? It will be removed from this view. This does not permanently delete it."
+                ))
+                .child(div().flex().justify_between().gap_2()
+                    .child(focused_control("cancel-trash", "Cancel", &self.mail_control_focus[5])
+                        .on_click(cx.listener(|inbox, _, window, cx| inbox.dismiss_trash(window, cx))))
+                    .child(focused_control("confirm-trash", "Move to Trash", &self.mail_control_focus[4])
+                        .text_color(rgb(theme::DANGER))
+                        .on_click(cx.listener(|inbox, event: &ClickEvent, window, cx| {
+                            if event.click_count() == 1 {
+                                inbox.act(MailAction::Trash, cx);
+                                if inbox.confirm_trash.is_none() {
+                                    inbox.focus.focus(window);
+                                } else {
+                                    inbox.dismiss_trash(window, cx);
+                                }
+                            }
+                        }))))
+            )
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -760,6 +899,9 @@ impl Inbox {
             mail.account_id.clone(),
             mail.content_version.clone(),
         );
+        if !self.has_detail_pane() {
+            self.reveal_mail_row(row, ScrollStrategy::Center);
+        }
         self.selected = row;
         self.open = Some(row);
         self.confirm_trash = None;
@@ -843,6 +985,8 @@ impl Inbox {
     fn update_reader_settings(&mut self, toggle_privacy: bool, cx: &mut Context<Self>) {
         if toggle_privacy {
             self.settings.toggle_privacy();
+            self.rebuild_list_rows();
+            self.reveal_mail_row(self.open.unwrap_or(self.selected), ScrollStrategy::Center);
         } else if let Some(saved) = self.settings.toggle_images()
             && let Some(path) = &self.preference
         {
@@ -864,6 +1008,22 @@ impl Inbox {
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.automated {
+            return;
+        }
+        if self.confirm_trash.is_some() {
+            match event.keystroke.key.as_str() {
+                "escape" => self.dismiss_trash(window, cx),
+                "tab" => {
+                    let target = if self.mail_control_focus[5].is_focused(window) {
+                        4
+                    } else {
+                        5
+                    };
+                    self.mail_control_focus[target].focus(window);
+                }
+                _ => {}
+            }
+            cx.stop_propagation();
             return;
         }
         if event.keystroke.key == "tab" {
@@ -964,12 +1124,13 @@ impl Inbox {
             "escape" => {
                 if self.confirm_trash.take().is_none() {
                     self.close_reader();
+                    self.reveal_mail_row(self.selected, ScrollStrategy::Center);
                 }
                 return cx.notify();
             }
-            "e" if self.view != MailView::Done => return self.act(MailAction::Archive, cx),
-            "v" if self.view == MailView::Done => return self.act(MailAction::Inbox, cx),
-            "b" if self.view != MailView::Done => {
+            "e" => return self.act(MailAction::Archive, cx),
+            "v" => return self.act(MailAction::Inbox, cx),
+            "b" => {
                 return self.act(
                     if self.view == MailView::Snoozed {
                         MailAction::Unsnooze
@@ -983,12 +1144,469 @@ impl Inbox {
             }
             _ => return,
         };
-        self.scroll.scroll_to_item(self.selected, strategy);
+        self.reveal_mail_row(self.selected, strategy);
         cx.notify();
     }
 
+    fn has_detail_pane(&self) -> bool {
+        self.open.is_some() || self.setup.is_some()
+    }
+
+    fn max_list_width(window: &Window) -> Pixels {
+        (window.viewport_size().width
+            - px(theme::SIDEBAR_WIDTH + theme::READER_MIN + theme::SPLITTER_WIDTH))
+        .max(px(theme::LIST_MIN))
+    }
+
+    fn split_list_width(&self, window: &Window) -> Pixels {
+        self.list_width
+            .unwrap_or_else(|| {
+                (window.viewport_size().width * 0.31)
+                    .clamp(px(theme::LIST_MIN), px(theme::LIST_MAX))
+            })
+            .min(Self::max_list_width(window))
+    }
+
+    fn source_rail(&self, cx: &mut Context<Self>) -> Div {
+        let ready = self.preview && self.snapshot.is_some();
+        let running =
+            self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
+        let mut seen_addresses = std::collections::HashSet::new();
+        let accounts = self
+            .snapshot
+            .iter()
+            .flat_map(|state| &state.accounts)
+            .filter(|account| seen_addresses.insert(account.email.trim().to_ascii_lowercase()))
+            .collect::<Vec<_>>();
+        let inbox_count = self.snapshot.as_ref().map(|snapshot| {
+            let now = now_millis();
+            snapshot
+                .messages
+                .iter()
+                .filter(|message| {
+                    MailView::INBOX
+                        .iter()
+                        .any(|view| view.includes(message, now))
+                })
+                .count()
+        });
+        let draft_count = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.draft_count);
+        let mut nav = div()
+            .id("source-rail-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_3()
+            .pb_4();
+        if ready {
+            nav = nav.child(
+                rail_control("compose", "add", "New message")
+                    .tab_index(0)
+                    .h(px(38.))
+                    .bg(rgb(theme::PRIMARY))
+                    .text_color(rgb(theme::PRIMARY_INK))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|button| button.bg(rgb(theme::PRIMARY_HOVER)))
+                    .focus(|button| button.border_color(rgb(INK)))
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
+            );
+        }
+        nav = nav.child(
+            div().mt_4().child(rail_heading("Workspace")).children(
+                [
+                    ("today", "Today"),
+                    ("calendar", "Calendar"),
+                    ("projects", "Projects"),
+                    ("agents", "Agent review"),
+                    ("contacts", "Contacts"),
+                ]
+                .into_iter()
+                .map(|(icon, label)| {
+                    div()
+                        .h(px(theme::NAV_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .text_size(px(theme::LABEL_SIZE))
+                        .text_color(rgb(MUTED))
+                        .child(theme::icon(icon))
+                        .child(label)
+                }),
+            ),
+        );
+        nav = nav.child(
+            div()
+                .mt_4()
+                .child(rail_heading("Mail"))
+                .child(
+                    rail_control("inbox-view", "inbox", "Inbox")
+                        .when_some(inbox_count, |row, count| {
+                            row.child(
+                                div()
+                                    .text_color(rgb(MUTED))
+                                    .text_size(px(theme::META_SIZE))
+                                    .child(count.to_string()),
+                            )
+                        })
+                        .when(self.view.inbox_tab().is_some(), |row| {
+                            row.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(INK))
+                        })
+                        .when(self.preview, |row| {
+                            row.tab_index(0)
+                                .focus(|row| row.border_color(rgb(ACCENT)))
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    if inbox.view.inbox_tab().is_none() {
+                                        inbox.switch_view(MailView::Primary, cx);
+                                    }
+                                    if inbox.composer.is_none() && inbox.setup.is_none() {
+                                        inbox.focus.focus(window);
+                                    }
+                                }))
+                        }),
+                )
+                .when(ready, |mail| {
+                    mail.child(
+                        rail_control("drafts-outbox", "drafts", "Drafts")
+                            .when(self.drafts_visible(), |row| {
+                                row.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(INK))
+                            })
+                            .when_some(draft_count, |row, count| {
+                                row.child(
+                                    div()
+                                        .text_color(rgb(MUTED))
+                                        .text_size(px(theme::META_SIZE))
+                                        .child(count.to_string()),
+                                )
+                            })
+                            .tab_index(0)
+                            .focus(|row| row.border_color(rgb(ACCENT)))
+                            .on_click(
+                                cx.listener(|inbox, _, window, cx| inbox.show_drafts(window, cx)),
+                            ),
+                    )
+                    .children(
+                        [
+                            (MailView::Handled, "done"),
+                            (MailView::Done, "archive"),
+                            (MailView::Sent, "sent"),
+                            (MailView::Cached, "cached"),
+                            (MailView::Snoozed, "snooze"),
+                        ]
+                        .map(|(view, icon)| {
+                            rail_control(view.label(), icon, view.label())
+                                .tab_index(0)
+                                .focus(|row| row.border_color(rgb(ACCENT)))
+                                .when(self.view == view, |row| {
+                                    row.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(INK))
+                                })
+                                .on_click(cx.listener(move |inbox, event, window, cx| {
+                                    inbox.activate_mail_view(view, event, window, cx);
+                                }))
+                        }),
+                    )
+                }),
+        );
+        nav = nav.child(
+            div()
+                .mt_4()
+                .child(rail_heading("Accounts"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .h(px(theme::NAV_HEIGHT))
+                        .text_color(rgb(ACCENT))
+                        .child(theme::icon("accounts"))
+                        .child("All accounts"),
+                )
+                .children(accounts.iter().enumerate().map(|(index, account)| {
+                    let label = if self.settings.privacy {
+                        format!("Account {}", index + 1)
+                    } else {
+                        account.name.as_ref().unwrap_or(&account.email).clone()
+                    };
+                    div()
+                        .min_h(px(theme::NAV_HEIGHT))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(theme::LABEL_SIZE))
+                        .text_color(rgb(theme::NAV_INK))
+                        .child(theme::avatar(
+                            label.chars().next().unwrap_or(' ').to_string(),
+                            index,
+                            18.,
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(div().text_ellipsis().child(label))
+                                .when_some(
+                                    account
+                                        .sync_status
+                                        .as_deref()
+                                        .or(account.error.as_ref().map(|_| "Sync failed")),
+                                    |row, status| {
+                                        row.child(
+                                            div()
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(MUTED))
+                                                .child(status.to_owned()),
+                                        )
+                                    },
+                                ),
+                        )
+                }))
+                .when(ready, |group| {
+                    group.child(
+                        rail_control("account-add", "add", "Add account")
+                            .track_focus(&self.account_buttons[0])
+                            .focus(|button| button.border_color(rgb(ACCENT)))
+                            .on_click(cx.listener(|inbox, _, window, cx| {
+                                if !inbox.setup_pending && inbox.composer.is_none() {
+                                    inbox.setup = Some(AccountForm::new());
+                                    inbox.status = None;
+                                    inbox.account_fields[0].focus(window);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                }),
+        );
+        div()
+            .w(px(theme::SIDEBAR_WIDTH))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(rgb(RULE))
+            .child(
+                div()
+                    .h(px(theme::HEADER_HEIGHT))
+                    .flex_none()
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .child(theme::brand()),
+            )
+            .child(nav)
+            .when_some(self.status.as_ref(), |rail, status| {
+                rail.child(
+                    div()
+                        .px_4()
+                        .pb_2()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(MUTED))
+                        .child(status.clone()),
+                )
+            })
+            .when(ready, |rail| {
+                rail.child(
+                    div()
+                        .min_h(px(theme::FOOTER_HEIGHT))
+                        .py_2()
+                        .flex_none()
+                        .px_3()
+                        .border_t_1()
+                        .border_color(rgb(RULE))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(theme::icon("accounts"))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("All accounts"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(theme::META_SIZE))
+                                        .text_color(rgb(MUTED))
+                                        .child(format!(
+                                            "{} connected account{}",
+                                            accounts.len(),
+                                            if accounts.len() == 1 { "" } else { "s" }
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(theme::META_SIZE))
+                                        .text_color(rgb(MUTED))
+                                        .child(if running {
+                                            "Syncing…".into()
+                                        } else if let Some(last_sync) = self
+                                            .snapshot
+                                            .as_ref()
+                                            .and_then(|snapshot| snapshot.last_sync)
+                                        {
+                                            format!(
+                                                "Synced {}",
+                                                theme::relative_date(last_sync, now_millis())
+                                            )
+                                        } else {
+                                            "Not synced".into()
+                                        }),
+                                ),
+                        )
+                        .child(
+                            icon_control(
+                                "sync",
+                                "sync",
+                                if running { "Syncing…" } else { "Sync" },
+                                &self.account_buttons[1],
+                            )
+                            .on_click(cx.listener(
+                                |inbox, _, window, cx| {
+                                    inbox.account_buttons[1].focus(window);
+                                    inbox.start_sync(cx);
+                                },
+                            )),
+                        ),
+                )
+            })
+    }
+
+    fn workspace_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .h(px(theme::HEADER_HEIGHT))
+            .flex_none()
+            .px_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(rgb(RULE))
+            .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(
+                if self.setup.is_some() {
+                    "Add account"
+                } else if self.view.inbox_tab().is_some() {
+                    "Inbox"
+                } else {
+                    self.view.label()
+                },
+            ))
+            .when(self.preference_error, |bar| {
+                bar.child(
+                    div()
+                        .text_size(px(theme::META_SIZE))
+                        .text_color(rgb(MUTED))
+                        .child("Image preference could not be saved."),
+                )
+            })
+            .when(!self.automated, |bar| {
+                bar.children(
+                    [
+                        ("privacy-toggle", "eye", self.settings.privacy),
+                        ("image-toggle", "image", self.settings.images()),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, icon, enabled))| {
+                        let label = match (index, enabled) {
+                            (0, true) => "Privacy: on",
+                            (0, false) => "Privacy: off",
+                            (_, true) => "Images: on",
+                            (_, false) => "Images: off",
+                        };
+                        icon_control(id, icon, label, &self.reader_toggles[index])
+                            .when(if index == 0 { enabled } else { !enabled }, |button| {
+                                button.bg(rgb(theme::ACCENT_WASH)).text_color(rgb(ACCENT))
+                            })
+                            .on_click(cx.listener(move |inbox, _, window, cx| {
+                                inbox.reader_toggles[index].focus(window);
+                                inbox.update_reader_settings(index == 0, cx);
+                            }))
+                    }),
+                )
+            })
+    }
+
+    fn inbox_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let mut counts = [0usize; MailView::INBOX.len()];
+        if let Some(snapshot) = &self.snapshot {
+            let now = now_millis();
+            for message in snapshot.messages.iter().filter(|mail| mail.unread) {
+                if let Some(index) = MailView::INBOX
+                    .iter()
+                    .position(|tab| tab.includes(message, now))
+                {
+                    counts[index] += 1;
+                }
+            }
+        }
+        div()
+            .px_3()
+            .py_1()
+            .flex_none()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(RULE))
+            .children(
+                MailView::INBOX
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, view)| self.preview || *view == MailView::Primary)
+                    .map(|(index, view)| {
+                        theme::mark(
+                            div()
+                                .id(view.label())
+                                .h(px(theme::CONTROL_HEIGHT))
+                                .px_2()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(theme::NAV_INK))
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .when(self.view == view, |tab| {
+                                    tab.bg(rgb(SELECTED)).text_color(rgb(INK))
+                                })
+                                .child(
+                                    div()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(rgb(theme::CATEGORY_INK[index])),
+                                )
+                                .child(view.label())
+                                .when(counts[index] > 0, |tab| {
+                                    tab.child(
+                                        div()
+                                            .text_size(px(theme::META_SIZE))
+                                            .text_color(rgb(MUTED))
+                                            .child(counts[index].to_string()),
+                                    )
+                                })
+                                .when(self.preview, |tab| {
+                                    tab.tab_index(0)
+                                        .cursor_pointer()
+                                        .hover(|tab| tab.bg(theme::hover()))
+                                        .focus(|tab| tab.border_color(rgb(ACCENT)))
+                                        .on_click(cx.listener(move |inbox, event, window, cx| {
+                                            inbox.activate_mail_view(view, event, window, cx);
+                                        }))
+                                }),
+                        )
+                    }),
+            )
+    }
+
     /// Renders the visible rows for GPUI's virtual scrolling list.
-    fn row(&self, row: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn row(&self, row: usize, split: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let message = &self
             .snapshot
             .as_ref()
@@ -1001,6 +1619,15 @@ impl Inbox {
             message.sender.clone()
         };
         let initial = sender.chars().next().unwrap_or(' ').to_string();
+        let account_index = self
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .accounts
+            .iter()
+            .position(|account| account.id == message.account_id)
+            .unwrap_or(0);
+        let date = (!hidden).then(|| theme::relative_date(message.date, now_millis()));
         let subject = if hidden {
             "••••••••".into()
         } else {
@@ -1011,18 +1638,30 @@ impl Inbox {
         } else {
             message.preview.clone()
         };
-        div()
+        let row_element = div()
             .id(("message", row))
-            .h(px(58.))
-            .px_3()
+            .w_full()
+            .h(px(if split {
+                theme::ROW_HEIGHT
+            } else {
+                theme::COMPACT_ROW_HEIGHT
+            }))
+            .px(px(theme::ROW_INSET))
             .flex()
             .items_center()
             .gap_3()
             .border_b_1()
             .border_color(rgb(RULE))
             .cursor_pointer()
-            .hover(|this| this.bg(rgb(0x1d1d20)))
-            .when(self.selected == row, |this| this.bg(rgb(SELECTED)))
+            .hover(|this| this.bg(theme::hover()))
+            .when(self.selected == row, |this| {
+                this.bg(rgb(SELECTED)).border_color(rgb(ACCENT))
+            })
+            .when(self.open == Some(row), |this| {
+                this.bg(rgb(theme::ACCENT_WASH))
+                    .border_l_2()
+                    .border_color(rgb(ACCENT))
+            })
             .on_click(cx.listener(move |inbox, event: &ClickEvent, window, cx| {
                 if inbox.automated {
                     return;
@@ -1037,18 +1676,32 @@ impl Inbox {
                 }
             }))
             .child(
-                div()
-                    .size(px(28.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .bg(rgb(0x202841))
-                    .text_color(rgb(ACCENT))
-                    .child(initial),
-            )
-            .child(
+                theme::avatar(
+                    initial,
+                    account_index,
+                    if split {
+                        theme::AVATAR_SIZE
+                    } else {
+                        theme::COMPACT_AVATAR_SIZE
+                    },
+                )
+                .relative()
+                .when(message.unread, |avatar| {
+                    avatar.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .size(px(8.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(PANE))
+                            .bg(rgb(ACCENT)),
+                    )
+                }),
+            );
+        if split {
+            row_element.child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1056,92 +1709,220 @@ impl Inbox {
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_ellipsis()
-                            .child(sender),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_ellipsis()
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .font_weight(if message.unread {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(rgb(if message.unread {
+                                        INK
+                                    } else {
+                                        theme::READ_INK
+                                    }))
+                                    .child(sender),
+                            )
+                            .when_some(date, |line, date| {
+                                line.child(
+                                    div()
+                                        .text_size(px(theme::META_SIZE))
+                                        .text_color(rgb(MUTED))
+                                        .child(date),
+                                )
+                            }),
                     )
-                    .child(div().text_ellipsis().child(subject))
                     .child(
                         div()
-                            .text_size(px(12.))
-                            .text_color(rgb(MUTED))
                             .text_ellipsis()
-                            .child(preview),
-                    ),
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(rgb(if message.unread { INK } else { theme::READ_INK }))
+                            .when(message.unread, |subject| {
+                                subject.font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .child(subject),
+                    )
+                    .when(!preview.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(MUTED))
+                                .text_ellipsis()
+                                .child(preview),
+                        )
+                    }),
             )
-            .when(message.unread, |this| {
-                this.child(
+        } else {
+            let weight = if message.unread {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            };
+            row_element
+                .text_size(px(theme::LABEL_SIZE))
+                .child(
                     div()
-                        .size(px(6.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(rgb(ACCENT)),
+                        .w(px(theme::COMPACT_SENDER_WIDTH))
+                        .max_w(relative(0.26))
+                        .text_ellipsis()
+                        .font_weight(weight)
+                        .child(sender),
                 )
-            })
+                .child(
+                    div()
+                        .max_w(relative(0.45))
+                        .text_ellipsis()
+                        .font_weight(weight)
+                        .child(subject),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .text_color(rgb(MUTED))
+                        .child(preview),
+                )
+                .when_some(date, |row, date| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(theme::META_SIZE))
+                            .child(date),
+                    )
+                })
+        }
     }
 
     /// Shows the current body or a loading or empty state.
     fn reader(&mut self, window: &mut Window) -> Div {
-        let content =
-            match (self.open, &self.snapshot) {
-                (Some(row), Some(snapshot)) => {
-                    let message = &snapshot.messages[self.rows[row]];
-                    let body = self.body.as_ref();
-                    let content = body.map(|body| reader::content(body, &self.images));
-                    if let Some((_, formatted)) = &content {
-                        if self.reported_body != Some(self.body_request) {
-                            self.reported_body = Some(self.body_request);
-                            let id = message.id.clone();
-                            let formatted = *formatted;
-                            window.on_next_frame(move |_, _| {
-                                eprintln!("READER_READY {id} {formatted}")
-                            });
-                        }
+        let content = match (self.open, &self.snapshot) {
+            (Some(row), Some(snapshot)) => {
+                let message = &snapshot.messages[self.rows[row]];
+                let body = self.body.as_ref();
+                let content = body.map(|body| reader::content(body, &self.images));
+                if let Some((_, formatted)) = &content {
+                    if self.reported_body != Some(self.body_request) {
+                        self.reported_body = Some(self.body_request);
+                        let id = message.id.clone();
+                        let formatted = *formatted;
+                        window
+                            .on_next_frame(move |_, _| eprintln!("READER_READY {id} {formatted}"));
                     }
-                    div()
-                        .max_w(px(620.))
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .child(
-                            div()
-                                .text_size(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(
-                                    body.map(|body| body.sender.clone()).unwrap_or_default(),
-                                ))
-                                .child(div().text_color(rgb(MUTED)).child(
-                                    body.map(|body| body.address.clone()).unwrap_or_default(),
-                                )),
-                        )
-                        .child(div().h(px(1.)).bg(rgb(RULE)))
-                        .when_some(content, |this, (element, _)| this.child(element))
-                        .when(self.body.is_none(), |this| {
-                            this.child(
-                                self.body_error
-                                    .clone()
-                                    .unwrap_or_else(|| "Loading message…".into()),
-                            )
-                        })
                 }
-                _ => div()
-                    .text_color(rgb(MUTED))
-                    .child("Open a message to read it here."),
-            };
-        div().flex_1().min_w_0().h_full().bg(rgb(PANE)).child(
+                div()
+                    .w_full()
+                    .max_w(px(theme::READER_MEASURE))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(theme::SUBJECT_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(body, |line, body| {
+                                let index = snapshot
+                                    .accounts
+                                    .iter()
+                                    .position(|account| account.id == message.account_id)
+                                    .unwrap_or(0);
+                                line.child(theme::avatar(
+                                    body.sender.chars().next().unwrap_or(' ').to_string(),
+                                    index,
+                                    theme::READER_AVATAR_SIZE,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .text_size(px(theme::LABEL_SIZE))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(body.sender.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_color(rgb(MUTED))
+                                                        .child(body.address.clone()),
+                                                ),
+                                        )
+                                        .when_some(
+                                            message
+                                                .to
+                                                .as_deref()
+                                                .filter(|to| !to.trim().is_empty()),
+                                            |column, to| {
+                                                column.child(
+                                                    div()
+                                                        .text_color(rgb(MUTED))
+                                                        .text_size(px(theme::META_SIZE))
+                                                        .child(if self.settings.privacy {
+                                                            "To ••••••••".to_owned()
+                                                        } else {
+                                                            format!("To {to}")
+                                                        }),
+                                                )
+                                            },
+                                        ),
+                                )
+                                .when(
+                                    !self.settings.privacy,
+                                    |line| {
+                                        line.child(
+                                            div()
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(MUTED))
+                                                .child(mail_date::full_date(message.date)),
+                                        )
+                                    },
+                                )
+                            }),
+                    )
+                    .child(div().h(px(1.)).bg(rgb(RULE)))
+                    .when_some(content, |this, (element, _)| this.child(element))
+                    .when(self.body.is_none(), |this| {
+                        this.child(
+                            self.body_error
+                                .clone()
+                                .unwrap_or_else(|| "Loading message…".into()),
+                        )
+                    })
+            }
+            _ => div()
+                .text_color(rgb(MUTED))
+                .child("Open a message to read it here."),
+        };
+        div().flex_1().min_w_0().min_h_0().bg(rgb(PANE)).child(
             div()
                 .id("reader")
                 .size_full()
                 .overflow_y_scroll()
-                .p(px(26.))
-                .child(content),
+                .p(px(theme::READER_INSET))
+                .child(div().flex().justify_center().child(content)),
         )
     }
 }
@@ -1163,205 +1944,27 @@ impl Render for Inbox {
                 );
             });
         }
-        let sidebar = div()
-            .w(px(200.))
-            .flex_none()
-            .h_full()
-            .bg(rgb(PANE))
-            .px_3()
-            .py_4()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .px_2()
-                    .mb_4()
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Inbox prototype"),
-            )
-            .children(
-                MailView::ALL
-                    .into_iter()
-                    .filter(|view| self.preview || *view == MailView::Primary)
-                    .map(|view| {
-                        control(view.label(), view.label())
-                            .when(self.view == view, |row| row.bg(rgb(SELECTED)))
-                            .on_click(cx.listener(move |inbox, _, _, cx| {
-                                if inbox.preview && inbox.view != view {
-                                    inbox.switch_view(view, cx);
-                                }
-                            }))
-                    }),
-            )
-            .child(
-                div()
-                    .px_2()
-                    .pt_5()
-                    .pb_1()
-                    .text_color(rgb(MUTED))
-                    .child("Accounts"),
-            )
-            .when_some(self.snapshot.as_ref(), |this, snapshot| {
-                this.children(snapshot.accounts.iter().map(|account| {
-                    let label = if self.settings.privacy {
-                        "••••••••".into()
-                    } else {
-                        account.name.as_ref().unwrap_or(&account.email).clone()
-                    };
-                    div().px_2().py_1().child(label).when_some(
-                        account
-                            .sync_status
-                            .as_deref()
-                            .or(account.error.as_ref().map(|_| "Sync failed")),
-                        |row, status| {
-                            row.child(div().text_color(rgb(MUTED)).child(status.to_owned()))
-                        },
-                    )
-                }))
-            })
-            .when(self.preview && self.snapshot.is_some(), |sidebar| {
-                let running =
-                    self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
-                sidebar
-                    .child(
-                        composer::compose_button("compose", "Compose / Outbox").on_click(
-                            cx.listener(|inbox, _, window, cx| {
-                                inbox.show_composer(window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        focused_control("account-add", "Add account", &self.account_buttons[0])
-                            .on_click(cx.listener(|inbox, _, window, cx| {
-                                if !inbox.setup_pending && inbox.composer.is_none() {
-                                    inbox.setup = Some(AccountForm::new());
-                                    inbox.status = None;
-                                    inbox.account_fields[0].focus(window);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        focused_control(
-                            "sync",
-                            if running { "Syncing…" } else { "Sync" },
-                            &self.account_buttons[1],
-                        )
-                        .on_click(cx.listener(|inbox, _, window, cx| {
-                            inbox.account_buttons[1].focus(window);
-                            inbox.start_sync(cx);
-                        })),
-                    )
-                    .when_some(self.status.as_ref(), |sidebar, status| {
-                        sidebar.child(
-                            div()
-                                .px_2()
-                                .text_size(px(12.))
-                                .text_color(rgb(MUTED))
-                                .child(status.clone()),
-                        )
-                    })
-            });
+        let split = self.has_detail_pane();
+        let list_width = self.split_list_width(window);
         let list = div()
-            .w(self.list_width)
+            .when(split, |list| list.w(list_width).flex_none())
+            .when(!split, |list| list.flex_1())
+            .min_w_0()
             .h_full()
-            .flex_none()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .h(px(52.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(rgb(RULE))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.view.label()),
-                    )
-                    .when(self.snapshot.is_some(), |this| {
-                        this.child(
-                            div()
-                                .text_color(rgb(MUTED))
-                                .child(format!("{} messages", self.rows.len())),
-                        )
-                    }),
-            )
-            .when(
-                self.preview && self.setup.is_none() && self.composer.is_none(),
-                |list| list.child(self.mail_controls(cx)),
-            )
-            .when(!self.automated, |list| {
+            .when(self.view.inbox_tab().is_none(), |list| {
                 list.child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
                         .px_4()
                         .py_2()
                         .border_b_1()
                         .border_color(rgb(RULE))
-                        .children(
-                            [
-                                (
-                                    true,
-                                    if self.settings.privacy {
-                                        "Privacy: on"
-                                    } else {
-                                        "Privacy: off"
-                                    },
-                                ),
-                                (
-                                    false,
-                                    if self.settings.images() {
-                                        "Images: on"
-                                    } else {
-                                        "Images: off"
-                                    },
-                                ),
-                            ]
-                            .map(|(privacy, label)| {
-                                let focus = &self.reader_toggles[usize::from(!privacy)];
-                                div()
-                                    .id(if privacy {
-                                        "privacy-toggle"
-                                    } else {
-                                        "image-toggle"
-                                    })
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .border_1()
-                                    .track_focus(focus)
-                                    .border_color(rgb(if focus.is_focused(window) {
-                                        ACCENT
-                                    } else {
-                                        RULE
-                                    }))
-                                    .hover(|control| control.bg(rgb(SELECTED)))
-                                    .cursor_pointer()
-                                    .child(label)
-                                    .on_click(cx.listener(move |inbox, _, window, cx| {
-                                        inbox.reader_toggles[usize::from(!privacy)].focus(window);
-                                        inbox.update_reader_settings(privacy, cx);
-                                    }))
-                            }),
-                        )
-                        .when(self.preference_error, |tools| {
-                            tools.child(
-                                div()
-                                    .text_color(rgb(MUTED))
-                                    .child("Image preference could not be saved."),
-                            )
-                        }),
+                        .child(self.view.label()),
                 )
+            })
+            .when(self.preview && !split, |list| {
+                list.child(self.mail_controls(false, cx))
             })
             .when(self.snapshot.is_none(), |this| {
                 this.child(
@@ -1373,12 +1976,44 @@ impl Render for Inbox {
                 )
             })
             .when(self.snapshot.is_some(), |this| {
+                if self.rows.is_empty() {
+                    return this.child(
+                        div()
+                            .p_4()
+                            .text_color(rgb(MUTED))
+                            .child("No messages in this view."),
+                    );
+                }
                 this.child(
                     uniform_list(
                         "messages",
-                        self.rows.len(),
-                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|row| this.row(row, cx)).collect::<Vec<_>>()
+                        self.list_rows.len(),
+                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                            let today = mail_date::day(now_millis());
+                            range
+                                .map(|index| match this.list_rows[index] {
+                                    ListRow::Mail(row) => {
+                                        this.row(row, split, cx).into_any_element()
+                                    }
+                                    ListRow::Date(day) => div()
+                                        .w_full()
+                                        .h(px(if split {
+                                            theme::ROW_HEIGHT
+                                        } else {
+                                            theme::COMPACT_ROW_HEIGHT
+                                        }))
+                                        .flex()
+                                        .items_end()
+                                        .pb_1()
+                                        .px(px(theme::ROW_INSET))
+                                        .border_b_1()
+                                        .border_color(rgb(RULE))
+                                        .text_size(px(theme::META_SIZE))
+                                        .text_color(rgb(MUTED))
+                                        .child(mail_date::group_label(day, today))
+                                        .into_any_element(),
+                                })
+                                .collect::<Vec<_>>()
                         }),
                     )
                     .track_scroll(self.scroll.clone())
@@ -1388,27 +2023,51 @@ impl Render for Inbox {
             });
         let splitter = div()
             .id("splitter")
-            .w(px(5.))
+            .w(px(theme::SPLITTER_WIDTH))
             .h_full()
             .flex_none()
-            .bg(rgb(RULE))
-            .hover(|this| this.bg(rgb(ACCENT)))
+            .border_l_1()
+            .border_color(rgb(RULE))
+            .hover(|this| this.bg(theme::hover()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|inbox, event: &gpui::MouseDownEvent, _, _| {
-                    inbox.drag_start = Some((event.position.x, inbox.list_width));
+                cx.listener(|inbox, event: &gpui::MouseDownEvent, window, _| {
+                    inbox.drag_start = Some((event.position.x, inbox.split_list_width(window)));
                 }),
             );
+        let detail = if self.setup.is_some() {
+            self.account_form(cx)
+        } else if split {
+            let mut reader = div().flex_1().min_w_0().flex().flex_col();
+            if self.preview {
+                if self.open != Some(self.selected) {
+                    reader = reader.child(
+                        div()
+                            .px_4()
+                            .pt_1()
+                            .text_size(px(theme::META_SIZE))
+                            .text_color(rgb(MUTED))
+                            .child("Actions apply to the highlighted message"),
+                    );
+                }
+                reader = reader.child(self.mail_controls(true, cx));
+            }
+            reader.child(self.reader(window))
+        } else {
+            div()
+        };
 
         div()
             .id("inbox")
+            .relative()
             .track_focus(&self.focus)
             .size_full()
             .flex()
             .bg(rgb(BG))
             .text_color(rgb(INK))
-            .text_size(px(14.))
+            .text_size(px(theme::BODY_SIZE))
+            .font_family("Segoe UI")
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1421,22 +2080,54 @@ impl Render for Inbox {
                     if !event.dragging() {
                         inbox.drag_start = None;
                     } else if let Some((from, width)) = inbox.drag_start {
-                        let max_width = (window.viewport_size().width - px(515.)).max(px(300.));
-                        inbox.list_width =
-                            (width + event.position.x - from).clamp(px(300.), max_width);
+                        inbox.list_width = Some(
+                            (width + event.position.x - from)
+                                .clamp(px(theme::LIST_MIN), Self::max_list_width(window)),
+                        );
                         cx.notify();
                     }
                 }),
             )
-            .child(sidebar)
-            .child(list)
-            .child(splitter)
-            .child(if self.composer.is_some() {
-                self.compose_pane(window, cx)
-            } else if self.setup.is_some() {
-                self.account_form(cx)
-            } else {
-                self.reader(window)
+            .child(self.source_rail(cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .bg(rgb(PANE))
+                    .child(self.workspace_toolbar(cx))
+                    .when(self.view.inbox_tab().is_some(), |workspace| {
+                        workspace.child(self.inbox_tabs(cx))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(list)
+                            .when(split, |panes| panes.child(splitter).child(detail)),
+                    )
+                    .when(self.composer.is_some(), |workspace| {
+                        workspace.child(
+                            div()
+                                .id("floating-composer")
+                                .occlude()
+                                .absolute()
+                                .right(px(theme::COMPOSE_MARGIN))
+                                .bottom(px(theme::COMPOSE_MARGIN))
+                                .w(relative(theme::COMPOSE_WIDTH_FRACTION))
+                                .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
+                                .max_w(px(theme::COMPOSE_WIDTH))
+                                .max_h(px(theme::COMPOSE_HEIGHT))
+                                .child(self.compose_pane(window, cx)),
+                        )
+                    }),
+            )
+            .when(self.confirm_trash.is_some(), |root| {
+                root.child(self.trash_modal(cx))
             })
     }
 }
@@ -1450,29 +2141,30 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let title =
-        env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc² GPUI Inbox Prototype".into());
-    Application::new().run(move |cx: &mut App| {
-        compose_input::bind_keys(cx);
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(900.), px(560.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.into()),
+    let title = env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc²".into());
+    Application::new()
+        .with_assets(theme::Assets)
+        .run(move |cx: &mut App| {
+            compose_input::bind_keys(cx);
+            cx.on_window_closed(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(900.), px(560.))),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(title.into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| cx.new(|cx| Inbox::new(api, window, cx)),
-        )
-        .expect("open the Windows GPUI window");
-    });
+                },
+                move |window, cx| cx.new(|cx| Inbox::new(api, window, cx)),
+            )
+            .expect("open the Windows GPUI window");
+        });
 }
