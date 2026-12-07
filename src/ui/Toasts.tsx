@@ -12,7 +12,7 @@ export type Toast = { id: number; text: string; kind: "info" | "success" | "erro
 
 export const NotificationContext = createContext<((text: string, kind?: Toast["kind"]) => void) | null>(null);
 export const NotificationHostContext = createContext<((host: HTMLElement) => () => void) | null>(null);
-const NotificationTargetContext = createContext<HTMLElement | null>(null);
+export const NotificationTargetContext = createContext<HTMLElement | null>(null);
 
 export function NotificationProvider({ push, children }: { push: NonNullable<React.ContextType<typeof NotificationContext>>; children: ReactNode }) {
   const [hosts, setHosts] = useState<HTMLElement[]>([]);
@@ -120,7 +120,7 @@ function ToastItem({ toast, leaving, elapsed, onDismiss, preferences, onOpen, on
   </div></div>;
 }
 
-export function ToastStack({ outbox, toasts, onDismiss, position = "bottom-right", preferences = notificationDefaults, onOpen, onUndo, undoDisabled, undoPending }: { outbox?: ReactNode; onUndo?: (receipt: LocalMailUndo) => void; undoPending?: (receipt: LocalMailUndo) => boolean; undoDisabled?: boolean; preferences?: NotificationPreferences; onOpen?: (id: string) => void; toasts: Toast[]; onDismiss: (id: number) => void; position?: NotificationPreferences["position"] }) {
+export function ToastStack({ outbox, notice, toasts, onDismiss, position = "bottom-right", preferences = notificationDefaults, onOpen, onUndo, undoDisabled, undoPending }: { outbox?: ReactNode; notice?: ReactNode; onUndo?: (receipt: LocalMailUndo) => void; undoPending?: (receipt: LocalMailUndo) => boolean; undoDisabled?: boolean; preferences?: NotificationPreferences; onOpen?: (id: string) => void; toasts: Toast[]; onDismiss: (id: number) => void; position?: NotificationPreferences["position"] }) {
   const host = useContext(NotificationTargetContext);
   const anchor = useRef<HTMLDivElement>(null);
   const [container] = useState(() => typeof document === "undefined" ? null : document.createElement("div"));
@@ -155,6 +155,7 @@ export function ToastStack({ outbox, toasts, onDismiss, position = "bottom-right
   useEffect(() => { if (toasts.length <= 3) setExpanded(false); }, [toasts.length]);
   const stack = <section className={`toast-stack toast-stack-${position}`} aria-label="Notifications">
     {outbox}
+    {notice}
     {visible.map((toast) => <ToastItem key={toast.id} toast={toast} leaving={leaving.has(toast.id)} elapsed={elapsed} onDismiss={close} preferences={preferences} onOpen={onOpen} onUndo={onUndo} undoDisabled={undoDisabled} undoPending={undoPending} />)}
     {overflow && <div className="toast-overflow" data-expanded={expanded || undefined}>
       <div className="toast-overflow-bar">
