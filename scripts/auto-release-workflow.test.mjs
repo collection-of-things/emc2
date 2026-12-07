@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { releaseNotes } from "./release-notes.mjs";
 import { releaseVersion } from "./release-version.mjs";
@@ -262,7 +263,7 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.doesNotMatch(workflow, /--generate-notes/);
   const local = readFileSync(new URL("./release.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.doesNotMatch(local, /--generate-notes/);
-  assert.match(local, /releaseNotes\(.*, \{ allowUnreleased: true \}\)/);
+  assert.match(local, /releaseNotes\(.*, \{ allowUnreleased: true, fragmentDirectory: path\.join\(root, "changes"\) \}\)/);
   assert.match(local, /"--notes-file",\n\s+notesPath,/);
   assert.match(publish, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then args\+=\(--allow-unreleased\); fi/);
   assert.match(publish, /node scripts\/release-notes\.mjs "\$\{RELEASE_VERSION:-\$\{GITHUB_REF_NAME#v\}\}" "\$\{args\[@\]\}" > "\$RUNNER_TEMP\/release-notes\.md"/);
@@ -278,6 +279,24 @@ test("an eligible minor-version push uses its exact release notes without Unrele
   const selected = releaseVersion("0.4.0", ["v0.3.0"]);
   assert.equal(selected, "0.4.0");
   assert.equal(releaseNotes(changelog, selected, { allowUnreleased: true }), "### Changed\n\n- Electron uses Rust by default.\n");
+});
+
+test("a prepared minor release publishes the collected fragments and legacy notes", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "emc2-minor-notes-"));
+  try {
+    const script = fileURLToPath(new URL("./release-notes.mjs", import.meta.url));
+    const notes = (...args) => execFileSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+    const version = releaseVersion("0.4.0", ["v0.3.0"]);
+    assert.equal(version, "0.4.0");
+    writeFileSync(path.join(cwd, "CHANGELOG.md"), "## Unreleased\n\n### Fixed\n\n- Legacy fix.\n");
+    mkdirSync(path.join(cwd, "changes"));
+    writeFileSync(path.join(cwd, "changes", "mail-service.changed.md"), "Electron uses Rust by default.\n");
+    notes("--collect", version);
+    assert.deepEqual(readdirSync(path.join(cwd, "changes")), []);
+    assert.equal(notes(version, "--allow-unreleased"), "### Changed\n\n- Electron uses Rust by default.\n\n### Fixed\n\n- Legacy fix.\n");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {

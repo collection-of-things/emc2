@@ -196,7 +196,7 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   skip automatic publication. Keep merge and release authorization explicit.
 - Push runs use the committed package version for a new major or minor series
   (`X.Y.0` above all stable tags). Prepare that version in the package and both
-  root lockfile fields and add its dated changelog section. Other pushes choose
+  root lockfile fields and collect its [changelog notes](#changelog-and-release-notes). Other pushes choose
   the next unused patch. The tag is created only after all four installer jobs
   pass. Manual dispatch requires an existing stable
   `v<major>.<minor>.<patch>` tag resolving to the run commit and matching the
@@ -239,22 +239,39 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
 
 ## Changelog and release notes
 
-- Every user-visible change adds a short entry under `Unreleased` in
-  [CHANGELOG.md](CHANGELOG.md). Explain the resulting behavior and user benefit;
-  link the issue or PR. Do not use commit subjects as the whole explanation.
-- Group entries under Added, Changed, Fixed, Security or Documentation as needed.
-  Combine duplicate entries. Preserve meaningful limits and compatibility notes.
-- Before a release, compare with the previous published tag. Move only new
-  changes into a dated version section, newest first, and leave `Unreleased`
-  available for the next change. Do not carry already-released changes forward.
-- The release workflow publishes that version section as the release body
-  ([ADR 0106](docs/adr/0106-changelog-release-notes.md)). A manual tag release
-  fails before publishing without it; push releases fall back to Unreleased.
-  The release owner reads the body back after publication and fixes it with
+- For a user-visible change, add one [fragment](changes/README.md) instead of
+  editing [CHANGELOG.md](CHANGELOG.md). Explain the new behavior and benefit;
+  link the issue or PR if available. Use Added, Changed, Fixed, Security or
+  Documentation. Preserve meaningful limits and compatibility notes.
+- Before tagging a release, compare pending notes with the previous published
+  tag, remove already-published or duplicate entries, and run
+  `node scripts/release-notes.mjs --collect X.Y.Z` from the repository root.
+  This moves fragments and any remaining Unreleased entries into a dated
+  version section, resets Unreleased, and removes the collected files. Review
+  and commit the section and deletions together in the release preparation PR.
+- A version section with notes takes precedence. Without one, a manual tag
+  release can use fragments with any Unreleased entries; a push release can
+  also use Unreleased alone. Both fail before publishing without notes.
+  Fallbacks are read-only: after a fallback release, archive its notes against
+  the published tag and remove the used fragments and Unreleased entries in a
+  follow-up PR marked `[skip release]` before another release. Do not carry
+  published notes forward.
+- Preview the release body with `node scripts/release-notes.mjs X.Y.Z`
+  (add `--allow-unreleased` for a push release). The release owner reads the
+  body back after publication, compares it with this output, and fixes it with
   `gh release edit <tag> --notes-file <file>` if needed. Verify the saved text
-  and links before reporting the release complete.
+  and links before reporting the release complete. See
+  [ADR 0226](docs/adr/0226-per-pr-changelog-fragments.md).
 - Keep test receipts and internal implementation notes in the PR or relevant
   repository docs. They do not replace user-facing release notes.
+
+## Repository knowledge
+
+Do not append a task summary to [docs/KB.md](docs/KB.md) by default. Correct
+an existing entry in place when it becomes inaccurate. Put new durable
+guidance in the relevant topic guide or a separate `docs/` file, and use an ADR
+for a new decision. Keep implementation details and verification receipts in
+the PR unless they belong in a maintained guide.
 
 ## Pull requests
 
