@@ -1736,6 +1736,91 @@ mod tests {
         assert_eq!(mail("synthetic:1:1")["unread"], false);
     }
 
+    #[tokio::test]
+    async fn slow_delivery_does_not_hold_other_scheduled_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        for (id, due) in [("first", now), ("second", now + 700)] {
+            store.put_record(&store.open_writer().unwrap(), "outbox", id, &json!({
+                "id":id, "state":"pending", "review":false, "dueAt":due, "scheduledFor":due,
+                "sourceDraftId":id, "sourceRevision":1, "accountId":"synthetic",
+                "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+            })).unwrap();
+        }
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+                outbox::Delivery::Sent(None)
+            })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), Arc::new(dispatch)));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            let db = store.open_writer().unwrap();
+            loop {
+                let second = get(&store.cipher, &db, "outbox", "second")
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    second["state"] != "pending" || second["review"] == false,
+                    "{second}"
+                );
+                if second["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        worker.abort();
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn due_mail_retries_admission_after_background_work() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        store.put_record(&db, "outbox", "due", &json!({
+            "id":"due", "state":"pending", "review":false, "dueAt":now, "scheduledFor":now,
+            "sourceDraftId":"due", "sourceRevision":1, "accountId":"synthetic",
+            "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+        })).unwrap();
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let pending = get(&store.cipher, &db, "outbox", "due").unwrap().unwrap();
+        assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["review"], false);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if get(&store.cipher, &db, "outbox", "due").unwrap().unwrap()["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        worker.abort();
+    }
+
     #[test]
     fn outbox_claim_and_receipt_survive_restart_without_retrying() {
         let profile = tempfile::tempdir().unwrap();
