@@ -54,8 +54,17 @@ impl Store {
             Err(env::VarError::NotUnicode(_)) => {
                 return Err(anyhow!("The existing mail store key is invalid"));
             }
-            _ => fs::read(directory.join("key"))
-                .map_err(|_| anyhow!("The existing mail store key is unavailable"))?,
+            _ => {
+                match fs::symlink_metadata(directory.join("key.protected")) {
+                    Ok(_) => {
+                        return Err(anyhow!("The protected mail store requires MAIL_DATA_KEY"));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(anyhow!("The existing mail store key is unavailable")),
+                }
+                fs::read(directory.join("key"))
+                    .map_err(|_| anyhow!("The existing mail store key is unavailable"))?
+            }
         });
         Self::open(directory, &key)
     }
