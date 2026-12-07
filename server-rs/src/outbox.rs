@@ -119,6 +119,7 @@ impl Dispatch {
     pub async fn run(store: Arc<Store>, dispatch: Arc<Self>) {
         const TICK: Duration = Duration::from_millis(250);
         let mut previous = crate::store::now_millis().ok();
+        let mut worker: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             tokio::time::sleep(TICK).await;
             let Ok(now) = crate::store::now_millis() else {
@@ -131,43 +132,60 @@ impl Dispatch {
                 continue;
             }
             let scan = store.clone();
-            let due = tokio::task::spawn_blocking(move || {
-                if recovering {
-                    scan.hold_outbox(false)?;
-                }
-                scan.due_outbox(now)
-            })
-            .await;
-            if let Ok(Ok(due)) = due {
-                for id in due {
-                    previous = crate::store::now_millis().ok();
-                    let online = dispatch.online.as_ref().is_some_and(|online| online());
-                    let response = submit_inner(
-                        store.clone().into(),
-                        dispatch.clone().into(),
-                        id,
-                        Some(online),
-                    )
-                    .await;
-                    if response.status().is_server_error() {
-                        let hold = store.clone();
-                        if !matches!(
-                            tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await,
-                            Ok(Ok(()))
-                        ) {
-                            dispatch.pause();
-                        }
-                        break;
-                    }
-                    if previous
-                        .zip(crate::store::now_millis().ok())
-                        .is_some_and(|(before, after)| after < before || after - before > 2000)
-                    {
-                        break;
-                    }
-                }
-            } else {
+            if recovering
+                && !matches!(
+                    tokio::task::spawn_blocking(move || scan.hold_outbox(false)).await,
+                    Ok(Ok(_))
+                )
+            {
                 dispatch.pause();
+                continue;
+            }
+            if worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
+                continue;
+            }
+            if let Some(worker) = worker.take()
+                && worker.await.is_err()
+            {
+                dispatch.pause();
+                continue;
+            }
+            worker = Some(tokio::spawn(Self::dispatch_due(
+                store.clone(),
+                dispatch.clone(),
+                now,
+            )));
+        }
+    }
+
+    async fn dispatch_due(store: Arc<Store>, dispatch: Arc<Self>, now: u64) {
+        let scan = store.clone();
+        let Ok(Ok(due)) = tokio::task::spawn_blocking(move || scan.due_outbox(now)).await else {
+            dispatch.pause();
+            return;
+        };
+        for id in due {
+            let before = crate::store::now_millis().ok();
+            if before.is_none_or(|before| before < now || before - now > 2000) {
+                break;
+            }
+            let online = dispatch.online.as_ref().is_some_and(|online| online());
+            let response = submit_inner(
+                store.clone().into(),
+                dispatch.clone().into(),
+                id,
+                Some(online),
+            )
+            .await;
+            if response.status().is_server_error() {
+                let hold = store.clone();
+                if !matches!(
+                    tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await,
+                    Ok(Ok(()))
+                ) {
+                    dispatch.pause();
+                }
+                break;
             }
         }
     }
