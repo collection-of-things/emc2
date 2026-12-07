@@ -551,15 +551,23 @@ fn selectable(attributes: &[NameAttribute<'_>]) -> bool {
     })
 }
 
-async fn standard_folder(
-    session: &mut Imap,
+async fn standard_folder<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
     folders: &[(String, Vec<NameAttribute<'static>>)],
     name: &str,
 ) -> Result<String> {
     if let Some((_, attributes)) = folders.iter().find(|(folder, _)| folder == name) {
-        ensure!(selectable(attributes), "Unsafe IMAP folder");
-        ensure!(
-            !attributes.iter().any(|attribute| matches!(
+        ensure!(unflagged_folder(attributes), "Unsafe IMAP folder");
+    } else {
+        session.create(name).await?;
+    }
+    Ok(name.into())
+}
+
+fn unflagged_folder(attributes: &[NameAttribute<'_>]) -> bool {
+    selectable(attributes)
+        && !attributes.iter().any(|attribute| {
+            matches!(
                 attribute,
                 NameAttribute::All
                     | NameAttribute::Archive
@@ -567,13 +575,8 @@ async fn standard_folder(
                     | NameAttribute::Junk
                     | NameAttribute::Sent
                     | NameAttribute::Trash
-            )),
-            "IMAP folder has a different role"
-        );
-    } else {
-        session.create(name).await?;
-    }
-    Ok(name.into())
+            )
+        })
 }
 
 pub async fn save_sent(account: &Value, raw: &[u8]) -> Result<()> {
@@ -758,8 +761,8 @@ async fn select_writable<S: AsyncRead + AsyncWrite + Unpin + Send>(
     Ok(())
 }
 
-async fn apply_selected(
-    session: &mut Imap,
+async fn apply_selected<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
     account: &Value,
     path: &str,
     archived: bool,
@@ -780,8 +783,14 @@ async fn apply_selected(
         Vec::new()
     };
     if archived {
+        let declared = role(&folders, archive_role.clone())?;
+        let fallback = !gmail
+            && path == "Archive"
+            && folders
+                .iter()
+                .any(|(folder, attributes)| folder == path && unflagged_folder(attributes));
         ensure!(
-            role(&folders, archive_role.clone())?.as_deref() == Some(path),
+            declared.as_deref() == Some(path) || fallback,
             "Archive folder changed"
         );
     }
@@ -844,6 +853,42 @@ async fn apply_selected(
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
+
+    #[tokio::test]
+    async fn archived_mail_in_unflagged_archive_can_be_marked_read() {
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "CAPABILITY",
+                "* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n$TAG OK capabilities\r\n".into(),
+            ),
+            (
+                "LIST \"\" \"*\"",
+                "* LIST () \"/\" \"Archive\"\r\n$TAG OK list\r\n".into(),
+            ),
+            (
+                "UID STORE 7 +FLAGS.SILENT (\\Seen)",
+                "$TAG OK stored\r\n".into(),
+            ),
+        ])
+        .await;
+        let capabilities = session.capabilities().await.unwrap();
+        apply_selected(
+            &mut session,
+            &json!({"provider":"imap"}),
+            "Archive",
+            true,
+            7,
+            "read",
+            &capabilities,
+            true,
+        )
+        .await
+        .unwrap();
+    }
 
     async fn scripted(script: Vec<(&'static str, String)>) -> Imap<DuplexStream> {
         let (client, peer) = duplex(4096);
