@@ -1701,6 +1701,15 @@ Require a `startup: passed` JSON result and process exit, then remove only the t
 
 The repository has no `scripts/documentation.py`; documentation checks currently require link and diff review.
 
+The Windows GPUI prototype's [profile-access module](../desktop/gpui-prototype/README.md#existing-electron-profile-access)
+resolves the existing Electron install key while holding the Chromium
+singleton lock. Pass `--profile` to opt into the current Windows user's
+existing Emc² store with Electron closed. The service reads connection settings
+without migrating or cleaning them; the default preview remains synthetic.
+See [ADR 0152](adr/0152-windows-preview-profile-access.md) for the format and lock contract.
+Run the ignored Windows acceptance cases serially; their disposable profiles
+are separate, but their production startup checks both bind port 32145.
+
 ## Send outcomes
 
 Compose retains the draft after an untyped queue failure, including transport loss, an unreadable response or HTTP 400. Review the Outbox to reconcile a possible committed queue entry before sending again. HTTP 400 alone does not establish rejection: the API uses that status for provider exceptions too. The draft shows "Send status unknown" and possible delivery. Editing fields does not clear this status. All form submissions share a duplicate-risk confirmation; canceling it makes no send request. Native form validation blocks invalid input before submission. The in-flight send lock prevents overlapping submissions before the busy state renders.
@@ -2998,7 +3007,8 @@ inbox; privacy-safe custom names remain visible while addresses stay hidden.
 The opt-in `node desktop/gpui-prototype/preview.mjs` command runs the GPUI
 window and existing mail API as separate processes. It uses the normal desktop
 token and CSRF guards with a fresh encrypted synthetic profile; it does not
-open saved profiles or replace the default Electron launch. The benchmark
+open saved profiles unless explicitly opted in with `--profile`, and does not
+replace the default Electron launch. The benchmark
 harness remains separate.
 
 The native reader requests an account/version-bound view of the body from the

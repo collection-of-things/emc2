@@ -12,9 +12,9 @@ node desktop/gpui-prototype/preview.mjs
 The preview builds and launches the Rust window without Electron. A separate
 Node child runs the existing mail service on loopback with its normal desktop
 session-token and CSRF checks. This command accepts no
-profile path: it creates a temporary encrypted profile with one synthetic
-message and removes it when the window closes. It cannot open saved profiles
-or connect real accounts. Close Electron before starting the preview: both use
+profile path: the default creates a temporary encrypted profile with one
+synthetic message and removes it when the window closes. Close Electron before
+starting the preview: both use
 the registered Google OAuth callback on loopback port 32145. Add account and
 Sync exercise the normal routes with synthetic providers only; never enter
 real credentials. The launcher owns the profile/key handoff and keeps
@@ -58,6 +58,46 @@ The launcher opens a fresh encrypted database with 5,000 synthetic messages and
 four accounts. It serves them through the existing loopback mail API, with all
 writes and provider calls blocked. The native reader handles the fixture's
 headings, bold text, lists, and table. Use the main Emc² app for real mail.
+
+## Existing Electron profile access
+
+Close Electron completely, then explicitly opt in on Windows:
+
+```powershell
+node desktop/gpui-prototype/preview.mjs --profile
+```
+
+This opens `%APPDATA%\Emc²\mail\mail.sqlite` under the current Windows
+user. It shares the existing encrypted store, not a copy. Sync and send use
+the saved accounts; changes are visible when Electron reopens the profile.
+The Node service holds the Electron singleton lock throughout its lifetime.
+Missing, unsupported or unreadable protection stops startup without creating a
+profile or replacing the key. The preview reads connection settings without
+replacing `settings.env` or migrating its contents. Change those settings in
+Electron. Use the no-argument command for synthetic testing.
+
+Run the Windows checks from the prototype directory:
+
+```powershell
+cargo check --locked
+cargo test --locked
+cargo test --locked --test profile_access -- --ignored --nocapture --test-threads=1
+```
+
+The last command needs `npm ci` and `npm run build` from the repository root
+and a Windows desktop session. It runs serially because Electron and the
+profile preview both use loopback port 32145. It runs the production Electron startup check
+with a fresh temporary `--user-data-dir`, verifies lock exclusion in both
+directions, compares the resolved key with Electron's key without printing
+either, reads an encrypted synthetic record through the Node API, checks that
+missing or damaged key material leaves file hashes unchanged, and reopens the
+profile in Electron. It also starts the opt-in service against a disposable
+`APPDATA`, saves a synthetic draft through the GPUI API, checks the three
+protected settings files byte-for-byte, and reads back the draft under Electron.
+The Electron fixture releases its lock only on a command over a dedicated
+pipe. The test checks that Electron is alive and still holds the lock before
+and after the GPUI refusal.
+Do not run it against an existing user profile.
 
 ## Windows result
 

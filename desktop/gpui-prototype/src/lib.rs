@@ -4,6 +4,10 @@ pub mod compose_format;
 pub mod compose_text;
 pub mod mail;
 pub mod mail_date;
+#[cfg(windows)]
+pub mod profile_access;
+#[cfg(any(windows, test))]
+mod profile_key;
 pub mod reader_model;
 #[cfg(any(windows, test))]
 pub mod windows_ime;
