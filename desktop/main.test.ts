@@ -1020,7 +1020,7 @@ test("OpenCode replacement confirmation keeps the sidecar online check responsiv
 test("the launcher passes the active mail service to the renderer", () => {
   for (const mailService of ["rust", "node"]) {
     const saved = fixture("Emc²");
-    const result = launch(saved.appData, { inspectMailService: true, env: { EMC2_MAIL_SERVICE: mailService === "node" ? "node" : "" } });
+    const result = launch(saved.appData, { inspectMailService: true, packaged: false, env: { EMC2_MAIL_SERVICE: mailService === "node" ? "node" : "" } });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /"startup":"passed"/);
     const receipt = JSON.parse(result.stdout.match(/\{"rendererArguments"[^\n]+/)?.[0] ?? "{}");
