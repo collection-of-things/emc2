@@ -132,7 +132,7 @@ scope is summarized in [PRODUCT.md](../PRODUCT.md#saved-views-contacts-and-unsub
 ## Saved search views
 
 Settings → Inbox stores the opening view, ordered sidebar pins and excluded
-unified Inbox account IDs in browser-local preferences. Today remains the
+unified Inbox account IDs in browser-local preferences. Needs attention remains the
 default. If a saved opening view is deleted, cannot load, or loses its account
 or label, the app opens Inbox and explains why without showing the saved name.
 The sidebar's Edit pinned views controls work with keyboard and pointer input.

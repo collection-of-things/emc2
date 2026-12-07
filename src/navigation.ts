@@ -47,10 +47,10 @@ export function takeBrowserUpdateLocation(): Partial<MailLocation> {
   } catch { return {}; }
 }
 
-export function useMailNavigation(startInInbox = false) {
+export function useMailNavigation(startView: MailLocation["view"] = "attention") {
   const [restored] = useState(takeBrowserUpdateLocation);
   const [location, update] = useState<MailLocation>(() => ({
-    page: "mail", view: startInInbox ? "inbox" : "actions", tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", folder: "", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
+    page: "mail", view: startView, tab: "primary", settingsSection: "interaction", accountFilter: "all", labelFilter: "all", folder: "", query: "", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: null, opened: false,
     ...restored,
   }));
   const startupPending = useRef(!restored.view);

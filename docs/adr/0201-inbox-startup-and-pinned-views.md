@@ -10,7 +10,8 @@ need faster access and may want to keep a secondary account out of their combine
 ## Decision
 
 Store startup selection, ordered saved view IDs and excluded Inbox account IDs per
-browser or desktop profile. Keep Today as the default. Resolve a saved startup
+browser or desktop profile. Keep Needs attention as the default, with Today
+available as an explicit choice. Resolve a saved startup
 view after accounts, labels and saved views load. Replace the initial history
 entry without overriding navigation already performed or restored after a browser
 update. Open Inbox with a privacy-safe explanation when resolution fails.

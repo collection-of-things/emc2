@@ -3935,14 +3935,14 @@ test("Inbox settings persist a saved startup view as the initial history entry a
   const start = await mount(false, undefined, {}, [], undefined, true, startupViews);
   let prefs = "";
   try {
-    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "actions");
+    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "attention");
     await start.click(start.button("Settings"));
     await start.click(start.button("Inbox"));
     await chooseOpeningView(start, startupViews[0].name);
     prefs = start.storage.getItem(inboxPreferencesKey)!;
     assert.deepEqual(JSON.parse(prefs).startup, { kind: "saved", id: startupViews[0].id });
     await start.click(start.button("Close settings"));
-    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "actions");
+    assert.equal(start.container.querySelector(".app")?.getAttribute("data-view"), "attention");
   } finally { await start.close(); }
   const restore = (_state: State, storage: Storage) => storage.setItem(inboxPreferencesKey, prefs);
   const restarted = await mount(false, restore, {}, [], undefined, true, startupViews);

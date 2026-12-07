@@ -115,7 +115,7 @@ export function App() {
   const inboxSaveFailed = useRef(false);
   const startupView = useRef(inboxPreferences.startup).current;
   const startupResolved = useRef(false);
-  const navigation = useMailNavigation(startupView.kind !== "today");
+  const navigation = useMailNavigation(startupView.kind === "today" ? "actions" : startupView.kind === "saved" ? "inbox" : startupView.kind);
   const { page, settingsSection, view, tab, accountFilter, labelFilter, folder, selectedId, query, opened, readFilter, relevanceFilter, sort } = navigation.location;
   const setSelectedId = (selectedId: string | null) =>
     navigation.update((current) => ({ ...current, selectedId }));
@@ -782,24 +782,14 @@ export function App() {
   // Keep list sorting out of draft keystrokes, selection and unrelated toolbar
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
-<<<<<<< HEAD
-  const filtered = useMemo(() => waitingView ? [] : filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
-  const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
-||||||| parent of 51924da (feat: add Inbox startup and pinned saved views)
-  const filtered = useMemo(() => waitingView ? [] : filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
-  const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
-=======
   const inboxSource = useMemo(() => accountFilter === "all" && inboxPreferences.excludedAccounts.length
     ? state.messages.filter(mail => !inboxPreferences.excludedAccounts.includes(mail.accountId)) : state.messages,
     [state.messages, accountFilter, inboxPreferences.excludedAccounts]);
   const listSource = view === "inbox" ? inboxSource : state.messages;
   const accountForInboxMail = (mail: Mail) => inboxPreferences.excludedAccounts.includes(mail.accountId) ? mail.accountId : "all";
   const filtered = useMemo(() => waitingView ? [] : filterMail(listSource, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [listSource, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, tabs, search.matches, expiredSnooze]);
+    [listSource, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(listSource, {
->>>>>>> 51924da (feat: add Inbox startup and pinned saved views)
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
   const openMessage = opened ? state.messages.find((m) => m.id === selectedId &&
@@ -1596,21 +1586,10 @@ export function App() {
     : placeholderMailCommands.map(({ id, label, key }) => ({
         id: `mail-${id}`, label, group: "mail" as const, shortcut: key, disabled: true,
         disabledReason: "Select an email first", aliases: commandAliases[`mail-${id}`], run: () => undefined }));
-<<<<<<< HEAD
-  const savedViews = useSavedViews({ api, active: ready && palette, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
-    available: definition => (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
-      (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
-        (definition.accountFilter === "all" || definition.accountFilter === label.accountId))),
-||||||| parent of 51924da (feat: add Inbox startup and pinned saved views)
-  const savedViews = useSavedViews({ api, active: ready && palette, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,
-    available: definition => (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
-      (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
-        (definition.accountFilter === "all" || definition.accountFilter === label.accountId))),
-=======
   const inboxSettingsOpen = settings && settingsSection === "inbox";
   const isSavedViewAvailable = (definition: SavedViewDefinition) =>
     (definition.accountFilter === "all" || state.accounts.some(account => account.id === definition.accountFilter)) &&
-      (definition.labelFilter === "all" || state.labels.some(label => `${label.accountId}:${label.id}` === definition.labelFilter &&
+      (definition.labelFilter === "all" || allLabels.some(label => labelFilterKey(label) === definition.labelFilter &&
         (definition.accountFilter === "all" || definition.accountFilter === label.accountId)));
   const savedViews = useSavedViews({ api, active: ready && (palette || inboxSettingsOpen || inboxPreferences.pinned.length > 0 || startupView.kind === "saved"),
     refresh: palette || inboxSettingsOpen, location: navigation.location, privacy, edit: savedViewEdit, setEdit: setSavedViewEdit,

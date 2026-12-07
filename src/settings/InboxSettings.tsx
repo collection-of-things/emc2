@@ -29,9 +29,9 @@ export function InboxSettings({ value, onChange, savedViews, savedViewsStatus, a
           <Dropdown label="Opening view" describedBy={hintId} value={opening}
             valueLabel={unavailable ? `${unavailable.label} (unavailable)` :
               savedViewsStatus === "loading" ? "Loading saved view…" : "Unavailable saved view"}
-            options={[{ value: "inbox", label: "Inbox" }, { value: "today", label: "Today" }, ...savedOptions]}
+            options={[{ value: "attention", label: "Needs attention" }, { value: "inbox", label: "Inbox" }, { value: "today", label: "Today" }, ...savedOptions]}
             onChange={choice => {
-              if (choice === "inbox" || choice === "today") onChange(() => ({ startup: { kind: choice } }));
+              if (choice === "attention" || choice === "inbox" || choice === "today") onChange(() => ({ startup: { kind: choice } }));
               else if (savedOptions.some(option => option.value === choice)) onChange(() => ({ startup: { kind: "saved", id: choice } }));
             }} />
         </div>
