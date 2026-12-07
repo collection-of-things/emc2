@@ -256,7 +256,7 @@ async fn serve(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Reques
         );
     }
     let Ok(Some(mut answers)) = tokio::task::spawn_blocking(move || {
-        dispatch.while_running(|| {
+        run_batch(&dispatch, || {
             input
                 .as_array()
                 .map_or_else(|| std::slice::from_ref(&input), Vec::as_slice)
@@ -278,6 +278,42 @@ async fn serve(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Reques
         Value::Array(answers)
     };
     json_body(wire_json::encode(&payload))
+}
+
+fn run_batch<T>(dispatch: &Dispatch, work: impl FnOnce() -> T) -> Option<T> {
+    let _guard = dispatch.track_mcp()?;
+    Some(work())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Arc, time::Duration};
+
+    #[test]
+    fn mcp_batch_does_not_block_dispatch_admission() {
+        let dispatch = Arc::new(Dispatch::default());
+        let (begun, running) = std::sync::mpsc::channel();
+        let (finish, waiting) = std::sync::mpsc::channel();
+        let worker = dispatch.clone();
+        let batch = std::thread::spawn(move || {
+            run_batch(&worker, || {
+                begun.send(()).unwrap();
+                waiting.recv().unwrap();
+            })
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (admitted, result) = std::sync::mpsc::channel();
+        let worker = dispatch.clone();
+        let admission = std::thread::spawn(move || {
+            admitted.send(worker.admit().is_ok()).unwrap();
+        });
+        let admission_result = result.recv_timeout(Duration::from_secs(1));
+        finish.send(()).unwrap();
+        batch.join().unwrap().unwrap();
+        admission.join().unwrap();
+        assert_eq!(admission_result, Ok(true));
+    }
 }
 
 fn valid_message(message: &Value) -> bool {
