@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
+import { releaseNotes } from "./release-notes.mjs";
+import { releaseVersion } from "./release-version.mjs";
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -217,6 +219,13 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.ok(publish.indexOf("actions/checkout@") < notes);
   assert.ok(notes < publish.indexOf("name: Create the release tag"));
   assert.ok(notes < publish.indexOf("gh release create"));
+});
+
+test("an eligible minor-version push uses its exact release notes without Unreleased entries", () => {
+  const changelog = "## Unreleased\n\n## 0.4.0 - 2026-12-07\n\n### Changed\n\n- Electron uses Rust by default.\n";
+  const selected = releaseVersion("0.4.0", ["v0.3.0"]);
+  assert.equal(selected, "0.4.0");
+  assert.equal(releaseNotes(changelog, selected, { allowUnreleased: true }), "### Changed\n\n- Electron uses Rust by default.\n");
 });
 
 test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {

@@ -194,8 +194,11 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   title when merging must not publish; squash merges use that title.
   Documentation-only paths and commit subjects starting with `Release ` also
   skip automatic publication. Keep merge and release authorization explicit.
-- Push runs choose the next unused patch version and create its tag only after
-  all four installer jobs pass. Manual dispatch requires an existing stable
+- Push runs use the committed package version for a new major or minor series
+  (`X.Y.0` above all stable tags). Prepare that version in the package and both
+  root lockfile fields and add its dated changelog section. Other pushes choose
+  the next unused patch. The tag is created only after all four installer jobs
+  pass. Manual dispatch requires an existing stable
   `v<major>.<minor>.<patch>` tag resolving to the run commit and matching the
   source version. Tag pushes alone do not start this workflow.
 - Release checks include actionlint, tests, strict builds and installers for

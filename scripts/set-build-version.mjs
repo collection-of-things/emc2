@@ -9,7 +9,7 @@ export function ciVersion(version, env, tags = [], sourceTags = []) {
   if (env.EMC2_RELEASE_VERSION) {
     assert.match(ref ?? "", /^[0-9a-f]{40}$/, "Automatic release requires a commit SHA");
     assert.match(env.EMC2_RELEASE_VERSION, /^\d+\.\d+\.\d+$/, "Invalid automatic release version");
-    assert.equal(env.EMC2_RELEASE_VERSION, releaseVersion(version, tags, sourceTags), "Automatic release must reuse its source tag or use the next unused patch version");
+    assert.equal(env.EMC2_RELEASE_VERSION, releaseVersion(version, tags, sourceTags), "Automatic release must reuse its source tag, use the new source major or minor version, or use the next unused patch version");
     return env.EMC2_RELEASE_VERSION;
   }
   if (ref?.startsWith("refs/tags/") || /^v\d+\.\d+\.\d+$/.test(ref ?? "")) {

@@ -31,7 +31,11 @@ export function nextReleaseVersion(current, tags) {
 
 export function releaseVersion(current, tags, sourceTags = []) {
   const existing = highestReleaseVersion(current, sourceTags).join(".");
-  return existing !== current ? existing : nextReleaseVersion(current, tags);
+  const seriesStart = current.endsWith(".0");
+  const tag = `v${current}`;
+  if (existing !== current || (seriesStart && sourceTags.includes(tag))) return existing;
+  if (seriesStart && !tags.includes(tag) && highestReleaseVersion(current, tags).join(".") === current) return current;
+  return nextReleaseVersion(current, tags);
 }
 
 export function releaseTags() {

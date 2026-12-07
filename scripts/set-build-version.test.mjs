@@ -10,14 +10,14 @@ import { nextReleaseVersion, releaseVersion } from "./release-version.mjs";
 
 const env = { GITHUB_REF: "refs/heads/main", GITHUB_RUN_ID: "100", GITHUB_RUN_NUMBER: "7", GITHUB_RUN_ATTEMPT: "1" };
 
-function releaseFixture(t) {
+function releaseFixture(t, version = "0.1.10") {
   const dir = mkdtempSync(path.join(tmpdir(), "emc2-release-retry-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "Example", GIT_AUTHOR_EMAIL: "example@example.test", GIT_COMMITTER_NAME: "Example", GIT_COMMITTER_EMAIL: "example@example.test" };
   const git = (...args) => execFileSync("git", args, { cwd: dir, env: gitEnv, encoding: "utf8", stdio: "pipe" }).trim();
   const dependencies = { example: "1.0.0" };
-  const pkg = JSON.stringify({ version: "0.1.10", build: {}, dependencies });
-  const lock = JSON.stringify({ version: "0.1.10", packages: { "": { version: "0.1.10", dependencies } } });
+  const pkg = JSON.stringify({ version, build: {}, dependencies });
+  const lock = JSON.stringify({ version, packages: { "": { version, dependencies } } });
   const restore = () => {
     writeFileSync(path.join(dir, "package.json"), pkg);
     writeFileSync(path.join(dir, "package-lock.json"), lock);
@@ -80,6 +80,27 @@ test("automatic stamping rejects a different source commit before writing", (t) 
   const fixture = releaseFixture(t);
   assert.throws(() => fixture.stamp("0.1.13", { EMC2_BUILD_REF: fixture.previous }));
   fixture.assertUnchanged();
+});
+
+test("a new minor series builds the committed version and reuses its source tag on retry", (t) => {
+  const fixture = releaseFixture(t, "0.2.0");
+  const selected = fixture.select();
+  assert.equal(selected, "0.2.0");
+  fixture.stamp(selected);
+  fixture.assertStamped("0.2.0", "1");
+
+  fixture.restore();
+  fixture.git("tag", "-a", "v0.2.0", "-m", "Synthetic automatic minor release");
+  fixture.git("tag", "v0.2.1", fixture.previous);
+  assert.equal(fixture.select(), selected);
+  fixture.stamp(selected, { GITHUB_RUN_ATTEMPT: "2" });
+  fixture.assertStamped("0.2.0", "2");
+});
+
+test("a major or minor version already used elsewhere does not bypass patch selection", () => {
+  assert.equal(releaseVersion("1.0.0", ["v0.12.3"]), "1.0.0");
+  assert.equal(releaseVersion("0.2.0", ["v0.2.0"]), "0.2.1");
+  assert.equal(releaseVersion("0.2.0", ["v0.3.1"]), "0.3.2");
 });
 
 test("tags on another commit advance selection and cannot authorize an older build version", (t) => {

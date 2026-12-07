@@ -231,11 +231,10 @@ The architecture is recorded in [ADR 0079](adr/0079-standalone-android-client.md
 
 The source package and both lockfile version fields are 0.4.0. The changelog
 section covers the Electron switch to Rust and other changes since v0.3.0.
-The automatic main-push lane chooses the next unused patch above both the
-source version and stable tags. Use the existing manual-tag release path in
-[CONTRIBUTING.md](../CONTRIBUTING.md#ci-and-releases) to publish the exact minor
-version after approval. Source version metadata does not establish installer
-acceptance.
+An eligible main push uses this exact minor version if it is newer than the
+stable tags. See [CI and releases](../CONTRIBUTING.md#ci-and-releases) for
+release authorization and the manual-tag option. Source version metadata does
+not establish installer acceptance.
 
 ## Responsiveness and composition
 
@@ -1721,7 +1720,8 @@ lookup fails (`unknown`), the gate skips CI jobs after 150 executed runs in a
 calendar month; draft-PR runs that skip every job are not counted. Only a
 repository known to be private also disables the workflow until a maintainer
 re-enables it ([ADR 0105](adr/0105-automatic-public-pr-ci.md)). [Build installers and release](../.github/workflows/release.yml) runs on pushes
-to `main` (next patch version, tagged and published after all four installer
+to `main` (new source major or minor version, otherwise the next patch, tagged
+and published after all four installer
 jobs pass) and on manual dispatch of an existing stable tag. Docs-only pushes,
 `[skip release]` and `Release ` commits are skipped. Checks, Linux and
 publishing use `ubuntu-latest`; Windows and macOS also use GitHub-hosted
@@ -1737,7 +1737,7 @@ A manual dispatch requires an existing stable `v<major>.<minor>.<patch>` tag
 resolving to the run commit. The build-version script also requires the tag to
 match the committed package version. An ordinary branch selection cannot pass
 this release gate. Only an explicitly authorized release should dispatch it.
-No workflow creates a version commit; only the push lane creates a patch tag.
+No workflow creates a version commit; only the push lane creates a release tag.
 
 - **Checks** verifies the selected tag and runs checksum-pinned actionlint
   1.7.12 before the platform jobs.
@@ -1779,8 +1779,9 @@ version validation and platform bundle build metadata. Push releases select a
 version with [release-version.mjs](../scripts/release-version.mjs), then pass it
 to each build as `EMC2_RELEASE_VERSION`. Both scripts use the same selection:
 reuse the highest stable tag above the committed package version that resolves
-to `HEAD`, including annotated tags. Otherwise, choose the next patch above
-both the source version and all stable tags. Tags at other commits never
+to `HEAD`, or reuse a matching `X.Y.0` tag at `HEAD`. Otherwise, select the
+committed `X.Y.0` if it is newer than all stable tags, or choose the next patch
+above both the source version and all stable tags. Tags at other commits never
 authorize reuse. Stamping also requires `EMC2_BUILD_REF` to match `HEAD` before
 writing package or lockfile versions.
 
