@@ -209,6 +209,121 @@ fn stable_bytes(body: &str) -> String {
 }
 
 #[test]
+fn encrypted_workspace_backups_cross_backends_and_bind_import_to_preview() {
+    use serde_json::json;
+    fn post(service: &Service, fixture: &Fixture, action: &str, input: &Value) -> (u16, Value) {
+        let base = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, body) = service.request("GET", &base);
+        let bootstrap: Value = serde_json::from_str(&body).unwrap();
+        let headers = [
+            base[0],
+            base[1],
+            ("X-CSRF-Token", bootstrap["csrf"].as_str().unwrap()),
+        ];
+        let (status, _, body) = service.request_body(
+            "POST",
+            &format!("/api/workspace-backup/{action}"),
+            &headers,
+            Some(&input.to_string()),
+        );
+        (status, serde_json::from_str(&body).unwrap())
+    }
+    const PASSWORD: &str = "synthetic passphrase 😀 only";
+    let source = Fixture::new("backup-source");
+    for source_rust in [false, true] {
+        let service = if source_rust {
+            Service::start(&mut source.command(RUST))
+        } else {
+            Service::start(&mut source.node("serve"))
+        };
+        let (status, sealed) = post(&service, &source, "export", &json!({"passphrase":PASSWORD}));
+        assert_eq!(status, 200, "{sealed}");
+        assert!(
+            !sealed["file"]
+                .as_str()
+                .unwrap()
+                .contains("Private draft body")
+        );
+        drop(service);
+        let target = Fixture::new(if source_rust {
+            "backup-node"
+        } else {
+            "backup-rust"
+        });
+        let service = if source_rust {
+            Service::start(&mut target.node("serve"))
+        } else {
+            Service::start(&mut target.command(RUST))
+        };
+        let mut input = json!({"passphrase":PASSWORD, "file":sealed["file"]});
+        let (status, rejected) = post(&service, &target, "import", &input);
+        assert_eq!(status, 400, "{rejected}");
+        assert_eq!(
+            rejected["error"],
+            "Preview this backup again before importing."
+        );
+        let (status, preview) = post(&service, &target, "preview", &input);
+        assert_eq!(status, 200, "{preview}");
+        assert_eq!(preview["missingAccounts"], 0);
+        for kind in ["draft", "signature", "proposal", "workspaceMailState"] {
+            assert_eq!(preview["added"][kind], 1);
+        }
+        let base = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", target.token.as_str()),
+        ];
+        let (_, _, body) = service.request("GET", &base);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["draftCount"],
+            0
+        );
+        input["previewToken"] = preview["previewToken"].clone();
+        let mut wrong_file = input.clone();
+        wrong_file["file"] = format!("{}\n", input["file"].as_str().unwrap()).into();
+        let (status, rejected) = post(&service, &target, "import", &wrong_file);
+        assert_eq!(status, 400, "{rejected}");
+        assert_eq!(
+            rejected["error"],
+            "Preview this backup again before importing."
+        );
+        let (status, imported) = post(&service, &target, "import", &input);
+        assert_eq!(status, 200, "{imported}");
+        assert_eq!(imported["added"], preview["added"]);
+        let (status, rejected) = post(&service, &target, "import", &input);
+        assert_eq!(status, 400, "{rejected}");
+        let account = if source_rust {
+            "backup-node"
+        } else {
+            "backup-rust"
+        };
+        let (status, _, body) = service.request_path(
+            "GET",
+            &format!("/api/accounts/{account}/drafts/05000000-0000-4000-8000-000000000001"),
+            &base,
+        );
+        assert_eq!(status, 200, "{body}");
+        let draft: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(draft["accountId"], account);
+        assert_eq!(draft["attachments"][0]["size"], 70000);
+        assert_eq!(draft["sendUnknown"], true);
+        let (status, _, body) = service.request_path("GET", "/api/agent/proposals", &base);
+        assert_eq!(status, 200, "{body}");
+        let proposals: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(proposals[0]["payload"]["mailId"], format!("{account}:mail"));
+        assert_eq!(proposals[0]["status"], "unknown");
+        let (_, _, body) = service.request("GET", &base);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["composePreferences"]["signatures"]
+                [account],
+            "Synthetic signature"
+        );
+    }
+}
+
+#[test]
 fn bootstrap_matches_node_bytes_with_independent_process_tokens() {
     for variant in ["empty", "full", "split-surrogate"] {
         let fixture = Fixture::new(variant);
@@ -911,6 +1026,101 @@ fn cached_attachment_download_matches_node() {
         }
         assert_eq!(download("missing").0, 404);
         assert_eq!(download("wrong-account").0, 404);
+    }
+}
+
+#[test]
+fn workspace_edits_match_node_source_and_revision_guards() {
+    for node in [true, false] {
+        let fixture = Fixture::new("work-sessions");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let write = |method: &str, path: &str, body: Value, expected| {
+            let (status, _, result) =
+                service.request_body(method, path, &headers, Some(&body.to_string()));
+            assert_eq!(status, expected, "{result}");
+            serde_json::from_str::<Value>(&result).unwrap()
+        };
+        let project = write(
+            "POST",
+            "/api/projects",
+            serde_json::json!({
+                "name":"  Test Project  ", "sourceMailIds":["task-mail"]
+            }),
+            201,
+        );
+        assert_eq!(project["name"], "Test Project");
+        assert_eq!(project["crossAccountConfirmed"], false);
+        let project_id = project["id"].as_str().unwrap();
+        let project_path = format!("/api/projects/{project_id}");
+        let decision = write(
+            "POST",
+            &format!("{project_path}/decisions"),
+            serde_json::json!({
+                "text":"Synthetic decision", "sourceMailIds":["task-mail"]
+            }),
+            201,
+        );
+        assert_eq!(decision["projectId"], project_id);
+        let project = write(
+            "PATCH",
+            &project_path,
+            serde_json::json!({"name":"Renamed","revision":1}),
+            200,
+        );
+        assert_eq!(project["revision"], 2);
+        write(
+            "PATCH",
+            &project_path,
+            serde_json::json!({"name":"Stale","revision":1}),
+            409,
+        );
+        let task = write(
+            "POST",
+            "/api/commitments",
+            serde_json::json!({
+                "accountId":"imap", "sourceMailId":"task-mail", "text":"Synthetic task",
+                "reason":"Synthetic reason", "status":"needs-work", "dueDate":"2025-07-04",
+                "projectId":project_id
+            }),
+            201,
+        );
+        assert_eq!(task["dueAt"], 1751630400000_i64);
+        assert_eq!(task["history"][0]["dueDate"], "2025-07-04");
+        let task_path = format!("/api/commitments/{}", task["id"].as_str().unwrap());
+        write(
+            "PATCH",
+            &task_path,
+            serde_json::json!({"revision":1,"evidenceMailIds":["missing"]}),
+            400,
+        );
+        let task = write(
+            "PATCH",
+            &task_path,
+            serde_json::json!({"revision":1,"dueDate":null,"projectId":null}),
+            200,
+        );
+        assert_eq!(task["revision"], 2);
+        assert!(
+            task.get("dueAt").is_none()
+                && task.get("dueDate").is_none()
+                && task.get("projectId").is_none()
+        );
+        assert_eq!(task["history"].as_array().unwrap().len(), 2);
     }
 }
 

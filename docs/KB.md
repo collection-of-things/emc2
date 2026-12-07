@@ -2631,11 +2631,14 @@ requires a single-use launch ticket and the callback requires matching
 single-use state and a browser cookie. See [ADR 0221](adr/0221-rust-gmail-oauth.md).
 
 The opt-in binary also supports cached mail and draft search, saved views,
-account renaming and removal, cached attachment downloads, workspace reads, contacts, local
-calendar events and work sessions, and sender logos. It can read calendar
-operations and change selected Google calendar IDs, but does not yet refresh
-Google calendars or write remote
-events. MCP exposes connection status and account listing only. The Node
+account renaming and removal, cached attachment downloads, workspace reads,
+commitment and project edits, project decisions, contacts, local calendar events
+and work sessions, and sender logos. Workspace backup export, preview and import
+use the existing encrypted version 1 format ([ADR 0100](adr/0100-encrypted-workspace-backup.md)
+and [ADR 0101](adr/0101-attachment-envelope.md)).
+The service can read calendar operations and change selected Google calendar
+IDs, but does not yet refresh Google calendars or write remote events. MCP
+exposes connection status and account listing only. The Node
 launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)
 for the remaining parity gaps.
 

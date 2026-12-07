@@ -17,6 +17,8 @@ mod sorting;
 mod store;
 mod wire_json;
 mod workspace;
+mod workspace_backup;
+mod workspace_edits;
 
 use anyhow::{Context, Result};
 

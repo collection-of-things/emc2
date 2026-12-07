@@ -88,6 +88,24 @@ if (mode === "seed" || mode === "change") {
         accountId: "first", createdAt: 1, updatedAt: 1, dueAt: 1, review: true,
       });
     }
+  } else if (["backup-source", "backup-node", "backup-rust"].includes(variant)) {
+    const accountId = variant;
+    put("account", accountId, { id: accountId, email: "backup@example.test", provider: "imap", credentials: {} });
+    if (variant === "backup-source") {
+      const bytes = Buffer.alloc(70000, 42);
+      const upload = beginUpload(accountId, "synthetic.txt", "text/plain", bytes.length);
+      appendUpload(upload, 0, bytes.subarray(0, 65536));
+      appendUpload(upload, 1, bytes.subarray(65536));
+      finishUpload(upload, bytes.length);
+      const id = "05000000-0000-4000-8000-000000000001";
+      put("draft", id, { id, accountId, revision: 1, updatedAt: 1, sendUnknown: true, to: ["backup@example.test"], subject: "Synthetic draft", body: "Private draft body",
+        attachments: [{ id: upload, filename: "synthetic.txt", contentType: "text/plain", size: bytes.length }] });
+      const mailId = accountId + ":mail";
+      put("mail", mailId, mail(mailId, "Source", { accountId, pinned: true }));
+      put("compose", "preferences", { templates: [], signatures: { [accountId]: "Synthetic signature" } });
+      put("proposal", "backup-proposal", { id: "backup-proposal", accountId, agentId: "synthetic", action: "read",
+        payload: { mailId }, digest: "synthetic", createdAt: 1, status: "pending" });
+    }
   } else if (variant === "workspace") {
     const { fingerprint } = await import("../../server/workspace.ts");
     put("mail", "source", mail("source", "Source", { messageId: "root", threadId: "thread" }));

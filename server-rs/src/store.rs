@@ -17,6 +17,9 @@ use zeroize::Zeroizing;
 
 use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire_json};
 
+mod workspace_backup;
+mod workspace_edits;
+
 pub struct Store {
     cipher: Aes256Gcm,
     undo_cipher: Aes256Gcm,

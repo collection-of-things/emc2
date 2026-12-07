@@ -309,6 +309,10 @@ fn draft_content(mut value: Value, saving: bool) -> Option<(Map<String, Value>, 
     ))
 }
 
+pub fn validate_backup_content(value: Value) -> Option<()> {
+    draft_content(value, false).map(|_| ())
+}
+
 fn bounded(value: &Value, limit: usize) -> Option<&str> {
     let value = value.as_str()?;
     (wire_json::units(value).take(limit + 1).count() <= limit).then_some(value)
