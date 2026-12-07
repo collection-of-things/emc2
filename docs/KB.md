@@ -2689,8 +2689,11 @@ prepared as a draft, and booked after a fresh conflict check.
 
 Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
 before launching to use the bundled Node rollback with the same profile.
-The sidecar serves the renderer and API after authenticated bootstrap and is
-drained before quit and update. A failed Rust startup is not retried in Node.
+Electron waits for the child's bind announcement before authenticated
+bootstrap. Electron forwards its online state over the parent pipe, and the
+sidecar blocks new sends while quit holds pending mail for review. The sidecar
+is drained before quit and update; an exited sidecar does not block quit.
+A failed Rust startup is not retried in Node.
 Rust desktop builds require Cargo and a toolchain that supports the crate's
 minimum Rust version. Build each installer on its target OS and architecture.
 The Node browser host and GPUI are unchanged. See
