@@ -296,7 +296,9 @@ impl Store {
         let mut remotes = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {
             let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
-            if mail["accountId"] == account["id"] && mail["direction"] != "sent" {
+            if mail["accountId"] == account["id"]
+                && (mail["direction"] != "sent" || account["provider"] == "gmail")
+            {
                 ensure!(
                     remotes
                         .insert(crate::providers::string(&mail["remoteId"])?, row.get(0)?)
@@ -329,6 +331,9 @@ impl Store {
                 .cloned()
                 .unwrap_or_else(|| format!("{account_id}:{remote}"));
             let previous = get(&self.cipher, &db, "mail", &id)?;
+            if previous.is_none() && cached.contains_key(&remote) {
+                continue;
+            }
             ensure!(
                 previous
                     .as_ref()
@@ -349,6 +354,12 @@ impl Store {
                     mail
                 }
                 (None, Some(incoming)) => {
+                    ensure!(
+                        incoming.mail["id"] == wire_json::literal(&id)
+                            && incoming.mail["accountId"] == account["id"]
+                            && incoming.mail["remoteId"] == wire_json::literal(&remote),
+                        "Invalid incoming mail identity"
+                    );
                     for (id, attachment) in incoming.attachments {
                         self.put_record(&db, "attachment", &id, &attachment)?;
                     }
@@ -371,6 +382,9 @@ impl Store {
             };
             mail["unread"] = unread.into();
             mail["archived"] = false.into();
+            if account["provider"] == "gmail" && mail["direction"] == "sent" {
+                mail["direction"] = "received".into();
+            }
             mail.as_object_mut()
                 .context("Invalid mail record")?
                 .shift_remove("mailbox");
@@ -1570,6 +1584,55 @@ mod tests {
         ptr,
     };
 
+    #[test]
+    fn provider_refresh_does_not_recreate_deleted_cached_gmail() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let cached = [("remote".into(), "synthetic:remote".into())].into();
+        store
+            .save_provider_batch(
+                &account,
+                vec![(
+                    "remote".into(),
+                    false,
+                    Some(crate::providers::Incoming {
+                        mail: json!({"labelIds":["INBOX"]}),
+                        attachments: vec![],
+                    }),
+                )],
+                &cached,
+            )
+            .unwrap();
+        let db = store.open_writer().unwrap();
+        assert!(
+            get(&store.cipher, &db, "mail", "synthetic:remote")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn gmail_inbox_sync_restores_received_direction_for_cached_sent_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        let id = "synthetic:remote";
+        store.put_record(&db, "mail", id, &json!({
+            "id":id,"accountId":"synthetic","remoteId":"remote","direction":"sent","labelIds":["SENT"]
+        })).unwrap();
+        let cached = store.cached_provider_mail(&account).unwrap();
+        assert_eq!(cached["remote"], id);
+        store.save_provider_batch(&account, vec![("remote".into(), false, Some(crate::providers::Incoming {
+            mail: json!({"id":id,"accountId":"synthetic","remoteId":"remote","direction":"received","labelIds":["SENT","INBOX"]}),
+            attachments: vec![],
+        }))], &cached).unwrap();
+        let mail = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        assert_eq!(mail["direction"], "received");
+        assert_eq!(mail["labelIds"], json!(["SENT", "INBOX"]));
+    }
+
     struct DraftWriter {
         db: Connection,
         inserted: Option<rusqlite::Result<usize>>,
@@ -1671,6 +1734,91 @@ mod tests {
             mail_actions::Outcome::RemoteChanged
         ));
         assert_eq!(mail("synthetic:1:1")["unread"], false);
+    }
+
+    #[tokio::test]
+    async fn slow_delivery_does_not_hold_other_scheduled_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        for (id, due) in [("first", now), ("second", now + 700)] {
+            store.put_record(&store.open_writer().unwrap(), "outbox", id, &json!({
+                "id":id, "state":"pending", "review":false, "dueAt":due, "scheduledFor":due,
+                "sourceDraftId":id, "sourceRevision":1, "accountId":"synthetic",
+                "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+            })).unwrap();
+        }
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async {
+                tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+                outbox::Delivery::Sent(None)
+            })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), Arc::new(dispatch)));
+        let result = tokio::time::timeout(std::time::Duration::from_secs(7), async {
+            let db = store.open_writer().unwrap();
+            loop {
+                let second = get(&store.cipher, &db, "outbox", "second")
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    second["state"] != "pending" || second["review"] == false,
+                    "{second}"
+                );
+                if second["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+        worker.abort();
+        result.unwrap();
+    }
+
+    #[tokio::test]
+    async fn due_mail_retries_admission_after_background_work() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        store.put_record(&db, "outbox", "due", &json!({
+            "id":"due", "state":"pending", "review":false, "dueAt":now, "scheduledFor":now,
+            "sourceDraftId":"due", "sourceRevision":1, "accountId":"synthetic",
+            "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+        })).unwrap();
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let pending = get(&store.cipher, &db, "outbox", "due").unwrap().unwrap();
+        assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["review"], false);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if get(&store.cipher, &db, "outbox", "due").unwrap().unwrap()["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        worker.abort();
     }
 
     #[test]

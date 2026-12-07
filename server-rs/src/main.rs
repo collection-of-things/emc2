@@ -18,7 +18,7 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|_| "32145".into())
         .parse::<u16>()
         .context("Invalid SERVER_PORT")?;
-    let settings = app::Settings::from_env()?;
+    let settings = app::Settings::from_env(port)?;
     let store = store::Store::from_env()?;
     store.hold_outbox(true)?;
     app::configure(settings, store)

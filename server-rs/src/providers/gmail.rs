@@ -25,6 +25,17 @@ const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const JSON_LIMIT: usize = 2 * 1024 * 1024;
 
+#[derive(Debug)]
+struct ResponseTooLarge;
+
+impl std::fmt::Display for ResponseTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Google response exceeds its limit")
+    }
+}
+
+impl std::error::Error for ResponseTooLarge {}
+
 fn client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     CLIENT
@@ -47,18 +58,17 @@ async fn read(request: RequestBuilder, limit: usize) -> Result<Value> {
         response.status().is_success(),
         "Google request not confirmed"
     );
-    ensure!(
-        response
-            .content_length()
-            .is_none_or(|length| length <= limit as u64),
-        "Google response exceeds its limit"
-    );
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(ResponseTooLarge.into());
+    }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            chunk.len() <= limit - body.len(),
-            "Google response exceeds its limit"
-        );
+        if chunk.len() > limit - body.len() {
+            return Err(ResponseTooLarge.into());
+        }
         body.extend_from_slice(&chunk);
     }
     Ok(wire_json::decode(&body)?)
@@ -299,7 +309,7 @@ async fn sync_inbox(
             } else {
                 "raw"
             };
-            let message = read(
+            let message = match read(
                 client
                     .get(format!("{endpoint}/messages/{id}?format={format}"))
                     .bearer_auth(access),
@@ -309,7 +319,12 @@ async fn sync_inbox(
                     mime::RAW_LIMIT * 4 / 3 + 65536
                 },
             )
-            .await?;
+            .await
+            {
+                Ok(message) => message,
+                Err(error) if !exists && error.is::<ResponseTooLarge>() => continue,
+                Err(error) => return Err(error),
+            };
             ensure!(opaque(&message["id"])? == id, "Gmail identity changed");
             let labels = message["labelIds"]
                 .as_array()
@@ -331,6 +346,9 @@ async fn sync_inbox(
                 let raw = URL_SAFE_NO_PAD
                     .decode(encoded)
                     .or_else(|_| URL_SAFE.decode(encoded))?;
+                if raw.len() > mime::RAW_LIMIT {
+                    continue;
+                }
                 let mut incoming = mime::parse(account, &id, &raw, unread)?;
                 if let Some(date) = message["internalDate"]
                     .as_str()
@@ -436,7 +454,11 @@ mod tests {
                 ),
                 (
                     "/messages?labelIds=INBOX&maxResults=100",
-                    json!({"messages":[{"id":"msg-1"}]}),
+                    json!({"messages":[{"id":"too-big"},{"id":"msg-1"}]}),
+                ),
+                (
+                    "/messages/too-big?format=raw",
+                    json!({"id":"too-big","labelIds":["INBOX"],"raw":URL_SAFE_NO_PAD.encode(vec![b'x'; mime::RAW_LIMIT + 1])}),
                 ),
                 (
                     "/messages/msg-1?format=raw",

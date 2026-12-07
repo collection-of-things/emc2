@@ -18,6 +18,7 @@ pub struct Settings {
     pub origins: Vec<String>,
     pub csrf: String,
     pub app_url: String,
+    pub oauth_origin_known: bool,
     google_client_id: Option<String>,
     google_client_secret: Option<String>,
     jev_api_key: Option<String>,
@@ -25,16 +26,15 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn from_env() -> Result<Self> {
+    pub fn from_env(port: u16) -> Result<Self> {
         let desktop_token = env::var("MAIL_DESKTOP_TOKEN").unwrap_or_default();
         ensure!(
             !desktop_token.is_empty(),
             "A desktop session token is required"
         );
-        let app_url = env::var("APP_URL")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:5173".into());
+        let explicit_url = env::var("APP_URL").ok().filter(|s| !s.is_empty());
+        let oauth_origin_known = explicit_url.is_some() || port != 0;
+        let app_url = explicit_url.unwrap_or_else(|| format!("http://127.0.0.1:{port}"));
         let origin = Url::parse(&app_url)
             .context("Invalid APP_URL")?
             .origin()
@@ -52,6 +52,7 @@ impl Settings {
             origins,
             csrf: hex::encode(csrf),
             app_url,
+            oauth_origin_known,
             google_client_id: env::var("GOOGLE_CLIENT_ID")
                 .ok()
                 .map(|id| wire_json::literal(&id)),
