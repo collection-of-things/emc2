@@ -804,6 +804,68 @@ fn mcp_is_local_disabled_by_default_and_uses_separate_bearer_auth() {
 }
 
 #[test]
+fn mcp_listing_validates_arguments_for_a_list_only_grant() {
+    use serde_json::json;
+    for node in [true, false] {
+        let fixture = Fixture::new("mcp-list-only");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        assert_eq!(
+            service
+                .request_body(
+                    "PATCH",
+                    "/api/mcp",
+                    &[
+                        desktop[0],
+                        desktop[1],
+                        ("X-CSRF-Token", csrf["csrf"].as_str().unwrap())
+                    ],
+                    Some(r#"{"enabled":true}"#),
+                )
+                .0,
+            200,
+        );
+        let bearer = format!("Bearer {}", fixture.token);
+        let call = |name, arguments| {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+            let (status, _, body) = service.request_body(
+                "POST",
+                "/mcp",
+                &[
+                    ("Host", "localhost"),
+                    ("Accept", "application/json, text/event-stream"),
+                    ("Authorization", &bearer),
+                ],
+                Some(&request.to_string()),
+            );
+            assert_eq!(status, 200);
+            serde_json::from_str::<Value>(&body).unwrap()["result"].clone()
+        };
+        let normal = call("list_emails", json!({}));
+        assert_ne!(normal["isError"], true);
+        assert_eq!(
+            call("search_emails", json!({"query":"example"}))["isError"],
+            true
+        );
+        let undeclared = call("list_emails", json!({"query":"example"}));
+        if node {
+            assert_eq!(undeclared, normal);
+        } else {
+            assert_eq!(undeclared["isError"], true);
+        }
+    }
+}
+
+#[test]
 fn mcp_scoped_tool_inventory_results_and_workflow_match_node() {
     use serde_json::json;
     let mut reference: Option<Vec<Value>> = None;
