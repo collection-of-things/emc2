@@ -2,6 +2,9 @@ import type { MailLocation } from "./navigation";
 import { providerNames, type Account, type GmailLabel, type RendererMail as Mail } from "../shared/types";
 import { inboxTab, type InboxTab } from "../shared/inbox-tabs";
 import { compileMailSearch } from "./mail-search";
+import type { AutoLabel } from "../shared/auto-labels";
+
+export type MailLabel = GmailLabel | AutoLabel;
 
 export function accountLabel(account: Account, index: number, privacy: boolean, accounts: readonly Account[] = []) {
   // Custom labels can be personal names; hidden mode never shows them.
@@ -21,8 +24,21 @@ export function textSizeShortcut(event: Pick<KeyboardEvent, "key" | "code" | "ct
   return null;
 }
 
-export function matchesLabel(mail: Mail, label?: GmailLabel) {
-  return !label || (mail.accountId === label.accountId && !!mail.labelIds?.includes(label.id));
+/** Auto Labels are local to Emc² and use a separate identity from provider labels. */
+export function labelFilterKey(label: MailLabel) {
+  return "match" in label ? `auto:${label.id}` : `${label.accountId}:${label.id}`;
+}
+
+/** Apply either kind of label filter within its owning account. */
+export function matchesLabel(mail: Mail, label?: MailLabel) {
+  if (!label) return true;
+  if (mail.accountId !== label.accountId) return false;
+  return "match" in label ? !!mail.autoLabels?.some(match => match.id === label.id) : !!mail.labelIds?.includes(label.id);
+}
+
+/** Keep unread Primary and high-priority Primary visible until resolved. */
+export function needsAttention(mail: Mail, tab: InboxTab) {
+  return tab === "primary" && (mail.unread || mail.relevance === 3 || !!mail.pinned || mail.inboxTabOverride === "primary");
 }
 
 export function customLabels(mail: Mail, labels: GmailLabel[]) {
@@ -48,7 +64,7 @@ export async function markMailRead(mail: Mail, pending: Set<string>, update: () 
 // Search spans every Inbox tab; otherwise Inbox shows the chosen tab only.
 export function filterMail<T extends Mail>(messages: T[], location: Pick<MailLocation,
   "view" | "tab" | "accountFilter" | "query" | "readFilter" | "relevanceFilter" | "sort">,
-  label?: GmailLabel, now = Date.now(), readerId?: string, tabOf: (mail: Mail) => InboxTab = (mail) => "inboxTab" in mail ? mail.inboxTab : inboxTab(mail),
+  label?: MailLabel, now = Date.now(), readerId?: string, tabOf: (mail: Mail) => InboxTab = (mail) => "inboxTab" in mail ? mail.inboxTab : inboxTab(mail),
   matchesSearch?: (mail: Mail) => boolean) {
   const query = location.query.trim();
   const compiled = matchesSearch ? undefined : compileMailSearch(location.query);
@@ -65,7 +81,9 @@ export function filterMail<T extends Mail>(messages: T[], location: Pick<MailLoc
     else if (location.view !== "all") {
       if (mail.direction === "sent") return false;
       if (location.view === "archive" ? !mail.archived : location.view === "handled" ? mail.archived || snoozed || !mail.handled : location.view === "snoozed"
-        ? mail.archived || !snoozed : mail.archived || snoozed || !!mail.handled || (!query && tabOf(mail) !== location.tab)) return false;
+        ? mail.archived || !snoozed : mail.archived || snoozed || !!mail.handled) return false;
+      if (location.view === "attention" && !needsAttention(mail, tabOf(mail))) return false;
+      if (location.view === "inbox" && !query && tabOf(mail) !== location.tab) return false;
     }
     return matches(mail);
   }).sort((a, b) => {

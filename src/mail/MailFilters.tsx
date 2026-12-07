@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef } from "react";
-import type { Account, GmailLabel } from "../../shared/types";
+import type { Account } from "../../shared/types";
 import type { MailLocation } from "../navigation";
 import { Dropdown } from "../ui/Dropdown";
-import { accountLabel } from "../mail-ui";
+import { accountLabel, labelFilterKey, type MailLabel } from "../mail-ui";
 import { PrivacyContext } from "../ui/Privacy";
 import { Filter } from "../ui/icons";
 
@@ -19,7 +19,7 @@ export function MailFilters({ open, active, location, labels, accounts, blocked,
   open: boolean;
   active: boolean;
   location: Pick<MailLocation, "readFilter" | "relevanceFilter" | "sort" | "labelFilter" | "accountFilter">;
-  labels: GmailLabel[];
+  labels: MailLabel[];
   accounts: Account[];
   blocked: boolean;
   showReset: boolean;
@@ -31,6 +31,7 @@ export function MailFilters({ open, active, location, labels, accounts, blocked,
 }) {
   const { on: privacy } = useContext(PrivacyContext);
   const { readFilter, relevanceFilter, sort, labelFilter, accountFilter } = location;
+  const hasAutoLabels = labels.some(label => "match" in label);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -82,10 +83,10 @@ export function MailFilters({ open, active, location, labels, accounts, blocked,
             onChange={(sort) => onChange({ sort })} />
           {labels.length > 0 && (
             <>
-              <span>Gmail label</span>
+              <span>{hasAutoLabels ? "Label" : "Gmail label"}</span>
               <div className="label-filter">
                 <Dropdown
-                  label="Filter by Gmail label"
+                  label={hasAutoLabels ? "Filter by label" : "Filter by Gmail label"}
                   disabled={blocked}
                   value={labelFilter}
                   options={[
@@ -93,8 +94,9 @@ export function MailFilters({ open, active, location, labels, accounts, blocked,
                     ...labels.map((label) => {
                       const index = accounts.findIndex(account => account.id === label.accountId);
                       const owner = index < 0 ? "Gmail" : accountLabel(accounts[index], index, privacy, accounts);
-                      const name = accountFilter === "all" ? `${labelName(label.name)} (${owner})` : labelName(label.name);
-                      return { value: `${label.accountId}:${label.id}`, label: name };
+                      const title = "match" in label && privacy ? "Auto Label" : labelName(label.name);
+                      const name = accountFilter === "all" ? `${title} (${owner})` : title;
+                      return { value: labelFilterKey(label), label: name };
                     }),
                   ]}
                   onChange={(labelFilter) => onChange({ labelFilter })}
