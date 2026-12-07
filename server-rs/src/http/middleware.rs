@@ -1,0 +1,48 @@
+use laravel::container::Inject;
+use laravel::http::{Method, Next, Request, Response, StatusCode, header, middleware};
+use subtle::ConstantTimeEq;
+
+use crate::{app::Settings, http::handlers::error};
+
+#[middleware]
+pub async fn desktop_session(settings: Inject<Settings>, request: Request, next: Next) -> Response {
+    if request.path() != "/api" && !request.path().starts_with("/api/") {
+        return error(StatusCode::NOT_FOUND, "Not found.");
+    }
+    let headers = request.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(|host| host.split(':').next().unwrap_or_default());
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let origin_allowed = origins.next().is_none_or(|value| {
+        value.to_str().is_ok_and(|origin| {
+            origin.is_empty() || settings.origins.iter().any(|allowed| allowed == origin)
+        })
+    }) && origins.next().is_none();
+    let token_allowed = matches_secret(&request, "x-desktop-token", &settings.desktop_token);
+    let csrf_allowed = matches_secret(&request, "x-csrf-token", &settings.csrf);
+    let response = if !matches!(host, Some("127.0.0.1" | "localhost")) {
+        error(
+            StatusCode::FORBIDDEN,
+            "This app only accepts local requests.",
+        )
+    } else if !origin_allowed {
+        error(StatusCode::FORBIDDEN, "Origin not allowed.")
+    } else if !token_allowed {
+        error(StatusCode::FORBIDDEN, "Open this inbox in Emc².")
+    } else if !matches!(*request.method(), Method::GET | Method::HEAD) && !csrf_allowed {
+        error(StatusCode::FORBIDDEN, "Reload the app and try again.")
+    } else {
+        next.run(request).await
+    };
+    response.with_header("cache-control", "no-store")
+}
+
+fn matches_secret(request: &Request, name: &'static str, secret: &str) -> bool {
+    let mut values = request.headers().get_all(name).iter();
+    let Some(value) = values.next() else {
+        return false;
+    };
+    values.next().is_none() && bool::from(value.as_bytes().ct_eq(secret.as_bytes()))
+}
