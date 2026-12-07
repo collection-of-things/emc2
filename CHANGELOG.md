@@ -18,6 +18,7 @@ unversioned history without treating it as a release record.
 
 - Added an opt-in Windows GPUI preview that opens an isolated synthetic inbox through the existing mail service. The default Electron app and saved profiles are unchanged.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
+- The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 
 ## 0.3.0 - 2026-12-07

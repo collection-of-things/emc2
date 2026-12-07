@@ -96,18 +96,136 @@ pub struct Summary {
     pub handled: Option<serde::de::IgnoredAny>,
 }
 
-/// Checks the Primary inbox criteria for the mail snapshot.
-impl Summary {
-    pub fn in_primary_inbox(&self) -> bool {
-        !self.archived
-            && self.snoozed_until.is_none()
-            && self.direction.as_deref() != Some("sent")
-            && self.handled.is_none()
-            && self.inbox_tab == "primary"
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MailView {
+    Primary,
+    Snoozed,
+    Done,
+}
+
+impl MailView {
+    pub const ALL: [Self; 3] = [Self::Primary, Self::Snoozed, Self::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Primary => "Primary",
+            Self::Snoozed => "Snoozed",
+            Self::Done => "Done",
+        }
+    }
+
+    pub fn includes(self, mail: &Summary, now: u64) -> bool {
+        if mail.direction.as_deref() == Some("sent") {
+            return false;
+        }
+        let snoozed = mail.snoozed_until.is_some_and(|until| until > now);
+        match self {
+            Self::Primary => {
+                !mail.archived && !snoozed && mail.handled.is_none() && mail.inbox_tab == "primary"
+            }
+            Self::Snoozed => !mail.archived && snoozed,
+            Self::Done => mail.archived,
+        }
     }
 }
 
+#[derive(Serialize, Clone, Copy)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum MailAction {
+    Read,
+    Unread,
+    Archive,
+    Inbox,
+    Snooze { until: u64 },
+    Unsnooze,
+    Trash,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Undo {
+    #[serde(skip_serializing)]
+    id: String,
+    account_id: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+pub struct ActionReceipt {
+    pub undo: Option<Undo>,
+}
+
+#[derive(Deserialize)]
+struct BatchResult {
+    results: Vec<BatchItemResult>,
+}
+
+#[derive(Serialize)]
+struct BatchAction<'a> {
+    items: [BatchItem<'a>; 1],
+    operation: MailAction,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchItem<'a> {
+    id: &'a str,
+    account_id: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchItemResult {
+    id: String,
+    account_id: String,
+    status: String,
+}
+
 impl MailApi {
+    pub fn act(
+        &self,
+        csrf: &str,
+        id: &str,
+        account_id: &str,
+        action: MailAction,
+    ) -> Result<ActionReceipt> {
+        if matches!(action, MailAction::Snooze { .. } | MailAction::Unsnooze) {
+            return self.write("PATCH", &message_route(id)?, csrf, &action);
+        }
+        let response: BatchResult = self.write(
+            "POST",
+            "messages/batch",
+            csrf,
+            &BatchAction {
+                items: [BatchItem { id, account_id }],
+                operation: action,
+            },
+        )?;
+        match response.results.as_slice() {
+            [result] if result.id == id && result.account_id == account_id => match result
+                .status
+                .as_str()
+            {
+                "done" => Ok(ActionReceipt { undo: None }),
+                "failed" => Err("The message changed or the action is no longer available.".into()),
+                _ => Err(
+                    "Provider outcome is unknown. Check the refreshed mailbox before trying again."
+                        .into(),
+                ),
+            },
+            _ => Err("The service returned an unexpected action result.".into()),
+        }
+    }
+
+    pub fn undo(&self, csrf: &str, undo: &Undo) -> Result<()> {
+        let _: serde::de::IgnoredAny = self.write(
+            "POST",
+            &format!("{}/undo", message_route(&undo.id)?),
+            csrf,
+            undo,
+        )?;
+        Ok(())
+    }
     /// Connects only to the explicit launcher's authenticated loopback session.
     pub fn from_launcher() -> Result<Self> {
         let port: u16 = env::var("EMC2_PROTOTYPE_PORT")?.parse()?;

@@ -74,6 +74,29 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
       Date.parse("2026-12-02T12:00:00Z"));
     assert.ok(delta.accounts.some(account => account.email === "fixture@example.test" && !account.credentials));
 
+    const message = "messages/" + encodeURIComponent(id);
+    const patch = action => request(message, { method: "PATCH", headers: write.headers, body: JSON.stringify(action) });
+    const batch = async (action, owner = accountId) => (await (await post("messages/batch", {
+      items: [{ id, accountId: owner }], operation: { action },
+    })).json()).results[0].status;
+    const current = async () => (await (await request("state")).json()).messages.find(mail => mail.id === id);
+    assert.equal(await batch("archive", "stale-account"), "failed");
+    assert.equal((await current()).archived, false);
+    assert.equal(await batch("read"), "done");
+    assert.equal((await current()).unread, false);
+    const until = Date.now() + 3_600_000;
+    const { undo } = await (await patch({ action: "snooze", until })).json();
+    assert.equal((await current()).snoozedUntil, until);
+    assert.equal((await post(message + "/undo", { accountId, token: undo.token })).status, 200);
+    assert.equal((await current()).snoozedUntil, null);
+    assert.equal((await post(message + "/undo", { accountId, token: undo.token })).status, 409);
+    assert.equal(await batch("archive"), "done");
+    assert.equal((await current()).archived, true);
+    assert.equal((await patch({ action: "inbox" })).status, 200);
+    assert.equal((await current()).archived, false);
+    assert.equal(await batch("trash"), "done");
+    assert.equal(await current(), undefined);
+
     const oauth = await (await post("oauth/google/start")).json();
     const browser = await fetch(origin + oauth.url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     assert.equal(browser.status, 302);
