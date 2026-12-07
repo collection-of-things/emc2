@@ -1,9 +1,173 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { profileTrustEnvironment, startPreviewService } from "../desktop/gpui-prototype/preview.mjs";
+import { waitForTrayStop } from "../desktop/gpui-prototype/service-control.mjs";
+
+test("the profile launcher forwards custom CA trust without inheriting unrelated variables", () => {
+  assert.deepEqual(profileTrustEnvironment({
+    node_extra_ca_certs: "fixture-root.pem",
+    SSL_CERT_FILE: "fixture-ca.pem",
+    NODE_USE_SYSTEM_CA: "1",
+    NODE_TLS_REJECT_UNAUTHORIZED: "0",
+    NODE_OPTIONS: "--require fixture.js",
+    HTTPS_PROXY: "https://proxy.example.test",
+    MAIL_DATA_KEY: "not-inherited",
+  }), {
+    NODE_EXTRA_CA_CERTS: path.resolve("fixture-root.pem"),
+    SSL_CERT_FILE: path.resolve("fixture-ca.pem"),
+    NODE_USE_SYSTEM_CA: "1",
+  });
+});
+
+test("the resident tray worker requests recovery sync every five minutes until shutdown", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const stop = Promise.withResolvers();
+  let attempts = 0;
+  const running = waitForTrayStop(stop.promise, {
+    async syncMail() {
+      attempts++;
+      return { errors: [] };
+    },
+  });
+  t.mock.timers.tick(299_999);
+  assert.equal(attempts, 0);
+  t.mock.timers.tick(1);
+  assert.equal(attempts, 1);
+  t.mock.timers.tick(300_000);
+  assert.equal(attempts, 2);
+  stop.resolve();
+  await running;
+  t.mock.timers.tick(300_000);
+  assert.equal(attempts, 2, "draining must not admit another periodic sync");
+});
+
+test("the tray worker rotates window auth and holds pending Outbox mail on drain", { timeout: 45_000 }, async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "emc2-tray-service-"));
+  const key = randomBytes(32).toString("base64");
+  const initial = randomBytes(32).toString("hex");
+  const worker = fileURLToPath(new URL("../desktop/gpui-prototype/preview-service.mjs", import.meta.url));
+  const launch = token => {
+    const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), worker, directory], {
+      cwd: directory,
+      env: { ...process.env, MAIL_DESKTOP_TOKEN: token },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    const lines = createInterface({ input: child.stdout });
+    const next = async prefix => {
+      for (;;) {
+        const [line] = await Promise.race([
+          once(lines, "line", { signal: AbortSignal.timeout(10_000) }),
+          exited.then(() => { throw new Error("The tray worker exited before replying."); }),
+        ]);
+        if (line.startsWith(prefix)) return line.slice(prefix.length);
+      }
+    };
+    const ready = next("PROFILE_READY ").then(JSON.parse);
+    child.stdin.write(key + "\n");
+    const stop = async () => {
+      child.stdin.end();
+      try { return await exited; } finally { lines.close(); }
+    };
+    return { child, next, ready, stop };
+  };
+  const first = launch(initial);
+  let restart;
+  try {
+    const { port } = await first.ready;
+    const windowToken = randomBytes(32).toString("hex");
+    const authorized = first.next("PROFILE_SESSION");
+    first.child.stdin.write(`SESSION ${windowToken}\n`);
+    await authorized;
+    const request = (route, token = windowToken, options = {}) => fetch(`http://127.0.0.1:${port}/api/${route}`, {
+      ...options, headers: { "X-Desktop-Token": token, ...options.headers }, signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal((await request("state", initial)).status, 403);
+    const { accounts, csrf } = await (await request("state")).json();
+    const accountId = accounts[0].id;
+    const content = { to: ["fixture@example.test"], subject: "Hold on quit", body: "Synthetic" };
+    const post = (route, body) => request(route, windowToken, {
+      method: "POST", headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const queue = async (message = content) => {
+      const draftResponse = await post(`accounts/${accountId}/drafts`, message);
+      assert.equal(draftResponse.status, 201);
+      const draft = await draftResponse.json();
+      const queued = await post("send", {
+        sourceDraftId: draft.id, sourceRevision: draft.revision, scheduleAt: Date.now() + 3_600_000,
+        payload: { ...message, accountId },
+      });
+      assert.equal(queued.status, 202);
+      const { entry } = await queued.json();
+      assert.equal(entry.state, "pending");
+      assert.equal(entry.review, false);
+      return entry;
+    };
+    const entry = await queue();
+    const edited = await queue();
+    const discarded = await queue();
+    const rejected = await queue({ ...content, to: ["rejected@example.test"] });
+    const reopened = randomBytes(32).toString("hex");
+    const acknowledged = first.next("PROFILE_SESSION");
+    first.child.stdin.write(`REVOKE ${randomBytes(32).toString("hex")}\nSESSION ${reopened}\n`);
+    await acknowledged;
+    assert.equal((await request("state", windowToken)).status, 403);
+    assert.equal((await request("state", reopened)).status, 200);
+    assert.deepEqual(await first.stop(), [0, null]);
+    const store = new URL("../server/store.ts", import.meta.url).href;
+    const { stdout } = await promisify(execFile)(process.execPath,
+      ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e",
+        `const { get, closeStore } = await import(${JSON.stringify(store)});
+         const { state, review } = get("outbox", process.argv[1]);
+         console.log(JSON.stringify({ state, review })); closeStore();`, entry.id],
+      { env: { ...process.env, MAIL_DATA_DIR: path.join(directory, "mail"), MAIL_DATA_KEY: key }, timeout: 10_000 });
+    assert.deepEqual(JSON.parse(stdout), { state: "pending", review: true });
+    const token = randomBytes(32).toString("hex");
+    restart = launch(token);
+    const { port: restartedPort } = await restart.ready;
+    const read = route => fetch(`http://127.0.0.1:${restartedPort}/api/${route}`, {
+      headers: { "X-Desktop-Token": token }, signal: AbortSignal.timeout(5_000),
+    });
+    const session = await (await read("state")).json();
+    const act = (route, method = "POST") => fetch(`http://127.0.0.1:${restartedPort}/api/outbox/${route}`, {
+      method, headers: { "X-Desktop-Token": token, "X-CSRF-Token": session.csrf, "Content-Type": "application/json" },
+      body: "{}", signal: AbortSignal.timeout(5_000),
+    });
+    const held = await (await read("outbox")).json();
+    for (const item of [entry, edited, discarded, rejected]) {
+      assert.ok(held.some(row => row.id === item.id && row.state === "pending" && row.review));
+    }
+    assert.equal((await act(`${entry.id}/send`)).status, 200);
+    const restored = await act(`${edited.id}/edit`);
+    assert.equal(restored.status, 200);
+    assert.equal((await restored.json()).id, edited.sourceDraftId);
+    assert.equal((await act(discarded.id, "DELETE")).status, 200);
+    assert.equal((await act(`${rejected.id}/send`)).status, 200);
+    const resolved = await (await read("outbox")).json();
+    assert.ok(resolved.some(row => row.id === entry.id && row.state === "sent"));
+    assert.ok(resolved.every(row => row.id !== edited.id && row.id !== discarded.id));
+    assert.ok(resolved.some(row => row.id === rejected.id && row.state === "failed"));
+    assert.equal((await act(`${rejected.id}/send`)).status, 400);
+    const recovered = await act(`${rejected.id}/edit`);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).id, rejected.sourceDraftId);
+  } finally {
+    if (restart) await restart.stop();
+    if (first.child.exitCode === null) await first.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test("the preview uses an isolated encrypted profile and the desktop HTTP session", { timeout: 45_000 }, async t => {
   const service = await startPreviewService();
@@ -109,8 +273,8 @@ test("the preview uses an isolated encrypted profile and the desktop HTTP sessio
     const browser = await fetch(origin + oauth.url, { redirect: "manual", signal: AbortSignal.timeout(5000) });
     assert.equal(browser.status, 302);
     const callback = new URL(browser.headers.get("location"));
-    assert.equal(callback.origin + callback.pathname, "http://127.0.0.1:32145/api/oauth/google/callback");
-    const completed = await fetch(origin + callback.pathname + callback.search, {
+    assert.equal(callback.origin + callback.pathname, origin + "/api/oauth/google/callback");
+    const completed = await fetch(callback, {
       headers: { cookie: browser.headers.get("set-cookie").split(";")[0] },
       signal: AbortSignal.timeout(5000),
     });

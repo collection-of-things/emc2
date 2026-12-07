@@ -2,23 +2,26 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { drainService, pipeControl, waitForTrayStop } from "./service-control.mjs";
 
-assert(process.connected && process.send);
+const control = process.send ? undefined : pipeControl();
+if (control) process.env.MAIL_DATA_KEY = await control.key;
 assert(/^[a-f0-9]{64}$/.test(process.env.MAIL_DESKTOP_TOKEN ?? ""));
 assert(/^[A-Za-z0-9+/]{43}=$/.test(process.env.MAIL_DATA_KEY ?? ""));
-const disconnected = once(process, "disconnect");
-const directory = process.cwd();
+const disconnected = control?.stop ?? once(process, "disconnect");
+const directory = control ? process.argv[2] : process.cwd();
+assert(path.isAbsolute(directory ?? ""));
 process.env.MAIL_DATA_DIR = path.join(directory, "mail");
 process.env.MAIL_CONFIG_PATH = path.join(directory, "settings.env");
 process.env.MAIL_STATIC_DIR = path.join(directory, "no-web-assets");
-const callbackPort = process.env.EMC2_PREVIEW_REGISTERED_CALLBACK === "1" ? 32145 : 0;
 process.env.APP_URL = "http://127.0.0.1:32145";
 process.env.GOOGLE_CLIENT_ID = "synthetic-preview";
 process.env.GOOGLE_CLIENT_SECRET = "synthetic-preview";
 
 const { closeStore, get, put, transaction } = await import("../../server/store.ts");
 delete process.env.MAIL_DATA_KEY;
-const { quiesceMail, setOutboxOnlineCheck, startServer } = await import("../../server/index.ts");
+const backend = await import("../../server/index.ts");
+const { setOutboxOnlineCheck, startServer } = backend;
 const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
 const { providers, parse, SentCopyError } = await import("../../server/providers.ts");
 const { google } = await import("../../server/google-api.ts");
@@ -30,7 +33,10 @@ ImapFlow.prototype.mailboxOpen = async () => ({});
 ImapFlow.prototype.close = () => {};
 nodemailer.createTransport = () => ({ verify: async () => true });
 google.auth.OAuth2.prototype.generateAuthUrl = function ({ state }) {
-  return `${this.redirectUri}?${new URLSearchParams({ state, code: "synthetic-preview" })}`;
+  const callback = new URL(this.redirectUri);
+  callback.port = String(server.address().port);
+  callback.search = new URLSearchParams({ state, code: "synthetic-preview" });
+  return callback.href;
 };
 google.auth.OAuth2.prototype.getToken = async (code) => {
   if (code !== "synthetic-preview") throw new Error("Synthetic OAuth code required.");
@@ -68,6 +74,8 @@ for (const provider of Object.keys(providers)) {
     updateFlags: async () => [],
     async send(_account, input) {
       if (input.to.includes("unknown@example.test")) throw new Error("Synthetic delivery interrupted.");
+      if (input.to.includes("rejected@example.test"))
+        throw Object.assign(new Error("Synthetic recipient rejected."), { responseCode: 550 });
       if (input.to.includes("sent-copy-warning@example.test"))
         throw new SentCopyError("Email was sent, but saving a Sent copy failed. Do not resend.");
     },
@@ -83,7 +91,7 @@ transaction(() => {
   });
 });
 setOutboxOnlineCheck(() => true);
-const server = await startServer(callbackPort, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
 const [handle] = server.listeners("request");
 server.removeListener("request", handle);
 server.on("request", (request, response) => {
@@ -96,7 +104,7 @@ server.on("request", (request, response) => {
     return;
   }
   const read = /^(?:state|csrf|compose-preferences|messages\/search|oauth\/google(?:\/callback)?|messages\/[^/]+\/(?:body|remote-image))$/;
-  const write = /^(?:accounts\/imap|accounts\/[^/]+\/attachments|oauth\/google\/start|sync|inbox-autopilot|messages\/[^/]+\/(?:undo|forward)|outbox\/[^/]+\/(?:edit|reschedule))$/;
+  const write = /^(?:accounts\/imap|accounts\/[^/]+\/attachments|oauth\/google\/start|sync|inbox-autopilot|messages\/[^/]+\/(?:undo|forward)|outbox\/[^/]+\/(?:edit|reschedule|send))$/;
   const api = route.startsWith("/api/") && route.slice(5);
   const drafts = api && /^accounts\/[^/]+\/drafts(?:\/[^/]+)?$/.test(api);
   if (api && (request.method === "GET" && (read.test(api) || drafts || api === "outbox") ||
@@ -107,13 +115,18 @@ server.on("request", (request, response) => {
   response.writeHead(403, { "Content-Type": "application/json" });
   response.end('{"error":"Unavailable in the synthetic preview."}');
 });
-if (process.connected) {
-  const { address, port } = server.address();
-  process.send({ address, port }, () => {});
+if (control) {
+  control.ready(server);
+  await waitForTrayStop(disconnected, backend);
+} else {
+  if (process.connected) {
+    const { address, port } = server.address();
+    process.send({ address, port }, () => {});
+  }
+  await disconnected;
 }
-await disconnected;
 try {
-  await quiesceMail(5_000);
+  await drainService(backend);
 } finally {
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));

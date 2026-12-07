@@ -9,16 +9,30 @@ x64 with the pinned Node major version, `npm ci`, Rust, and MSVC build tools, ru
 node desktop/gpui-prototype/preview.mjs
 ```
 
-The preview builds and launches the Rust window without Electron. A separate
-Node child runs the existing mail service on loopback with its normal desktop
-session-token and CSRF checks. This command accepts no
-profile path: the default creates a temporary encrypted profile with one
-synthetic message and removes it when the window closes. Close Electron before
-starting the preview: both use
-the registered Google OAuth callback on loopback port 32145. Add account and
-Sync exercise the normal routes with synthetic providers only; never enter
-real credentials. The launcher owns the profile/key handoff and keeps
-the database key out of the GPUI process.
+The preview builds the Rust tray host and window, then starts in the Windows
+notification area without opening a window. Left-click its icon or use
+**Open** in the tray menu. Closing the window exits the GPUI process; the
+small Win32 host and one Node mail service stay running for sync. Launching
+again opens or focuses the existing tray's window without changing profiles.
+Use **Quit** in the tray menu to finish admitted mail work and release the
+profile. Both the window's close button and tray **Quit** ask before discarding
+unsaved edits. Choosing **Keep editing** leaves the window and service running.
+Unsent pending mail is held for review rather than sent at quit.
+On reopening, use **Drafts → Outbox** to send, edit, or discard a held message.
+The resident service also runs a sync every five minutes, as Electron does,
+so an IMAP connection that exhausted its retries can recover while hidden.
+
+The service runs on loopback with normal desktop-token and CSRF checks. Each
+window gets a fresh token and never receives the database key. With no
+arguments the tray uses a temporary encrypted profile with one synthetic
+message and removes it when the service exits. The synthetic tray uses a
+separate loopback port, so it can run alongside Electron. Close Electron
+before starting with `--profile`: that mode needs the profile lock and the
+registered Google OAuth callback on loopback port 32145. In synthetic mode,
+Add account and Sync use synthetic providers only; never enter real credentials.
+When using `--profile`, launch with `NODE_EXTRA_CA_CERTS` if the mail server
+requires your private CA. The preview preserves CA trust settings, not
+settings that disable TLS certificate verification.
 
 Open a message with Enter or a double-click. The native reader supports
 headings, emphasis, lists, tables, browser links, and remote bitmap images.
@@ -82,9 +96,10 @@ Run the Windows checks from the prototype directory:
 cargo check --locked
 cargo test --locked
 cargo test --locked --test profile_access -- --ignored --nocapture --test-threads=1
+cargo test --locked --test tray_lifecycle -- --ignored --nocapture --test-threads=1
 ```
 
-The last command needs `npm ci` and `npm run build` from the repository root
+The profile-access test needs `npm ci` and `npm run build` from the repository root
 and a Windows desktop session. It runs serially because Electron and the
 profile preview both use loopback port 32145. It runs the production Electron startup check
 with a fresh temporary `--user-data-dir`, verifies lock exclusion in both
@@ -98,6 +113,17 @@ The Electron fixture releases its lock only on a command over a dedicated
 pipe. The test checks that Electron is alive and still holds the lock before
 and after the GPUI refusal.
 Do not run it against an existing user profile.
+
+The tray test needs `npm ci`, a logged-in Windows desktop with Explorer and
+port 32145 free for a dummy Electron listener. It uses a synthetic profile,
+checks that its service starts on a different port, checks the authenticated
+listener stays online when the frontend process exits, checks second-launch
+handoff, and waits for the tray and service to stop. The fixture puts the
+synthetic profile in its own temporary directory and requests tray shutdown
+before cleanup if an assertion fails. For a manual tray check,
+start without `--profile`, open from the tray, close the window, confirm
+`emc2-gpui-prototype.exe` exits in Task Manager, reopen from the tray and use
+**Quit**. Then check that `emc2-preview-tray.exe` and its Node service exited.
 
 ## Windows result
 

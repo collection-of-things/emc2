@@ -5,6 +5,8 @@ mod composer;
 mod controls;
 mod reader;
 mod theme;
+#[cfg(windows)]
+mod window_close;
 
 use std::{
     env, fs,
@@ -93,6 +95,10 @@ struct AccountForm {
 }
 
 fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control_base(id, label).hover(|button| button.bg(rgb(SELECTED)))
+}
+
+fn control_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -104,7 +110,6 @@ fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .hover(|button| button.bg(rgb(SELECTED)))
         .child(label)
 }
 
@@ -138,7 +143,11 @@ fn rail_heading(label: &'static str) -> Div {
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    theme::mark(control(id, ""))
+    rail_row(id, icon, label).hover(|row| row.bg(rgb(SELECTED)))
+}
+
+fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    theme::mark(control_base(id, ""))
         .w_full()
         .h(px(theme::NAV_HEIGHT))
         .text_color(rgb(theme::NAV_INK))
@@ -185,14 +194,10 @@ fn toolbar_button(
     tooltip: &'static str,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
-    control(id, label)
+    control_base(id, label)
         .focus(|button| button.border_color(rgb(ACCENT)))
-        .hover(move |button| {
-            if enabled {
-                button.bg(rgb(theme::CONTROL_HOVER))
-            } else {
-                button
-            }
+        .when(enabled, |button| {
+            button.hover(|style| style.bg(rgb(theme::CONTROL_HOVER)))
         })
         .when(!enabled, |button| button.cursor_default())
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
@@ -1386,7 +1391,7 @@ impl Inbox {
             .pb_4();
         if ready {
             nav = nav.child(
-                rail_control("compose", "add", "New message")
+                rail_row("compose", "add", "New message")
                     .tab_index(0)
                     .h(px(38.))
                     .bg(rgb(theme::PRIMARY))
@@ -2416,7 +2421,12 @@ fn main() {
                     }),
                     ..Default::default()
                 },
-                move |window, cx| cx.new(|cx| Inbox::new(api, window, cx)),
+                move |window, cx| {
+                    let inbox = cx.new(|cx| Inbox::new(api, window, cx));
+                    #[cfg(windows)]
+                    window_close::guard(window, cx, inbox.downgrade());
+                    inbox
+                },
             )
             .expect("open the Windows GPUI window");
         });

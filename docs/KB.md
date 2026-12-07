@@ -3004,8 +3004,18 @@ inbox; privacy-safe custom names remain visible while addresses stay hidden.
 
 ## Windows GPUI inbox prototype
 
-The opt-in `node desktop/gpui-prototype/preview.mjs` command runs the GPUI
-window and existing mail API as separate processes. It uses the normal desktop
+The opt-in `node desktop/gpui-prototype/preview.mjs` command starts a native
+Windows tray host and the existing Node mail API with no frontend. The GPUI
+window opens from **Open** or a left-click and exits on close; sync continues.
+Like Electron, the tray service requests sync every five minutes, which also
+lets IMAP watchers recover after they have exhausted reconnect retries.
+Repeat launches open or focus the active preview. **Quit** holds scheduled
+and undo-delay entries for review, waits for admitted mail work, then stops
+the backend. Both window close and **Quit** confirm before discarding unsaved
+edits; **Keep editing** cancels either and leaves sync running.
+The host retains the Electron singleton lock until shutdown
+in profile mode. See [ADR 0159](adr/0159-gpui-preview-tray.md).
+The backend uses the normal desktop
 token and CSRF guards with a fresh encrypted synthetic profile; it does not
 open saved profiles unless explicitly opted in with `--profile`, and does not
 replace the default Electron launch. The benchmark
@@ -3021,9 +3031,10 @@ separate image override resets when Privacy is toggled. See
 [ADR 0151](adr/0151-native-desktop-reader.md).
 
 Native account setup uses the existing IMAP validation and Google OAuth
-launch/callback routes with process-local synthetic providers. The preview
-binds to the registered desktop callback port (32145), so close Electron
-before launching it. Sync progress and mail changes come from authenticated
+launch/callback routes with process-local synthetic providers. The synthetic
+tray binds an ephemeral loopback port and sends it to each window. Only
+`--profile` uses the registered desktop callback port (32145); close Electron
+before launching that mode. Sync progress and mail changes come from authenticated
 cursor refreshes; the benchmark does not poll after its initial load.
 
 The standalone read-only prototype and reproducible comparison are in

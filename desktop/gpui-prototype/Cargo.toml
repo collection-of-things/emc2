@@ -13,6 +13,10 @@ name = "emc2-gpui-prototype"
 path = "src/main.rs"
 required-features = ["native-window"]
 
+[[bin]]
+name = "emc2-preview-tray"
+path = "src/tray_main.rs"
+
 [dependencies]
 gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"], optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
@@ -31,7 +35,7 @@ zeroize = "1"
 raw-window-handle = "0.6"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 base64 = "0.22"
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 zeroize = "1"
 
 [target.'cfg(windows)'.dev-dependencies]

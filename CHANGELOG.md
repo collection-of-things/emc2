@@ -24,6 +24,9 @@ unversioned history without treating it as a release record.
 - The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
 - The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
 - The Windows GPUI preview can optionally use an existing Electron-encrypted profile when Electron is closed. The default launch still uses synthetic mail.
+- The opt-in Windows GPUI preview now runs mail sync in the notification area. Close the window to free frontend memory; reopen it from the tray, or choose Quit to finish active mail work and shut down.
+- Closing the Windows GPUI preview or quitting from the tray now asks before discarding unsaved draft edits.
+- Fixed a Windows GPUI debug-build crash when rendering the inbox toolbar after opening from the tray.
 
 ### Changed
 
@@ -34,6 +37,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- Fixed a GPUI debug-build crash when displaying the composer and its Send button.
 - GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
 
 - Commands in the GPUI preview lets typed text reach its search field, and the undo-delay dropdown includes 30 seconds.
