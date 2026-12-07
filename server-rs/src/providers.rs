@@ -109,8 +109,15 @@ pub async fn remove_imap_id(store: Inject<Store>, dispatch: Inject<Dispatch>) ->
 }
 
 async fn remove_account(store: Inject<Store>, dispatch: Inject<Dispatch>, id: String) -> Response {
-    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.remove_account(&id)))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        let result = dispatch.while_running(|| store.remove_account(&id));
+        if matches!(result, Some(Ok(Ok(())))) {
+            let _ = dispatch.events.prune(&store);
+            dispatch.events.changed();
+        }
+        result
+    })
+    .await
     {
         Ok(Some(Ok(Ok(())))) => json_body(r#"{"ok":true}"#.into()),
         Ok(Some(Ok(Err(message)))) => error(StatusCode::BAD_REQUEST, message),
@@ -199,6 +206,7 @@ async fn sync_one(
     dispatch: &Dispatch,
     account: Value,
 ) -> Result<bool> {
+    let had_synced = had_synced(&store, &account).await;
     let fresh = if account["provider"] == "gmail" {
         gmail::sync(store.clone(), settings, &account).await?
     } else if is_imap(&account) {
@@ -206,37 +214,59 @@ async fn sync_one(
     } else {
         anyhow::bail!("Unsupported mail provider")
     };
-    let failed = crate::sorting::sort_fresh(store.clone(), settings, &account, fresh.clone())
-        .await
-        .is_err();
-    automate_arrivals(store, dispatch, &account, fresh).await;
-    Ok(failed)
+    Ok(finish_sync(store, settings, dispatch, &account, fresh, had_synced).await)
 }
 
-async fn automate_arrivals(
+async fn had_synced(store: &Arc<Store>, account: &Value) -> bool {
+    let store = store.clone();
+    let account = account.clone();
+    matches!(
+        tokio::task::spawn_blocking(move || store.had_synced(&account)).await,
+        Ok(Ok(true))
+    )
+}
+
+async fn finish_sync(
     store: Arc<Store>,
+    settings: &Settings,
     dispatch: &Dispatch,
     account: &Value,
     fresh: Vec<String>,
-) {
-    if fresh.is_empty() {
-        return;
-    }
-    let read = store.clone();
-    let account = account.clone();
-    let Ok(Ok(Some((agents, ids)))) = tokio::task::spawn_blocking(move || {
-        let agents = read.automation_agents()?;
-        if agents.is_empty() {
-            return Ok::<_, anyhow::Error>(None);
-        }
-        let ids = read.unread_arrival_ids(&account, &fresh)?;
-        Ok(Some((agents, ids)))
-    })
-    .await
-    else {
-        return;
+    had_synced: bool,
+) -> bool {
+    let failed = crate::sorting::sort_fresh(store.clone(), settings, account, fresh.clone())
+        .await
+        .is_err();
+    let (arrivals, agents) = if had_synced && !failed && !fresh.is_empty() {
+        let read = store.clone();
+        let account = account.clone();
+        tokio::task::spawn_blocking(move || {
+            let arrivals = read.arrival_notifications(&account, &fresh)?;
+            let agents = if arrivals.is_empty() {
+                Vec::new()
+            } else {
+                read.automation_agents().unwrap_or_default()
+            };
+            Ok::<_, anyhow::Error>((arrivals, agents))
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+    } else {
+        (Vec::new(), Vec::new())
     };
+    let ids = if agents.is_empty() {
+        Vec::new()
+    } else {
+        arrivals
+            .iter()
+            .filter_map(|mail| mail["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    dispatch.events.mail(arrivals);
     crate::agent_provider::on_new_mail(store, dispatch, &agents, &ids).await;
+    failed
 }
 
 pub async fn sync(
@@ -273,6 +303,7 @@ pub async fn sync(
         ) {
             return unreadable_store();
         }
+        dispatch.events.changed();
         json_body(wire_json::encode(&json!({"errors":errors})))
     })
     .await
@@ -334,26 +365,21 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                             loop {
                                 let result = imap::watch_once(&watched, || async {
                                     let Ok(_work) = dispatch.admit() else { return };
-                                    if let Ok(fresh) = imap::sync(store.clone(), &watched).await {
-                                        let _ = crate::sorting::sort_fresh(
-                                            store.clone(),
-                                            &settings,
-                                            &watched,
-                                            fresh.clone(),
-                                        )
-                                        .await;
-                                        automate_arrivals(
-                                            store.clone(),
-                                            &dispatch,
-                                            &watched,
-                                            fresh,
-                                        )
-                                        .await;
+                                    if sync_one(
+                                        store.clone(),
+                                        &settings,
+                                        &dispatch,
+                                        watched.clone(),
+                                    )
+                                    .await
+                                    .is_ok()
+                                    {
                                         let store = store.clone();
                                         let _ = tokio::task::spawn_blocking(move || {
                                             store.record_sync_time()
                                         })
                                         .await;
+                                        dispatch.events.changed();
                                     }
                                 })
                                 .await;

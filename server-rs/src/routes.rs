@@ -24,6 +24,7 @@ pub fn api(route: &mut Router) {
     crate::messages::routes(route);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
+    route.get("/api/desktop/events", crate::events::subscribe);
     route.post("/api/sync", providers::sync);
     route.post("/api/accounts/imap", providers::accounts::connect);
     route.patch("/api/accounts/imap", providers::rename_imap_id);

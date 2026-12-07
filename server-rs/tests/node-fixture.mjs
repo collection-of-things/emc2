@@ -120,6 +120,21 @@ if (mode === "seed" || mode === "change") {
     put("proposal", "fresh", { id: "fresh", agentId: "legacy", action: "draft", createdAt: 1, sourceMailId: "source", sourceFingerprint: fingerprint("source") });
     put("proposal", "stale", { id: "stale", action: "read", sourceMailId: "reply", sourceFingerprint: "old" });
     put("proposal", "unavailable", { id: "unavailable", action: "archive", sourceMailId: "absent" });
+  } else if (variant === "mcp" || variant === "mcp-list-only") {
+    put("account", "imap", { id: "imap", name: "Reader Example", email: "reader@example.test", provider: "imap", credentials: {} });
+    put("account", "other", { id: "other", email: "other@example.test", provider: "imap", credentials: {} });
+    put("mail", "source", mail("source", "Synthetic vineyard", {
+      sender: "Synthetic Writer", address: "writer@example.test", to: '"Reader Example" <reader@example.test>',
+      body: "Hello Reader: 422 Southeast 17th Place. Contact writer%40example.test.",
+      pinned: true, messageId: "<root@example.test>", threadId: "thread",
+    }));
+    put("mail", "reply", mail("reply", "Re: Synthetic vineyard", { inReplyTo: "<root@example.test>", date: 1700000000001, unread: false, handled: { by: "you", at: 1700000000001 } }));
+    put("mail", "private", mail("private", "Other vineyard", { accountId: "other", threadId: "thread" }));
+    put("rule", "teach", { id: "teach", accountId: "imap", sender: "teach@example.test", tab: "primary", category: "important", relevance: 2, instruction: "User rule", createdAt: 1 });
+    put("agent", "assistant", { id: "assistant", name: "Synthetic assistant", token: process.env.MAIL_DESKTOP_TOKEN, accountIds: ["imap"],
+      tools: variant === "mcp-list-only" ? ["list_emails"] : ["list_accounts", "list_emails", "search_emails", "read_email", "get_thread", "reply_to_email",
+        "archive_email", "mark_read", "mark_handled", "manage_inbox_rules", "propose_draft",
+        "list_projects", "list_commitments", "create_project", "track_commitment"] });
   } else if (variant === "agent-reviews") {
     put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
     const { fingerprint } = await import("../../server/workspace.ts");
@@ -268,7 +283,11 @@ if (mode === "seed" || mode === "change") {
   const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
   const { closeStore } = await import("../../server/store.ts");
   setOutboxOnlineCheck(() => false);
-  const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+  const oauth = process.env.SYNTHETIC_OAUTH_EVENTS;
+  const changes = process.env.SYNTHETIC_MAIL_CHANGED_EVENTS;
+  const server = await startServer(0, oauth ? (error) => writeFileSync(oauth, JSON.stringify(error), { flag: "ax" }) : undefined,
+    changes ? (...args) => writeFileSync(changes, JSON.stringify(args) + "\n", { flag: "a" }) : undefined,
+    undefined, quietImapWatch, quietGmailRevision);
   console.log(`Server running at http://127.0.0.1:${server.address().port}`);
   process.once("SIGTERM", () => {
     server.closeAllConnections();

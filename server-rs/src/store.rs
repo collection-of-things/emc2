@@ -24,6 +24,7 @@ mod attachments;
 mod google_calendar;
 mod invitations;
 pub mod maintenance;
+mod mcp;
 mod messages;
 mod offers;
 mod rules;
@@ -150,7 +151,12 @@ impl Store {
         all(&self.cipher, &self.reader()?.db, "account")
     }
 
-    pub fn unread_arrival_ids(&self, account: &Value, fresh: &[String]) -> Result<Vec<String>> {
+    fn unread_arrivals<T>(
+        &self,
+        account: &Value,
+        fresh: &[String],
+        project: impl Fn(&str, &Value) -> T,
+    ) -> Result<Vec<T>> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let id = crate::providers::string(&account["id"])?;
@@ -166,10 +172,50 @@ impl Store {
                 && mail["unread"] == true
                 && mail["handled"].is_null()
             {
-                result.push(id.clone());
+                result.push(project(id, &mail));
             }
         }
         Ok(result)
+    }
+
+    #[cfg(test)]
+    pub fn unread_arrival_ids(&self, account: &Value, fresh: &[String]) -> Result<Vec<String>> {
+        self.unread_arrivals(account, fresh, |id, _| id.to_owned())
+    }
+
+    pub fn arrival_notifications(&self, account: &Value, fresh: &[String]) -> Result<Vec<Value>> {
+        self.unread_arrivals(account, fresh, |_, mail| crate::events::notification(mail))
+    }
+
+    pub fn missing_mail_ids<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<std::collections::HashSet<&'a str>> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let mut select =
+            db.prepare_cached("SELECT 1 FROM records WHERE kind = 'mail' AND id = ?")?;
+        let mut missing = std::collections::HashSet::new();
+        for id in ids {
+            if !select.exists([id])? {
+                missing.insert(id);
+            }
+        }
+        Ok(missing)
+    }
+
+    pub fn had_synced(&self, account: &Value) -> Result<bool> {
+        let id = crate::providers::string(&account["id"])?;
+        let Some(current) = self.provider_account(&id)? else {
+            return Ok(false);
+        };
+        if !crate::providers::same_account(&current, account) {
+            return Ok(false);
+        }
+        match current["hasSynced"].as_bool() {
+            Some(value) => Ok(value),
+            None => Ok(!self.cached_provider_mail(account)?.is_empty()),
+        }
     }
 
     pub fn logo_directory(&self) -> &Path {
@@ -1013,16 +1059,7 @@ impl Store {
         if agent.is_none() && !crate::mcp::token_matches(bearer, &settings["token"]) {
             return Ok(crate::mcp::Access::Unauthorized);
         }
-        let accounts = if let Some(ids) = agent
-            .as_ref()
-            .and_then(|grant| grant["accountIds"].as_array())
-        {
-            all(&self.cipher, &db, "account")?.into_iter().filter(|account| ids.contains(&account["id"]))
-                .map(|account| json!({"id":account["id"],"email":account["email"],"provider":account["provider"]})).collect()
-        } else {
-            Vec::new()
-        };
-        Ok(crate::mcp::Access::Authorized { agent, accounts })
+        Ok(crate::mcp::Access::Authorized)
     }
 
     pub fn mcp_settings(&self) -> Result<Value> {
@@ -1231,16 +1268,22 @@ impl Store {
             .lock()
             .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
         let db = mailbox.transaction()?;
-        let Some(source) = get(&self.cipher, &db, "mail", id)? else {
+        let result = self.conversation_in(&db, id)?;
+        db.commit()?;
+        Ok(result)
+    }
+
+    fn conversation_in(&self, db: &Connection, id: &str) -> Result<Option<Value>> {
+        let Some(source) = get(&self.cipher, db, "mail", id)? else {
             return Ok(None);
         };
         let account = crate::providers::string(&source["accountId"])?;
-        let mail = self.workspace_envelopes(&db)?;
+        let mail = self.workspace_envelopes(db)?;
         let index = crate::workspace::Conversations::new(&mail);
         let members = index
             .members(&wire_json::literal(id))
             .context("Message not found")?;
-        let messages = self.conversation_messages(&db, &members)?;
+        let messages = self.conversation_messages(db, &members)?;
         let observed: std::collections::HashSet<_> = messages
             .iter()
             .filter_map(|m| m["messageId"].as_str())
@@ -1263,7 +1306,7 @@ impl Store {
                 }
             }
         }
-        let coverage = get(&self.cipher, &db, "coverage", &account)?;
+        let coverage = get(&self.cipher, db, "coverage", &account)?;
         if let Some(value) = &coverage {
             if let Some(message) = value["error"].as_str().filter(|value| !value.is_empty()) {
                 gaps.push(message.into());
@@ -1281,7 +1324,6 @@ impl Store {
         if let Some(coverage) = coverage {
             result["coverage"] = coverage;
         }
-        db.commit()?;
         Ok(Some(result))
     }
 
@@ -1448,7 +1490,7 @@ impl Store {
         refresh: Option<&str>,
         scope: &str,
         calendar: bool,
-    ) -> Result<Result<(), &'static str>> {
+    ) -> Result<Result<Value, &'static str>> {
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let accounts = all(&self.cipher, &db, "account")?;
@@ -1515,7 +1557,7 @@ impl Store {
             self.put_record(&db, "googleCalendar", &id, &value)?;
         }
         db.commit()?;
-        Ok(Ok(()))
+        Ok(Ok(account))
     }
 
     #[cfg(test)]
@@ -3177,6 +3219,45 @@ mod tests {
     };
 
     #[test]
+    fn removing_an_account_prunes_its_arrivals_without_reusing_sequences() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "account",
+                "other",
+                &json!({"id":"other","provider":"gmail"}),
+            )
+            .unwrap();
+        let fresh = [
+            json!({"id":"gone","accountId":"synthetic"}),
+            json!({"id":"keep","accountId":"other"}),
+        ];
+        for mail in &fresh {
+            store
+                .put_record(&db, "mail", mail["id"].as_str().unwrap(), mail)
+                .unwrap();
+        }
+        let events = crate::events::Events::default();
+        events.mail(vec![
+            crate::events::notification(&fresh[0]),
+            crate::events::notification(&fresh[1]),
+        ]);
+        let mut status = json!({});
+        events.state(&store, &mut status).unwrap();
+        assert_eq!(status["mailArrivals"].as_array().unwrap().len(), 2);
+        store.remove_account("synthetic").unwrap().unwrap();
+        events.state(&store, &mut status).unwrap();
+        assert_eq!(status["mailArrivals"].as_array().unwrap().len(), 1);
+        assert_eq!(status["mailArrivals"][0]["mail"]["id"], "keep");
+        assert_eq!(status["mailArrivals"][0]["sequence"], 2);
+        assert_eq!(status["unreadArrivals"], 2);
+    }
+
+    #[test]
     fn provider_regression_sent_import_consumes_deferred_workspace_flags() {
         use crate::providers::Incoming;
         let profile = tempfile::tempdir().unwrap();
@@ -3283,6 +3364,12 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        assert!(
+            store
+                .arrival_notifications(&account, &fresh)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3307,6 +3394,10 @@ mod tests {
         }
         let arrivals: Vec<String> = store.unread_arrival_ids(&account, &ids).unwrap();
         assert_eq!(arrivals, ids);
+        assert_eq!(
+            store.arrival_notifications(&account, &ids).unwrap(),
+            ids.map(|id| json!({"id":id,"sender":"","subject":"","preview":""}))
+        );
     }
 
     #[test]

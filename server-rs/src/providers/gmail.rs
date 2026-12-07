@@ -789,13 +789,20 @@ pub async fn watch(
             let access = authenticate(&store, &settings, &account).await?;
             let revision = profile_revision(&access).await?;
             if history.as_ref() != Some(&revision) {
+                let had_synced = super::had_synced(&store, &account).await;
                 let fresh = sync_with_access(store.clone(), &account, &access).await?;
-                let _ =
-                    crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh.clone())
-                        .await;
-                super::automate_arrivals(store.clone(), &dispatch, &account, fresh).await;
+                super::finish_sync(
+                    store.clone(),
+                    &settings,
+                    &dispatch,
+                    &account,
+                    fresh,
+                    had_synced,
+                )
+                .await;
                 let store = store.clone();
                 tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
+                dispatch.events.changed();
                 history = Some(revision);
             }
             anyhow::Ok(())

@@ -6,6 +6,10 @@ use laravel::{
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 
+pub(crate) mod mail;
+pub(crate) mod privacy;
+pub(crate) mod tools;
+
 use crate::{
     drafts::json_input,
     http::handlers::{error, json_body, unreadable_store},
@@ -19,10 +23,7 @@ pub struct Port(pub u16);
 pub enum Access {
     Disabled,
     Unauthorized,
-    Authorized {
-        agent: Option<Value>,
-        accounts: Vec<Value>,
-    },
+    Authorized,
 }
 
 pub fn defaults() -> Value {
@@ -103,7 +104,7 @@ fn tool_result(value: Value, failed: bool) -> Value {
     result
 }
 
-fn rpc(request: &Value, agent: Option<&Value>, accounts: &[Value]) -> Option<Value> {
+fn rpc(request: &Value, store: &Store, dispatch: &Dispatch, bearer: &str) -> Option<Value> {
     let method = request["method"].as_str()?;
     let id = request.get("id")?;
     let params = &request["params"];
@@ -124,44 +125,21 @@ fn rpc(request: &Value, agent: Option<&Value>, accounts: &[Value]) -> Option<Val
             json!({"protocolVersion":version,"capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"emc2","version":"0.1.0"}})
         }
         "ping" => json!({}),
-        "tools/list" => json!({"tools":[
-            {"name":"get_connection_status","description":"Read this connection's permissions without account identities or credentials.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}},
-            {"name":"list_accounts","description":"List connected accounts without credentials.","inputSchema":{"type":"object","properties":{}},"annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}}
-        ]}),
-        "tools/call" => match params["name"].as_str() {
-            Some("get_connection_status") => tool_result(
-                json!({
-                    "version":1, "capabilities":{"mailViews":[],"searchSyntax":[],"mailFilters":[],"redaction":[]},
-                    "permissions":{"tools":agent.and_then(|agent| agent["tools"].as_array()).map(|tools| tools.iter().filter(|tool| *tool == "list_accounts").collect::<Vec<_>>()).unwrap_or_default(), "accountCount":accounts.len()}
-                }),
-                false,
-            ),
-            Some("list_accounts") => {
-                if params["arguments"]
-                    .as_object()
-                    .is_some_and(|arguments| !arguments.is_empty())
-                {
-                    return Some(rpc_error(id, -32602, "Unsupported account options"));
-                }
-                let allowed = agent
-                    .and_then(|agent| agent["tools"].as_array())
-                    .is_some_and(|tools| tools.iter().any(|tool| tool == "list_accounts"));
-                if allowed {
-                    tool_result(json!(accounts), false)
-                } else if agent.is_none() {
-                    tool_result(
-                        json!({"code":"MCP_ASSISTANT_REQUIRED","error":"Connect an assistant in Settings, AI and agents. The general MCP token does not grant account access."}),
-                        true,
+        "tools/list" => json!({"tools":*tools::INVENTORY}),
+        "tools/call" => {
+            let result = tools::call(store, bearer, params);
+            if result["isError"] != true
+                && matches!(
+                    params["name"].as_str(),
+                    Some(
+                        "mark_handled" | "unmark_handled" | "set_inbox_rule" | "remove_inbox_rule"
                     )
-                } else {
-                    tool_result(
-                        json!({"code":"MCP_PERMISSION_REQUIRED","error":"This connection does not allow list_accounts. In Settings, AI and agents, choose an assistant with the required account and permission and use its connection setup."}),
-                        true,
-                    )
-                }
+                )
+            {
+                dispatch.events.changed();
             }
-            _ => return Some(rpc_error(id, -32602, "Unknown tool")),
-        },
+            result
+        }
         _ => return Some(rpc_error(id, -32601, "Method not found")),
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
@@ -176,16 +154,17 @@ async fn serve(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Reques
         .filter(|_| auth.next().is_none())
         .unwrap_or_default()
         .to_owned();
-    let (agent, accounts) =
-        match tokio::task::spawn_blocking(move || store.mcp_context(&bearer)).await {
-            Ok(Ok(Access::Authorized { agent, accounts })) => (agent, accounts),
-            Ok(Ok(Access::Disabled)) => return error(StatusCode::NOT_FOUND, "MCP is disabled."),
-            Ok(Ok(Access::Unauthorized)) => {
-                return error(StatusCode::UNAUTHORIZED, "Invalid MCP bearer token.")
-                    .with_header("www-authenticate", "Bearer");
-            }
-            _ => return unreadable_store(),
-        };
+    let read = store.clone();
+    let token = bearer.clone();
+    match tokio::task::spawn_blocking(move || read.mcp_context(&token)).await {
+        Ok(Ok(Access::Authorized)) => (),
+        Ok(Ok(Access::Disabled)) => return error(StatusCode::NOT_FOUND, "MCP is disabled."),
+        Ok(Ok(Access::Unauthorized)) => {
+            return error(StatusCode::UNAUTHORIZED, "Invalid MCP bearer token.")
+                .with_header("www-authenticate", "Bearer");
+        }
+        _ => return unreadable_store(),
+    }
     let mut origins = request.headers().get_all("origin").iter();
     let origin_allowed = origins
         .next()
@@ -276,10 +255,20 @@ async fn serve(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Reques
             ),
         );
     }
-    let mut answers: Vec<_> = messages
-        .iter()
-        .filter_map(|message| rpc(message, agent.as_ref(), &accounts))
-        .collect();
+    let Ok(Some(mut answers)) = tokio::task::spawn_blocking(move || {
+        run_batch(&dispatch, || {
+            input
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(&input), Vec::as_slice)
+                .iter()
+                .filter_map(|message| rpc(message, &store, &dispatch, &bearer))
+                .collect::<Vec<_>>()
+        })
+    })
+    .await
+    else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, PAUSED);
+    };
     if answers.is_empty() {
         return StatusCode::ACCEPTED.into_response();
     }
@@ -289,6 +278,42 @@ async fn serve(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Reques
         Value::Array(answers)
     };
     json_body(wire_json::encode(&payload))
+}
+
+fn run_batch<T>(dispatch: &Dispatch, work: impl FnOnce() -> T) -> Option<T> {
+    let _guard = dispatch.track_mcp()?;
+    Some(work())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::Arc, time::Duration};
+
+    #[test]
+    fn mcp_batch_does_not_block_dispatch_admission() {
+        let dispatch = Arc::new(Dispatch::default());
+        let (begun, running) = std::sync::mpsc::channel();
+        let (finish, waiting) = std::sync::mpsc::channel();
+        let worker = dispatch.clone();
+        let batch = std::thread::spawn(move || {
+            run_batch(&worker, || {
+                begun.send(()).unwrap();
+                waiting.recv().unwrap();
+            })
+        });
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (admitted, result) = std::sync::mpsc::channel();
+        let worker = dispatch.clone();
+        let admission = std::thread::spawn(move || {
+            admitted.send(worker.admit().is_ok()).unwrap();
+        });
+        let admission_result = result.recv_timeout(Duration::from_secs(1));
+        finish.send(()).unwrap();
+        batch.join().unwrap().unwrap();
+        admission.join().unwrap();
+        assert_eq!(admission_result, Ok(true));
+    }
 }
 
 fn valid_message(message: &Value) -> bool {

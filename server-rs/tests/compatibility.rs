@@ -125,6 +125,21 @@ impl Service {
         self.request_path(method, "/api/bootstrap", headers)
     }
 
+    fn desktop_events(&self, token: &str) -> BufReader<TcpStream> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(stream, "GET /api/desktop/events HTTP/1.1\r\nHost: localhost\r\nX-Desktop-Token: {token}\r\n\r\n").unwrap();
+        let mut stream = BufReader::new(stream);
+        assert_eq!(
+            stream.by_ref().lines().next().unwrap().unwrap(),
+            "HTTP/1.1 200 OK"
+        );
+        assert_eq!(next_event(&mut stream), ("ready".into(), Value::Null));
+        stream
+    }
+
     fn request_path(
         &self,
         method: &str,
@@ -188,6 +203,19 @@ impl Service {
         let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
         (status, headers, String::from_utf8(body).unwrap())
     }
+}
+
+fn next_event(stream: &mut impl BufRead) -> (String, Value) {
+    let mut event = String::new();
+    for line in stream.lines() {
+        let line = line.unwrap();
+        if let Some(name) = line.strip_prefix("event:") {
+            event = name.trim().into();
+        } else if let Some(data) = line.strip_prefix("data:") {
+            return (event, serde_json::from_str(data.trim()).unwrap());
+        }
+    }
+    panic!("Desktop event stream ended");
 }
 
 impl Drop for Service {
@@ -772,6 +800,253 @@ fn mcp_is_local_disabled_by_default_and_uses_separate_bearer_auth() {
         );
         assert_eq!(code, 200);
         assert_eq!(request(&authenticated).0, 401);
+    }
+}
+
+#[test]
+fn mcp_listing_validates_arguments_for_a_list_only_grant() {
+    use serde_json::json;
+    for node in [true, false] {
+        let fixture = Fixture::new("mcp-list-only");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        assert_eq!(
+            service
+                .request_body(
+                    "PATCH",
+                    "/api/mcp",
+                    &[
+                        desktop[0],
+                        desktop[1],
+                        ("X-CSRF-Token", csrf["csrf"].as_str().unwrap())
+                    ],
+                    Some(r#"{"enabled":true}"#),
+                )
+                .0,
+            200,
+        );
+        let bearer = format!("Bearer {}", fixture.token);
+        let call = |name, arguments| {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+            let (status, _, body) = service.request_body(
+                "POST",
+                "/mcp",
+                &[
+                    ("Host", "localhost"),
+                    ("Accept", "application/json, text/event-stream"),
+                    ("Authorization", &bearer),
+                ],
+                Some(&request.to_string()),
+            );
+            assert_eq!(status, 200);
+            serde_json::from_str::<Value>(&body).unwrap()["result"].clone()
+        };
+        let normal = call("list_emails", json!({}));
+        assert_ne!(normal["isError"], true);
+        assert_eq!(
+            call("search_emails", json!({"query":"example"}))["isError"],
+            true
+        );
+        let undeclared = call("list_emails", json!({"query":"example"}));
+        if node {
+            assert_eq!(undeclared, normal);
+        } else {
+            assert_eq!(undeclared["isError"], true);
+        }
+    }
+}
+
+#[test]
+fn mcp_scoped_tool_inventory_results_and_workflow_match_node() {
+    use serde_json::json;
+    let mut reference: Option<Vec<Value>> = None;
+    for node in [true, false] {
+        let fixture = Fixture::new("mcp");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let desktop = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let (status, _, body) =
+            service.request_body("PATCH", "/api/mcp", &desktop, Some(r#"{"enabled":true}"#));
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["allowSending"],
+            false
+        );
+        let bearer = format!("Bearer {}", fixture.token);
+        let headers = [
+            ("Host", "localhost"),
+            ("Accept", "application/json, text/event-stream"),
+            ("Authorization", bearer.as_str()),
+        ];
+        let rpc = |method, params| {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
+            let (status, _, body) =
+                service.request_body("POST", "/mcp", &headers, Some(&request.to_string()));
+            assert_eq!(status, 200, "{method}");
+            serde_json::from_str::<Value>(&body).unwrap()["result"].clone()
+        };
+        let mut output = vec![rpc("tools/list", json!({}))];
+        assert_eq!(output[0]["tools"].as_array().unwrap().len(), 19);
+        let call = |name, args| {
+            let reply = rpc("tools/call", json!({"name":name,"arguments":args}));
+            let payload: Value =
+                serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+            (payload, reply["isError"] == true)
+        };
+        for (tool, args) in [
+            ("get_connection_status", json!({})),
+            ("list_accounts", json!({"redact":true})),
+            ("list_emails", json!({"view":"all","limit":1,"redact":true})),
+            (
+                "search_emails",
+                json!({"query":"vineyarrd","syntax":"app","pinnedOnly":true}),
+            ),
+            ("read_email", json!({"id":"source","redact":true})),
+            ("get_thread", json!({"id":"source","redact":true})),
+        ] {
+            let (result, failed) = call(tool, args);
+            assert!(!failed, "{tool}: {result}");
+            output.push(result);
+        }
+        let (second, failed) = call("list_emails", json!({"offset":1,"limit":1}));
+        assert!(!failed);
+        assert_eq!(second["emails"][0]["id"], "source");
+        assert_eq!(
+            call("list_emails", json!({"offset":1.0,"limit":1.0})),
+            (second, false)
+        );
+        let denied = call("read_email", json!({"id":"private"}));
+        assert!(denied.1);
+        assert_eq!(denied.0["code"], "MCP_PERMISSION_REQUIRED");
+        output.push(denied.0);
+        for (tool, args, code) in [
+            (
+                "unmark_handled",
+                json!({"id":"reply"}),
+                "MCP_HANDLED_REFUSED",
+            ),
+            (
+                "remove_inbox_rule",
+                json!({"id":"teach"}),
+                "MCP_RULE_REFUSED",
+            ),
+        ] {
+            let (result, failed) = call(tool, args);
+            assert!(failed, "{tool}: {result}");
+            assert_eq!(result["code"], code);
+            output.push(result);
+        }
+        let (rule, failed) = call(
+            "set_inbox_rule",
+            json!({"accountId":"imap","sender":"writer@example.test","tab":"primary","reason":"Primary sender"}),
+        );
+        assert!(!failed, "set_inbox_rule: {rule}");
+        assert_eq!(
+            call("list_inbox_rules", json!({"accountId":"imap"})).0["rules"][0],
+            rule["rule"]
+        );
+        assert_eq!(
+            call("remove_inbox_rule", json!({"id":rule["rule"]["id"]})),
+            (json!({"ok":true}), false)
+        );
+        let (mark, failed) = call(
+            "mark_handled",
+            json!({"id":"source","reason":"Synthetic reason"}),
+        );
+        assert!(!failed, "mark_handled: {mark}");
+        assert_eq!(mark["email"]["handled"]["by"], "agent");
+        assert_eq!(
+            call("unmark_handled", json!({"id":"source"})),
+            (json!({"email":{"id":"source","handled":null}}), false)
+        );
+        let create = json!({"accountId":"imap","requestId":"cb000000-0000-4000-8000-000000000001","name":"Synthetic project","sourceMailIds":["source"]});
+        let (project, failed) = call("create_project", create.clone());
+        assert!(!failed, "create_project: {project}");
+        assert_eq!(call("create_project", create), (project.clone(), false));
+        let mut project_record = project.clone();
+        project_record
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("updatedAt");
+        output.push(project_record);
+        let track = json!({"accountId":"imap","requestId":"cb000000-0000-4000-8000-000000000002","text":"Synthetic work","reason":"Synthetic reason","status":"waiting","sourceMailId":"source","dueDate":"2027-01-01","projectId":project["id"]});
+        let (commitment, failed) = call("track_commitment", track.clone());
+        assert!(!failed, "track_commitment: {commitment}");
+        assert_eq!(call("track_commitment", track), (commitment.clone(), false));
+        assert_eq!(
+            call("list_projects", json!({"accountId":"imap"})).0["projects"][0],
+            project
+        );
+        assert_eq!(
+            call("list_commitments", json!({"accountId":"imap"})).0["commitments"][0],
+            commitment
+        );
+        for (tool, args, action) in [
+            ("read_email", json!({"id":"source","markRead":true}), "read"),
+            ("mark_read", json!({"id":"source"}), "read"),
+            ("archive_email", json!({"id":"source"}), "archive"),
+            (
+                "propose_draft",
+                json!({"accountId":"imap","sourceMailId":"source","content":{"to":"writer@example.test","body":"Draft","subject":"Draft"}}),
+                "draft",
+            ),
+            (
+                "reply_to_email",
+                json!({"id":"source","body":"Reply","replyAll":true}),
+                "send",
+            ),
+        ] {
+            let (proposal, failed) = call(tool, args);
+            assert!(!failed, "{tool}: {proposal}");
+            assert_eq!(proposal["action"], action);
+            assert_eq!(proposal["status"], "pending");
+            output.push(json!({"action":action,"payload":proposal["payload"],"sourceFingerprint":proposal["sourceFingerprint"]}));
+            if action == "send" {
+                let approve = json!({"digest":proposal["digest"]});
+                let (status, _, body) = service.request_body(
+                    "POST",
+                    &format!(
+                        "/api/agent/proposals/{}/approve",
+                        proposal["id"].as_str().unwrap()
+                    ),
+                    &desktop,
+                    Some(&approve.to_string()),
+                );
+                assert_eq!(status, 200);
+                let approved: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(approved["status"], "succeeded");
+                assert!(approved["receipt"]["draftId"].is_string());
+            }
+        }
+        if let Some(expected) = &reference {
+            for (i, (expected, actual)) in expected.iter().zip(&output).enumerate() {
+                assert_eq!(expected, actual, "MCP parity case {i}");
+            }
+        } else {
+            reference = Some(output);
+        }
     }
 }
 
@@ -2657,11 +2932,24 @@ fn google_oauth_requires_authenticated_start_and_single_use_browser_state() {
         } else {
             fixture.command(RUST)
         };
+        let oauth_events = fixture.temp.path().join("oauth-events.jsonl");
         command
+            .env("SYNTHETIC_OAUTH_EVENTS", &oauth_events)
             .env("GOOGLE_CLIENT_ID", "synthetic-client")
             .env("GOOGLE_CLIENT_SECRET", "synthetic-only");
         let service = Service::start(&mut command);
         let public = [("Host", "localhost")];
+        let mut events = if node {
+            None
+        } else {
+            assert_eq!(
+                service
+                    .request_path("GET", "/api/desktop/events", &public)
+                    .0,
+                403
+            );
+            Some(service.desktop_events(&fixture.token))
+        };
         let mut desktop = vec![
             ("Host", "localhost"),
             ("X-Desktop-Token", fixture.token.as_str()),
@@ -2724,6 +3012,14 @@ fn google_oauth_requires_authenticated_start_and_single_use_browser_state() {
             body,
             "Google sign-in was cancelled. Return to Emc² to try again."
         );
+        let reported = if let Some(events) = &mut events {
+            let (name, data) = next_event(events);
+            assert_eq!(name, "oauth");
+            data
+        } else {
+            serde_json::from_slice(&std::fs::read(&oauth_events).unwrap()).unwrap()
+        };
+        assert_eq!(reported, "Google sign-in was cancelled.");
         let (status, _, body) = service.request_path("GET", &callback, &headers);
         assert_eq!(status, 400);
         assert_eq!(
@@ -3005,6 +3301,117 @@ fn pending_outbox_matches_node_and_is_held_after_restart() {
         run(&rust_fixture, rust_fixture.command(RUST)),
         run(&node_fixture, node_fixture.node("serve"))
     );
+}
+
+#[test]
+fn desktop_draft_mutations_notify_after_commit_like_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-mutations");
+        let changes = fixture.temp.path().join("mail-changed.jsonl");
+        let service = Service::start(&mut if node {
+            let mut command = fixture.node("serve");
+            command.env("SYNTHETIC_MAIL_CHANGED_EVENTS", &changes);
+            command
+        } else {
+            fixture.command(RUST)
+        });
+        let mut events = (!node).then(|| service.desktop_events(&fixture.token));
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let write = |method, path, input: &Value, expected_status| {
+            let (status, _, body) =
+                service.request_body(method, path, &headers, Some(&input.to_string()));
+            assert_eq!(status, expected_status, "{method} {path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let state = || {
+            let (status, _, body) = service.request_path("GET", "/api/state", &headers[..2]);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let initial = state();
+        let initial_count = initial["draftCount"].as_u64().unwrap();
+        let mut expected_callbacks = String::new();
+        let mut changed = |count| {
+            if let Some(events) = &mut events {
+                assert_eq!(next_event(events), ("mail-changed".into(), Value::Null));
+            } else {
+                expected_callbacks.push_str("[]\n");
+                assert_eq!(
+                    std::fs::read_to_string(&changes).unwrap(),
+                    expected_callbacks
+                );
+            }
+            let state = state();
+            assert_eq!(state["draftCount"], initial_count + count);
+            state["draftToken"].clone()
+        };
+
+        let base = "/api/accounts/first/drafts";
+        let mut content = serde_json::json!({"to":["synthetic@example.test"],"subject":"Subject","body":"Synthetic body"});
+        let draft = write("POST", base, &content, 201);
+        let created = changed(1);
+        assert_ne!(created, initial["draftToken"]);
+        let path = format!("{base}/{}", draft["id"].as_str().unwrap());
+        content["revision"] = 1.into();
+        content["body"] = "Updated synthetic body".into();
+        write("PUT", &path, &content, 200);
+        let saved = changed(1);
+        assert_ne!(saved, created);
+        write("DELETE", &path, &serde_json::json!({"revision":1}), 409);
+        write("DELETE", &path, &serde_json::json!({"revision":2}), 200);
+        assert_ne!(changed(0), saved);
+
+        content.as_object_mut().unwrap().shift_remove("revision");
+        let draft = write("POST", base, &content, 201);
+        let created = changed(1);
+        content["accountId"] = "first".into();
+        let scheduled = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 60_000;
+        let queued = write(
+            "POST",
+            "/api/send",
+            &serde_json::json!({
+                "payload":content,"sourceDraftId":draft["id"],"sourceRevision":1,"scheduleAt":scheduled
+            }),
+            202,
+        );
+        changed(1);
+        let path = format!("/api/outbox/{}", queued["entry"]["id"].as_str().unwrap());
+        write("DELETE", &path, &serde_json::json!({}), 200);
+        assert_ne!(changed(0), created);
+        if let Some(events) = &mut events {
+            events
+                .get_ref()
+                .set_read_timeout(Some(Duration::from_millis(200)))
+                .unwrap();
+            for line in events.lines() {
+                match line {
+                    Ok(line) => assert!(
+                        !line.starts_with("event:"),
+                        "Unexpected desktop event: {line}"
+                    ),
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        ) =>
+                    {
+                        break;
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        }
+    }
 }
 
 #[test]

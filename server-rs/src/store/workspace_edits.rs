@@ -238,7 +238,7 @@ impl Store {
     }
 }
 
-fn commitment_history(value: &Value) -> Value {
+pub(super) fn commitment_history(value: &Value) -> Value {
     let mut row = json!({"at":value["updatedAt"]});
     for field in [
         "status",

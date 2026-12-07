@@ -897,6 +897,13 @@ Only the user's Send delivers it, with the normal send, Sent-copy and
 unknown-send handling. The Settings sending switch is removed; the stored
 `allowSending` field is inert.
 
+The Rust service uses the same scoped MCP grants and draft-only reply
+approvals. Its authenticated desktop event stream carries mail changes, new
+unread arrivals, and Google connection results. The status route retains a
+bounded arrival history for renderer polling.
+Draft saves and deletes and Outbox actions that update drafts notify Electron
+after the store write, so the Drafts count and list refresh without a restart.
+
 Local creation grants are absent from existing grants, default grants and the
 Reply assistant preset. `list_projects` and `list_commitments` require their own
 grants and an explicit account. Their responses omit mixed-account projects,
@@ -2791,10 +2798,9 @@ rechecks the reviewed draft and calendar context before generating calendar
 MIME. The service refreshes selected Google calendars and records reviewed
 meeting and attendee writes before submitting them. An uncertain write can be
 reconciled explicitly without resubmission. Availability offers can be checked,
-prepared as a draft, and booked after a fresh conflict check. MCP
-exposes connection status and account listing only. The Node
-launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)
-for the remaining parity gaps.
+prepared as a draft, and booked after a fresh conflict check. The Node
+launcher remains the default. See [ADR 0224](adr/0224-rust-mcp-and-desktop-events.md)
+for Rust MCP and desktop events.
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the

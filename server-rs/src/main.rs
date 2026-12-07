@@ -6,6 +6,7 @@ mod calendar;
 mod compose_markup;
 mod contacts;
 mod drafts;
+mod events;
 mod google_calendar;
 mod http;
 mod ical;

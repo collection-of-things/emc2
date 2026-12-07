@@ -288,6 +288,7 @@ pub async fn callback(
     store: Inject<Store>,
     dispatch: Inject<Dispatch>,
     pending: Inject<Pending>,
+    sync: Inject<super::accounts::AccountSync>,
     request: Request,
 ) -> Response {
     if request.method() != Method::GET {
@@ -296,7 +297,7 @@ pub async fn callback(
     let state = query(&request, "state").unwrap_or_default();
     let consent = pending.states.lock().unwrap().take(&state, Instant::now());
     let secure = consent.is_some() && settings.app_url.starts_with("https:");
-    let respond = |status, message| {
+    let respond = |status, message: &str| {
         text(status, message)
             .with_header("set-cookie", cookie("", true, secure))
             .with_header("referrer-policy", "no-referrer")
@@ -320,17 +321,16 @@ pub async fn callback(
         Ok(work) => work,
         Err(message) => return respond(StatusCode::SERVICE_UNAVAILABLE, message),
     };
-    let failed = || {
+    let refuse = |message: &str| {
+        dispatch.events.oauth(Some(message));
         respond(
             StatusCode::BAD_REQUEST,
-            "Google connection failed. Reconnect and try again. Return to Emc² to try again.",
+            &format!("{message} Return to Emc² to try again."),
         )
     };
+    let failed = || refuse("Google connection failed. Reconnect and try again.");
     if query(&request, "error").is_some() {
-        return respond(
-            StatusCode::BAD_REQUEST,
-            "Google sign-in was cancelled. Return to Emc² to try again.",
-        );
+        return refuse("Google sign-in was cancelled.");
     }
     let Some(code) = query(&request, "code").filter(|code| !code.is_empty() && code.len() <= 4096)
     else {
@@ -352,8 +352,9 @@ pub async fn callback(
     if address.parse::<lettre::Address>().is_err() || address.len() > 320 {
         return failed();
     }
+    let write = store.clone();
     let result = tokio::task::spawn_blocking(move || {
-        store.connect_gmail(
+        write.connect_gmail(
             consent.account.as_deref(),
             &address,
             tokens["refresh_token"].as_str(),
@@ -363,14 +364,20 @@ pub async fn callback(
     })
     .await;
     match result {
-        Ok(Ok(Ok(()))) => respond(
-            StatusCode::OK,
-            "Account connected. You can close this tab and return to Emc².",
-        ),
-        Ok(Ok(Err(message))) => respond(
-            StatusCode::BAD_REQUEST,
-            &format!("{message} Return to Emc² to try again."),
-        ),
+        Ok(Ok(Ok(account))) => {
+            dispatch.events.oauth(None);
+            std::sync::Arc::<super::accounts::AccountSync>::from(sync).request(
+                store.into(),
+                dispatch.clone().into(),
+                settings.into(),
+                account,
+            );
+            respond(
+                StatusCode::OK,
+                "Account connected. You can close this tab and return to Emc².",
+            )
+        }
+        Ok(Ok(Err(message))) => refuse(message),
         _ => failed(),
     }
 }

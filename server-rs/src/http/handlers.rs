@@ -137,6 +137,7 @@ pub async fn bootstrap(settings: Inject<Settings>, store: Inject<Store>) -> Resp
 pub async fn mail_state(
     settings: Inject<Settings>,
     store: Inject<Store>,
+    dispatch: Inject<crate::outbox::Dispatch>,
     request: Request,
 ) -> Response {
     let mut cursors =
@@ -149,8 +150,7 @@ pub async fn mail_state(
     match tokio::task::spawn_blocking(move || {
         let state = store.mail_state(cursor.as_deref())?;
         let mut status = settings.bootstrap(state.status)?;
-        status["unreadArrivals"] = json!(0);
-        status["mailArrivals"] = json!([]);
+        dispatch.events.state(&store, &mut status)?;
         status["mailCursor"] = Value::String(state.cursor);
         status["mailMode"] = json!(if state.messages.is_some() {
             "snapshot"
