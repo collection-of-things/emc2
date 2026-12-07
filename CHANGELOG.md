@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Added
 
+- The opt-in Rust mail service supports scoped MCP tools and publishes new-mail and Google sign-in events to Electron. MCP is off by default, and replies remain drafts until the user explicitly sends them.
 - The opt-in Rust mail service adds local search and saved views, account renaming and removal, cached attachment downloads, contacts, local calendar events and work sessions, sender logos, and initial MCP connection discovery.
 - The opt-in Rust mail service can edit commitments and projects, record project decisions, and export, preview, and import encrypted workspace backups using the existing version 1 format.
 - The opt-in Rust mail service supports Teach rule previews and saves, serves the bundled Electron renderer, and reports that phone-access management is unavailable in the desktop app.

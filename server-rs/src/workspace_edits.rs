@@ -165,7 +165,7 @@ fn date(value: &Value) -> Option<NaiveDate> {
     (raw >= "0001-01-01" && raw.len() == 10 && parsed.to_string() == raw).then_some(parsed)
 }
 
-fn validate(mut value: Value, action: Action) -> Option<Value> {
+pub(crate) fn validate(mut value: Value, action: Action) -> Option<Value> {
     use Action::*;
     let fields = value.as_object_mut()?;
     let (required, optional): (&[&str], &[&str]) = match action {

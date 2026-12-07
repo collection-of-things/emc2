@@ -358,7 +358,7 @@ impl Store {
         Ok(())
     }
 
-    fn agent_evidence(&self, db: &Connection, id: &str) -> Result<Option<String>> {
+    pub(super) fn agent_evidence(&self, db: &Connection, id: &str) -> Result<Option<String>> {
         let mail = self.workspace_envelopes(db)?;
         let conversations = crate::workspace::Conversations::new(&mail);
         let Some(members) = conversations.members(id) else {

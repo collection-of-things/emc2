@@ -47,6 +47,7 @@ pub enum Delivery {
 pub struct Dispatch {
     state: Mutex<DispatchState>,
     finished: tokio::sync::Notify,
+    pub events: crate::events::Events,
     pub deliver: Option<Deliver>,
     pub online: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub remote_provider: Option<crate::mail_actions::RemoteProvider>,

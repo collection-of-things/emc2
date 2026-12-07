@@ -16,7 +16,7 @@ const CONNECTION_ERROR: &str =
 pub struct AccountSync(Mutex<HashMap<String, &'static str>>);
 
 impl AccountSync {
-    fn request(
+    pub(super) fn request(
         self: Arc<Self>,
         store: Arc<Store>,
         dispatch: Arc<Dispatch>,
@@ -57,6 +57,7 @@ impl AccountSync {
                         store.record_sync_time()
                     })
                     .await;
+                    dispatch.events.changed();
                 }
             }
             self.0.lock().unwrap().remove(&id);
