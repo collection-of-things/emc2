@@ -1,0 +1,43 @@
+[package]
+name = "emc2-gpui-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["native-window"]
+native-window = ["dep:gpui", "dep:image"]
+
+[[bin]]
+name = "emc2-gpui-prototype"
+path = "src/main.rs"
+required-features = ["native-window"]
+
+[[bin]]
+name = "emc2-preview-tray"
+path = "src/tray_main.rs"
+
+[dependencies]
+gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"], optional = true }
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+time = { version = "0.3", features = ["local-offset"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
+url = "2"
+
+[dev-dependencies]
+base64 = "0.22"
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
+base64 = "0.22"
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+zeroize = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+sha2 = "0.10"
+tempfile = "3"
