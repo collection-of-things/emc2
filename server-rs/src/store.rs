@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
@@ -18,6 +18,7 @@ use crate::{mail_summary, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
+    path: PathBuf,
     state: Mutex<Reader>,
     mailbox: Mutex<Connection>,
 }
@@ -97,8 +98,7 @@ impl Store {
             Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))
         };
-        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .or_else(|_| open())?;
+        let db = open()?;
         let data_version = data_version(&db)?;
         let first = db
             .query_row("SELECT value FROM records LIMIT 1", [], |row| {
@@ -113,6 +113,7 @@ impl Store {
         Ok(Self {
             cipher,
             mailbox: Mutex::new(open()?),
+            path,
             state: Mutex::new(Reader {
                 db,
                 data_version,
@@ -137,17 +138,26 @@ impl Store {
     }
 
     pub fn save_inbox_autopilot(&self, value: &Value) -> Result<()> {
-        let mut reader = self.reader()?;
-        reader.db.pragma_update(None, "synchronous", "FULL")?;
-        let db = reader
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ciphertext = encrypt(&self.cipher, value)?;
+        let mut reader = self.reader()?;
+        let mut writer =
+            Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        writer.pragma_update(None, "synchronous", "FULL")?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let reader_before = data_version(&reader.db)?;
+        let writer_before = data_version(&db)?;
         db.execute(
             "INSERT OR REPLACE INTO records (kind, id, value) VALUES ('inboxAutopilot', 'settings', ?)",
             [ciphertext],
         )?;
         db.commit()?;
+        // Another connection's commit advances the writer's version, but its own does not.
+        if reader.data_version == reader_before
+            && let Ok(reader_after) = data_version(&reader.db)
+            && data_version(&writer).is_ok_and(|version| version == writer_before)
+        {
+            reader.data_version = reader_after;
+        }
         Ok(())
     }
 
@@ -498,6 +508,35 @@ mod tests {
             ));
         }
         0
+    }
+
+    #[test]
+    fn settings_writer_leaves_both_read_connections_read_only() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                   PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let store = Store::open(profile.path(), &[7; 32]).unwrap();
+        let insert = "INSERT INTO records VALUES ('draft', 'synthetic', 'unused by bootstrap')";
+        for reader in [&store.reader().unwrap().db, &*store.mailbox.lock().unwrap()] {
+            let error = reader.execute(insert, []).unwrap_err();
+            assert_eq!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::ReadOnly)
+            );
+        }
+        let before = store.bootstrap().unwrap();
+        db.execute(insert, []).unwrap();
+        let settings = json!({"enabled": true, "tabs": ["social"]});
+        store.save_inbox_autopilot(&settings).unwrap();
+        assert_eq!(store.inbox_autopilot().unwrap(), settings);
+        let after = store.bootstrap().unwrap();
+        assert_eq!(after.draft_count, 1);
+        assert_ne!(after.draft_token, before.draft_token);
     }
 
     #[test]

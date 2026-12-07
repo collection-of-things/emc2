@@ -2601,7 +2601,8 @@ record. See [ADR 0216](adr/0216-rust-local-mail-content.md).
 
 `GET /api/inbox-autopilot` reads the setting with the Node defaults.
 `PUT /api/inbox-autopilot` requires the desktop CSRF token and saves just
-that encrypted setting. It does not run autopilot or sync mail.
+that encrypted setting through a separate write connection. The status and
+mailbox connections stay read-only. The route does not run autopilot or sync mail.
 See [ADR 0217](adr/0217-rust-encrypted-inbox-settings.md).
 
 From the repository root with the project's Node dependencies and Rust 1.99+
