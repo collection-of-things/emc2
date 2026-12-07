@@ -1,13 +1,17 @@
+mod agents;
 mod app;
+mod attachments;
 mod calendar;
 mod compose_markup;
 mod contacts;
 mod drafts;
 mod http;
+mod invitations;
 mod logos;
 mod mail_actions;
 mod mail_summary;
 mod mcp;
+mod messages;
 mod outbox;
 mod providers;
 mod routes;

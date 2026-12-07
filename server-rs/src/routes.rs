@@ -19,9 +19,20 @@ pub fn api(route: &mut Router) {
     crate::workspace_backup::routes(route);
     crate::workspace_edits::routes(route);
     crate::rules::routes(route);
+    crate::attachments::routes(route);
+    crate::agents::routes(route);
+    crate::messages::routes(route);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
     route.post("/api/sync", providers::sync);
+    route.post("/api/accounts/imap", providers::accounts::connect);
+    route.patch("/api/accounts/imap", providers::rename_imap_id);
+    route.delete("/api/accounts/imap", providers::remove_imap_id);
+    route.post(
+        "/api/accounts/{id}/reconnect",
+        providers::accounts::reconnect,
+    );
+    route.post("/api/storage/compact", crate::http::maintenance::compact);
     route.patch("/api/accounts/{id}", providers::rename);
     route.delete("/api/accounts/{id}", providers::remove);
     route.post("/api/oauth/google/start", providers::oauth::start);
@@ -38,6 +49,8 @@ pub fn api(route: &mut Router) {
     );
     route.get("/api/messages/search", crate::search::search);
     route.patch("/api/messages/{id}", mail_actions::apply);
+    route.post("/api/messages/batch", mail_actions::batch::apply_batch);
+    route.patch("/api/messages/batch", mail_actions::apply_batch_id);
     route.delete("/api/rules/{id}", mail_actions::delete_rule);
     route.post("/api/messages/{id}/undo", mail_actions::undo);
     route.get("/api/inbox-autopilot", get_inbox_autopilot);
@@ -125,6 +138,12 @@ mod tests {
                 !available.contains(&(method, uri.clone())) && !available.contains(&("ANY", uri))
             })
             .collect();
+        if missing.is_empty() {
+            println!(
+                "0 of {} desktop Express routes have no Rust counterpart",
+                express.len()
+            );
+        }
         assert!(
             missing.is_empty(),
             "{} of {} desktop Express routes have no Rust counterpart:\n{}",

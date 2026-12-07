@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use async_imap::{Client, Session, extensions::idle::IdleResponse, types::NameAttribute};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use imap_proto::{
     AttributeValue, MailboxDatum, MessageSection, Response, ResponseCode, SectionPath, Status,
     rfc4315::UidSetMember,
@@ -230,6 +231,13 @@ pub async fn sync(store: Arc<Store>, account: &Value) -> Result<Vec<String>> {
     sync_inbox(&mut session, store, account).await
 }
 
+pub async fn verify(account: &Value) -> Result<()> {
+    let mut session = connect(account).await?;
+    timeout(IO, session.select("INBOX")).await??;
+    let _ = timeout(CONNECT, session.logout()).await;
+    Ok(())
+}
+
 async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<S>,
     store: Arc<Store>,
@@ -362,8 +370,15 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
 async fn inbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<S>,
 ) -> Result<(u32, u32, Option<u32>)> {
+    mailbox_snapshot(session, "EXAMINE INBOX").await
+}
+
+async fn mailbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    command: &str,
+) -> Result<(u32, u32, Option<u32>)> {
     let (mut exists, mut validity, mut next) = (None, None, None);
-    responses(session, "EXAMINE INBOX", |response| {
+    responses(session, command, |response| {
         match response {
             Response::MailboxData(MailboxDatum::Exists(count)) => {
                 ensure!(exists.replace(*count).is_none(), "IMAP listing changed");
@@ -606,6 +621,108 @@ pub async fn save_sent(account: &Value, raw: &[u8]) -> Result<()> {
     session.append(&sent, Some("(\\Seen)"), None, raw).await?;
     session.logout().await?;
     Ok(())
+}
+
+pub async fn sent(account: &Value, bound: usize) -> Result<(Vec<mime::Incoming>, bool)> {
+    let mut session = connect(account).await?;
+    let result = timeout(
+        Duration::from_secs(120),
+        read_sent(&mut session, account, bound),
+    )
+    .await??;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(result)
+}
+
+async fn read_sent<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    account: &Value,
+    bound: usize,
+) -> Result<(Vec<mime::Incoming>, bool)> {
+    let folders = list(session).await?;
+    let path = match role(&folders, NameAttribute::Sent)? {
+        Some(path) => path,
+        None => {
+            let mut candidates = folders.iter().filter(|(path, _)| {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                matches!(
+                    name.trim().to_lowercase().as_str(),
+                    "sent" | "sent items" | "sent messages" | "sent mail"
+                )
+            });
+            let (path, attributes) = candidates.next().context("Sent folder unavailable")?;
+            ensure!(
+                candidates.next().is_none() && selectable(attributes),
+                "Ambiguous or unsafe Sent folder"
+            );
+            path.clone()
+        }
+    };
+    let command = format!("EXAMINE {}", quote_mailbox(&path)?);
+    let initial = mailbox_snapshot(session, &command).await?;
+    let (exists, validity, _) = initial;
+    let count = exists.min(bound as u32);
+    let mut messages = Vec::new();
+    let mut seen = HashSet::new();
+    let mut sequences = HashSet::new();
+    if count != 0 {
+        let start = exists - count + 1;
+        responses(
+            session,
+            format!("FETCH {start}:{exists} (UID FLAGS)"),
+            |response| {
+                ensure!(!listing_change(response), "Sent mailbox changed");
+                if let Response::Fetch(sequence, fields) = response {
+                    ensure!(
+                        (start..=exists).contains(sequence) && sequences.insert(*sequence),
+                        "Sent mailbox changed"
+                    );
+                    let uid = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Uid(uid) if *uid != 0 => Some(*uid),
+                            _ => None,
+                        })
+                        .context("Sent message UID missing")?;
+                    let flags = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Flags(flags) => Some(flags),
+                            _ => None,
+                        })
+                        .context("Sent message flags missing")?;
+                    ensure!(seen.insert(uid), "Duplicate Sent message");
+                    messages.push((
+                        uid,
+                        !flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")),
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .await?;
+    }
+    ensure!(
+        messages.len() == count as usize,
+        "Incomplete Sent mailbox listing"
+    );
+    let mut imported = Vec::new();
+    let folder = URL_SAFE_NO_PAD.encode(path.as_bytes());
+    for (uid, unread) in messages {
+        let remote = format!("sent:{folder}:{validity}:{uid}");
+        let mut incoming = message_source(session, uid, false, true, |raw| {
+            mime::parse(account, &remote, raw, unread)
+        })
+        .await?;
+        incoming.mail["direction"] = "sent".into();
+        incoming.mail["mailbox"] = json!({"path": wire_json::literal(&path), "uidValidity": validity.to_string(), "uid": uid});
+        imported.push(incoming);
+    }
+    ensure!(
+        mailbox_snapshot(session, &command).await? == initial,
+        "Sent mailbox changed"
+    );
+    Ok((imported, exists > count))
 }
 
 fn quote_mailbox(mailbox: &str) -> Result<String> {
@@ -872,6 +989,43 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
 
     #[tokio::test]
+    async fn sent_import_reads_latest_message_without_changing_flags() {
+        let snapshot = "* 2 EXISTS\r\n* OK [UIDVALIDITY 4] valid\r\n* OK [UIDNEXT 8] next\r\n$TAG OK [READ-ONLY] selected\r\n";
+        let raw = "From: reader@example.test\r\nTo: sender@example.test\r\nSubject: Sent evidence\r\n\r\nSynthetic body";
+        let command = format!("UID FETCH 7 (UID BODY.PEEK[]<0.{}>)", mime::RAW_LIMIT + 1);
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "LIST \"\" \"*\"",
+                "* LIST (\\Sent) \"/\" \"Sent\"\r\n$TAG OK list\r\n".into(),
+            ),
+            ("EXAMINE \"Sent\"", snapshot.into()),
+            (
+                "FETCH 2:2 (UID FLAGS)",
+                "* 2 FETCH (UID 7 FLAGS (\\Seen))\r\n$TAG OK fetched\r\n".into(),
+            ),
+            (
+                &command,
+                format!(
+                    "* 2 FETCH (UID 7 BODY[]<0> {{{}}}\r\n{raw})\r\n$TAG OK fetched\r\n",
+                    raw.len()
+                ),
+            ),
+            ("EXAMINE \"Sent\"", snapshot.into()),
+        ])
+        .await;
+        let account = json!({"id":"synthetic","email":"reader@example.test","provider":"imap"});
+        let (messages, truncated) = read_sent(&mut session, &account, 1).await.unwrap();
+        assert!(truncated);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].mail["remoteId"], "sent:U2VudA:4:7");
+        assert_eq!(messages[0].mail["unread"], false);
+    }
+
+    #[tokio::test]
     async fn archived_mail_in_unflagged_archive_can_be_marked_read() {
         let mut session = scripted(vec![
             (
@@ -907,8 +1061,12 @@ mod tests {
         .unwrap();
     }
 
-    async fn scripted(script: Vec<(&'static str, String)>) -> Imap<DuplexStream> {
+    async fn scripted(script: Vec<(&str, String)>) -> Imap<DuplexStream> {
         let (client, peer) = duplex(4096);
+        let script: Vec<_> = script
+            .into_iter()
+            .map(|(command, reply)| (command.to_owned(), reply))
+            .collect();
         tokio::spawn(async move {
             let mut peer = BufReader::new(peer);
             for (expected, reply) in script {

@@ -25,6 +25,7 @@ const INVALID: &str = "Invalid calendar request. Check fields, times and time zo
 const DAY: i64 = 86_400_000;
 
 pub fn routes(router: &mut Router) {
+    crate::invitations::routes(router);
     router.get("/api/calendar/events", list);
     router.post("/api/calendar/events", create);
     router.patch("/api/calendar/events/{id}", edit);
@@ -37,6 +38,77 @@ pub fn routes(router: &mut Router) {
     router.delete("/api/calendar/work-sessions/{id}", remove_session);
     router.get("/api/calendar/operations", list_operations);
     router.patch("/api/calendar/google/{account_id}", select_calendars);
+    router.get("/api/calendar/offers", list_offers);
+    router.put("/api/calendar/availability", save_availability);
+}
+
+async fn list_offers(store: Inject<Store>, request: Request) -> Response {
+    let Some(id) = query_id(&request, "sourceMailId") else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Invalid availability request. Check settings, dates and busy-data limits.",
+        );
+    };
+    calendar_read(tokio::task::spawn_blocking(move || store.calendar_offers(&id)).await)
+}
+
+fn availability_settings(input: &Value) -> bool {
+    static TIME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z").unwrap());
+    static ZONE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[A-Za-z][A-Za-z0-9_+/-]*\z").unwrap());
+    let Some(fields) = input.as_object().filter(|fields| fields.len() == 6) else {
+        return false;
+    };
+    let integer = |value: &Value, min: u64, max: u64| {
+        value
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && *n >= min as f64 && *n <= max as f64)
+            .map(|n| n as u64)
+    };
+    let Some(days) = fields.get("days").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    if !(1..=7).contains(&days.len())
+        || !days
+            .iter()
+            .all(|day| integer(day, 0, 6).is_some_and(|day| seen.insert(day)))
+    {
+        return false;
+    }
+    matches!((input["start"].as_str(), input["end"].as_str()),
+        (Some(start), Some(end)) if TIME.is_match(start) && TIME.is_match(end) && start < end)
+        && integer(&input["durationMinutes"], 5, 480).is_some()
+        && integer(&input["bufferMinutes"], 0, 120).is_some()
+        && input["timeZone"].as_str().is_some_and(|zone| {
+            zone.len() <= 100 && ZONE.is_match(zone) && jiff::tz::db().get(zone).is_ok()
+        })
+}
+
+async fn save_availability(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    request: Request,
+) -> Response {
+    let Some(input) = json_input(&request).filter(availability_settings) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Check working days, hours, meeting length, buffer and IANA time zone.",
+        );
+    };
+    match tokio::task::spawn_blocking(move || {
+        dispatch.while_running(|| store.save_availability(&input).map(|()| input))
+    })
+    .await
+    {
+        Ok(Some(Ok(input))) => json_body(wire_json::encode(&input)),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, PAUSED),
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The mail store could not be written.",
+        ),
+    }
 }
 
 pub type Problem = (StatusCode, &'static str);

@@ -17,6 +17,13 @@ use zeroize::Zeroizing;
 
 use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire_json};
 
+mod accounts;
+mod agents;
+mod attachments;
+mod invitations;
+pub mod maintenance;
+mod messages;
+mod offers;
 mod rules;
 mod workspace_backup;
 mod workspace_edits;
@@ -437,6 +444,11 @@ impl Store {
         }
         db.commit()?;
         Ok(())
+    }
+
+    pub fn save_availability(&self, value: &Value) -> Result<()> {
+        let db = self.open_writer()?;
+        self.put_record(&db, "availability", "working", value)
     }
 
     pub fn calendar_events(&self, range: &calendar::Range) -> Result<calendar::Outcome> {
@@ -2040,12 +2052,24 @@ impl Store {
         id: &str,
         action: &str,
     ) -> Result<mail_actions::RemoteWork> {
+        self.prepare_checked_remote_action(id, action, None)
+    }
+
+    pub fn prepare_checked_remote_action(
+        &self,
+        id: &str,
+        action: &str,
+        identity: Option<&mail_actions::batch::Identity>,
+    ) -> Result<mail_actions::RemoteWork> {
         use mail_actions::{Outcome, RemoteWork};
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let Some(mail) = get(&self.cipher, &db, "mail", id)? else {
             return Ok(RemoteWork::Already(Outcome::Missing));
         };
+        if identity.is_some_and(|identity| !identity.matches(&mail)) {
+            return Ok(RemoteWork::Already(Outcome::Missing));
+        }
         if (action == "read" && mail["unread"] != true)
             || (action == "unread" && mail["unread"] == true)
             || (action == "inbox" && mail["archived"] != true)
@@ -2144,6 +2168,15 @@ impl Store {
         id: &str,
         action: mail_actions::Action,
     ) -> Result<mail_actions::Outcome> {
+        self.apply_checked_mail_action(id, action, None)
+    }
+
+    pub fn apply_checked_mail_action(
+        &self,
+        id: &str,
+        action: mail_actions::Action,
+        identity: Option<&mail_actions::batch::Identity>,
+    ) -> Result<mail_actions::Outcome> {
         use mail_actions::{Action, Outcome};
 
         let mut writer = self.open_writer()?;
@@ -2151,6 +2184,9 @@ impl Store {
         let Some(mut mail) = get(&self.cipher, &db, "mail", id)? else {
             return Ok(Outcome::Missing);
         };
+        if identity.is_some_and(|identity| !identity.matches(&mail)) {
+            return Ok(Outcome::Missing);
+        }
         let (field, value) = match action {
             Action::Pin(pinned) => ("pinned", pinned.then_some(true.into())),
             Action::Snooze(at) => {

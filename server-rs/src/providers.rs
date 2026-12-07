@@ -1,5 +1,6 @@
-mod gmail;
-mod imap;
+pub mod accounts;
+pub(crate) mod gmail;
+pub(crate) mod imap;
 mod mime;
 pub mod oauth;
 mod smtp;
@@ -33,7 +34,7 @@ const CONNECT: Duration = Duration::from_secs(15);
 const IO: Duration = Duration::from_secs(30);
 const IMAP_PROVIDERS: [&str; 5] = ["imap", "gmail-imap", "icloud", "fastmail", "yahoo"];
 
-fn is_imap(account: &Value) -> bool {
+pub(crate) fn is_imap(account: &Value) -> bool {
     account["provider"]
         .as_str()
         .is_some_and(|provider| IMAP_PROVIDERS.contains(&provider))
@@ -49,6 +50,23 @@ pub async fn rename(
     store: Inject<Store>,
     dispatch: Inject<Dispatch>,
     Params(id): Params<String>,
+    request: Request,
+) -> Response {
+    rename_account(store, dispatch, id, request).await
+}
+
+pub async fn rename_imap_id(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    request: Request,
+) -> Response {
+    rename_account(store, dispatch, "imap".into(), request).await
+}
+
+async fn rename_account(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    id: String,
     request: Request,
 ) -> Response {
     static CONTROL: LazyLock<Regex> =
@@ -83,6 +101,14 @@ pub async fn remove(
     dispatch: Inject<Dispatch>,
     Params(id): Params<String>,
 ) -> Response {
+    remove_account(store, dispatch, id).await
+}
+
+pub async fn remove_imap_id(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
+    remove_account(store, dispatch, "imap".into()).await
+}
+
+async fn remove_account(store: Inject<Store>, dispatch: Inject<Dispatch>, id: String) -> Response {
     match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.remove_account(&id)))
         .await
     {

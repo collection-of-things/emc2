@@ -19,6 +19,10 @@ unversioned history without treating it as a release record.
 - The opt-in Rust mail service adds local search and saved views, account renaming and removal, cached attachment downloads, contacts, local calendar events and work sessions, sender logos, and initial MCP connection discovery.
 - The opt-in Rust mail service can edit commitments and projects, record project decisions, and export, preview, and import encrypted workspace backups using the existing version 1 format.
 - The opt-in Rust mail service supports Teach rule previews and saves, serves the bundled Electron renderer, and reports that phone-access management is unavailable in the desktop app.
+- The opt-in Rust mail service can connect and reconnect IMAP accounts, store draft attachment uploads, and compact the encrypted store.
+- The opt-in Rust mail service supports forwarding cached messages into drafts, batch mail actions, and local assistant grant management.
+- The opt-in Rust mail service can expand a Gmail conversation on demand and import bounded Sent evidence.
+- The opt-in Rust mail service can save calendar working-hours settings, list saved calendar offers, review invitations, and apply cancellations and attendee responses to local events.
 - The opt-in Rust mail service supports Google sign-in and can sync Gmail Inbox mail, update it remotely, and submit queued messages through the Gmail API.
 - The opt-in Rust mail service can sync IMAP Inbox mail, apply remote mail actions, and send queued mail over TLS SMTP.
 - The opt-in Rust mail service can save and delete local drafts, undo local mail actions, and hold durable outbox entries for review.

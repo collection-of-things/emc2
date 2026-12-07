@@ -2640,7 +2640,20 @@ Teach rule saves require a preview digest for the current rule and matching
 mail. The binary serves the renderer from `MAIL_STATIC_DIR` (default `dist`)
 with the desktop content security policy. Phone-access management remains
 exclusive to the Node browser target.
-The service can read calendar operations and change selected Google calendar
+The Rust service verifies IMAP and SMTP settings before saving an IMAP
+connection, and reconnect uses the saved credentials. Draft attachment
+uploads use encrypted chunks. Storage compaction pauses mail work before
+cleaning unreferenced attachment data and compacting SQLite.
+Forwarding uses cached text and locally available attachments. Batch mail
+actions check each message's account and report individual outcomes.
+Gmail conversation expansion imports up to 100 messages from the selected
+thread without changing provider flags. Sent import preserves cached Inbox
+flags and records unknown coverage on provider failure.
+Assistant grants and proposal rejection use the existing encrypted records.
+The service saves working-hours settings using the existing encrypted
+availability record and lists saved offers for the source conversation. It can review invitations and apply cancellations and
+attendee responses against a reviewed local event. It can read calendar
+operations and change selected Google calendar
 IDs, but does not yet refresh Google calendars or write remote events. MCP
 exposes connection status and account listing only. The Node
 launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)

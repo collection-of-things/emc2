@@ -107,6 +107,7 @@ if (mode === "seed" || mode === "change") {
         payload: { mailId }, digest: "synthetic", createdAt: 1, status: "pending" });
     }
   } else if (variant === "workspace") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
     const { fingerprint } = await import("../../server/workspace.ts");
     put("mail", "source", mail("source", "Source", { messageId: "root", threadId: "thread" }));
     put("mail", "reply", mail("reply", "Reply", { inReplyTo: "root", references: ["absent"], date: 1700000000001 }));
@@ -119,6 +120,17 @@ if (mode === "seed" || mode === "change") {
     put("proposal", "fresh", { id: "fresh", agentId: "legacy", action: "draft", createdAt: 1, sourceMailId: "source", sourceFingerprint: fingerprint("source") });
     put("proposal", "stale", { id: "stale", action: "read", sourceMailId: "reply", sourceFingerprint: "old" });
     put("proposal", "unavailable", { id: "unavailable", action: "archive", sourceMailId: "absent" });
+  } else if (variant === "calendar-invitation") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
+    const event = { id: "event", source: "local", accountId: "imap", uid: "synthetic-calendar",
+      organizer: "sender@example.test", title: "Synthetic event", start: "2025-07-04", end: "2025-07-05",
+      allDay: true, attendees: [{ email: "reader@example.test" }], sequence: 0, revision: 1, updatedAt: 1 };
+    put("calendarEvent", "event", event);
+    const invitation = { uid: event.uid, sequence: 1, method: "CANCEL", organizer: event.organizer,
+      attendees: [{ email: "reader@example.test", response: "NEEDS-ACTION" }], title: event.title,
+      start: event.start, end: event.end, allDay: true };
+    put("mail", "notice", mail("notice", "Cancellation", { invitation: { status: "ok", invitation } }));
+    put("mail", "mismatch", mail("mismatch", "Wrong sender", { address: "other@example.test", invitation: { status: "ok", invitation } }));
   } else if (variant === "calendar-selection") {
     const { createHash } = await import("node:crypto");
     const from = "2025-07-01T00:00:00.000Z", to = "2025-08-02T00:00:00.000Z";
@@ -139,7 +151,7 @@ if (mode === "seed" || mode === "change") {
     put("mail", "invoice", mail("invoice", "Synthetic invoice"));
     put("mail", "sale", mail("sale", "Synthetic sale"));
     put("mail", "unrelated", mail("unrelated", "Synthetic invoice", { address: "other@example.test" }));
-  } else if (variant === "attachment-download" || variant === "account-removal") {
+  } else if (["attachment-download", "account-removal", "storage-maintenance"].includes(variant)) {
     put("account", "imap", { id: "imap", email: "fixture@example.test", provider: "imap", credentials: {} });
     const filename = "café notes.txt";
     const body = Buffer.from("Synthetic attachment\n");
@@ -154,6 +166,8 @@ if (mode === "seed" || mode === "change") {
     ] }));
     put("attachment", "with-files:direct", { accountId: "imap", content: body.toString("base64") });
     put("attachment", "with-files:wrong-account", { accountId: "other", content: body.toString("base64") });
+    if (variant === "storage-maintenance")
+      put("attachment", "orphan", { accountId: "imap", content: body.toString("base64") });
     if (variant === "account-removal") {
       put("account", "other", { id: "other", email: "other@example.test", provider: "imap", credentials: {} });
       put("mail", "retained", mail("retained", "Another account's mail", { accountId: "other" }));

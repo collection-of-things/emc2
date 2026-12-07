@@ -150,12 +150,13 @@ impl Service {
             write!(stream, "{name}: {value}\r\n").unwrap();
         }
         if let Some(body) = body {
-            write!(
-                stream,
-                "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            if !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("Content-Type"))
+            {
+                write!(stream, "Content-Type: application/json\r\n").unwrap();
+            }
+            write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
         } else {
             write!(stream, "\r\n").unwrap();
         }
@@ -1013,6 +1014,126 @@ fn local_calendar_events_match_node_revision_and_time_guards() {
 }
 
 #[test]
+fn calendar_availability_matches_node_and_persists_across_backends() {
+    let fixture = Fixture::new("attachment-download");
+    let input = serde_json::json!({
+        "days":[1,3,5],"start":"09:00","end":"17:30",
+        "durationMinutes":30,"bufferMinutes":10,"timeZone":"America/New_York"
+    });
+    let route = "/api/calendar/availability";
+    let desktop = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let mut invalid = input.clone();
+    invalid["days"] = serde_json::json!([1, 1]);
+    let mut offers = Vec::new();
+    for node in [false, true] {
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let auth = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        if !node {
+            assert_eq!(
+                service
+                    .request_body("PUT", route, &desktop, Some(&input.to_string()))
+                    .0,
+                403
+            );
+            let (status, _, body) =
+                service.request_body("PUT", route, &auth, Some(&input.to_string()));
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), input);
+        }
+        let (status, _, body) = service.request_path(
+            "GET",
+            "/api/calendar/offers?sourceMailId=with-files",
+            &desktop,
+        );
+        assert_eq!(status, 200, "{body}");
+        let offer: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(offer["settings"], input);
+        offers.push(offer);
+        let (status, _, body) =
+            service.request_body("PUT", route, &auth, Some(&invalid.to_string()));
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            "Check working days, hours, meeting length, buffer and IANA time zone."
+        );
+    }
+    assert_eq!(offers[0], offers[1]);
+}
+
+#[test]
+fn calendar_invitation_review_and_apply_match_node() {
+    let mut responses = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("calendar-invitation");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let auth = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let base = "/api/calendar/invitations";
+        let get = |id| {
+            let (status, _, body) = service.request_path("GET", &format!("{base}/{id}"), &desktop);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let review = get("notice");
+        assert_eq!(review["eligible"], true);
+        let mismatch = get("mismatch");
+        assert_eq!(mismatch["eligible"], false);
+        assert!(mismatch.get("review").is_none());
+        let apply = format!("{base}/notice/apply");
+        let mut input = serde_json::json!({"fingerprint":review["fingerprint"]});
+        assert_eq!(
+            service
+                .request_body("POST", &apply, &auth, Some(&input.to_string()))
+                .0,
+            409
+        );
+        input["reviewToken"] = review["review"]["token"].clone();
+        let (status, _, body) =
+            service.request_body("POST", &apply, &auth, Some(&input.to_string()));
+        assert_eq!(status, 200, "{body}");
+        let applied: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(applied["cancelled"], true);
+        assert_eq!(
+            service
+                .request_body("POST", &apply, &auth, Some(&input.to_string()))
+                .0,
+            409
+        );
+        let current = get("notice")["review"]["current"].clone();
+        assert_eq!(current["revision"], 2);
+        assert_eq!(current["cancelled"], true);
+        responses.push((review, mismatch, applied));
+    }
+    assert_eq!(responses[0], responses[1]);
+}
+
+#[test]
 fn workspace_reads_and_conversations_match_node() {
     let fixture = Fixture::new("workspace");
     let node = Service::start(&mut fixture.node("serve"));
@@ -1049,6 +1170,57 @@ fn workspace_reads_and_conversations_match_node() {
     assert_eq!(snapshot["proposals"][0]["origin"], "app");
     assert_eq!(snapshot["proposals"][1]["sourceChanged"], true);
     assert_eq!(snapshot["proposals"][2]["sourceChanged"], true);
+    for service in [&node, &rust] {
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/messages/source/conversation/expand",
+            &[
+                desktop[0],
+                desktop[1],
+                ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+            ],
+            Some("{}"),
+        );
+        assert_eq!(status, 400);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            serde_json::json!({"error":"On-demand expansion requires a Gmail conversation."})
+        );
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let (status, _, _) = service.request_body(
+            "POST",
+            "/api/accounts/imap/sent/sync",
+            &headers,
+            Some(r#"{"bound":101}"#),
+        );
+        assert_eq!(status, 400);
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/accounts/imap/sent/sync",
+            &headers,
+            Some(r#"{"bound":2}"#),
+        );
+        assert_eq!(status, 200, "{body}");
+        let mut coverage: Value = serde_json::from_str(&body).unwrap();
+        assert!(
+            coverage
+                .as_object_mut()
+                .unwrap()
+                .remove("observedAt")
+                .unwrap()
+                .is_number()
+        );
+        assert_eq!(
+            coverage,
+            serde_json::json!({"accountId":"imap","count":0,"bound":2,"truncated":true,"error":"Sent import failed. Existing evidence is retained; coverage is unknown."})
+        );
+    }
 }
 
 #[test]
@@ -1539,6 +1711,220 @@ fn work_sessions_match_node_overlap_and_replay_guards() {
         outcomes.push((normalize(&created), replay));
     }
     assert_eq!(outcomes[0], outcomes[1]);
+}
+
+#[test]
+fn account_connection_guards_match_node_without_contacting_providers() {
+    for node in [true, false] {
+        let fixture = Fixture::new("attachment-download");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let post = |path, body, expected, error| {
+            let (status, _, body) = service.request_body("POST", path, &auth, Some(body));
+            assert_eq!(status, expected, "{body}");
+            assert!(body.contains(error), "{body}");
+        };
+        post(
+            "/api/accounts/imap",
+            r#"{"provider":"gmail-imap","email":"new@example.test","password":"invalid"}"#,
+            400,
+            "16-letter Google app password",
+        );
+        post(
+            "/api/accounts/imap",
+            r#"{"provider":"imap","email":"new@example.test","password":"synthetic"}"#,
+            400,
+            "Enter both IMAP and SMTP server names",
+        );
+        post(
+            "/api/accounts/imap",
+            r#"{"provider":"fastmail","email":"Fixture@example.test","password":"synthetic"}"#,
+            400,
+            "already connected using another connection method",
+        );
+        post(
+            "/api/accounts/missing/reconnect",
+            "{}",
+            404,
+            "Account not found",
+        );
+        post(
+            "/api/accounts/imap/reconnect",
+            r#"{"email":"new@example.test"}"#,
+            400,
+            "Retry uses the saved account credentials",
+        );
+    }
+}
+
+#[test]
+fn forward_batch_and_assistant_grants_match_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("attachment-download");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let request = |method, path: &str, body: Option<&str>, status| {
+            let (actual, _, body) = service.request_body(method, path, &auth, body);
+            assert_eq!(actual, status, "{path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let draft = request("POST", "/api/messages/with-files/forward", Some("{}"), 201);
+        assert_eq!(draft["accountId"], "imap");
+        assert_eq!(draft["revision"], 1);
+        assert_eq!(draft["to"], serde_json::json!([]));
+        assert!(draft["subject"].as_str().unwrap().starts_with("Fwd: "));
+        assert!(
+            draft["body"]
+                .as_str()
+                .unwrap()
+                .contains("Synthetic body not in summary")
+        );
+        assert_eq!(draft["attachments"].as_array().unwrap().len(), 2);
+        let batch = request(
+            "POST",
+            "/api/messages/batch",
+            Some(
+                r#"{"items":[{"id":"with-files","accountId":"imap"},{"id":"missing","accountId":"imap"}],"operation":{"action":"pin"}}"#,
+            ),
+            200,
+        );
+        assert_eq!(
+            batch,
+            serde_json::json!({"results":[{"id":"with-files","accountId":"imap","status":"done"},{"id":"missing","accountId":"imap","status":"failed"}]})
+        );
+        let grant = request(
+            "POST",
+            "/api/agent/grants",
+            Some(r#"{"name":" Synthetic assistant ","accountIds":["imap"]}"#),
+            201,
+        );
+        assert_eq!(grant["name"], "Synthetic assistant");
+        assert_eq!(grant["token"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            grant["tools"],
+            serde_json::json!([
+                "list_accounts",
+                "list_emails",
+                "search_emails",
+                "read_email",
+                "get_thread"
+            ])
+        );
+        assert_eq!(
+            request("GET", "/api/agent/grants", None, 200),
+            serde_json::json!([grant])
+        );
+        let path = format!("/api/agent/grants/{}", grant["id"].as_str().unwrap());
+        assert_eq!(
+            request(
+                "PATCH",
+                &path,
+                Some(r#"{"tools":["read_email","read_email"]}"#),
+                200
+            )["tools"],
+            serde_json::json!(["read_email"])
+        );
+        assert_eq!(
+            request("DELETE", &path, None, 200),
+            serde_json::json!({"ok":true})
+        );
+        assert_eq!(
+            request("GET", "/api/agent/grants", None, 200),
+            serde_json::json!([])
+        );
+    }
+}
+
+#[test]
+fn upload_and_storage_maintenance_follow_the_node_contract() {
+    for node in [true, false] {
+        let fixture = Fixture::new("storage-maintenance");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let upload_headers = [
+            auth[0],
+            auth[1],
+            auth[2],
+            ("Content-Type", "application/octet-stream"),
+        ];
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/accounts/imap/attachments?filename=caf%C3%A9.txt&contentType=text%2Fplain",
+            &upload_headers,
+            Some("synthetic attachment contents"),
+        );
+        assert_eq!(status, 201, "{body}");
+        let done: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(done["filename"], "café.txt");
+        assert_eq!(done["contentType"], "text/plain");
+        assert_eq!(done["size"], "synthetic attachment contents".len());
+        assert!(done["id"].is_string());
+        assert_eq!(
+            service
+                .request_body("POST", "/api/storage/compact", &auth, Some("{}"))
+                .0,
+            400
+        );
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/storage/compact",
+            &auth,
+            Some(r#"{"confirm":true}"#),
+        );
+        assert_eq!(status, 200, "{body}");
+        let done: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(done["removedAttachments"], 1);
+        assert!(done["vacuumed"].is_boolean());
+        assert!(done["beforeBytes"].as_u64().unwrap() >= done["afterBytes"].as_u64().unwrap());
+        assert_eq!(
+            service
+                .request_path("GET", "/api/messages/with-files/attachments/direct", &auth)
+                .2,
+            "Synthetic attachment\n"
+        );
+    }
 }
 
 #[test]

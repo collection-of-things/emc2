@@ -211,6 +211,7 @@ pub fn configure(settings: Settings, store: Store, port: u16) -> Application {
         .with_services(move |services| {
             services.instance(crate::providers::dispatch(store.clone(), settings.clone()));
             services.instance(crate::providers::oauth::Pending::default());
+            services.instance(crate::providers::accounts::AccountSync::default());
             services.instance(crate::mcp::Port(port));
             services.instance(crate::logos::Logos::default());
             services.instance(crate::workspace_backup::Backup::default());
