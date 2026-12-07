@@ -1578,7 +1578,13 @@ requires Google sign-in or an app-password replacement through the existing
 connection form. No new automatic provider retry is added.
 
 [Provider listing](../server/providers.ts) saves fetched batches before later
-pages or AI sorting finish. New mail first uses local sorting, then receives
+pages or AI sorting finish. During the first sync into an empty Inbox cache,
+the desktop renderer is notified as batches commit. For catch-up syncs, each
+account's fetch phase sends one mail-change notification if it committed any
+changes, including on partial failure, before optional AI sorting. Already
+cached mail stays visible. Completion still refreshes sorting and sync status.
+See [ADR 0225](adr/0225-batch-desktop-catch-up-mail.md).
+New mail first uses local sorting, then receives
 the configured AI classification. Cached sorting and snooze state are retained.
 Only a successful complete inbox listing marks absent cached messages archived.
 A partial failure retains cached mail and fetched batches, sorts new fetched
@@ -1608,8 +1614,9 @@ Label routing is left unhandled rather than guessed. Qualifying mail receives th
 local `handled` mark with `by: "autopilot"` and a category reason; provider read,
 archive and deletion state is unchanged, autopilot mail produces no arrival
 notification or automatic reply work, and the first import is never bulk-handled.
-The [renderer](../src/App.tsx) reloads state during sync,
-including once per second while pending. Reload notifications share one active
+The [desktop renderer](../src/App.tsx) reloads state on mail-change notifications;
+the browser renderer without a desktop bridge polls once per second during sync.
+Reload notifications share one active
 read and one pending refresh. A failed active read still services a refresh
 requested during that read; failure alone does not schedule a retry.
 The service owns connection-triggered sync so connection callbacks do not
@@ -1626,8 +1633,8 @@ the UI or execute a reply.
 
 Gmail reuses cached bodies and refreshes unread state with paginated inbox and
 unread-ID lists instead of one metadata request per cached message. Fresh raw
-reads run in batches of ten and publish before later groups in the same page
-settle. Cached-only batches publish once per inbox page. Gmail reads and token
+reads run in batches of two and are saved before later groups in the same page
+settle. Cached-only changes are batched by inbox page. Gmail reads and token
 refresh have a 30-second request timeout that aborts transport. Read batches settle every in-flight
 request before releasing their account slot. IMAP drains UID/flag enumeration
 before fetching missing bodies by UID, with no cached-body download. Before
@@ -1645,8 +1652,9 @@ node --import tsx --test server/sync.test.ts server/providers.test.ts server/syn
 
 The [service tests](../server/sync.test.ts) cover registration during pending
 sync, the mocked Google callback, credential continuity, coalescing, progressive
-visibility, configured AI completion, cache preservation, retry and deleted
-accounts. The background AI-failure case waits for the service's completion
+visibility on first import, a single catch-up fetch notification before AI on
+success and partial failure, configured AI completion, cache preservation, retry
+and deleted accounts. The background AI-failure case waits for the service's completion
 notification after AI starts and asserts one provider run. It does not issue
 another sync as a wait, which could arrive late and clear the expected warning.
 The [provider tests](../server/providers.test.ts) check cached work,

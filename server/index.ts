@@ -1077,6 +1077,12 @@ async function syncAccount(
   const existing = await syncMailCache(a.id);
   if (!currentAccount()) return;
   const hasSynced = a.hasSynced ?? existing.size > 0;
+  const progressive = !hasSynced && existing.size === 0;
+  let publishAtFetchEnd = false;
+  const publishFetchChange = () => {
+    if (progressive) desktopEvents.emit("mail-changed");
+    else publishAtFetchEnd = true;
+  };
   const rules = all("rule");
   const autoLabels = autoLabelMatcher(all("autoLabel").filter(label => label.accountId === a.id), [a]);
   const fresh = new Set<string>();
@@ -1134,7 +1140,7 @@ async function syncAccount(
     }
     putBatch("mail", changed);
     for (const [id] of changed) if (!existing.has(id)) fresh.add(id);
-    if (changed.length) desktopEvents.emit("mail-changed");
+    if (changed.length) publishFetchChange();
   };
   let error: string | undefined;
   let syncFailure: SyncFailure | undefined;
@@ -1162,12 +1168,14 @@ async function syncAccount(
       if (archived.length === 32) { putBatch("mail", archived); archived = []; }
     }
     putBatch("mail", archived);
-    if (archivedCount) desktopEvents.emit("mail-changed");
+    if (archivedCount) publishFetchChange();
   } catch (failure) {
     const safe = syncError(failure, a.provider, "sync");
     error = `${a.email}: ${safe.message}`;
     syncFailure = safe.failure;
     errors.push(error);
+  } finally {
+    if (publishAtFetchEnd) desktopEvents.emit("mail-changed");
   }
   if (fresh.size && process.env.TYPESAFE_API_KEY) {
     const messages = [...fresh];
