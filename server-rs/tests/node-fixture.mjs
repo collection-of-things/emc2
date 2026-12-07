@@ -65,6 +65,35 @@ if (mode === "seed" || mode === "change") {
         put("mailSummary", "c-stale", { version: 1, sourceDigest: "wrong", rulesDigest: "wrong", summary: { id: "c-stale", inboxTab: "promotions" } });
       });
     }
+  } else if (variant === "body") {
+    put("mail", "synthetic/☀", mail("synthetic/☀", "Local message", { body: "Synthetic body \ud83d" }));
+  } else if (variant === "native") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", name: "Indigo Lane", provider: "imap", credentials: {} });
+    put("privacyWords", "words", { hidden: ["Private project"], visible: [] });
+    const to = "Indigo Lane <reader@example.test>";
+    put("mail", "formatted", mail("formatted", "Private project for Indigo Lane", {
+      to, body: "", html: '<p style="font-style: italic">Hello <b>Indigo</b> Lane &amp; guests</p><a href="https://example.org/?email=reader%2540example.test">Details</a><img src="https://example.org/hero.png" style="width: 2em" alt="Private project"><img src="https://example.org/pixel.gif" height="2"><script>ignore this</script>',
+    }));
+    put("mail", "plain", mail("plain", "Plain message", { to, body: "Details for Indigo Lane", html: "<div>".repeat(60),
+      images: [{ src: "https://example.org/hero.png", alt: "Private project" }] }));
+  } else if (variant === "native-whitespace") {
+    put("privacyWords", "words", { hidden: ["Private project"], visible: [] });
+    const separators = Array.from({ length: 0x3001 }, (_, code) => String.fromCharCode(code))
+      .filter(char => /\s/u.test(char)).concat("\uFEFF", "\u0085", "+");
+    const phrases = separators.map(char => `Private${char}project`);
+    put("mail", "whitespace", mail("whitespace", phrases.join(" | "), {
+      body: "", html: `<p>${phrases.join(" | ")}</p>`,
+    }));
+  } else if (variant === "native-uppercase-size") {
+    put("mail", "tracking-image", mail("tracking-image", "Tracking image", {
+      body: "Stored plain text",
+      html: '<img src="https://example.org/pixel.gif" width="1PX">',
+      images: [{ src: "https://example.org/pixel.gif", alt: "Synthetic pixel" }],
+    }));
+  } else if (variant === "native-content-policy") {
+    put("mail", "policy", mail("policy", "HTML policy", {
+      html: '<article><strong>Kept</strong><object><p>Discarded object</p></object><svg><text>Discarded SVG</text></svg><a href="https://example.org/" data-extra="Discarded attribute">Link</a></article>',
+    }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);

@@ -328,6 +328,160 @@ fn unavailable_or_wrong_keys_do_not_create_storage() {
 }
 
 #[test]
+fn local_body_and_csrf_match_node() {
+    let fixture = Fixture::new("body");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    for service in [&node, &rust] {
+        let (status, response_headers, body) = service.request_path("GET", "/api/csrf", &headers);
+        assert_eq!(status, 200);
+        assert!(response_headers.contains("cache-control: no-store"));
+        let bootstrap = service.request("GET", &headers).2;
+        let bootstrap: Value = serde_json::from_str(&bootstrap).unwrap();
+        let csrf: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(csrf, serde_json::json!({ "csrf": bootstrap["csrf"] }));
+    }
+    let state: Value =
+        serde_json::from_str(&node.request_path("GET", "/api/state", &headers).2).unwrap();
+    let version = state["messages"][0]["contentVersion"].as_str().unwrap();
+    let body_path = "/api/messages/synthetic%2F%E2%98%80/body";
+    for (path, status) in [
+        (
+            format!("{body_path}?accountId=imap&contentVersion={version}"),
+            200,
+        ),
+        (
+            format!("{body_path}?accountId=other&contentVersion={version}"),
+            404,
+        ),
+        (
+            format!("{body_path}?accountId=imap&contentVersion=stale"),
+            409,
+        ),
+        (
+            format!("/api/messages/missing/body?accountId=imap&contentVersion={version}"),
+            404,
+        ),
+        (
+            format!("{body_path}?accountId=imap&accountId=other&contentVersion={version}"),
+            400,
+        ),
+        (format!("{body_path}?accountId=&contentVersion="), 400),
+        (body_path.to_owned(), 400),
+    ] {
+        let (node_status, _, expected) = node.request_path("GET", &path, &headers);
+        let (rust_status, response_headers, actual) = rust.request_path("GET", &path, &headers);
+        assert_eq!(node_status, status, "{expected}");
+        assert_eq!(rust_status, status, "{actual}");
+        assert_eq!(actual, expected);
+        assert!(response_headers.contains("cache-control: no-store"));
+        if status == 200 {
+            assert!(actual.contains(r"Synthetic body \ud83d"));
+            assert_eq!(
+                rust.request_path("GET", &path, &[("Host", "localhost")]).0,
+                403
+            );
+        }
+    }
+}
+
+#[test]
+fn native_reader_matches_node() {
+    let fixture = Fixture::new("native");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    let state: Value =
+        serde_json::from_str(&node.request_path("GET", "/api/state", &headers).2).unwrap();
+    let messages = state["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    for message in messages {
+        let id = message["id"].as_str().unwrap();
+        let version = message["contentVersion"].as_str().unwrap();
+        for (options, expected_status) in [
+            ("", 200),
+            ("&privacy=1", 200),
+            ("&privacy=1&images=1", 200),
+            ("&images=0", 200),
+            ("&privacy=2", 400),
+        ] {
+            let path = format!(
+                "/api/messages/{id}/body?accountId=imap&contentVersion={version}&view=native{options}"
+            );
+            let (status, _, expected) = node.request_path("GET", &path, &headers);
+            assert_eq!(status, expected_status);
+            let (status, response_headers, actual) = rust.request_path("GET", &path, &headers);
+            assert_eq!(status, expected_status, "{actual}");
+            assert!(response_headers.contains("cache-control: no-store"));
+            assert_eq!(
+                serde_json::from_str::<Value>(&actual).unwrap(),
+                serde_json::from_str::<Value>(&expected).unwrap(),
+                "{path}"
+            );
+        }
+    }
+}
+
+fn native_variant_bodies(variant: &str, id: &str, options: &str) -> (Value, Value) {
+    let fixture = Fixture::new(variant);
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    let state: Value =
+        serde_json::from_str(&node.request_path("GET", "/api/state", &headers).2).unwrap();
+    let version = state["messages"][0]["contentVersion"].as_str().unwrap();
+    let path = format!(
+        "/api/messages/{id}/body?accountId=imap&contentVersion={version}&view=native{options}"
+    );
+    let read = |service: &Service| {
+        let (status, _, body) = service.request_path("GET", &path, &headers);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    (read(&rust), read(&node))
+}
+
+#[test]
+fn native_reader_matches_node_for_privacy_phrase_whitespace() {
+    let (actual, expected) = native_variant_bodies("native-whitespace", "whitespace", "&privacy=1");
+    let subject = expected["subject"].as_str().unwrap();
+    assert!(!subject.contains('\u{feff}'));
+    assert!(subject.contains("Private\u{85}project"));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn native_reader_matches_node_for_uppercase_tracking_image_dimensions() {
+    let (actual, expected) = native_variant_bodies("native-uppercase-size", "tracking-image", "");
+    assert_eq!(expected["text"], "Stored plain text");
+    assert_eq!(expected["nodes"], serde_json::json!([]));
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn native_reader_matches_node_for_allowed_and_dropped_html() {
+    let (actual, expected) = native_variant_bodies("native-content-policy", "policy", "");
+    assert_eq!(
+        expected["nodes"],
+        serde_json::json!([{"kind":"element","tag":"span","children":[
+            {"kind":"element","tag":"strong","children":[{"kind":"text","text":"Kept"}]},
+            {"kind":"element","tag":"a","href":"https://example.org/","children":[{"kind":"text","text":"Link"}]}
+        ]}])
+    );
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn state_matches_node_and_refreshes_after_external_commits() {
     let fixture = Fixture::new("state");
     let db = fixture.profile.join("mail.sqlite");

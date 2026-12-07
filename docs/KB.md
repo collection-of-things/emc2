@@ -2704,6 +2704,11 @@ not open protected OS keys itself, create a profile or key, migrate plaintext
 configuration, or sync mail. SQLite opens read-only;
 SQLite may still use WAL shared-memory sidecars.
 
+The service also provides `GET /api/csrf` and
+`GET /api/messages/:id/body?accountId=…&contentVersion=…`. The body endpoint
+uses the version in `/api/state` and reads only the matching local encrypted
+record. See [ADR 0216](adr/0216-rust-local-mail-content.md).
+
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
 [bounded runner](../CONTRIBUTING.md#bounded-local-verification):
@@ -3102,6 +3107,8 @@ harness remains separate.
 The native reader requests an account/version-bound view of the body from the
 desktop-token-authenticated API. The service applies the shared HTML allowlist
 and privacy rules and returns native text and formatting data, not raw HTML.
+Node and Rust read the same tag and attribute rules from
+`shared/mail-content-policy.json`; Rust embeds the file at build time.
 Remote images use the existing message-scoped proxy without a referrer; native
 links go to the system browser after HTTP(S) validation. The preview stores only
 its normal image preference in local app data. Privacy starts off, and its

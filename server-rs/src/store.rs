@@ -36,6 +36,12 @@ pub struct MailState {
     pub messages: Option<Arc<str>>,
 }
 
+pub enum MailBody {
+    Found { mail: Value, version: String },
+    Missing,
+    Changed,
+}
+
 pub struct Bootstrap {
     pub accounts: Vec<Value>,
     pub labels: Vec<Value>,
@@ -120,12 +126,52 @@ impl Store {
         Ok(self.read(None, None)?.status)
     }
 
+    pub fn mail_body(&self, id: &str, account: &str, version: &str) -> Result<MailBody> {
+        let reader = self.reader()?;
+        let raw = reader
+            .db
+            .prepare_cached("SELECT value FROM records WHERE kind = 'mail' AND id = ?")?
+            .query_row([id], |row| row.get::<_, String>(0))
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(MailBody::Missing);
+        };
+        let plaintext = authenticate(&self.cipher, &raw)?;
+        let mail = wire_json::decode(&plaintext)?;
+        if mail["accountId"] != wire_json::literal(account) {
+            return Ok(MailBody::Missing);
+        }
+        let current = digest(&plaintext);
+        if current != version {
+            return Ok(MailBody::Changed);
+        }
+        Ok(MailBody::Found {
+            mail,
+            version: current,
+        })
+    }
+
     pub fn mail_state(&self, cursor: Option<&str>) -> Result<MailState> {
         let mut mailbox = self
             .mailbox
             .lock()
             .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
         self.read(Some(&mut mailbox), cursor)
+    }
+
+    pub fn native_privacy_names(&self, mail: &Value) -> Result<Vec<String>> {
+        let reader = self.reader()?;
+        let db = &reader.db;
+        let accounts = all(&self.cipher, db, "account")?;
+        let words = get(&self.cipher, db, "privacyWords", "words")?.unwrap_or(Value::Null);
+        let mut names = crate::native_reader::PrivacyNames::new(&accounts);
+        let mut statement =
+            db.prepare_cached("SELECT value FROM records WHERE kind = 'mail' ORDER BY id")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            names.learn(&decrypt(&self.cipher, row.get_ref(0)?.as_str()?)?);
+        }
+        Ok(names.scoped(mail, &words))
     }
 
     fn reader(&self) -> Result<std::sync::MutexGuard<'_, Reader>> {
