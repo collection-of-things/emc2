@@ -1,4 +1,5 @@
 import { Parser } from "htmlparser2";
+import mailContentPolicy from "./mail-content-policy.json" with { type: "json" };
 import type { Mail } from "./types";
 
 export const embeddedImageTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]);
@@ -248,12 +249,9 @@ export type MailContentNode = string | {
   children: MailContentNode[];
 };
 
-const allowedTags = new Set(("div span p br hr h1 h2 h3 h4 h5 h6 strong b em i u s del center " +
-  "blockquote pre code ul ol li table thead tbody tfoot tr td th caption colgroup col a img font").split(" "));
-const droppedTags = new Set(("head script style title iframe frame frameset object embed svg math " +
-  "form input button select option textarea template noscript audio video source link meta base").split(" "));
-const allowedAttributes = new Set(("style href src alt width height align valign bgcolor color size " +
-  "colspan rowspan cellpadding cellspacing border start").split(" "));
+const allowedTags = new Set(mailContentPolicy.allowedTags);
+const droppedTags = new Set(mailContentPolicy.droppedTags);
+const allowedAttributes = new Set(mailContentPolicy.allowedAttributes);
 
 // Senders pad preview text with runs of invisible characters and spacing so a
 // preheader fills the excerpt without showing in the body. Three or more

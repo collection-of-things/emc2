@@ -94,6 +94,24 @@ if (mode === "seed" || mode === "change") {
     }));
     put("mail", "plain", mail("plain", "Plain message", { to, body: "Details for Indigo Lane", html: "<div>".repeat(60),
       images: [{ src: "https://example.org/hero.png", alt: "Private project" }] }));
+  } else if (variant === "native-whitespace") {
+    put("privacyWords", "words", { hidden: ["Private project"], visible: [] });
+    const separators = Array.from({ length: 0x3001 }, (_, code) => String.fromCharCode(code))
+      .filter(char => /\s/u.test(char)).concat("\uFEFF", "\u0085", "+");
+    const phrases = separators.map(char => `Private${char}project`);
+    put("mail", "whitespace", mail("whitespace", phrases.join(" | "), {
+      body: "", html: `<p>${phrases.join(" | ")}</p>`,
+    }));
+  } else if (variant === "native-uppercase-size") {
+    put("mail", "tracking-image", mail("tracking-image", "Tracking image", {
+      body: "Stored plain text",
+      html: '<img src="https://example.org/pixel.gif" width="1PX">',
+      images: [{ src: "https://example.org/pixel.gif", alt: "Synthetic pixel" }],
+    }));
+  } else if (variant === "native-content-policy") {
+    put("mail", "policy", mail("policy", "HTML policy", {
+      html: '<article><strong>Kept</strong><object><p>Discarded object</p></object><svg><text>Discarded SVG</text></svg><a href="https://example.org/" data-extra="Discarded attribute">Link</a></article>',
+    }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
