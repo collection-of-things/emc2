@@ -490,12 +490,12 @@ impl Store {
         } else {
             fields.shift_remove(field);
         }
-        let version = digest(wire_json::encode(&mail).as_bytes());
-        receipt["version"] = version.into();
+        let ciphertext = encrypt(&self.cipher, &mail)?;
+        receipt["version"] = digest(ciphertext.as_bytes()).into();
         receipt["id"] = wire_json::literal(id).into();
         receipt["accountId"] = mail["accountId"].clone();
         let token = encrypt(&self.undo_cipher, &receipt)?;
-        self.put_record(&db, "mail", id, &mail)?;
+        put_ciphertext(&db, "mail", id, &ciphertext)?;
         db.commit()?;
         Ok(Outcome::Saved(Some(
             json!({"id":wire_json::literal(id),"accountId":mail["accountId"],"token":token}),
@@ -527,11 +527,10 @@ impl Store {
         let Some(raw) = raw else {
             return Ok(Outcome::Conflict);
         };
-        let plaintext = authenticate(&self.cipher, &raw)?;
-        if receipt["version"] != digest(&plaintext) {
+        if receipt["version"] != digest(raw.as_bytes()) {
             return Ok(Outcome::Conflict);
         }
-        let mut mail = wire_json::decode(&plaintext)?;
+        let mut mail = decrypt(&self.cipher, &raw)?;
         if mail["accountId"] != account {
             return Ok(Outcome::Conflict);
         }
@@ -857,11 +856,7 @@ impl Store {
 
     fn put_record(&self, db: &Connection, kind: &str, id: &str, value: &Value) -> Result<()> {
         let ciphertext = encrypt(&self.cipher, value)?;
-        db.execute(
-            "INSERT OR REPLACE INTO records (kind, id, value) VALUES (?, ?, ?)",
-            params![kind, id, ciphertext],
-        )?;
-        Ok(())
+        put_ciphertext(db, kind, id, &ciphertext)
     }
 
     fn remove_source_draft(&self, db: &Connection, record: &Value) -> Result<()> {
@@ -1160,6 +1155,14 @@ pub fn now_millis() -> Result<u64> {
     Ok(u64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
+}
+
+fn put_ciphertext(db: &Connection, kind: &str, id: &str, ciphertext: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO records (kind, id, value) VALUES (?, ?, ?)",
+        params![kind, id, ciphertext],
+    )?;
+    Ok(())
 }
 
 fn remove_record(db: &Connection, kind: &str, id: &str) -> Result<()> {

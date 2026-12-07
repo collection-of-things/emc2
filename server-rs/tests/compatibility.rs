@@ -516,6 +516,56 @@ fn local_mail_snooze_and_undo_match_node() {
 }
 
 #[test]
+fn stale_pin_undo_cannot_reverse_a_newer_pin() {
+    for node in [true, false] {
+        let fixture = Fixture::new("body");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let path = "/api/messages/synthetic%2F%E2%98%80";
+        let undo_path = format!("{path}/undo");
+        let action = |action| {
+            let input = serde_json::json!({"action":action}).to_string();
+            let (status, _, body) = service.request_body("PATCH", path, &headers, Some(&input));
+            assert_eq!(status, 200, "{body}");
+            let result: Value = serde_json::from_str(&body).unwrap();
+            let receipt = &result["undo"];
+            assert!(receipt["token"].is_string());
+            serde_json::json!({"accountId":receipt["accountId"],"token":receipt["token"]})
+                .to_string()
+        };
+        action("unpin");
+        let first = action("pin");
+        action("unpin");
+        let latest = action("pin");
+        assert_eq!(
+            service
+                .request_body("POST", &undo_path, &headers, Some(&first))
+                .0,
+            409,
+            "Node: {node}"
+        );
+        assert_eq!(
+            service
+                .request_body("POST", &undo_path, &headers, Some(&latest))
+                .0,
+            200,
+            "Node: {node}"
+        );
+    }
+}
+
+#[test]
 fn pending_outbox_matches_node_and_is_held_after_restart() {
     let run = |fixture: &Fixture, mut command: Command| {
         let service = Service::start(&mut command);
