@@ -16,7 +16,7 @@ const state: State = {
   googleClientId: null, jevConfigured: false, jevProvider: "typesafe",
   lastSync: null, syncing: false,
 };
-const settings = (googleConfigured: boolean, desktop?: unknown) => {
+const settings = (googleConfigured: boolean, desktop?: unknown, googleSignInOnDesktopOnly?: true) => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
   globalThis.window = { desktop } as unknown as Window & typeof globalThis;
@@ -24,7 +24,7 @@ const settings = (googleConfigured: boolean, desktop?: unknown) => {
   try {
     // Render the sections used by onboarding and storage-copy assertions.
     return (["accounts", "connection", "about"] as const).map((section) => renderToStaticMarkup(<SettingsPage
-    state={{ ...state, googleConfigured }} busy={false} api={async <T,>() => ({} as T)}
+    state={{ ...state, googleConfigured, googleSignInOnDesktopOnly }} busy={false} api={async <T,>() => ({} as T)}
     perform={async () => {}} onConnectAccount={() => {}} onNotice={() => {}}
     windowSide="left" onWindowSide={() => {}}
     interaction={defaults} onInteraction={() => {}}
@@ -51,6 +51,12 @@ test("configured Google sign-in is offered", () => {
   const html = settings(true);
   assert.match(html, /<button class="action">Continue with Google/);
   assert.ok(!html.includes('href="/api/oauth/google'), "sign-in starts through the authenticated start route");
+});
+test("desktop phone settings direct Google sign-in to the desktop without hiding app-password onboarding", () => {
+  const html = settings(true, undefined, true);
+  assert.doesNotMatch(html, /Continue with Google|Open Google Cloud/);
+  assert.match(html, /Google sign-in is available on the desktop/);
+  assert.match(html, /Use app password/);
 });
 test("Gmail app password form explains Workspace and policy limits without server fields", () => {
   const html = form("gmail-imap");

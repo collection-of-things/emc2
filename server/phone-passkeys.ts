@@ -13,8 +13,6 @@ type Gate = ReturnType<typeof browserAccess>;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => randomBytes(32).toString("base64url");
 const cookieOptions = { secure: true, httpOnly: true, sameSite: "strict" as const, path: "/", maxAge: 120_000 };
-const claimCookie = "__Host-emc2_pair";
-const ceremonyCookie = "__Host-emc2_ceremony";
 const readCookie = (req: express.Request, name: string) => {
   const values = req.headers.cookie?.split(";").map((part) => part.trim()).filter((part) => part.startsWith(`${name}=`));
   if (values?.length !== 1) return "";
@@ -26,11 +24,15 @@ export function phonePasskeys(options: {
   list: () => PhoneCredential[];
   save: (credential: PhoneCredential) => void;
   remove: (id: string) => void;
+  canManage?: Gate["canManage"];
+  allowHeadlessSetup?: boolean;
   now?: () => number;
   verifyRegistration?: typeof verifyRegistrationResponse;
   verifyAuthentication?: typeof verifyAuthenticationResponse;
 }) {
   const { gate } = options;
+  const claimCookie = `__Host-${gate.cookiePrefix}_pair`;
+  const ceremonyCookie = `__Host-${gate.cookiePrefix}_ceremony`;
   gate.trustPairedBrowsers({ list: options.list, save: options.save });
   const now = options.now || Date.now;
   let pairing: (PhonePairing & { origin: string; epoch: number; inviteHash?: string; approvedOnClaim?: boolean; claimHash?: string; challenge?: string; userId?: string; verifying?: boolean }) | undefined;
@@ -57,7 +59,7 @@ export function phonePasskeys(options: {
     for (const [key, value] of ceremonies) if (value.expiresAt <= now() || value.origin !== gate.phoneOrigin() || value.epoch !== gate.phoneEpoch()) ceremonies.delete(key);
   };
   const host = (req: express.Request, write = false) => {
-    if (!gate.authenticated(req) || gate.originFor(req) !== gate.localOrigin || req.headers.host !== new URL(gate.localOrigin).host || (write && req.headers.origin !== gate.localOrigin)) throw new Error("host");
+    if (!(options.canManage || gate.canManage)(req, write)) throw new Error("host");
   };
   const snapshot = (): PhoneDevices => {
     const value = pending();
@@ -188,6 +190,7 @@ export function phonePasskeys(options: {
           switch (req.params.action) {
             case "setup-link":
             case "connect": {
+              if (req.params.action === "setup-link" && options.allowHeadlessSetup === false) throw new Error("action");
               const origin = gate.phoneOrigin();
               if (!origin || options.list().length >= 8) throw new Error("unavailable");
               const token = secret();

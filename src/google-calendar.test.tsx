@@ -21,6 +21,10 @@ test("connected event access retains per-account re-consent for missing free/bus
       const buttons = [...dom.window.document.querySelectorAll("button")].map(button => button.textContent);
       assert.equal(buttons.filter(text => text === "Reconnect Google Calendar").length, 2);
       assert.equal(buttons.filter(text => text === "Sync").length, 2, "Existing sync remains available");
+      const phone = renderToStaticMarkup(<GoogleCalendar state={{ ...state, googleSignInOnDesktopOnly: true }} calendar={calendar} api={async () => { throw new Error("Rendering must not contact a provider"); }} months={["2026-10"]} accountFilter="all" />);
+      assert.match(phone, /Google Calendar sign-in is available on the desktop/);
+      assert.doesNotMatch(phone, /Reconnect Google Calendar/);
+      assert.match(phone, />Sync<\/button>/);
     } finally { dom.window.close(); }
   } finally {
     if (prior) Object.defineProperty(globalThis, "window", prior); else Reflect.deleteProperty(globalThis, "window");

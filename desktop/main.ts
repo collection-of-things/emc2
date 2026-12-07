@@ -355,6 +355,7 @@ else {
       process.env.MAIL_CONFIG_PATH = configPath;
       process.env.MAIL_STATIC_DIR = path.join(app.getAppPath(), "dist");
       process.env.MAIL_DESKTOP_TOKEN = token;
+      process.env.MAIL_DESKTOP_PHONE_ACCESS = checking ? "0" : "1";
       process.env.APP_URL = origin;
       if (developing) process.env.MAIL_RENDERER_ORIGIN = rendererOrigin;
       else delete process.env.MAIL_RENDERER_ORIGIN;

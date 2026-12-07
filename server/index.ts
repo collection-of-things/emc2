@@ -1,6 +1,6 @@
 import { writeStateResponse } from "./state-response.js";
 import { needsEmbeddedContentRecovery } from "../shared/mail-content.js";
-import { browserGate, browserPort } from "./browser-preflight.js";
+import { browserGate, browserPort, desktopPhoneGate } from "./browser-preflight.js";
 import { LocalMailUndoConflict, updateLocalMail } from "./local-mail-undo.js";
 import { phonePasskeys } from "./phone-passkeys.js";
 import { phoneAccess, mountPhoneAccess } from "./phone-access.js";
@@ -14,7 +14,7 @@ import { notificationMail, type MailArrival, type NotificationMail } from "../sh
 import { defaultNotificationPolicy, normalizeNotificationSender, notificationEligibility, notificationExceptionLimit, notificationModes, notificationThreadIdPattern, notificationTimePattern, notificationZoneSupported } from "../shared/notification-policy.js";
 import { isDeepStrictEqual } from "node:util";
 import { EventEmitter } from "node:events";
-import type { Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import express from "express";
@@ -94,10 +94,12 @@ const sameSecret = (value: unknown, secret: string) => {
   const given = Buffer.from(value), expected = Buffer.from(secret);
   return given.length === expected.length && timingSafeEqual(given, expected);
 };
+const desktopPhoneRequests = new WeakSet<IncomingMessage>();
+const requestGate = (req: express.Request) => desktopPhoneRequests.has(req) ? desktopPhoneGate : browserGate;
+const desktopSession = (req: express.Request) => !!process.env.MAIL_DESKTOP_TOKEN &&
+  sameSecret(req.headers["x-desktop-token"], process.env.MAIL_DESKTOP_TOKEN);
 const authenticatedSession = (req: express.Request) =>
-  process.env.MAIL_DESKTOP_TOKEN
-    ? sameSecret(req.headers["x-desktop-token"], process.env.MAIL_DESKTOP_TOKEN)
-    : !!browserGate?.authenticated(req);
+  requestGate(req)?.authenticated(req, false) ?? desktopSession(req);
 let syncing = false;
 let unreadArrivals = 0;
 let mailArrivals: MailArrival[] = [];
@@ -126,12 +128,13 @@ const mailRequest = (handler: (req: express.Request, res: express.Response) => P
   (req, res, next) => { void trackMailWork(() => handler(req, res)).catch(next); };
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
+  const gate = requestGate(req);
   const host = req.hostname;
-  if (host !== "127.0.0.1" && host !== "localhost" && !(browserGate && browserGate.originFor(req)))
+  if (host !== "127.0.0.1" && host !== "localhost" && !gate?.originFor(req))
     return res
       .status(403)
       .json({ error: "This app only accepts local requests." });
-  if (req.headers.origin && !(browserGate ? req.headers.origin === browserGate.originFor(req) : allowedOrigins.has(req.headers.origin)))
+  if (req.headers.origin && !(gate ? req.headers.origin === gate.originFor(req) : allowedOrigins.has(req.headers.origin)))
     return res.status(403).json({ error: "Origin not allowed." });
   if (
     req.path !== "/oauth/google" &&
@@ -171,15 +174,37 @@ app.use("/api", (req, res, next) => {
       .json({ error: "Wait for the current sync to finish, then try again." });
   next();
 });
+const desktopPhonePort = 32146;
 let activeBrowserPort = browserPort;
-const phoneService = browserGate ? phoneAccess({ gate: browserGate, port: () => activeBrowserPort,
+let desktopPhoneListening = false;
+const phoneGate = desktopPhoneGate || browserGate;
+const desktopOrigins = [appUrl, process.env.MAIL_RENDERER_ORIGIN].filter((origin): origin is string => !!origin).map((origin) => new URL(origin));
+const canManageDesktopPhone = (req: express.Request, write = false) =>
+  !desktopPhoneRequests.has(req) && desktopSession(req) &&
+  desktopOrigins.some(({ host }) => req.headers.host === host) &&
+  (!write || desktopOrigins.some(({ origin }) => req.headers.origin === origin));
+const phoneService = phoneGate ? phoneAccess({ gate: phoneGate,
+  port: () => desktopPhoneGate ? desktopPhonePort : activeBrowserPort,
+  listenerAvailable: desktopPhoneGate ? () => desktopPhoneListening : undefined,
   load: () => get("phoneAccess", "host"),
   save: (value) => value ? put("phoneAccess", "host", value) : remove("phoneAccess", "host"),
 }) : undefined;
-mountPhoneAccess(app, phoneService, browserGate);
-if (browserGate) phonePasskeys({ gate: browserGate, list: () => all("phoneCredential"),
+mountPhoneAccess(app, phoneService, browserGate, desktopPhoneGate ? canManageDesktopPhone : undefined);
+if (phoneGate) phonePasskeys({ gate: phoneGate, list: () => all("phoneCredential"),
   save: (value) => put("phoneCredential", value.id, value), remove: (id) => remove("phoneCredential", id),
+  ...(desktopPhoneGate && { canManage: canManageDesktopPhone, allowHeadlessSetup: false }),
 }).mount(app);
+const desktopPhoneEntry = desktopPhoneGate && express();
+if (desktopPhoneEntry && desktopPhoneGate) {
+  desktopPhoneEntry.use(desktopPhoneGate);
+  desktopPhoneEntry.use("/mcp", (_req, res) => res.sendStatus(403));
+  desktopPhoneEntry.use(["/api/mcp", "/api/agent", "/api/oauth", "/api/config", "/api/workspace-backup"], (_req, res) =>
+    res.status(403).json({ error: "Manage this setting from Emc² on the host." }));
+  desktopPhoneEntry.use((req, res) => {
+    desktopPhoneRequests.add(req);
+    app(req, res);
+  });
+}
 app.use("/api/workspace-backup", express.json({ limit: "132mb" }));
 app.use("/api/workspace-backup", (_error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   res.status(400).json({ error: "Invalid backup request or file exceeds the size limit." });
@@ -249,7 +274,7 @@ mountUnsubscribe(app);
 mountRemoteImage(app);
 mountProviderSearch(app, () => desktopEvents.emit("mail-changed"));
 mountImapFolders(app, () => desktopEvents.emit("mail-changed"), assertNotSyncing);
-function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
+function stateStatus(req: express.Request, includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
   return {
     draftCount: count("draft"),
     draftToken: draftChangeToken(),
@@ -266,6 +291,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
     ),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
+    ...(desktopPhoneRequests.has(req) ? { googleSignInOnDesktopOnly: true } : {}),
     jevConfigured: !!process.env.TYPESAFE_API_KEY,
     jevProvider: jevProviderOf(process.env.TYPESAFE_PROVIDER),
     inboxAutopilot: all("inboxAutopilot")[0] ?? inboxAutopilotDefaults,
@@ -275,7 +301,7 @@ function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<S
 }
 app.get("/api/csrf", (_req, res) => res.json({ csrf }));
 // Status deliberately avoids the mail index, bodies and arrival validation scans.
-app.get("/api/bootstrap", (_req, res) => res.json(stateStatus(false)));
+app.get("/api/bootstrap", (req, res) => res.json(stateStatus(req, false)));
 app.get("/api/state", async (req, res) => {
   if (res.destroyed) return;
   const controller = new AbortController();
@@ -286,7 +312,7 @@ app.get("/api/state", async (req, res) => {
     const changes = await mailSummaryChanges(typeof req.query.mailCursor === "string" ? req.query.mailCursor : undefined, () => {
       // Capture status at the same boundary as the encrypted mail view, before decoding yields.
       mailArrivals = mailArrivals.filter((arrival) => hasRecord("mail", arrival.mail.id));
-      status = stateStatus();
+      status = stateStatus(req);
     }, controller.signal);
     if (res.destroyed) return;
     const { messages, ...mailStatus } = changes;
@@ -1175,6 +1201,7 @@ export function startServer(
 ): Promise<Server> {
   return new Promise((resolve, reject) => {
     let automaticMaintenance: StorageMaintenance | undefined;
+    let phoneListener: Server | undefined;
     const server = app.listen(port, "127.0.0.1");
     server.once("listening", () => {
       if (onAccountConnected) desktopEvents.on("oauth", onAccountConnected);
@@ -1204,14 +1231,31 @@ export function startServer(
       });
       const bound = server.address();
       if (bound && typeof bound !== "string") activeBrowserPort = bound.port;
-      if (phoneService) void phoneService.start().then(() => resolve(server), reject);
+      if (desktopPhoneEntry) {
+        phoneListener = createServer((req, res) => {
+          if (!server.listening) { res.writeHead(503).end(); return; }
+          desktopPhoneEntry(req, res);
+        }).listen(desktopPhonePort, "127.0.0.1", () => {
+          desktopPhoneListening = true;
+          void phoneService?.start();
+          resolve(server);
+        });
+        phoneListener.on("error", () => {
+          desktopPhoneListening = false;
+          phoneService?.close();
+          resolve(server);
+        });
+      } else if (phoneService) void phoneService.start().then(() => resolve(server), reject);
       else resolve(server);
     });
     server.once("error", reject);
     // A restarted server, such as the macOS keychain relaunch, must not leave
     // the previous window's listeners subscribed.
     server.once("close", () => {
+      desktopPhoneListening = false;
       phoneService?.close();
+      phoneListener?.close();
+      phoneListener?.closeAllConnections();
       mailServerStopping = true;
       outbox.close();
       automaticMaintenance?.close();

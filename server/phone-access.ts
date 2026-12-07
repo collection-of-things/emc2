@@ -32,6 +32,7 @@ export function phoneAccess(options: {
   load: () => PhoneAccessRecord | undefined;
   save: (value: PhoneAccessRecord | undefined) => void;
   port: () => number;
+  listenerAvailable?: () => boolean;
   run?: Run;
   probe?: (origin: string, expected: number) => Promise<void>;
   now?: () => number;
@@ -117,6 +118,8 @@ export function phoneAccess(options: {
   };
   const status = async (canManage: boolean): Promise<PhoneAccessStatus> => {
     try {
+      if (options.listenerAvailable?.() === false)
+        return { supported: true, state: "unavailable", canManage, hasRoute: !!options.load(), message: "The local phone listener is unavailable. Restart Emc² and check whether its port is in use." };
       if (busy) return { supported: true, state: "error", canManage: false, message: "Phone access setup is in progress. Refresh when it finishes." };
       await dnsName();
       const record = options.load();
@@ -132,7 +135,7 @@ export function phoneAccess(options: {
   };
   const enable = async () => {
     if (busy) throw new PhoneError("error", "Phone access setup is already running.");
-    if (closed) throw new PhoneError("error", "Phone access is stopped.");
+    if (closed || options.listenerAvailable?.() === false) throw new PhoneError("error", "The local phone listener is unavailable.");
     busy = true;
     generation++;
     let created: PhoneAccessRecord | undefined;
@@ -175,7 +178,18 @@ export function phoneAccess(options: {
     if (busy) throw new PhoneError("error", "Phone access setup is already running.");
     busy = true;
     revoke();
-    try { const record = options.load(); if (record) { await removeOwned(record); options.save(undefined); } warning = ""; }
+    try {
+      const record = options.load();
+      if (record) {
+        if (record.phase === "ready" && validRecord(record)) options.save({ ...record, phase: "pending" });
+        await removeOwned(record);
+        options.save(undefined);
+      }
+      warning = "";
+    } catch (error) {
+      warning = "Phone access is disabled, but the saved route could not be safely removed. Check Tailscale on the host and retry.";
+      throw error;
+    }
     finally { busy = false; }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -203,15 +217,13 @@ export function phoneAccess(options: {
   };
 }
 
-export function mountPhoneAccess(app: express.Express, service: ReturnType<typeof phoneAccess> | undefined, gate: ReturnType<typeof browserAccess> | false | undefined) {
-  const local = (req: express.Request) => !!gate && gate.originFor(req) === gate.localOrigin && req.headers.host === new URL(gate.localOrigin).host && req.headers.origin === gate.localOrigin;
+export function mountPhoneAccess(app: express.Express, service: ReturnType<typeof phoneAccess> | undefined, gate: ReturnType<typeof browserAccess> | false | undefined, canManage = gate ? gate.canManage : () => false) {
   app.get("/api/phone-access", async (req, res) => {
-    if (!service) return res.json({ supported: false, state: "unavailable", canManage: false, message: "Phone access is configured in the browser web app running on a Tailscale host." } satisfies PhoneAccessStatus);
-    const canManage = !!gate && gate.originFor(req) === gate.localOrigin && req.headers.host === new URL(gate.localOrigin).host;
-    res.json(await service.status(canManage));
+    if (!service) return res.json({ supported: false, state: "unavailable", canManage: false, message: "This Emc² host does not support phone access." } satisfies PhoneAccessStatus);
+    res.json(await service.status(canManage(req)));
   });
   for (const action of ["enable", "disable"] as const) app.post(`/api/phone-access/${action}`, async (req, res) => {
-    if (!service || !local(req)) return res.status(403).json({ error: "Manage phone access from the signed-in localhost browser on the host." });
+    if (!service || !canManage(req, true)) return res.status(403).json({ error: "Manage phone access from Settings on the host." });
     if (req.body?.confirm !== true || Object.keys(req.body).length !== 1) return res.status(400).json({ error: "Confirm this phone access change." });
     try { await service[action](); res.json(await service.status(true)); }
     catch (error) { res.status(400).json({ error: error instanceof PhoneError ? error.message : "Phone access could not be changed. Existing routes were left unchanged." }); }

@@ -2,8 +2,24 @@
 
 [Back to the README](../README.md#guides)
 
-Run the optional browser target, protect its profile and pair a phone over a
-private Tailscale route.
+Pair a phone with your desktop inbox, or run a separate browser host. Both
+use private Tailscale HTTPS and passkeys for phone access.
+
+## Pair a phone with your desktop inbox
+
+1. Install and connect Tailscale on the desktop and phone. The desktop user
+   needs permission to manage Tailscale Serve.
+2. In the desktop app, open **Settings → Phone access**, choose **Enable phone
+   access**, then **Connect phone**.
+3. Scan the QR or open the setup link on the phone. Compare the code, approve
+   it on the desktop, then save a passkey on the phone.
+
+The phone opens the desktop's active inbox and saved drafts; it does not
+need its own account setup or profile. Keep Emc² running to use the inbox.
+Quitting makes it unavailable; reopening restores approved browser trust
+after the private route is verified. Use **Remove** beside a paired phone
+in Settings to revoke its passkey and browser access. Use the desktop
+app for Google sign-in and local assistant or backup management.
 
 ## Local browser access
 
@@ -166,11 +182,11 @@ synced passkey may represent more than one physical device. Removing it revokes
 every session using that passkey.
 
 Privacy removes the URL, QR and comparison code from the Settings DOM and hides
-the approval action. Web-initiated host route management and pairing require the
-signed-in localhost browser, exact Origin and CSRF. The separate headless
+the approval action. On the separate web host, route management and pairing
+require the signed-in localhost browser, exact Origin and CSRF. The headless
 `phone:link` flow carries approval for the invitation's first claim and still
-requires a verified passkey before inbox access. The desktop target does not
-configure browser hosting.
+requires a verified passkey before inbox access. Desktop pairing always requires
+matching-code approval.
 
 Keep Emc² and Tailscale running on the host.
 
@@ -178,22 +194,23 @@ The backend stays on loopback. Existing Serve routes are preserved and public
 Funnel is refused for the Emc² endpoint. Checks renew every 30 seconds with a
 60-second admission lease.
 
-Failed verification suspends phone access; an expired lease invalidates its
-browser session. Refresh checks the route again. Disable revokes admission first
-and removes only the matching owned route.
+Failed verification or an expired lease suspends phone access without removing
+approved browser trust. Refresh checks the route again. Disable revokes admission
+first and removes only the matching owned route.
 
 Changed or unverifiable routes remain untouched, with an error in Settings. Avoid
 changing Serve configuration concurrently with setup or removal.
 
-For Google OAuth, register the verified HTTPS origin plus
+For Google OAuth on a separate web host, register the verified HTTPS origin plus
 `/api/oauth/google/callback` with your Google client as well as the localhost
 callback. Google may impose its own authorized-domain restrictions; phone OAuth
 requires separate provider verification. Existing IMAP setup stays available.
 
 Do not expose the service through a public proxy or bind it to a network
 interface. The gate cannot protect a compromised host account or hostile local
-processes. Browser and desktop profiles stay separate; MCP still requires its own
-loopback-only opt-in and bearer permissions.
+processes. A standalone web host still uses its own profile; the desktop pairing
+option instead uses the active desktop profile. MCP retains its own loopback-only
+opt-in and bearer permissions.
 
 Interactive browser, phone, installed-app and real-provider acceptance remain
 separate checks.
