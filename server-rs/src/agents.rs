@@ -52,6 +52,8 @@ pub fn routes(router: &mut Router) {
     router.patch("/api/agent/grants/{id}", edit);
     router.delete("/api/agent/grants/{id}", delete);
     router.post("/api/agent/proposals/{id}/reject", reject);
+    router.post("/api/agent/proposals/{id}/approve", approve);
+    crate::agent_provider::routes(router);
     router.get("/api/agent/grants/{id}/provider", provider);
     router.put("/api/agent/grants/{id}/provider", save_provider);
     router.delete("/api/agent/grants/{id}/provider", remove_provider);
@@ -337,6 +339,111 @@ async fn reject(
             .then(|| Change::Reject(id, digest.into()))
     });
     change_grant(store, dispatch, change, StatusCode::OK).await
+}
+
+async fn approve(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+    request: Request,
+) -> Response {
+    let input = json_input(&request).unwrap_or_default();
+    let Some(digest) = input["digest"]
+        .as_str()
+        .filter(|text| {
+            input.as_object().is_some_and(|o| o.len() == 1) && wire_json::units(text).count() == 64
+        })
+        .map(str::to_owned)
+    else {
+        return error(StatusCode::BAD_REQUEST, "Invalid assistant request.");
+    };
+    match tokio::spawn(async move {
+        let _work = dispatch
+            .admit()
+            .map_err(|message| Rejected(StatusCode::SERVICE_UNAVAILABLE, message))?;
+        let proposal = store.consume_agent_proposal(&id, &digest)?;
+        let result = execute_proposal(&store, &dispatch, &proposal).await;
+        store.finish_agent_proposal(proposal, result)
+    })
+    .await
+    {
+        Ok(Ok(value)) => json_body(wire_json::encode(&value)),
+        Ok(Err(problem)) => match problem.downcast::<Rejected>() {
+            Ok(Rejected(code, message)) => error(code, message),
+            Err(_) => unreadable_store(),
+        },
+        Err(_) => unreadable_store(),
+    }
+}
+
+async fn execute_proposal(
+    store: &Store,
+    dispatch: &Dispatch,
+    proposal: &Value,
+) -> anyhow::Result<Option<Value>> {
+    use crate::mail_actions::{Outcome, RemoteWork};
+    use crate::providers::string;
+    use anyhow::{Context, ensure};
+    store.verify_agent_proposal(proposal)?;
+    let account = string(&proposal["accountId"])?;
+    if matches!(proposal["action"].as_str(), Some("draft" | "send")) {
+        let mut content = proposal["payload"].clone();
+        ensure!(
+            content["accountId"] == proposal["accountId"],
+            "Account changed"
+        );
+        let fields = content
+            .as_object_mut()
+            .context("Invalid proposal payload")?;
+        fields.shift_remove("accountId");
+        ensure!(
+            !fields.contains_key("html") && !fields.contains_key("invitation"),
+            "Invalid proposal content"
+        );
+        if let Some(to) = fields.get("to").filter(|to| to.is_string()) {
+            fields.insert("to".into(), json!([to]));
+        }
+        let (fields, _) =
+            crate::drafts::draft_content(content, false).context("Invalid draft content")?;
+        let crate::drafts::Write::Saved(draft) = store.write_draft(&account, None, 0, fields)?
+        else {
+            anyhow::bail!("No draft saved");
+        };
+        return Ok(Some(draft["id"].clone()));
+    }
+    let id = string(&proposal["payload"]["mailId"])?;
+    ensure!(
+        proposal["sourceMailId"] == proposal["payload"]["mailId"],
+        "Source changed"
+    );
+    let action = if proposal["action"] == "read" {
+        "read"
+    } else {
+        "archive"
+    };
+    let result = match store.prepare_remote_action(&id, action)? {
+        RemoteWork::Already(result) => result,
+        RemoteWork::Update {
+            account: current,
+            mail,
+        } => {
+            ensure!(current["id"] == proposal["accountId"], "Account changed");
+            store.verify_agent_proposal(proposal)?;
+            let provider = dispatch
+                .remote_provider
+                .as_ref()
+                .context("Provider unavailable")?;
+            let identity = provider(current.clone(), mail.clone(), action)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            store.save_remote_action(&id, action, &current, &mail, identity)?
+        }
+    };
+    ensure!(
+        matches!(result, Outcome::Saved(_)),
+        "Action did not complete"
+    );
+    Ok(None)
 }
 
 async fn change_grant(

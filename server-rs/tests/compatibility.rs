@@ -1074,6 +1074,138 @@ fn calendar_availability_matches_node_and_persists_across_backends() {
 }
 
 #[test]
+fn agent_reviews_match_node_without_enabling_mcp_or_sending() {
+    for node in [true, false] {
+        let fixture = Fixture::new("agent-reviews");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let auth = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let approve = |action: &str| {
+            let input = serde_json::json!({"digest":"a".repeat(64)}).to_string();
+            service.request_body(
+                "POST",
+                &format!("/api/agent/proposals/{action}/approve"),
+                &auth,
+                Some(&input),
+            )
+        };
+        let (status, _, body) = approve("send");
+        assert_eq!(status, 403, "{body}");
+        let (status, _, body) = approve("draft");
+        assert_eq!(status, 200, "{body}");
+        let served: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(served["status"], "succeeded");
+        let draft = served["receipt"]["draftId"].as_str().unwrap();
+        assert_eq!(approve("draft").0, 409);
+        let path = format!("/api/accounts/imap/drafts/{draft}");
+        let (status, _, body) = service.request_path("GET", &path, &desktop);
+        assert_eq!(status, 200, "{body}");
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["body"], "Synthetic draft.");
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/agent/grants/assistant/automation/scan",
+            &auth,
+            Some("{}"),
+        );
+        assert_eq!(status, 400, "{body}");
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/agent/grants/assistant/provider/prepare",
+            &auth,
+            Some(r#"{"sourceMailId":"source","revision":"2f2db13a-f141-4b69-975a-189bb84290e6"}"#),
+        );
+        assert_eq!(status, 409, "{body}");
+    }
+}
+
+#[test]
+fn local_offers_match_node_from_check_through_booking() {
+    let mut results = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("attachment-download");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let auth = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let call = |method: &str, path: &str, value: Value, expected| {
+            let (status, _, body) =
+                service.request_body(method, path, &auth, Some(&value.to_string()));
+            assert_eq!(status, expected, "{path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        call(
+            "PUT",
+            "/api/calendar/availability",
+            serde_json::json!({
+                "days":[0,1,2,3,4,5,6],"start":"09:00","end":"10:00","durationMinutes":30,"bufferMinutes":5,"timeZone":"America/New_York"
+            }),
+            200,
+        );
+        let listed: Value = serde_json::from_str(
+            &service
+                .request_path(
+                    "GET",
+                    "/api/calendar/offers?sourceMailId=with-files",
+                    &desktop,
+                )
+                .2,
+        )
+        .unwrap();
+        let id = "2f2db13a-f141-4b69-975a-189bb84290e6";
+        let check = serde_json::json!({"sourceMailId":"with-files","fingerprint":listed["fingerprint"],"id":id,
+            "firstDay":"2099-07-01","lastDay":"2099-07-01","google":[]});
+        let mut offer = call("POST", "/api/calendar/offers/check", check.clone(), 200);
+        assert_eq!(offer["slots"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            call("POST", "/api/calendar/offers/check", check, 200),
+            offer
+        );
+        let draft_input = serde_json::json!({"sourceMailId":"with-files","fingerprint":listed["fingerprint"],"selected":[1,0]});
+        let draft_path = format!("/api/calendar/offers/{id}/draft");
+        let mut draft = call("POST", &draft_path, draft_input.clone(), 200);
+        assert_eq!(call("POST", &draft_path, draft_input, 200), draft);
+        let book_input = serde_json::json!({"sourceMailId":"with-files","fingerprint":listed["fingerprint"],"slot":1});
+        let book_path = format!("/api/calendar/offers/{id}/book");
+        let mut event = call("POST", &book_path, book_input.clone(), 200);
+        assert_eq!(event["start"], offer["slots"][1]["start"]);
+        assert_eq!(call("POST", &book_path, book_input, 200), event);
+        for value in [&mut draft, &mut event] {
+            value.as_object_mut().unwrap().shift_remove("id");
+            value.as_object_mut().unwrap().shift_remove("updatedAt");
+        }
+        offer.as_object_mut().unwrap().shift_remove("createdAt");
+        results.push((offer, draft, event));
+    }
+    assert_eq!(results[0], results[1]);
+}
+
+#[test]
 fn calendar_invitation_review_and_apply_match_node() {
     let mut responses = Vec::new();
     for node in [true, false] {
@@ -1150,6 +1282,17 @@ fn calendar_invitation_review_and_apply_match_node() {
             "guest@example.test"
         );
         let request = get("request");
+        let google_reply = service.request_body(
+            "POST",
+            &format!("{base}/request/google-rsvp"),
+            &auth,
+            Some(&serde_json::json!({"fingerprint":request["fingerprint"],"response":"ACCEPTED","requestId":"2f2db13a-f141-4b69-975a-189bb84290e6"}).to_string()),
+        );
+        assert_eq!(google_reply.0, 409, "{}", google_reply.2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&google_reply.2).unwrap()["error"],
+            "No unique Google event matches. Prepare a local reply draft instead."
+        );
         let reply = prepare(
             "/api/calendar/invitations/request/reply",
             serde_json::json!({"fingerprint":request["fingerprint"],"response":"ACCEPTED"}),
@@ -1664,6 +1807,25 @@ fn calendar_selection_invalidates_cached_windows_and_operations_hide_internal_fi
         let select = |input| {
             service.request_body("PATCH", "/api/calendar/google/gmail", &headers, Some(input))
         };
+        for (path, input, expected) in [
+            (
+                "/api/calendar/google/gmail/rsvp",
+                r#"{"eventId":"absent","response":"accepted","requestId":"2f2db13a-f141-4b69-975a-189bb84290e6"}"#,
+                "Sync this account before responding.",
+            ),
+            (
+                "/api/calendar/events/absent/google",
+                r#"{"revision":1}"#,
+                "Choose a connected Gmail account on this event first.",
+            ),
+        ] {
+            let (status, _, body) = service.request_body("POST", path, &headers, Some(input));
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap()["error"],
+                expected
+            );
+        }
         assert_eq!(select(r#"{"selectedIds":["unlisted"]}"#).0, 400);
         assert_eq!(current()["syncedAt"], 1);
         assert_eq!(select(r#"{"selectedIds":["main","main"]}"#).0, 200);
@@ -1671,6 +1833,18 @@ fn calendar_selection_invalidates_cached_windows_and_operations_hide_internal_fi
         assert_eq!(calendar["selectedIds"], serde_json::json!(["main"]));
         assert_eq!(calendar["syncedAt"], 0);
         assert_eq!(calendar["stale"], true);
+        let input = r#"{"from":"2025-07-01T00:00:00Z","to":"2025-08-02T00:00:00Z"}"#;
+        let (status, _, body) = service.request_body(
+            "POST",
+            "/api/calendar/google/absent/sync",
+            &headers,
+            Some(input),
+        );
+        assert_eq!(status, 404, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"],
+            "Choose a Gmail account."
+        );
     }
 }
 

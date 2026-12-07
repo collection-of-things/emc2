@@ -484,6 +484,60 @@ impl Store {
             .collect())
     }
 
+    fn invitation_remote(
+        &self,
+        db: &Connection,
+        source: &Source,
+        invitation: &Value,
+    ) -> Result<Option<Value>> {
+        let mut remote = std::collections::HashMap::new();
+        for window in all(&self.cipher, db, "googleCalendarWindow")? {
+            if window["accountId"] != source.account["id"] || window["stale"] == true {
+                continue;
+            }
+            for event in window["events"].as_array().into_iter().flatten() {
+                if event["uid"] == invitation["uid"]
+                    && equal_address(&event["organizer"], &invitation["organizer"])
+                    && event["sequence"].as_i64().unwrap_or(0)
+                        == invitation["sequence"].as_i64().unwrap_or(0)
+                    && event["attendees"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|person| {
+                            person["self"] == true
+                                && equal_address(&person["email"], &source.account["email"])
+                        })
+                {
+                    remote.insert(string(&event["id"])?, event.clone());
+                }
+            }
+        }
+        Ok((remote.len() == 1).then(|| remote.into_values().next().unwrap()))
+    }
+
+    pub(super) fn invitation_remote_source(
+        &self,
+        db: &Connection,
+        id: &str,
+        fingerprint: &str,
+    ) -> Result<(Value, Value)> {
+        let source = self.invitation_source(db, id)?;
+        if source.fingerprint != fingerprint {
+            return Err(conflict("Source email changed. Reopen it before responding.").into());
+        }
+        let invitation = source.invitation()?;
+        if invitation["method"] != "REQUEST" {
+            return Err(conflict("Only invitation requests accept RSVP.").into());
+        }
+        let remote = self
+            .invitation_remote(db, &source, invitation)?
+            .ok_or_else(|| {
+                conflict("No unique Google event matches. Prepare a local reply draft instead.")
+            })?;
+        Ok((source.account, remote))
+    }
+
     pub fn review_invitation(&self, id: &str) -> Result<Value> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
@@ -507,33 +561,9 @@ impl Store {
             let id = string(&source.account["id"])?;
             if get(&self.cipher, &db, "googleCalendar", &id)?
                 .is_some_and(|value| value["access"] == true)
+                && let Some(remote) = self.invitation_remote(&db, &source, invitation)?
             {
-                let mut remote = std::collections::HashMap::new();
-                for window in all(&self.cipher, &db, "googleCalendarWindow")? {
-                    if window["accountId"] != source.account["id"] || window["stale"] == true {
-                        continue;
-                    }
-                    for event in window["events"].as_array().into_iter().flatten() {
-                        if event["uid"] == invitation["uid"]
-                            && equal_address(&event["organizer"], &invitation["organizer"])
-                            && event["sequence"].as_u64().unwrap_or(0)
-                                == invitation["sequence"].as_u64().unwrap_or(0)
-                            && event["attendees"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .any(|person| {
-                                    person["self"] == true
-                                        && equal_address(&person["email"], &source.account["email"])
-                                })
-                        {
-                            remote.insert(string(&event["id"])?, event.clone());
-                        }
-                    }
-                }
-                if remote.len() == 1 {
-                    result["google"] = remote.into_values().next().unwrap();
-                }
+                result["google"] = remote;
             }
         }
         Ok(result)

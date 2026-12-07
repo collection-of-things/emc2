@@ -47,7 +47,7 @@ impl AccountSync {
                     tokio::task::spawn_blocking(move || lookup.provider_account(&key)).await
                     && same_account(&current, &account)
                 {
-                    let succeeded = sync_one(store.clone(), &settings, account.clone())
+                    let succeeded = sync_one(store.clone(), &settings, &dispatch, account.clone())
                         .await
                         .is_ok();
                     let _ = tokio::task::spawn_blocking(move || {

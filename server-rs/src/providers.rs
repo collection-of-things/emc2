@@ -193,7 +193,12 @@ pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
     dispatch
 }
 
-async fn sync_one(store: Arc<Store>, settings: &Settings, account: Value) -> Result<bool> {
+async fn sync_one(
+    store: Arc<Store>,
+    settings: &Settings,
+    dispatch: &Dispatch,
+    account: Value,
+) -> Result<bool> {
     let fresh = if account["provider"] == "gmail" {
         gmail::sync(store.clone(), settings, &account).await?
     } else if is_imap(&account) {
@@ -201,9 +206,11 @@ async fn sync_one(store: Arc<Store>, settings: &Settings, account: Value) -> Res
     } else {
         anyhow::bail!("Unsupported mail provider")
     };
-    Ok(crate::sorting::sort_fresh(store, settings, &account, fresh)
+    let failed = crate::sorting::sort_fresh(store.clone(), settings, &account, fresh.clone())
         .await
-        .is_err())
+        .is_err();
+    crate::agent_provider::on_new_mail(store, dispatch, &fresh).await;
+    Ok(failed)
 }
 
 pub async fn sync(
@@ -225,7 +232,7 @@ pub async fn sync(
         let mut errors = Vec::new();
         for account in accounts {
             let email = string(&account["email"]).unwrap_or_default();
-            match sync_one(store.clone(), &settings, account).await {
+            match sync_one(store.clone(), &settings, &dispatch, account).await {
                 Ok(false) => {}
                 Ok(true) => errors
                     .push("AI sorting unavailable. Mail was synced using local sorting.".into()),
@@ -306,7 +313,13 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                                             store.clone(),
                                             &settings,
                                             &watched,
-                                            fresh,
+                                            fresh.clone(),
+                                        )
+                                        .await;
+                                        crate::agent_provider::on_new_mail(
+                                            store.clone(),
+                                            &dispatch,
+                                            &fresh,
                                         )
                                         .await;
                                         let store = store.clone();

@@ -27,6 +27,9 @@ unversioned history without treating it as a release record.
 - The opt-in Rust mail service can recover message formatting, image metadata, and missing attachments, and proxy referenced remote images.
 - The opt-in Rust mail service can expand a Gmail conversation on demand and import bounded Sent evidence.
 - The opt-in Rust mail service can save calendar working-hours settings, list saved calendar offers, review invitations, prepare invitation and RSVP drafts, and apply cancellations and attendee responses to local events.
+- The opt-in Rust mail service can sync Google Calendar windows and submit explicitly reviewed meeting invitations and attendee responses, with saved operations for reconciliation instead of automatic retries.
+- The opt-in Rust mail service can check availability, prepare an offer draft, and book a reviewed slot locally.
+- The opt-in Rust mail service can prepare assistant replies, scan cached Inbox mail, and approve reviewed proposals without automatically sending replies.
 - The opt-in Rust mail service supports Google sign-in and can sync Gmail Inbox mail, update it remotely, and submit queued messages through the Gmail API.
 - The opt-in Rust mail service can sync IMAP Inbox mail, apply remote mail actions, and send queued mail over TLS SMTP.
 - The opt-in Rust mail service can save and delete local drafts, undo local mail actions, and hold durable outbox entries for review.

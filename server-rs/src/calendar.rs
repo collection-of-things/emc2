@@ -38,7 +38,20 @@ pub fn routes(router: &mut Router) {
     router.delete("/api/calendar/work-sessions/{id}", remove_session);
     router.get("/api/calendar/operations", list_operations);
     router.patch("/api/calendar/google/{account_id}", select_calendars);
+    router.post(
+        "/api/calendar/events/{id}/google",
+        crate::google_calendar::insert,
+    );
+    router.post(
+        "/api/calendar/google/{account_id}/rsvp",
+        crate::google_calendar::rsvp,
+    );
+    router.post(
+        "/api/calendar/google/{account_id}/sync",
+        crate::google_calendar::sync,
+    );
     router.get("/api/calendar/offers", list_offers);
+    crate::offers::routes(router);
     router.put("/api/calendar/availability", save_availability);
 }
 
@@ -52,7 +65,7 @@ async fn list_offers(store: Inject<Store>, request: Request) -> Response {
     calendar_read(tokio::task::spawn_blocking(move || store.calendar_offers(&id)).await)
 }
 
-fn availability_settings(input: &Value) -> bool {
+pub(crate) fn availability_settings(input: &Value) -> bool {
     static TIME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\z").unwrap());
     static ZONE: LazyLock<Regex> =
@@ -258,32 +271,36 @@ impl SessionTimes {
     }
 
     fn day_start(&self, value: &Value) -> Result<i64, Problem> {
-        let nominal = timestamp(value, true).ok_or((StatusCode::BAD_REQUEST, INVALID))?;
-        let day = value.as_str().unwrap();
-        let local = |millis| -> Result<_, Problem> {
-            Ok(Timestamp::from_millisecond(millis)
-                .map_err(|_| (StatusCode::BAD_REQUEST, INVALID))?
-                .to_zoned_datetime(self.time_zone.clone())
-                .date()
-                .to_string())
-        };
-        let (mut lo, mut hi) = (nominal - 36 * 3_600_000, nominal + 36 * 3_600_000);
-        while hi - lo > 1 {
-            let mid = lo + (hi - lo) / 2;
-            if local(mid)?.as_str() < day {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        if local(hi)? != day {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "This calendar date does not exist in the chosen time zone.",
-            ));
-        }
-        Ok(hi)
+        day_start(&self.time_zone, value)
     }
+}
+
+pub(crate) fn day_start(zone: &TimeZone, value: &Value) -> Result<i64, Problem> {
+    let nominal = timestamp(value, true).ok_or((StatusCode::BAD_REQUEST, INVALID))?;
+    let day = value.as_str().unwrap();
+    let local = |millis| -> Result<_, Problem> {
+        Ok(Timestamp::from_millisecond(millis)
+            .map_err(|_| (StatusCode::BAD_REQUEST, INVALID))?
+            .to_zoned_datetime(zone.clone())
+            .date()
+            .to_string())
+    };
+    let (mut lo, mut hi) = (nominal - 36 * 3_600_000, nominal + 36 * 3_600_000);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if local(mid)?.as_str() < day {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    if local(hi)? != day {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "This calendar date does not exist in the chosen time zone.",
+        ));
+    }
+    Ok(hi)
 }
 
 async fn list_sessions(store: Inject<Store>, request: Request) -> Response {
@@ -351,7 +368,9 @@ async fn read_session(store: Inject<Store>, Params(id): Params<String>) -> Respo
     calendar_read(tokio::task::spawn_blocking(move || store.calendar_session(&id)).await)
 }
 
-fn calendar_read(result: Result<anyhow::Result<Outcome>, tokio::task::JoinError>) -> Response {
+pub(crate) fn calendar_read(
+    result: Result<anyhow::Result<Outcome>, tokio::task::JoinError>,
+) -> Response {
     match result {
         Ok(Ok(Ok((status, value)))) => json_body(wire_json::encode(&value)).with_status(status),
         Ok(Ok(Err((status, message)))) => error(status, message),
@@ -477,7 +496,7 @@ pub struct Range {
     end: i64,
 }
 
-fn instant(value: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn instant(value: &str) -> Option<DateTime<Utc>> {
     static ISO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$").unwrap()
     });
@@ -489,7 +508,7 @@ fn instant(value: &str) -> Option<DateTime<Utc>> {
         .map(|date| date.to_utc())
 }
 
-fn timestamp(value: &Value, all_day: bool) -> Option<i64> {
+pub(crate) fn timestamp(value: &Value, all_day: bool) -> Option<i64> {
     let value = value.as_str()?;
     if all_day {
         if value.len() != 10 || value < "0001-01-01" {
@@ -526,9 +545,12 @@ fn parse_range(request: &Request) -> Result<Range, Problem> {
             _ => return Err((StatusCode::BAD_REQUEST, INVALID)),
         }
     }
-    let parse = |value: Option<std::borrow::Cow<'_, str>>| {
+    calendar_range(from.as_deref(), to.as_deref())
+}
+
+pub(crate) fn calendar_range(from: Option<&str>, to: Option<&str>) -> Result<Range, Problem> {
+    let parse = |value: Option<&str>| {
         value
-            .as_deref()
             .and_then(instant)
             .ok_or((StatusCode::BAD_REQUEST, INVALID))
     };

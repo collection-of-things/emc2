@@ -18,6 +18,10 @@ pub fn routes(router: &mut Router) {
     router.get("/api/calendar/invitations/{id}", review);
     router.post("/api/calendar/invitations/{id}/apply", apply);
     router.post("/api/calendar/invitations/{id}/reply", reply);
+    router.post(
+        "/api/calendar/invitations/{id}/google-rsvp",
+        crate::google_calendar::invitation_rsvp,
+    );
     router.post("/api/calendar/events/{id}/invitation", prepare);
 }
 

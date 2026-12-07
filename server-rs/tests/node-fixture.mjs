@@ -120,6 +120,21 @@ if (mode === "seed" || mode === "change") {
     put("proposal", "fresh", { id: "fresh", agentId: "legacy", action: "draft", createdAt: 1, sourceMailId: "source", sourceFingerprint: fingerprint("source") });
     put("proposal", "stale", { id: "stale", action: "read", sourceMailId: "reply", sourceFingerprint: "old" });
     put("proposal", "unavailable", { id: "unavailable", action: "archive", sourceMailId: "absent" });
+  } else if (variant === "agent-reviews") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
+    const { fingerprint } = await import("../../server/workspace.ts");
+    put("mail", "source", mail("source", "Source"));
+    put("agent", "assistant", { id: "assistant", name: "Synthetic assistant", accountIds: ["imap"], tools: ["read_email", "propose_draft", "reply_to_email"] });
+    for (const action of ["draft", "send"]) {
+      const proposal = {
+        id: action, agentId: "assistant", accountId: "imap", action,
+        payload: { accountId: "imap", to: ["sender@example.test"], subject: "Reviewed reply", body: "Synthetic draft." },
+        sourceMailId: "source", sourceFingerprint: fingerprint("source"),
+        ...(action === "draft" ? { origin: "app" } : {}),
+        createdAt: 1, digest: "a".repeat(64), status: "pending",
+      };
+      put("proposal", action, proposal);
+    }
   } else if (variant === "calendar-invitation") {
     put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
     const event = { id: "event", source: "local", accountId: "imap", uid: "synthetic-calendar",

@@ -2443,6 +2443,11 @@ cached with mail and rendered as plain text; unsupported messages expose no RSVP
 | POST `/api/calendar/google/:accountId/rsvp` | `{ eventId, response, requestId, reconcile? }` | Event-pane own-attendee RSVP; accepted, tentative or declined |
 | GET `/api/calendar/operations?eventId` | Exact event ID | Saved Google status, request/source identity and sanitized result for review |
 
+The Rust service uses the same encrypted Google Calendar window and operation
+records. Changing the calendar selection invalidates in-flight sync results.
+Meeting inserts and RSVPs save an unknown operation before the single remote
+write; explicit reconciliation reads remote state without submitting again.
+
 Local draft preparation saves event, draft and replay record atomically. Stable
 UID and advancing sequence protect update/cancellation ordering. The composer
 fixes calendar details and recipients while allowing body edits. Ordinary Send
@@ -2649,10 +2654,13 @@ actions check each message's account and report individual outcomes.
 Gmail conversation expansion imports up to 100 messages from the selected
 thread without changing provider flags. Sent import preserves cached Inbox
 flags and records unknown coverage on provider failure.
-Assistant grants and proposal rejection use the existing encrypted records.
+Assistant grants and proposal review use the existing encrypted records.
 Assistant provider and automatic reply settings use revision checks; provider
 keys stay in encrypted storage and are not returned by the settings API.
-Preparing proposals and running automatic scans still require Node.
+Assistant reply preparation pins HTTPS requests to validated public addresses,
+rechecks the source and grant, and saves a proposal for review. Scans apply the
+saved scope and daily limit. Approving a reply creates an editable local draft,
+not an outbox entry.
 Rust parses List-Unsubscribe metadata during MIME import. The confirmation
 route checks it against the stored message before acting; mailto creates an
 ordinary draft, and the HTTPS paths reject private destinations and redirects.
@@ -2669,9 +2677,10 @@ availability record and lists saved offers for the source conversation. It can r
 attendee responses against a reviewed local event. Invitation and RSVP drafts
 are saved atomically with their local event and replay receipt. Delivery
 rechecks the reviewed draft and calendar context before generating calendar
-MIME. The service can read calendar
-operations and change selected Google calendar
-IDs, but does not yet refresh Google calendars or write remote events. MCP
+MIME. The service refreshes selected Google calendars and records reviewed
+meeting and attendee writes before submitting them. An uncertain write can be
+reconciled explicitly without resubmission. Availability offers can be checked,
+prepared as a draft, and booked after a fresh conflict check. MCP
 exposes connection status and account listing only. The Node
 launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)
 for the remaining parity gaps.

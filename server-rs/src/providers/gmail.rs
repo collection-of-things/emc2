@@ -36,7 +36,7 @@ impl std::fmt::Display for ResponseTooLarge {
 
 impl std::error::Error for ResponseTooLarge {}
 
-fn client() -> Result<&'static Client> {
+pub(crate) fn client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -108,7 +108,11 @@ pub async fn exchange(
     Ok((profile, tokens))
 }
 
-async fn authenticate(store: &Store, settings: &Settings, account: &Value) -> Result<String> {
+pub(crate) async fn authenticate(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+) -> Result<String> {
     let credentials = settings
         .google_credentials(&store.provider_config()?)
         .context("Google client is not configured")?;
@@ -786,7 +790,10 @@ pub async fn watch(
             let revision = profile_revision(&access).await?;
             if history.as_ref() != Some(&revision) {
                 let fresh = sync_with_access(store.clone(), &account, &access).await?;
-                let _ = crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh).await;
+                let _ =
+                    crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh.clone())
+                        .await;
+                crate::agent_provider::on_new_mail(store.clone(), &dispatch, &fresh).await;
                 let store = store.clone();
                 tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
                 history = Some(revision);
