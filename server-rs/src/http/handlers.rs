@@ -104,7 +104,7 @@ pub async fn mail_state(
     match tokio::task::spawn_blocking(move || {
         let state = store.mail_state(cursor.as_deref())?;
         let mut status = settings.bootstrap(state.status)?;
-        dispatch.events.state(&mut status);
+        dispatch.events.state(&store, &mut status)?;
         status["mailCursor"] = Value::String(state.cursor);
         status["mailMode"] = json!(if state.messages.is_some() {
             "snapshot"
