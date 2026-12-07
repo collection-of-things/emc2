@@ -24,10 +24,50 @@ unversioned history without treating it as a release record.
 - The opt-in Rust mail service can open locally stored messages and return the desktop CSRF token.
 - The opt-in Rust mail service now serves desktop mailbox metadata through `/api/state` without changing the encrypted profile or the default Node launchers.
 - An opt-in Laravel for Rust mail service reads desktop bootstrap status from an existing encrypted profile. Electron and the GPUI preview still use the Node service.
+- Added an opt-in Windows GPUI preview that opens an isolated synthetic inbox through the existing mail service. The default Electron app and saved profiles are unchanged.
+- The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
+- The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
+- The synthetic Windows GPUI preview can save and reopen encrypted plain-text drafts, queue sends, and show delivery status and Sent-copy warnings in the Outbox. The composer supports Windows IME, click-to-position, and keyboard selection without splitting accents or emoji.
+- The native Graphite preview adds icon navigation and Privacy/Image controls, full-width date-grouped mail, reader metadata and icon actions, a floating composer, and a keyboard-accessible Trash confirmation.
+- The opt-in Windows preview adds cached-mail search and filters, bulk mail actions, reader navigation and pin/reply/forward controls, and composer controls for Cc/Bcc, formatting, attachments, undo delay and scheduled sends.
+- The Windows GPUI preview can set up synthetic IMAP/SMTP and Google accounts and shows which accounts are syncing.
+- The Windows GPUI preview can optionally use an existing Electron-encrypted profile when Electron is closed. The default launch still uses synthetic mail.
+- The opt-in Windows GPUI preview now runs mail sync in the notification area. Close the window to free frontend memory; reopen it from the tray, or choose Quit to finish active mail work and shut down.
+- Closing the Windows GPUI preview or quitting from the tray now asks before discarding unsaved draft edits.
+- Fixed a Windows GPUI debug-build crash when rendering the inbox toolbar after opening from the tray.
+
+### Changed
+
+- The GPUI preview makes the inbox easier to scan with a unified selection toolbar, distinct unread and selected rows, and a cleaner reading pane with a one-click inline reply prompt.
+- The Windows GPUI preview puts minimize, maximize/restore, and close in the app header instead of a separate title bar.
+- The GPUI preview matches the Zen-style desktop shell with a shared sidebar and header frame around an inset mail viewport.
+- Refined the GPUI preview toolbar and sidebar logo, increased control contrast, and kept mail sync in the sidebar footer.
+- Matched the GPUI reader actions to the toolbar with high-contrast outlines, rounded hover states, focus rings, and tooltips.
+
+- The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
 
 ### Fixed
 
 - The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
+- Fixed a GPUI debug-build crash when displaying the composer and its Send button.
+- GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
+
+- Commands in the GPUI preview lets typed text reach its search field, and the undo-delay dropdown includes 30 seconds.
+
+- The GPUI preview refreshes active searches when cached mail changes, quotes formatted mail, and no longer carries discard confirmation between drafts. Successive formatting preserves earlier styles, and synthetic scheduled sends dispatch when due. Undo send returns a queued message to Drafts before submission.
+- The GPUI composer keeps styles through text edits and draft reopen, and adjacent quotes save with a single line break.
+- The GPUI composer preserves blank lines around quotes and lists and updates link destinations when the URL text changes.
+- Pasting text that ends with a newline over the last list item in the GPUI composer no longer adds an empty item.
+- GPUI mail shortcuts now follow the same availability rules as the toolbar, including for archived messages in All cached.
+- GPUI Drafts now shows saved drafts and Outbox entries across all accounts, labelled by account.
+
+- In the Windows GPUI preview, clicking an Inbox category, Snoozed, or Done returns keyboard focus to the message list.
+- Opening a message in the full-width GPUI list keeps its row visible when the reader opens beside it.
+- Switching fields during IME composition in the Windows GPUI preview no longer leaves Save draft and Queue send disabled.
+- The Windows GPUI preview keeps Japanese IME marks on field changes and no longer waits for a new composition before accepting input in the next field.
+- Leaving a compose field drops a pending standalone dead-key accent without clearing the Windows keyboard state.
+- The Windows GPUI composer discards late IME updates from the field that just lost focus, so they cannot enter the next field.
+- The Windows GPUI preview handles the Japanese IME-On key without changing the Kanji key or compose blur behavior.
 
 ## 0.3.0 - 2026-12-07
 
@@ -50,6 +90,10 @@ unversioned history without treating it as a release record.
 - Body search results no longer vanish while opening or refreshing mail revalidates their changed content version. ([#309](https://github.com/collection-of-things/emc2/pull/309))
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips. ([#302](https://github.com/collection-of-things/emc2/pull/302))
 - Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip. ([#302](https://github.com/collection-of-things/emc2/pull/302))
+
+### Documentation
+
+- Added a Windows GPUI inbox experiment and documented how to repeat its memory comparison with Electron.
 
 ## 0.2.45 - 2026-11-30
 
