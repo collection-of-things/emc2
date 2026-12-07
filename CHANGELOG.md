@@ -39,21 +39,34 @@ unversioned history without treating it as a release record.
 - The opt-in Rust mail service can open locally stored messages and return the desktop CSRF token.
 - The opt-in Rust mail service now serves desktop mailbox metadata through `/api/state` without changing the encrypted profile or the default Node launchers.
 - An opt-in Laravel for Rust mail service reads desktop bootstrap status from an existing encrypted profile. Electron and the GPUI preview still use the Node service.
-- Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
-
-### Changed
-
-- New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar.
-- The landing page names GitHub as the single source repository: the header, footer, download note and FAQ no longer mention or link git.cafe.
 
 ### Fixed
 
 - The opt-in Rust mail service reapplies restored pin, snooze, and handled flags when a message is first cached, including by a Sent import.
 - The opt-in Rust mail service considers new unread mail for automatic reply preparation even when a Teach rule classified it, unless the message is already Handled.
 - The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
-- Body search results no longer vanish while opening or refreshing mail revalidates their changed content version.
-- With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
-- Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip.
+
+## 0.3.0 - 2026-12-07
+
+### Before the Rust update
+
+- The next Emc² update is planned to move to Rust. Before installing it, go to **Settings → About and storage → Encrypted workspace backup** in the desktop app. Enter and confirm a passphrase of at least 12 characters, choose **Export encrypted backup**, and keep the file and passphrase separately. This saves local workspace records and draft attachments, not your mailbox, calendar, account credentials, or full app profile. See the [backup guide](https://github.com/collection-of-things/emc2/blob/v0.3.0/docs/storage-and-backups.md#encrypted-workspace-backups).
+- The 0.3.0 desktop app shows a dismissible reminder with a shortcut to the backup settings. Closing Settings returns keyboard focus to that shortcut.
+
+### Added
+
+- Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled. ([#303](https://github.com/collection-of-things/emc2/pull/303))
+
+### Changed
+
+- New mail and action notifications are compact individual command cards: the newest three stay visible, additional non-error notices collect in a stacked overflow control that expands back into separate cards, and errors remain visible. Working empty states center in their pane, coverage details move behind a `?` control beside a persistent footer, and ordinary controls use one neutral color and divider grammar. ([#305](https://github.com/collection-of-things/emc2/pull/305))
+- The landing page names GitHub as the single source repository: the header, footer, download note and FAQ no longer mention or link git.cafe. ([#310](https://github.com/collection-of-things/emc2/pull/310))
+
+### Fixed
+
+- Body search results no longer vanish while opening or refreshing mail revalidates their changed content version. ([#309](https://github.com/collection-of-things/emc2/pull/309))
+- With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips. ([#302](https://github.com/collection-of-things/emc2/pull/302))
+- Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip. ([#302](https://github.com/collection-of-things/emc2/pull/302))
 
 ## 0.2.45 - 2026-11-30
 
