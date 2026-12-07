@@ -11,7 +11,9 @@ test("desktop only navigates its own UI and hands safe links to the browser", ()
   assert.ok(isLocalNavigation(`${origin}/?connected=1`, origin));
   assert.ok(!isLocalNavigation(`${origin}/api/state`, origin));
   assert.ok(isExternalLink(`${origin}/api/oauth/google`, origin));
+  assert.ok(isExternalLink(`${origin}/api/oauth/microsoft`, origin));
   assert.ok(isExternalLink("https://accounts.google.com/", origin));
+  assert.ok(isExternalLink("https://login.microsoftonline.com/", origin));
   assert.ok(isExternalLink("http://example.com/document?x=1", origin));
   for (const url of [
     "file:///C:/Windows",
@@ -22,6 +24,7 @@ test("desktop only navigates its own UI and hands safe links to the browser", ()
     `${origin}/api/send`,
     `${origin}/api/state`,
     `${origin}/api/oauth/google/extra`,
+    `${origin}/api/oauth/microsoft/extra`,
     `${origin}/`,
     "http://[broken]",
     "https://example.com:bad",

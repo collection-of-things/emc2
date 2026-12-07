@@ -82,6 +82,7 @@ const domainBrands: Record<string, MailBrand> = {
 // only from the address domain, so a custom domain hosted at one of these
 // providers keeps the generic envelope.
 export function mailBrand(provider: Provider, email?: string): MailBrand | null {
+  if (provider === "microsoft") return "outlook";
   if (provider === "fastmail") return "fastmail";
   if (provider === "yahoo") return "yahoo";
   if (provider !== "imap" || !email) return null;

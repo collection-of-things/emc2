@@ -14,6 +14,7 @@ process.env.MAIL_DATA_DIR = directory;
 process.env.MAIL_DATA_KEY = Buffer.alloc(32, 59).toString("base64");
 const { get, put, searchMail } = await import("./store.js");
 const { searchProviderMail } = await import("./provider-search.js");
+const { microsoftSearchQuery } = await import("./providers.js");
 
 const full = 'invoice "due soon" -draft from:alice@example.test to:bob subject:"q3 plan" body:total is:unread before:2026-01-02 -after:2025-12-01 account:a -is:pinned';
 
@@ -44,6 +45,18 @@ test("provider search plan maps cached-search syntax and names device-only opera
   });
   for (const query of ["", "   ", "is:pinned account:a", 'body:"open', "is:starred", "before:2026-02-30", "has:image"])
     assert.ok("error" in providerSearchPlan(query), query);
+});
+
+test("Microsoft search keeps attachment filters on this device", () => {
+  const mixed = providerSearchPlan("invoice has:attachment filename:plan filename:draft");
+  assert.ok(!("error" in mixed));
+  assert.deepEqual(microsoftSearchQuery(mixed), {
+    search: String.raw`"\"invoice\""`,
+    narrowed: ["has:attachment", "filename:"],
+  });
+  const attachments = providerSearchPlan("-has:attachment");
+  assert.ok(!("error" in attachments));
+  assert.deepEqual(microsoftSearchQuery(attachments), { search: "", narrowed: ["has:attachment"] });
 });
 
 test("Gmail search pages to the cap, imports only uncached matches and stops when cancelled", async (t) => {

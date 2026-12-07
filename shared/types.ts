@@ -1,6 +1,7 @@
-export type Provider = "gmail" | "gmail-imap" | "icloud" | "fastmail" | "yahoo" | "imap";
+export type Provider = "gmail" | "microsoft" | "gmail-imap" | "icloud" | "fastmail" | "yahoo" | "imap";
 export const providerNames: Record<Provider, string> = {
   gmail: "Gmail",
+  microsoft: "Outlook / Microsoft 365",
   "gmail-imap": "Gmail",
   icloud: "iCloud Mail",
   fastmail: "Fastmail",
@@ -211,7 +212,7 @@ export const providerSearchLimit = 100;
 // `dates` spans the examined matches whose dates are known.
 export type ProviderSearchResult = {
   accountId: string;
-  source: "gmail" | "imap";
+  source: "gmail" | "microsoft" | "imap";
   limit: number;
   examined: number;
   imported: number;
@@ -294,6 +295,9 @@ export type State<T = Mail> = {
   googleConfigured: boolean;
   googleSignInOnDesktopOnly?: true;
   googleClientId: string | null;
+  microsoftConfigured?: boolean;
+  microsoftClientId?: string | null;
+  microsoftTenantId?: string | null;
   jevConfigured: boolean;
   jevProvider: JevProvider;
   inboxAutopilot?: import("./inbox-autopilot").InboxAutopilotSettings;

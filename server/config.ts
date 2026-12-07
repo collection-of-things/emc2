@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { get, put, transaction } from "./store.js";
 import { jevProviderOf } from "../shared/types.js";
 
-const names = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "TYPESAFE_API_KEY", "TYPESAFE_PROVIDER"] as const;
+const names = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET", "MICROSOFT_TENANT_ID", "TYPESAFE_API_KEY", "TYPESAFE_PROVIDER"] as const;
 // OpenAI sorting was removed. A key saved by an older version is erased on load
 // and never exported, so it cannot reach any provider.
 const retired = ["OPENAI_API_KEY"];

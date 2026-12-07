@@ -215,6 +215,9 @@ test("connection and sorting copy distinguish Google setup, optional keys and pr
     assert.ok(!document.body.textContent!.includes("OpenAI"));
     await render(settings("connection", { state: { ...state, googleConfigured: true } }));
     assert.match(document.body.textContent!, /setup is saved/);
+    assert.ok(!document.body.textContent!.includes("Open Google Cloud"));
+    assert.ok(document.body.textContent!.includes("Open Microsoft Entra"));
+    await render(settings("connection", { state: { ...state, googleConfigured: true, microsoftConfigured: true } }));
     assert.equal(document.querySelector(".setup"), null);
     for (const jevProvider of Object.keys(jevProviders) as (keyof typeof jevProviders)[]) {
       await render(settings("sorting", { state: { ...state, jevConfigured: true, jevProvider } }));

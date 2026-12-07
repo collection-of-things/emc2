@@ -8,6 +8,7 @@ import type { gmail_v1 } from "./google-api.js";
 import type { Mail, MailAttachment } from "../shared/types.js";
 import { ATTACHMENT_BYTES } from "../shared/attachments.js";
 import { gmail, gmailMetadataFields, imap, imapOperation } from "./providers.js";
+import { microsoftGraphJson, microsoftGraphRequest } from "./microsoft-api.js";
 import { type StoredAccount, uploadBytes, eraseUpload, account, get } from "./store.js";
 import { storeAttachmentBytes } from "./attachment-bytes.js";
 
@@ -85,6 +86,37 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
     const body = response.data as unknown as Readable;
     close = () => body.destroy();
     source = gmailAttachmentBytes(body, signal);
+  } else if (a.provider === "microsoft") {
+    const meta = await microsoftGraphJson<{ id?: string; internetMessageId?: string }>(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}?$select=id,internetMessageId`,
+      { signal },
+    );
+    if (meta.id !== mail.remoteId || (mail.messageId && meta.internetMessageId && meta.internetMessageId !== mail.messageId))
+      throw new Error("Email identity changed.");
+    const list = await microsoftGraphJson<{ value?: { id?: string; name?: string; size?: number }[] }>(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}/attachments?$select=id,name,size&$top=128`,
+      { signal },
+    );
+    let matches = (list.value || []).filter(
+      (att) =>
+        att.id &&
+        att.name?.replace(/[\u0000-\u001f\u007f/\\]/g, "_").slice(0, 255) === file.filename &&
+        (!file.remotePart || att.id === file.remotePart),
+    );
+    if (matches.length > 1 && !file.sizeIsEstimate) {
+      const bySize = matches.filter((att) => att.size === file.size);
+      if (bySize.length === 1) matches = bySize;
+    }
+    if (matches.length !== 1) throw new Error("Attachment part identity is ambiguous. Sync before downloading.");
+    assertDownloadIdentity(a, mail);
+    const bytes = await microsoftGraphRequest(
+      a,
+      `/v1.0/me/messages/${encodeURIComponent(mail.remoteId)}/attachments/${encodeURIComponent(matches[0].id!)}/$value`,
+      { timeout: 60000, signal, maxBytes: ATTACHMENT_BYTES },
+    );
+    source = (async function* () { yield bytes; })();
   } else {
     const ids = /^(\d+):(\d+)$/.exec(mail.mailbox ? `${mail.mailbox.uidValidity}:${mail.mailbox.uid}` : mail.remoteId);
     if (!ids || (mail.archived && !mail.mailbox)) throw new Error("Mailbox identity unavailable. Sync before downloading.");
@@ -115,9 +147,13 @@ export async function downloadProviderAttachment(a: StoredAccount, mail: Mail, f
     saved = await storeAttachmentBytes(a.id, file.filename, file.contentType, source, signal);
     if (!file.sizeIsEstimate && saved.size !== file.size) throw new Error("Attachment size changed.");
     if (file.sourceIndex !== undefined) {
-      const hash = createHash("sha256").update(`${a.id}:${mail.remoteId}:${file.sourceIndex}:`);
-      for await (const bytes of uploadBytes(saved.id)) hash.update(bytes);
-      if (hash.digest("hex") !== file.id) throw new Error("Attachment identity changed.");
+      const originalRemoteId = mail.id.startsWith(`${a.id}:`) ? mail.id.slice(a.id.length + 1) : mail.remoteId;
+      const remoteIds = originalRemoteId === mail.remoteId ? [mail.remoteId] : [mail.remoteId, originalRemoteId];
+      const hashes = remoteIds.map((rid) => createHash("sha256").update(`${a.id}:${rid}:${file.sourceIndex}:`));
+      for await (const bytes of uploadBytes(saved.id)) {
+        for (const hash of hashes) hash.update(bytes);
+      }
+      if (!hashes.some((hash) => hash.digest("hex") === file.id)) throw new Error("Attachment identity changed.");
     }
     return saved;
   } catch (error) { if (saved) eraseUpload(saved.id); throw error; }

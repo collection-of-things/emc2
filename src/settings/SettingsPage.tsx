@@ -10,7 +10,7 @@ import { jevProviders, type Account, type RendererState as State } from "../../s
 import { inboxAutopilotDefaults } from "../../shared/inbox-autopilot";
 import { emptyComposePreferences, type ComposePreferences } from "../../shared/mail-features";
 import { ComposeSettings } from "./ComposeSettings";
-import type { Api, Perform } from "../api";
+import { startMicrosoftSignIn, type Api, type Perform } from "../api";
 import type { Appearance, Scheme } from "../appearance";
 import type { ThemePreview } from "../themes";
 import type { InteractionPreferences } from "../interaction";
@@ -29,7 +29,7 @@ import { EmptyState } from "../ui/EmptyState";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { BrandingSection } from "./BrandingSection";
 import { PrivacySettings } from "./PrivacySettings";
-import { ConfigurationForm } from "./ConnectionForm";
+import { ConfigurationForm, MicrosoftConfigurationForm } from "./ConnectionForm";
 import { InteractionSettings } from "./InteractionSettings";
 import { InboxAutopilotSettings } from "./InboxAutopilotSettings";
 import { PhoneAccessSettings } from "./PhoneAccessSettings";
@@ -190,20 +190,35 @@ export function SettingsPage({
                 <strong>
                   {accountLabel(a, index, privacy, state.accounts)}
                 </strong>
-                <span className={a.error || a.syncFailure || a.syncWarning ? "attention" : undefined}>
+                <span className={a.error || a.syncFailure || a.syncWarning ? "attention" : undefined} title={accountStatus(a)}>
                   {accountStatus(a)}
                 </span>
                 <button type="button" className="link" disabled={busy || scopeBusy({ kind: "account", accountId: a.id })} onClick={() => { setRenaming(a.id); setRenameError(""); }}>Rename</button>
-                <button
-                  className="link"
-                  disabled={busy || accountBusy(a.id) || !!a.syncStatus}
-                  onClick={() => void perform({ kind: "account", accountId: a.id }, async () => {
-                    const result = await api<{ status: "queued" | "running" }>(`/accounts/${encodeURIComponent(a.id)}/reconnect`, "POST");
-                    onNotice(result.status === "running" ? "Connection retry running. Check this account's status for the result." : "Connection retry queued. Check this account's status for the result.");
-                  })}
-                >
-                  Retry connection
-                </button>
+                {a.provider === "microsoft" && state.microsoftConfigured && (a.syncFailure?.kind === "auth" || (!a.syncFailure && !!a.error)) ? (
+                  state.googleSignInOnDesktopOnly ? (
+                    <span className="note">Reconnect with Microsoft on the desktop.</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy || accountBusy(a.id)}
+                      onClick={() => void startMicrosoftSignIn(api, { accountId: a.id }).catch((error) => onNotice(error instanceof Error ? error.message : "Microsoft sign-in could not start. Try again."))}
+                    >
+                      Reconnect with Microsoft
+                    </button>
+                  )
+                ) : (
+                  <button
+                    className="link"
+                    disabled={busy || accountBusy(a.id) || !!a.syncStatus}
+                    onClick={() => void perform({ kind: "account", accountId: a.id }, async () => {
+                      const result = await api<{ status: "queued" | "running" }>(`/accounts/${encodeURIComponent(a.id)}/reconnect`, "POST");
+                      onNotice(result.status === "running" ? "Connection retry running. Check this account's status for the result." : "Connection retry queued. Check this account's status for the result.");
+                    })}
+                  >
+                    Retry connection
+                  </button>
+                )}
                 <button
                   className="link"
                   disabled={busy || accountBusy(a.id)}
@@ -245,7 +260,7 @@ export function SettingsPage({
           )}
           <h2>Connect account</h2>
           <div className="settings-group">
-            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} busy={busy} onChoose={onConnectAccount} />
+            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} microsoftConfigured={state.microsoftConfigured} busy={busy} onChoose={onConnectAccount} />
           </div>
         </section>}
         {section === "compose" && onComposePreferences && <section>
@@ -296,8 +311,8 @@ export function SettingsPage({
           )}
         </section>}
         {section === "connection" && <section>{state.googleSignInOnDesktopOnly
-          ? <p className="note">Google sign-in setup and sorting keys are available on the desktop.</p>
-          :
+          ? <p className="note">Google sign-in, Microsoft sign-in and sorting keys are available on the desktop.</p>
+          : <>
           <details className="settings-group settings-details">
             <summary>Google setup and sorting keys</summary>
             <p className="note">
@@ -360,7 +375,62 @@ export function SettingsPage({
               jevConfigured={state.jevConfigured}
               jevProvider={state.jevProvider}
             />
-          </details>}
+          </details>
+          <details className="settings-group settings-details">
+            <summary>Microsoft setup (Outlook and Microsoft 365)</summary>
+            <p className="note">
+              {state.microsoftConfigured
+                ? "Microsoft sign-in setup is saved. Connect an account under Accounts."
+                : "Microsoft sign-in needs an app registration in Microsoft Entra for personal Outlook and Microsoft 365 accounts."}
+            </p>
+            {!state.microsoftConfigured && (
+              <div className="setup">
+                <ol>
+                  <li>
+                    In Microsoft Entra, register an app supporting personal Microsoft accounts, Microsoft 365 work or school accounts, or both.
+                  </li>
+                  <li>
+                    Add delegated Microsoft Graph permissions: <code>offline_access</code>, <code>openid</code>, <code>User.Read</code>, <code>Mail.ReadWrite</code>, and <code>Mail.Send</code>.
+                  </li>
+                  <li>
+                    Register this redirect URI:{" "}
+                    <code>
+                      {
+                        new URL(
+                          "/api/oauth/microsoft/callback",
+                          new URL(window.desktop?.oauthUrl || "/", location.origin),
+                        ).href
+                      }
+                    </code>
+                  </li>
+                  <li>
+                    Save the application (client) ID below (and tenant if restricting to one organization), then use Continue with Microsoft under Accounts.
+                  </li>
+                </ol>
+                <a
+                  className="action"
+                  href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open Microsoft Entra <ArrowRight color="currentColor" size={11} />
+                </a>
+                <p className="muted">
+                  Access requested: read mail, update read state, archive, and send mail.
+                  Credentials stay on this computer. Organization tenant or administrator consent policies apply to Microsoft 365 accounts.
+                </p>
+              </div>
+            )}
+            <MicrosoftConfigurationForm
+              api={api}
+              perform={inSection("connection")}
+              busy={pending("connection") || mailWorkPending}
+              microsoftConfigured={state.microsoftConfigured}
+              microsoftClientId={state.microsoftClientId}
+              microsoftTenantId={state.microsoftTenantId}
+            />
+          </details>
+        </>}
         </section>}
         {section === "appearance" && <section>
           <AppearanceSettings density={density} onDensity={onDensity} frameInset={frameInset} onFrameInset={onFrameInset} value={appearance} scheme={scheme} onChange={onAppearance} onPreview={onThemePreview} onModalChange={onModalChange} />

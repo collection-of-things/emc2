@@ -59,7 +59,7 @@ type Kind = keyof typeof schemas;
 type Entry = { kind: Kind; id: string; value: unknown };
 type PreparedEntry = Entry & { value: Record<string, any>; unresolvedFilter?: boolean };
 const kinds = Object.keys(schemas) as Kind[];
-const accountSchema = z.object({ id, email: z.string().max(320), provider: z.enum(["gmail", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"]),
+const accountSchema = z.object({ id, email: z.string().max(320), provider: z.enum(["gmail", "microsoft", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"]),
   imapIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
 const payloadSchema = z.object({
   manifest: z.object({ formatVersion: z.literal(1), appVersion: z.string().max(100), createdAt: z.iso.datetime(), counts: z.record(z.string(), z.number().int().nonnegative()) }).strict(),

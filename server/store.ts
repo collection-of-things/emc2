@@ -68,7 +68,7 @@ export type Records = {
   inboxAutopilot: import("../shared/inbox-autopilot.js").InboxAutopilotSettings;
   notificationPolicy: import("../shared/notification-policy.js").AccountNotificationPolicy;
   maintenance: { lastInventoryAt: number };
-  config: Partial<Record<"GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "TYPESAFE_API_KEY" | "TYPESAFE_PROVIDER", string>>;
+  config: Partial<Record<"GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET" | "MICROSOFT_CLIENT_ID" | "MICROSOFT_CLIENT_SECRET" | "MICROSOFT_TENANT_ID" | "TYPESAFE_API_KEY" | "TYPESAFE_PROVIDER", string>>;
   attachment: { accountId: string; content: string };
   upload: { accountId: string; filename: string; contentType: string; size: number; reservedBytes?: number; createdAt: number; complete: boolean };
   attachmentHold: { id: string; accountId: string; attachments: { id: string }[] };
@@ -92,6 +92,9 @@ export type StoredAccount = Account & {
   hasSynced?: boolean;
   credentials: {
     refreshToken?: string;
+    accessToken?: string;
+    accessTokenExpiresAt?: number;
+    tenantId?: string;
     password?: string;
     imapHost?: string;
     smtpHost?: string;

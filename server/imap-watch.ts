@@ -28,7 +28,7 @@ export class ImapWatch {
   ) {}
 
   reconcile(accounts: StoredAccount[]) {
-    const eligible = accounts.filter((a) => a.provider !== "gmail" && a.credentials.imapHost && a.credentials.password);
+    const eligible = accounts.filter((a) => a.provider !== "gmail" && a.provider !== "microsoft" && a.credentials.imapHost && a.credentials.password);
     for (const [id, watch] of this.watches) {
       const account = eligible.find((a) => a.id === id);
       if (!account || !sameImapAccount(account, watch.account)) {

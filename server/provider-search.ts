@@ -41,7 +41,7 @@ export async function searchProviderMail({ accountId, query, signal }: { account
       putBatch("mail", fresh);
       return fresh.length;
     });
-    return { accountId: a.id, source: a.provider === "gmail" ? "gmail" : "imap", limit: providerSearchLimit, examined: found.examined,
+    return { accountId: a.id, source: a.provider === "gmail" ? "gmail" : a.provider === "microsoft" ? "microsoft" : "imap", limit: providerSearchLimit, examined: found.examined,
       imported, complete: found.complete, ...(found.mailboxes ? { mailboxes: found.mailboxes } : {}), narrowed: found.narrowed,
       ...(dates.length ? { dates: { oldest: Math.min(...dates), newest: Math.max(...dates) } } : {}) };
   } catch (error) {

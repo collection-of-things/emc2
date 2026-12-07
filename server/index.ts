@@ -19,6 +19,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import express from "express";
 import { google } from "./google-api.js";
+import { createPkce, exchangeMicrosoftCode, MicrosoftApiError, microsoftAuthUrl, microsoftOAuthError, microsoftProfile, microsoftTenant } from "./microsoft-api.js";
 import { z } from "zod";
 import { all, get, hasRecord, syncMailCache, mailSummaryChanges, mailSummary, searchMail, draftChangeToken, count, put, putBatch, remove, removeAccountAttachments, account, transaction, compactStore, storageStats, type StoredAccount, eraseUpload, sameMailSummary } from "./store.js";
 import { matchesRule } from "../shared/rules.js";
@@ -139,6 +140,8 @@ app.use("/api", (req, res, next) => {
   if (
     req.path !== "/oauth/google" &&
     req.path !== "/oauth/google/callback" &&
+    req.path !== "/oauth/microsoft" &&
+    req.path !== "/oauth/microsoft/callback" &&
     !authenticatedSession(req)
   )
     return res
@@ -167,7 +170,7 @@ app.use("/api", (req, res, next) => {
     !(req.method === "PATCH" && /^\/messages\/[^/]+$/.test(req.path) && ["read", "pin", "unpin"].includes(req.body?.action)) &&
     !(req.method === "PATCH" && /^\/commitments\/[^/]+$/.test(req.path) && req.body?.status === "done" &&
       Object.keys(req.body).every(key => key === "status" || key === "revision")) &&
-    !(req.method === "POST" && (["/accounts/imap", "/sync", "/oauth/google/start"].includes(req.path) || /^\/accounts\/[^/]+\/reconnect$/.test(req.path)))
+    !(req.method === "POST" && (["/accounts/imap", "/sync", "/oauth/google/start", "/oauth/microsoft/start"].includes(req.path) || /^\/accounts\/[^/]+\/reconnect$/.test(req.path)))
   )
     return res
       .status(409)
@@ -292,6 +295,9 @@ function stateStatus(req: express.Request, includeArrivals = true): BootstrapRes
     ),
     googleClientId: process.env.GOOGLE_CLIENT_ID || null,
     ...(desktopPhoneRequests.has(req) ? { googleSignInOnDesktopOnly: true } : {}),
+    microsoftConfigured: !!process.env.MICROSOFT_CLIENT_ID,
+    microsoftClientId: process.env.MICROSOFT_CLIENT_ID || null,
+    microsoftTenantId: process.env.MICROSOFT_TENANT_ID || null,
     jevConfigured: !!process.env.TYPESAFE_API_KEY,
     jevProvider: jevProviderOf(process.env.TYPESAFE_PROVIDER),
     inboxAutopilot: all("inboxAutopilot")[0] ?? inboxAutopilotDefaults,
@@ -461,15 +467,22 @@ app.post("/api/config", (req, res) => {
     .object({
       googleClientId: value.optional(),
       googleClientSecret: value.optional(),
+      microsoftClientId: value.optional(),
+      microsoftClientSecret: value.optional(),
+      microsoftTenantId: value.optional(),
       jevApiKey: value.optional(),
       jevProvider: z
         .enum(["typesafe", "vercel", "openrouter"])
         .optional(),
     })
     .parse(req.body);
+  if (input.microsoftTenantId) microsoftTenant(input.microsoftTenantId);
   const updates = {
     GOOGLE_CLIENT_ID: input.googleClientId,
     GOOGLE_CLIENT_SECRET: input.googleClientSecret,
+    MICROSOFT_CLIENT_ID: input.microsoftClientId,
+    MICROSOFT_CLIENT_SECRET: input.microsoftClientSecret,
+    MICROSOFT_TENANT_ID: input.microsoftTenantId,
     TYPESAFE_API_KEY: input.jevApiKey,
     TYPESAFE_PROVIDER: input.jevProvider,
   };
@@ -673,6 +686,167 @@ app.get("/api/oauth/google/callback", mailRequest(async (req, res) => {
     res.redirect(
       `${consent.origin}/?error=${encodeURIComponent(safeError)}`,
     );
+  }
+}));
+type PendingMicrosoftOAuth = {
+  expiry: number;
+  accountId?: string;
+  tenantId: string;
+  origin: string;
+  codeVerifier?: string;
+};
+const microsoftOAuthLaunches = new Map<string, PendingMicrosoftOAuth>();
+const microsoftOAuthStates = new Map<string, PendingMicrosoftOAuth>();
+function rememberMicrosoftOAuth(
+  pending: Map<string, PendingMicrosoftOAuth>,
+  value: Omit<PendingMicrosoftOAuth, "expiry">,
+  ttl: number,
+) {
+  const now = Date.now();
+  for (const [key, entry] of pending) {
+    if (entry.expiry >= now && pending.size < oauthPendingLimit) break;
+    pending.delete(key);
+  }
+  const key = randomBytes(32).toString("hex");
+  pending.set(key, { ...value, expiry: now + ttl });
+  return key;
+}
+function takeMicrosoftOAuth(pending: Map<string, PendingMicrosoftOAuth>, key: unknown) {
+  if (typeof key !== "string") return undefined;
+  const entry = pending.get(key);
+  pending.delete(key);
+  return entry && entry.expiry >= Date.now() ? entry : undefined;
+}
+const microsoftUnconfigured = "Save your Microsoft client ID in Emc² Settings, then try again.";
+app.post("/api/oauth/microsoft/start", (req, res) => {
+  const { accountId } = z.object({
+    accountId: z.string().max(200).optional(),
+  }).strict().parse(req.body ?? {});
+  const target = accountId ? get("account", accountId) : undefined;
+  if (accountId && (!target || target.provider !== "microsoft"))
+    return res.status(400).json({ error: "Choose a connected Microsoft account." });
+  if (!process.env.MICROSOFT_CLIENT_ID)
+    return res.status(400).json({ error: microsoftUnconfigured });
+  const tenantId = microsoftTenant(target?.credentials.tenantId);
+  const launch = rememberMicrosoftOAuth(
+    microsoftOAuthLaunches,
+    { accountId, tenantId, origin: (browserGate && browserGate.originFor(req)) || appUrl },
+    120000,
+  );
+  res.json({ url: `/api/oauth/microsoft?${new URLSearchParams({ launch })}` });
+});
+app.get("/api/oauth/microsoft", (req, res) => {
+  const returnOrigin = (browserGate && browserGate.originFor(req)) || appUrl;
+  const refuse = (message: string) => process.env.MAIL_DESKTOP_TOKEN
+    ? res.status(400).type("text").send(message)
+    : res.redirect(`${returnOrigin}/?error=${encodeURIComponent(message)}`);
+  const consent = takeMicrosoftOAuth(microsoftOAuthLaunches, req.query.launch);
+  if (!consent || consent.origin !== returnOrigin)
+    return refuse("This sign-in link has expired or was already used. Start Microsoft sign-in again from Emc².");
+  const { accountId, tenantId } = consent;
+  const target = accountId ? get("account", accountId) : undefined;
+  if (accountId && (!target || target.provider !== "microsoft"))
+    return refuse("Choose a connected Microsoft account.");
+  if (!process.env.MICROSOFT_CLIENT_ID)
+    return refuse(process.env.MAIL_DESKTOP_TOKEN ? microsoftUnconfigured : "Set MICROSOFT_CLIENT_ID in .env and restart the server.");
+  const pkce = createPkce();
+  const state = rememberMicrosoftOAuth(
+    microsoftOAuthStates,
+    { accountId, tenantId, origin: returnOrigin, codeVerifier: pkce.verifier },
+    600000,
+  );
+  res.cookie("microsoft_oauth_state", state, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: returnOrigin.startsWith("https:"),
+    maxAge: 600000,
+    path: "/api/oauth/microsoft/callback",
+  });
+  res.redirect(
+    microsoftAuthUrl({
+      origin: returnOrigin,
+      state,
+      codeChallenge: pkce.challenge,
+      loginHint: target?.email,
+      tenantId,
+      prompt: accountId ? "consent" : "select_account",
+    }),
+  );
+});
+app.get("/api/oauth/microsoft/callback", mailRequest(async (req, res) => {
+  const state = typeof req.query.state === "string" ? req.query.state : "";
+  const cookie = req.headers.cookie
+    ?.split(";")
+    .map((x) => x.trim())
+    .find((x) => x.startsWith("microsoft_oauth_state="))
+    ?.slice(22);
+  const consent = takeMicrosoftOAuth(microsoftOAuthStates, state);
+  res.clearCookie("microsoft_oauth_state", {
+    path: "/api/oauth/microsoft/callback",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: consent?.origin.startsWith("https:") === true,
+  });
+  if (!consent || !consent.codeVerifier || state !== cookie || (browserGate && consent.origin !== browserGate.originFor(req)))
+    return res
+      .status(400)
+      .send("Invalid or expired sign-in. Return to the app and try again.");
+  let safeError = "Microsoft connection failed. Reconnect and try again.";
+  const refuse = (message: string): never => { safeError = message; throw new Error(message); };
+  try {
+    if (req.query.error)
+      refuse(microsoftOAuthError(req.query.error, req.query.error_description, req.query.error_subcode));
+    const code = z.string().min(1).parse(req.query.code);
+    const tokens = await exchangeMicrosoftCode({
+      code,
+      codeVerifier: consent.codeVerifier,
+      origin: consent.origin,
+      tenantId: consent.tenantId,
+    });
+    const profile = await microsoftProfile(tokens.accessToken);
+    const email = z.email().parse(profile.email);
+    const target = consent.accountId ? get("account", consent.accountId) : undefined;
+    if (consent.accountId && (!target || target.email.toLowerCase() !== email.toLowerCase()))
+      refuse("Sign in with the Microsoft account you chose in Emc².");
+    const old = existingAccount(email, "microsoft");
+    const refreshToken = tokens.refreshToken || old?.credentials.refreshToken;
+    if (!refreshToken)
+      refuse("Microsoft did not return offline access. Reconnect and grant consent.");
+    const id = old?.id || randomUUID();
+    put("account", id, {
+      ...old,
+      id,
+      email,
+      provider: "microsoft",
+      error: undefined,
+      syncFailure: undefined,
+      syncWarning: undefined,
+      credentials: {
+        refreshToken,
+        accessToken: tokens.accessToken,
+        accessTokenExpiresAt: tokens.expiresAt,
+        tenantId: consent.tenantId,
+      },
+    });
+    void requestSync([id], true);
+    if (process.env.MAIL_DESKTOP_TOKEN) {
+      desktopEvents.emit("oauth", null);
+      res
+        .type("text")
+        .send("Account connected. You can close this tab and return to Emc².");
+    } else res.redirect(`${consent.origin}/?connected=1`);
+  } catch (error) {
+    if (error instanceof AccountConnectionError || error instanceof MicrosoftApiError) safeError = error.message;
+    if (process.env.MAIL_DESKTOP_TOKEN) {
+      const message = safeError;
+      desktopEvents.emit("oauth", message);
+      res
+        .status(400)
+        .type("text")
+        .send(`${message} Return to Emc² to try again.`);
+      return;
+    }
+    res.redirect(`${consent.origin}/?error=${encodeURIComponent(safeError)}`);
   }
 }));
 const imapSchema = z.object({
