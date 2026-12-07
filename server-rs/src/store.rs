@@ -1298,6 +1298,21 @@ impl Store {
         self.read(Some(&mut mailbox), cursor)
     }
 
+    pub fn native_privacy_names(&self, mail: &Value) -> Result<Vec<String>> {
+        let reader = self.reader()?;
+        let db = &reader.db;
+        let accounts = all(&self.cipher, db, "account")?;
+        let words = get(&self.cipher, db, "privacyWords", "words")?.unwrap_or(Value::Null);
+        let mut names = crate::native_reader::PrivacyNames::new(&accounts);
+        let mut statement =
+            db.prepare_cached("SELECT value FROM records WHERE kind = 'mail' ORDER BY id")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            names.learn(&decrypt(&self.cipher, row.get_ref(0)?.as_str()?)?);
+        }
+        Ok(names.scoped(mail, &words))
+    }
+
     fn reader(&self) -> Result<std::sync::MutexGuard<'_, Reader>> {
         self.state
             .lock()
