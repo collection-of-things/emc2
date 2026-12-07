@@ -151,6 +151,46 @@ macro_rules! pattern {
     };
 }
 
+pub fn sort_incoming(mail: &mut Value, rules: &[Value]) {
+    if let Some(rule) = matching_rule(mail, rules, &string(mail, "address").to_lowercase()) {
+        mail["category"] = rule["category"].clone();
+        mail["relevance"] = rule["relevance"].clone();
+        mail["reason"] = rule["instruction"].clone();
+        return;
+    }
+    pattern!(
+        SECURITY_ALERT,
+        r"(?i)verification|security|declined|failed|password|sign.in"
+    );
+    pattern!(
+        ATTENTION,
+        r"(?i)action required|please (review|reply|confirm)|meeting|invitation|itinerary|flight|deadline|invoice|receipt"
+    );
+    pattern!(
+        PROMOTION,
+        r"(?i)unsubscribe|newsletter|sale|discount|promotion|% off"
+    );
+    let input = format!("{} {}", string(mail, "subject"), string(mail, "preview"));
+    let input = wire_json::from_units(wire_json::units(&input).take(4096));
+    let lower = input.to_lowercase();
+    let (category, relevance, reason) = if SECURITY_ALERT.is_match(&input)
+        || lower
+            .split_once("confirm")
+            .is_some_and(|(_, after)| after.contains("code"))
+    {
+        ("important", 3, "Account or security alert")
+    } else if ATTENTION.is_match(&input) {
+        ("important", 3, "May need your attention")
+    } else if PROMOTION.is_match(&input) {
+        ("other", 1, "Newsletter or promotion")
+    } else {
+        ("important", 2, "Potential personal correspondence")
+    };
+    mail["category"] = category.into();
+    mail["relevance"] = relevance.into();
+    mail["reason"] = reason.into();
+}
+
 pattern!(
     PERSONAL,
     r"verification|verify|one[- ]time|\botp\b|passcode|security (alert|code|notice)|new sign[- ]?in|(sign[- ]?in|log[- ]?in) (attempt|alert|code|link|request)|two[- ]factor|\b2fa\b|support (ticket|request|case)|\bticket\s*#|\bcase\s*#|^(re|fwd?):"

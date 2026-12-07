@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Added
 
+- The opt-in Rust mail service can sync IMAP Inbox mail, apply remote mail actions, and send queued mail over TLS SMTP.
 - The opt-in Rust mail service can save and delete local drafts, undo local mail actions, and hold durable outbox entries for review.
 - The opt-in Rust mail service can list and reopen encrypted local drafts without altering them.
 - The opt-in Rust mail service can save Inbox autopilot settings in the existing encrypted profile.

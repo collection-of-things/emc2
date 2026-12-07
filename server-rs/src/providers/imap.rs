@@ -1,0 +1,1112 @@
+use std::{
+    collections::{HashMap, HashSet},
+    fmt, io,
+    pin::Pin,
+    sync::{Arc, OnceLock},
+    task::{Context as TaskContext, Poll, ready},
+    time::Duration,
+};
+
+use anyhow::{Context, Result, ensure};
+use async_imap::{Client, Session, extensions::idle::IdleResponse, types::NameAttribute};
+use imap_proto::{
+    AttributeValue, MailboxDatum, MessageSection, Response, ResponseCode, SectionPath, Status,
+    rfc4315::UidSetMember,
+};
+use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::TcpStream,
+    time::timeout,
+};
+use tokio_rustls::{TlsConnector, client::TlsStream};
+
+use super::{CONNECT, IO, endpoint, mime, string};
+use crate::{mail_actions::RemoteIdentity, store::Store, wire_json};
+
+type Imap<T = TlsStream<TcpStream>> = Session<Bounded<T>>;
+const INBOX: &str = "INBOX";
+const MAX_LINE: usize = 65_536;
+const LIST_BATCH: u32 = 1024;
+
+async fn responses<T: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<T>,
+    command: impl AsRef<str>,
+    mut visit: impl FnMut(&Response<'_>) -> Result<()>,
+) -> Result<()> {
+    let tag = session.run_command(command).await?;
+    while let Some(raw) = session.read_response().await? {
+        match raw.parsed() {
+            Response::Done {
+                tag: other,
+                status,
+                outcome,
+            } if *other == tag => {
+                ensure!(*status == Status::Ok, "IMAP command was not confirmed");
+                if outcome.code.is_some() {
+                    visit(raw.parsed())?;
+                }
+                return Ok(());
+            }
+            Response::Data {
+                status: Status::Bye,
+                ..
+            } => break,
+            response => visit(response)?,
+        }
+    }
+    anyhow::bail!("IMAP command ended without confirmation")
+}
+
+fn listing_change(response: &Response<'_>) -> bool {
+    matches!(
+        response,
+        Response::MailboxData(MailboxDatum::Exists(_))
+            | Response::Expunge(_)
+            | Response::Vanished { .. }
+    )
+}
+
+struct Bounded<T> {
+    stream: T,
+    line: Vec<u8>,
+    literal: usize,
+    response_bytes: usize,
+}
+
+impl<T> fmt::Debug for Bounded<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Bounded IMAP stream")
+    }
+}
+
+impl<T> Bounded<T> {
+    fn new(stream: T) -> Self {
+        Self {
+            stream,
+            line: Vec::new(),
+            literal: 0,
+            response_bytes: 0,
+        }
+    }
+
+    fn check(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        let too_large = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "IMAP response exceeds configured limits",
+            )
+        };
+        while !bytes.is_empty() {
+            if self.literal != 0 {
+                let take = self.literal.min(bytes.len());
+                self.literal -= take;
+                self.response_bytes += take;
+                bytes = &bytes[take..];
+                continue;
+            }
+            let end = bytes.iter().position(|&b| b == b'\n');
+            let take = end.map_or(bytes.len(), |index| index + 1);
+            self.line.extend_from_slice(&bytes[..take]);
+            self.response_bytes += take;
+            if self.line.len() > MAX_LINE || self.response_bytes > mime::RAW_LIMIT + 1 + MAX_LINE {
+                return Err(too_large());
+            }
+            bytes = &bytes[take..];
+            if end.is_some() {
+                if let Some(count) = self.line.strip_suffix(b"}\r\n").and_then(|line| {
+                    let open = line.iter().rposition(|&b| b == b'{')?;
+                    let count = &line[open + 1..];
+                    (!count.is_empty() && count.iter().all(u8::is_ascii_digit)).then_some(count)
+                }) {
+                    let count = std::str::from_utf8(count)
+                        .unwrap()
+                        .parse::<usize>()
+                        .map_err(|_| too_large())?;
+                    if count > mime::RAW_LIMIT + 1
+                        || self.response_bytes + count > mime::RAW_LIMIT + 1 + MAX_LINE
+                    {
+                        return Err(too_large());
+                    }
+                    self.literal = count;
+                } else {
+                    self.response_bytes = 0;
+                }
+                self.line.clear();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Bounded<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        output: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        let before = output.filled().len();
+        ready!(Pin::new(&mut this.stream).poll_read(cx, output))?;
+        Poll::Ready(this.check(&output.filled()[before..]))
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Bounded<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, bytes)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+async fn connect(account: &Value) -> Result<Imap> {
+    timeout(CONNECT, async {
+        static TLS: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
+        let config = TLS
+            .get_or_init(|| {
+                let mut roots = RootCertStore::empty();
+                roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+                if roots.is_empty() {
+                    return None;
+                }
+                #[allow(deprecated)]
+                let config = ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+                Some(Arc::new(config))
+            })
+            .clone()
+            .context("IMAP trust store unavailable")?;
+        let (host, addresses) = endpoint(account, "imapHost", "imapPort", 993).await?;
+        let stream = TcpStream::connect(addresses.as_slice()).await?;
+        let tls = TlsConnector::from(config)
+            .connect(ServerName::try_from(host)?, stream)
+            .await?;
+        let mut client = Client::new(Bounded::new(tls));
+        let greeting = client
+            .read_response()
+            .await?
+            .context("IMAP greeting unavailable")?;
+        ensure!(
+            matches!(
+                greeting.parsed(),
+                Response::Data {
+                    status: Status::Ok,
+                    ..
+                }
+            ),
+            "IMAP greeting rejected"
+        );
+        let credentials = &account["credentials"];
+        let username = credentials["username"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(|_| &credentials["username"])
+            .unwrap_or(&account["email"]);
+        client
+            .login(string(username)?, string(&credentials["password"])?)
+            .await
+            .map_err(|_| anyhow::anyhow!("IMAP login failed"))
+    })
+    .await?
+}
+
+pub async fn sync(store: Arc<Store>, account: &Value) -> Result<()> {
+    let mut session = connect(account).await?;
+    sync_inbox(&mut session, store, account).await
+}
+
+async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    store: Arc<Store>,
+    account: &Value,
+) -> Result<()> {
+    let initial = timeout(IO, inbox_snapshot(session)).await??;
+    let (exists, validity, _) = initial;
+    let cached = Arc::new(
+        tokio::task::spawn_blocking({
+            let store = store.clone();
+            let account = account.clone();
+            move || store.cached_imap(&account)
+        })
+        .await??,
+    );
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for start in (1..=exists).step_by(LIST_BATCH as usize) {
+        let end = start.saturating_add(LIST_BATCH - 1).min(exists);
+        let mut sequences = HashSet::new();
+        timeout(IO, async {
+            responses(
+                session,
+                format!("FETCH {start}:{end} (UID FLAGS RFC822.SIZE)"),
+                |response| {
+                    ensure!(!listing_change(response), "IMAP listing changed");
+                    let Response::Fetch(sequence, fields) = response else {
+                        return Ok(());
+                    };
+                    ensure!(
+                        (start..=end).contains(sequence) && sequences.insert(*sequence),
+                        "IMAP listing changed"
+                    );
+                    let uid = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Uid(uid) if *uid != 0 => Some(*uid),
+                            _ => None,
+                        })
+                        .context("Missing message UID")?;
+                    let size = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Rfc822Size(size) => Some(*size),
+                            _ => None,
+                        })
+                        .context("IMAP message size unavailable")?;
+                    let flags = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Flags(flags) => Some(flags),
+                            _ => None,
+                        })
+                        .context("IMAP message flags unavailable")?;
+                    ensure!(
+                        seen.len() < exists as usize && seen.insert(uid),
+                        "IMAP listing changed"
+                    );
+                    rows.push((
+                        uid,
+                        size,
+                        !flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")),
+                    ));
+                    Ok(())
+                },
+            )
+            .await
+        })
+        .await??;
+    }
+    ensure!(seen.len() == exists as usize, "IMAP listing incomplete");
+    let mut batch = Vec::new();
+    for (uid, size, unread) in rows {
+        let remote = format!("{validity}:{uid}");
+        if cached.contains_key(&remote) {
+            batch.push((remote, unread, None));
+        } else {
+            let oversized = size as usize > mime::RAW_LIMIT;
+            let incoming = timeout(IO, async {
+                message_source(session, uid, oversized, true, |raw| {
+                    if oversized {
+                        mime::parse_headers(account, &remote, raw, unread)
+                    } else {
+                        mime::parse(account, &remote, raw, unread)
+                    }
+                })
+                .await
+            })
+            .await??;
+            batch.push((remote, unread, Some(incoming)));
+        }
+        if batch.len() >= 32
+            || (size as usize <= mime::RAW_LIMIT && batch.last().is_some_and(|row| row.2.is_some()))
+        {
+            save_batch(
+                store.clone(),
+                account.clone(),
+                std::mem::take(&mut batch),
+                cached.clone(),
+            )
+            .await?;
+        }
+    }
+    save_batch(store.clone(), account.clone(), batch, cached.clone()).await?;
+    let latest = timeout(IO, inbox_snapshot(session)).await??;
+    ensure!(latest == initial, "IMAP listing changed");
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || store.finish_imap_sync(&account, validity, &seen, &cached))
+        .await?
+}
+
+async fn inbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+) -> Result<(u32, u32, Option<u32>)> {
+    let (mut exists, mut validity, mut next) = (None, None, None);
+    responses(session, "EXAMINE INBOX", |response| {
+        match response {
+            Response::MailboxData(MailboxDatum::Exists(count)) => {
+                ensure!(exists.replace(*count).is_none(), "IMAP listing changed");
+            }
+            Response::Done { outcome, .. }
+            | Response::Data {
+                status: Status::Ok,
+                outcome,
+            } => {
+                let field = match outcome.code {
+                    Some(ResponseCode::UidValidity(uid)) => Some((&mut validity, uid)),
+                    Some(ResponseCode::UidNext(uid)) => Some((&mut next, uid)),
+                    _ => None,
+                };
+                if let Some((slot, uid)) = field {
+                    ensure!(
+                        uid != 0 && slot.replace(uid).is_none_or(|old| old == uid),
+                        "IMAP listing changed"
+                    );
+                }
+            }
+            Response::Expunge(_) | Response::Vanished { .. } => {
+                anyhow::bail!("IMAP listing changed")
+            }
+            _ => (),
+        }
+        Ok(())
+    })
+    .await?;
+    Ok((
+        exists.context("IMAP message count unavailable")?,
+        validity.context("IMAP UID validity unavailable")?,
+        next,
+    ))
+}
+
+async fn message_source<S: AsyncRead + AsyncWrite + Unpin + Send, T>(
+    session: &mut Imap<S>,
+    uid: u32,
+    header: bool,
+    stable_listing: bool,
+    parse: impl Fn(&[u8]) -> Result<T>,
+) -> Result<T> {
+    let query = if header {
+        "(UID BODY.PEEK[HEADER])".to_owned()
+    } else {
+        format!("(UID BODY.PEEK[]<0.{}>)", mime::RAW_LIMIT + 1)
+    };
+    let mut value = None;
+    responses(session, format!("UID FETCH {uid} {query}"), |response| {
+        ensure!(
+            !stable_listing || !listing_change(response),
+            "IMAP listing changed"
+        );
+        let Response::Fetch(_, fields) = response else {
+            return Ok(());
+        };
+        let Some(data) = fields.iter().find_map(|field| match field {
+            AttributeValue::BodySection {
+                section,
+                index,
+                data: Some(data),
+            } if (header
+                && matches!(section, Some(SectionPath::Full(MessageSection::Header)))
+                && index.is_none())
+                || (!header && section.is_none() && *index == Some(0)) =>
+            {
+                Some(data)
+            }
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        ensure!(
+            value.is_none()
+                && fields
+                    .iter()
+                    .any(|field| matches!(field, AttributeValue::Uid(found) if *found == uid)),
+            "IMAP message identity changed"
+        );
+        value = Some(parse(data)?);
+        Ok(())
+    })
+    .await?;
+    value.context("IMAP message source unavailable")
+}
+
+async fn save_batch(
+    store: Arc<Store>,
+    account: Value,
+    batch: Vec<(String, bool, Option<mime::Incoming>)>,
+    cached: Arc<HashMap<String, String>>,
+) -> Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || store.save_imap_batch(&account, batch, &cached)).await?
+}
+
+pub async fn watch_once(account: &Value, reconcile: impl AsyncFnOnce()) -> Result<()> {
+    let mut session = connect(account).await?;
+    let capabilities = timeout(IO, session.capabilities()).await??;
+    if !capabilities.has_str("IDLE") {
+        reconcile().await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        return Ok(());
+    }
+    timeout(IO, inbox_snapshot(&mut session)).await??;
+    {
+        let mut idle = session.idle();
+        timeout(IO, idle.init()).await??;
+        reconcile().await;
+        idle_loop(idle).await
+    }
+}
+
+async fn idle_loop<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    mut idle: async_imap::extensions::idle::Handle<Bounded<S>>,
+) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        let response = {
+            let (wait, _stop) = idle.wait_with_timeout(Duration::from_secs(300));
+            timeout(
+                deadline.saturating_duration_since(tokio::time::Instant::now()),
+                wait,
+            )
+            .await
+        };
+        match response {
+            Ok(Ok(IdleResponse::NewData(data))) => match data.parsed() {
+                Response::Fetch(_, flags)
+                    if flags
+                        .iter()
+                        .any(|field| matches!(field, AttributeValue::Flags(_))) =>
+                {
+                    break;
+                }
+                response if listing_change(response) => break,
+                Response::Data {
+                    status: Status::Bye,
+                    ..
+                } => anyhow::bail!("IMAP watch disconnected"),
+                _ => (),
+            },
+            Ok(Ok(IdleResponse::Timeout)) | Err(_) => break,
+            _ => anyhow::bail!("IMAP watch ended"),
+        }
+    }
+    let _ = timeout(Duration::from_secs(2), idle.done()).await;
+    Ok(())
+}
+
+async fn list<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+) -> Result<Vec<(String, Vec<NameAttribute<'static>>)>> {
+    let mut result = Vec::new();
+    responses(session, "LIST \"\" \"*\"", |response| {
+        if let Response::MailboxData(MailboxDatum::List(folder)) = response {
+            ensure!(result.len() < 10000, "Too many IMAP folders");
+            result.push((
+                folder.name.to_string(),
+                folder
+                    .name_attributes
+                    .iter()
+                    .cloned()
+                    .map(NameAttribute::into_owned)
+                    .collect(),
+            ));
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(result)
+}
+
+fn role(
+    folders: &[(String, Vec<NameAttribute<'static>>)],
+    flag: NameAttribute<'static>,
+) -> Result<Option<String>> {
+    let mut candidates = folders
+        .iter()
+        .filter(|(_, attributes)| attributes.contains(&flag));
+    let Some((name, attributes)) = candidates.next() else {
+        return Ok(None);
+    };
+    ensure!(
+        candidates.next().is_none()
+            && !name.is_empty()
+            && !name.eq_ignore_ascii_case(INBOX)
+            && selectable(attributes),
+        "Ambiguous or unsafe IMAP folder"
+    );
+    Ok(Some(name.clone()))
+}
+
+fn selectable(attributes: &[NameAttribute<'_>]) -> bool {
+    !attributes.iter().any(|flag| match flag {
+        NameAttribute::NoSelect => true,
+        NameAttribute::Extension(flag) => flag.eq_ignore_ascii_case("\\NonExistent"),
+        _ => false,
+    })
+}
+
+async fn standard_folder(
+    session: &mut Imap,
+    folders: &[(String, Vec<NameAttribute<'static>>)],
+    name: &str,
+) -> Result<String> {
+    if let Some((_, attributes)) = folders.iter().find(|(folder, _)| folder == name) {
+        ensure!(selectable(attributes), "Unsafe IMAP folder");
+        ensure!(
+            !attributes.iter().any(|attribute| matches!(
+                attribute,
+                NameAttribute::All
+                    | NameAttribute::Archive
+                    | NameAttribute::Drafts
+                    | NameAttribute::Junk
+                    | NameAttribute::Sent
+                    | NameAttribute::Trash
+            )),
+            "IMAP folder has a different role"
+        );
+    } else {
+        session.create(name).await?;
+    }
+    Ok(name.into())
+}
+
+pub async fn save_sent(account: &Value, raw: &[u8]) -> Result<()> {
+    let mut session = connect(account).await?;
+    let folders = list(&mut session).await?;
+    let sent = match role(&folders, NameAttribute::Sent)? {
+        Some(folder) => folder,
+        None => standard_folder(&mut session, &folders, "Sent").await?,
+    };
+    session.append(&sent, Some("(\\Seen)"), None, raw).await?;
+    session.logout().await?;
+    Ok(())
+}
+
+fn quote_mailbox(mailbox: &str) -> Result<String> {
+    ensure!(
+        !mailbox.chars().any(char::is_control),
+        "Invalid IMAP mailbox name"
+    );
+    Ok(format!(
+        "\"{}\"",
+        mailbox.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
+fn only_uid(set: &[UidSetMember]) -> Option<u32> {
+    match set {
+        [UidSetMember::Uid(uid)] if *uid != 0 => Some(*uid),
+        [UidSetMember::UidRange(range)] if range.start() == range.end() && *range.start() != 0 => {
+            Some(*range.start())
+        }
+        _ => None,
+    }
+}
+
+async fn move_message<T: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<T>,
+    copy: bool,
+    uid: u32,
+    mailbox: &str,
+) -> Result<Option<(u32, u32)>> {
+    let verb = if copy { "COPY" } else { "MOVE" };
+    let tag = session
+        .run_command(format!("UID {verb} {uid} {}", quote_mailbox(mailbox)?))
+        .await?;
+    let mut destination = None;
+    while let Some(raw) = session.read_response().await? {
+        let (outcome, done) = match raw.parsed() {
+            Response::Done {
+                tag: other,
+                status,
+                outcome,
+            } if *other == tag => {
+                ensure!(
+                    *status == Status::Ok,
+                    "IMAP server did not confirm the move"
+                );
+                (outcome, true)
+            }
+            Response::Data {
+                status: Status::Ok,
+                outcome,
+            } => (outcome, false),
+            Response::Data {
+                status: Status::Bye,
+                ..
+            } => break,
+            _ => continue,
+        };
+        if let Some(ResponseCode::CopyUid(validity, source, target)) = &outcome.code {
+            if *validity != 0 && only_uid(source) == Some(uid) {
+                destination = only_uid(target).map(|id| (*validity, id));
+            }
+        }
+        if done {
+            return Ok(destination);
+        }
+    }
+    anyhow::bail!("IMAP action is unconfirmed")
+}
+
+pub async fn update(account: &Value, mail: &Value, action: &str) -> Result<RemoteIdentity> {
+    let remote = string(&mail["remoteId"])?;
+    let archived = mail["archived"] == true;
+    ensure!(
+        mail["direction"] != "sent"
+            && !remote.starts_with("sent:")
+            && (archived || mail.get("mailbox").is_none()),
+        "Cannot change Sent mail"
+    );
+    let (path, validity, uid) = if archived {
+        let binding = &mail["mailbox"];
+        (
+            string(&binding["path"])?,
+            string(&binding["uidValidity"])?.parse::<u32>()?,
+            u32::try_from(binding["uid"].as_u64().context("Missing archive UID")?)?,
+        )
+    } else {
+        let (validity, uid) = remote.split_once(':').context("Invalid IMAP UID")?;
+        (INBOX.into(), validity.parse::<u32>()?, uid.parse::<u32>()?)
+    };
+    ensure!(
+        validity != 0 && uid != 0 && (!archived || !path.eq_ignore_ascii_case(INBOX)),
+        "Invalid IMAP identity"
+    );
+    let mut session = connect(account).await?;
+    let capabilities = session.capabilities().await?;
+    let can_move = capabilities.has_str("MOVE")
+        || (capabilities.has_str("IMAP4REV2") && !capabilities.has_str("IMAP4REV1"));
+    select_writable(&mut session, &path, validity).await?;
+    if archived || (action == "trash" && mail.get("messageId").is_some()) {
+        let expected = string(&mail["messageId"])?;
+        ensure!(
+            expected.len() <= 998
+                && !expected
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control()),
+            "Invalid Message-ID"
+        );
+        message_source(&mut session, uid, true, false, |raw| {
+            let parsed = mail_parser::MessageParser::default()
+                .parse_headers(raw)
+                .context("Invalid IMAP header")?;
+            let id = parsed.message_id().context("IMAP Message-ID unavailable")?;
+            ensure!(
+                id == expected || format!("<{id}>") == expected,
+                "IMAP message identity changed"
+            );
+            Ok(())
+        })
+        .await?;
+    }
+    apply_selected(
+        &mut session,
+        account,
+        &path,
+        archived,
+        uid,
+        action,
+        &capabilities,
+        can_move,
+    )
+    .await
+}
+
+async fn select_writable<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    path: &str,
+    validity: u32,
+) -> Result<()> {
+    let mut selected_validity = None;
+    responses(
+        session,
+        format!("SELECT {}", quote_mailbox(path)?),
+        |response| {
+            match response {
+                Response::Done { outcome, .. }
+                | Response::Data {
+                    status: Status::Ok,
+                    outcome,
+                } => match outcome.code {
+                    Some(ResponseCode::UidValidity(uid)) => {
+                        ensure!(
+                            selected_validity.is_none_or(|previous| previous == uid),
+                            "Conflicting IMAP UID validity"
+                        );
+                        selected_validity = Some(uid);
+                    }
+                    Some(ResponseCode::ReadOnly) => anyhow::bail!("IMAP mailbox is read-only"),
+                    _ => (),
+                },
+                _ => (),
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    ensure!(
+        selected_validity == Some(validity),
+        "IMAP UID validity changed"
+    );
+    Ok(())
+}
+
+async fn apply_selected(
+    session: &mut Imap,
+    account: &Value,
+    path: &str,
+    archived: bool,
+    uid: u32,
+    action: &str,
+    capabilities: &async_imap::types::Capabilities,
+    can_move: bool,
+) -> Result<RemoteIdentity> {
+    let gmail = account["provider"] == "gmail-imap";
+    let archive_role = if gmail {
+        NameAttribute::All
+    } else {
+        NameAttribute::Archive
+    };
+    let folders = if archived || matches!(action, "archive" | "inbox" | "trash") {
+        list(session).await?
+    } else {
+        Vec::new()
+    };
+    if archived {
+        ensure!(
+            role(&folders, archive_role.clone())?.as_deref() == Some(path),
+            "Archive folder changed"
+        );
+    }
+    let mut identity = RemoteIdentity::default();
+    match action {
+        "read" | "unread" => {
+            let operation = if action == "read" { '+' } else { '-' };
+            responses(
+                session,
+                format!("UID STORE {uid} {operation}FLAGS.SILENT (\\Seen)"),
+                |_| Ok(()),
+            )
+            .await?;
+        }
+        "archive" | "inbox" | "trash" => {
+            let copy = action == "inbox" && gmail;
+            ensure!(copy || can_move, "IMAP MOVE unavailable");
+            let target = match action {
+                "trash" => {
+                    role(&folders, NameAttribute::Trash)?.context("Trash folder unavailable")?
+                }
+                "inbox" => {
+                    ensure!(
+                        archived
+                            && (gmail || capabilities.has_str("MOVE"))
+                            && capabilities.has_str("UIDPLUS"),
+                        "Confirmed destination UID unavailable"
+                    );
+                    INBOX.to_owned()
+                }
+                _ => {
+                    ensure!(!archived, "Already archived");
+                    match role(&folders, archive_role)? {
+                        Some(folder) => folder,
+                        None if !gmail => standard_folder(session, &folders, "Archive").await?,
+                        _ => anyhow::bail!("Archive folder unavailable"),
+                    }
+                }
+            };
+            ensure!(path != target, "Unsafe IMAP move target");
+            let destination = move_message(session, copy, uid, &target).await?;
+            if action == "inbox" {
+                let (validity, uid) =
+                    destination.context("IMAP move completed without new identifiers")?;
+                identity.remote_id = Some(format!("{validity}:{uid}").into());
+            } else if action == "archive" {
+                if let Some((validity, uid)) = destination {
+                    identity.mailbox = Some(
+                        json!({"path":wire_json::literal(&target),"uidValidity":validity.to_string(),"uid":uid}),
+                    );
+                }
+            }
+        }
+        _ => anyhow::bail!("Unsupported IMAP action"),
+    }
+    Ok(identity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
+
+    async fn scripted(script: Vec<(&'static str, String)>) -> Imap<DuplexStream> {
+        let (client, peer) = duplex(4096);
+        tokio::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            for (expected, reply) in script {
+                let mut line = String::new();
+                peer.read_line(&mut line).await.unwrap();
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                assert_eq!(command, expected);
+                peer.write_all(reply.replace("$TAG", tag).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        Client::new(Bounded::new(client))
+            .login("synthetic-user", "synthetic-password")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn watch_ignores_unrelated_responses_and_reconciles_inbox_flags() {
+        let (client, peer) = duplex(4096);
+        let peer = tokio::spawn(async move {
+            let mut peer = BufReader::new(peer);
+            let mut line = String::new();
+            for (expected, reply) in [
+                ("LOGIN \"synthetic\" \"synthetic\"", "$TAG OK logged in\r\n"),
+                (
+                    "IDLE",
+                    "+ idling\r\n* 1 RECENT\r\n* 1 FETCH (UID 7 FLAGS (\\Seen))\r\n",
+                ),
+            ] {
+                line.clear();
+                peer.read_line(&mut line).await.unwrap();
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                assert_eq!(command, expected);
+                peer.write_all(reply.replace("$TAG", tag).as_bytes())
+                    .await
+                    .unwrap();
+                if expected == "IDLE" {
+                    let tag = tag.to_owned();
+                    line.clear();
+                    peer.read_line(&mut line).await.unwrap();
+                    assert_eq!(line, "DONE\r\n");
+                    peer.write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let session = Client::new(Bounded::new(client))
+            .login("synthetic", "synthetic")
+            .await
+            .unwrap();
+        let mut idle = session.idle();
+        idle.init().await.unwrap();
+        timeout(Duration::from_secs(1), idle_loop(idle))
+            .await
+            .unwrap()
+            .unwrap();
+        peer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sync_imports_mime_and_reconciles_flags_and_missing_messages() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"imap","email":"reader@example.test"});
+        let store = Arc::new(Store::synthetic_provider_store(profile.path(), &account));
+        let snapshot = "* 1 EXISTS\r\n* OK [UIDVALIDITY 2] current\r\n* OK [UIDNEXT 8] next\r\n$TAG OK examine\r\n";
+        let raw = "From: Sender <sender@example.test>\r\nTo: reader@example.test\r\nSubject: Synthetic invoice\r\nMessage-ID: <id@example.test>\r\n\r\nSynthetic body\r\n";
+        for (first, expected_unread) in [(true, true), (false, false)] {
+            let mut script = vec![
+                (
+                    "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                    "$TAG OK login\r\n".into(),
+                ),
+                ("EXAMINE INBOX", snapshot.into()),
+                (
+                    "FETCH 1:1 (UID FLAGS RFC822.SIZE)",
+                    format!(
+                        "* 1 FETCH (UID 7 FLAGS ({}) RFC822.SIZE {})\r\n$TAG OK listing\r\n",
+                        if first { "" } else { "\\Seen" },
+                        raw.len()
+                    ),
+                ),
+            ];
+            if first {
+                script.push((
+                    "UID FETCH 7 (UID BODY.PEEK[]<0.8388609>)",
+                    format!(
+                        "* 1 FETCH (UID 7 BODY[]<0> {{{}}}\r\n{raw})\r\n$TAG OK source\r\n",
+                        raw.len()
+                    ),
+                ));
+            }
+            script.push(("EXAMINE INBOX", snapshot.into()));
+            script.push(("LOGOUT", "* BYE closing\r\n$TAG OK logout\r\n".into()));
+            sync_inbox(&mut scripted(script).await, store.clone(), &account)
+                .await
+                .unwrap();
+            let state = store.mail_state(None).unwrap();
+            let messages: Value = serde_json::from_str(&state.messages.unwrap()).unwrap();
+            assert_eq!(messages[0]["id"], "synthetic:2:7");
+            assert_eq!(messages[0]["subject"], "Synthetic invoice");
+            assert_eq!(messages[0]["unread"], expected_unread);
+            assert_eq!(messages[0]["archived"], false);
+        }
+        let empty = snapshot.replacen("* 1 EXISTS", "* 0 EXISTS", 1);
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            ("EXAMINE INBOX", empty.clone()),
+            ("EXAMINE INBOX", empty),
+            ("LOGOUT", "* BYE closing\r\n$TAG OK logout\r\n".into()),
+        ])
+        .await;
+        sync_inbox(&mut session, store.clone(), &account)
+            .await
+            .unwrap();
+        let messages: Value =
+            serde_json::from_str(&store.mail_state(None).unwrap().messages.unwrap()).unwrap();
+        assert_eq!(messages[0]["archived"], true);
+    }
+
+    #[tokio::test]
+    async fn list_rejects_folders_from_an_unconfirmed_listing() {
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "LIST \"\" \"*\"",
+                "* LIST (\\Trash) \"/\" \"Trash\"\r\n$TAG NO list failed\r\n".into(),
+            ),
+        ])
+        .await;
+        assert!(list(&mut session).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn snapshots_and_writable_selections_require_confirmed_identity() {
+        let mut session = scripted(vec![
+            ("LOGIN \"synthetic-user\" \"synthetic-password\"", "$TAG OK login\r\n".into()),
+            ("EXAMINE INBOX", "* 0 EXISTS\r\n* OK [UIDVALIDITY 20] valid\r\n* OK [UIDNEXT 12] next\r\n$TAG OK [READ-ONLY] examine\r\n".into()),
+            ("EXAMINE INBOX", "* OK [UIDVALIDITY 20] valid\r\n$TAG OK examine\r\n".into()),
+            ("SELECT \"Archive\"", "* OK [UIDVALIDITY 20] valid\r\n$TAG OK [READ-ONLY] select\r\n".into()),
+        ]).await;
+        assert_eq!(
+            inbox_snapshot(&mut session).await.unwrap(),
+            (0, 20, Some(12))
+        );
+        assert!(inbox_snapshot(&mut session).await.is_err());
+        assert!(select_writable(&mut session, "Archive", 20).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn fetch_and_move_require_matching_uid_and_tagged_success() {
+        let header = "Message-ID: <synthetic@example.test>\r\n\r\n";
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "UID FETCH 7 (UID BODY.PEEK[HEADER])",
+                format!(
+                    "* 1 FETCH (UID 8 BODY[HEADER] {{{}}}\r\n{header})\r\n$TAG OK fetch\r\n",
+                    header.len()
+                ),
+            ),
+        ])
+        .await;
+        assert!(
+            message_source(&mut session, 7, true, false, |_| Ok(()))
+                .await
+                .is_err()
+        );
+
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "UID FETCH 7 (UID BODY.PEEK[]<0.8388609>)",
+                format!(
+                    "* 1 FETCH (UID 7 BODY[]<0> {{{}}}\r\n{header})\r\n$TAG OK fetch\r\n",
+                    header.len()
+                ),
+            ),
+        ])
+        .await;
+        assert_eq!(
+            message_source(&mut session, 7, false, true, |data| Ok(data.to_vec()))
+                .await
+                .unwrap(),
+            header.as_bytes()
+        );
+
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "UID MOVE 7 \"Archive\"",
+                "* OK [COPYUID 20 7 12] moved\r\n$TAG OK move\r\n".into(),
+            ),
+            (
+                "UID COPY 12 \"INBOX\"",
+                "$TAG OK [COPYUID 3 13 9] copy\r\n".into(),
+            ),
+            (
+                "UID MOVE 12 \"Trash\"",
+                "* OK [COPYUID 21 12 2] moving\r\n$TAG NO move failed\r\n".into(),
+            ),
+        ])
+        .await;
+        assert_eq!(
+            move_message(&mut session, false, 7, "Archive")
+                .await
+                .unwrap(),
+            Some((20, 12))
+        );
+        assert_eq!(
+            move_message(&mut session, true, 12, INBOX).await.unwrap(),
+            None
+        );
+        assert!(
+            move_message(&mut session, false, 12, "Trash")
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_unselectable_roles_and_bounds_literals() {
+        use NameAttribute::{Archive, Extension, NoSelect};
+        for folders in [
+            vec![
+                ("First".into(), vec![Archive]),
+                ("Second".into(), vec![Archive]),
+            ],
+            vec![("First".into(), vec![Archive, NoSelect])],
+            vec![(
+                "First".into(),
+                vec![Archive, Extension("\\NonExistent".into())],
+            )],
+            vec![("inbox".into(), vec![Archive])],
+        ] {
+            assert!(role(&folders, Archive).is_err());
+        }
+        let mut bounded = Bounded::new(());
+        assert!(bounded.check(&vec![b'x'; MAX_LINE + 1]).is_err());
+        assert!(
+            Bounded::new(())
+                .check(format!("* 1 FETCH (BODY[] {{{}}}\r\n", mime::RAW_LIMIT + 2).as_bytes())
+                .is_err()
+        );
+    }
+}

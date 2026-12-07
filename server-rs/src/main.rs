@@ -5,6 +5,7 @@ mod http;
 mod mail_actions;
 mod mail_summary;
 mod outbox;
+mod providers;
 mod routes;
 mod store;
 mod wire_json;

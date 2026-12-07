@@ -5,11 +5,13 @@ use crate::http::handlers::{bootstrap, csrf, mail_body, mail_state};
 use crate::http::settings::{get_inbox_autopilot, put_inbox_autopilot};
 use crate::mail_actions;
 use crate::outbox;
+use crate::providers;
 
 pub fn api(route: &mut Router) {
     route.get("/api/csrf", csrf);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
+    route.post("/api/sync", providers::sync);
     route.get("/api/messages/{id}/body", mail_body);
     route.patch("/api/messages/{id}", mail_actions::apply);
     route.post("/api/messages/{id}/undo", mail_actions::undo);

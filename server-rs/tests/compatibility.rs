@@ -403,6 +403,45 @@ fn draft_reads_match_node_without_returning_other_accounts() {
 }
 
 #[test]
+fn empty_sync_matches_node_and_persists_the_sync_time() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (status, _, _) = service.request_path("POST", "/api/sync", &headers);
+        assert_eq!(status, 403);
+        let (status, _, body) = service.request_path("GET", "/api/csrf", &headers);
+        assert_eq!(status, 200);
+        let csrf: Value = serde_json::from_str(&body).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let (status, _, body) = service.request_path("POST", "/api/sync", &headers);
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            serde_json::json!({"errors":[]})
+        );
+        drop(service);
+        let restarted = Service::start(&mut command);
+        let (status, _, body) = restarted.request("GET", &headers[..2]);
+        assert_eq!(status, 200);
+        assert!(
+            serde_json::from_str::<Value>(&body).unwrap()["lastSync"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+    }
+}
+
+#[test]
 fn outbox_drain_holds_pending_and_blocks_new_writes_until_resumed() {
     let fixture = Fixture::new("draft-mutations");
     let service = Service::start(&mut fixture.command(RUST));

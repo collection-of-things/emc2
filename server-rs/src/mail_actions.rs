@@ -108,13 +108,13 @@ async fn remote(
     let Some(provider) = &dispatch.remote_provider else {
         return respond(Ok(Some(Ok(Outcome::Unavailable))));
     };
-    let identity = match provider(account, mail.clone(), action).await {
+    let identity = match provider(account.clone(), mail.clone(), action).await {
         Ok(identity) => identity,
         Err(message) => return error(StatusCode::BAD_REQUEST, &message),
     };
     respond(
         tokio::task::spawn_blocking(move || {
-            Some(store.save_remote_action(&id, action, &mail, identity))
+            Some(store.save_remote_action(&id, action, &account, &mail, identity))
         })
         .await,
     )
