@@ -7,7 +7,7 @@ const explanations: Record<UpdateReason, string> = {
   platform: "Automatic updates are unavailable for this system or app architecture.",
   appimage: "Automatic installation requires running the installed Linux AppImage.",
   metadata: "This release has no compatible updater metadata. Automatic installation is unavailable.",
-  candidate: "The release files do not match a stable version for this app and architecture. Automatic installation is unavailable.",
+  candidate: "The release files do not match the selected update channel, app version or architecture. Automatic installation is unavailable.",
   network: "The update check failed. Check your connection, then try again.",
   download: "The update download failed. Check for updates to try again.",
   verification: "The downloaded update could not be verified. It was not handed to the installer.",
@@ -64,7 +64,7 @@ export function UpdateNotice({ bridge, onInstalling }: { bridge?: UpdateBridge; 
   const busy = pending || ["checking", "downloading", "installing"].includes(state.phase);
   const installer = state.method === "mac-installer";
   const text = state.phase === "checking" ? "Checking for updates…"
-    : state.phase === "current" ? "You have the latest stable version."
+    : state.phase === "current" ? state.channel === "nightly" ? "No newer nightly is available." : "No newer stable version is available."
     : state.phase === "available" ? `Emc² ${state.version} is available.`
     : state.phase === "downloading" ? `Downloading Emc² ${state.version}…`
     : state.phase === "installing" ? "Finishing mail work before installation…"

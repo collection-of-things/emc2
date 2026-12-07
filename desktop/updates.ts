@@ -10,8 +10,8 @@ import type { BaseUpdater, UpdateInfo, CancellationToken as UpdaterCancellation 
 import type { DownloadExecutorTask } from "electron-updater/out/AppUpdater.js";
 import type { DownloadedUpdateHelper } from "electron-updater/out/DownloadedUpdateHelper.js";
 import { parseUpdateInfo } from "electron-updater/out/providers/Provider.js";
-import type { UpdateCommand, UpdateReason, UpdateState } from "../shared/updates.js";
-import { isHigherStableVersion, versionParts } from "../shared/updates.js";
+import type { UpdateChannel, UpdateCommand, UpdateReason, UpdateState } from "../shared/updates.js";
+import { isHigherNightlyVersion, isHigherStableVersion, updateReleaseVersion, versionParts } from "../shared/updates.js";
 export { isHigherStableVersion } from "../shared/updates.js";
 import { MacInstallerFailure, MacInstallerUpdate, macInstallerCandidate, macReleaseApi, type MacInstallerInstallation, type MacInstallerCandidate } from "./mac-installer-update.js";
 import { trustedWindowSender } from "./navigation.js";
@@ -29,6 +29,8 @@ const maxInstallerSize = 1024 * 1024 * 1024;
 const metadataTimeout = 15000;
 const downloadTimeout = 10 * 60000;
 const drainTimeout = 30000;
+const nightlyPageSize = 20;
+const nightlyMaxPages = 5;
 
 type Target = { platform: string; arch: string; version: string; packaged: boolean; appImage?: string };
 type Asset = { name: string; size: number; browser_download_url: string };
@@ -45,15 +47,14 @@ export function unsupportedReason(target: Target): UpdateReason | undefined {
   if (target.platform === "linux" && (!target.appImage || !path.isAbsolute(target.appImage))) return "appimage";
 }
 
-export function releaseAssets(value: unknown, target: Target, roots = releaseSources.map((source) => source.root)) {
+export function releaseAssets(value: unknown, target: Target, roots = releaseSources.map((source) => source.root), channel: UpdateChannel = "stable") {
   if (!value || typeof value !== "object") return fail("candidate");
   const release = value as { draft?: unknown; prerelease?: unknown; tag_name?: unknown; assets?: unknown };
-  if (release.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string" ||
-      !/^v\d+\.\d+\.\d+$/.test(release.tag_name) || !versionParts(release.tag_name.slice(1), true) ||
+  const version = updateReleaseVersion(release.tag_name, release.prerelease, channel);
+  if (release.draft !== false || !version ||
       !Array.isArray(release.assets) || release.assets.length > 100) return fail("candidate");
-  const version = release.tag_name.slice(1);
   if (!versionParts(target.version, false)) return fail("candidate");
-  if (!isHigherStableVersion(version, target.version)) return null;
+  if (!(channel === "nightly" ? isHigherNightlyVersion : isHigherStableVersion)(version, target.version)) return null;
   const assets = release.assets as Asset[];
   const first = assets[0]?.browser_download_url;
   const downloadRoot = roots.find((root) => typeof first === "string" && first.startsWith(root));
@@ -117,6 +118,21 @@ async function readMetadata(url: string, limit: number) {
     } finally { await reader.cancel(); }
     return Buffer.concat(chunks).toString("utf8");
   } finally { clearTimeout(timer); }
+}
+
+async function readNightlyRelease(read: typeof readMetadata) {
+  const api = `https://api.github.com/repos/${releaseSources[0].repository}/releases`;
+  for (let page = 1; page <= nightlyMaxPages; page++) {
+    const releases: unknown = JSON.parse(await read(`${api}?per_page=${nightlyPageSize}&page=${page}`, 2 * 1024 * 1024));
+    if (!Array.isArray(releases) || releases.length > nightlyPageSize) return fail("candidate");
+    let latest: { value: unknown; version: string } | undefined;
+    for (const release of releases) {
+      if (release?.draft !== false) continue;
+      const version = updateReleaseVersion(release.tag_name, release.prerelease, "nightly");
+      if (version && (!latest || isHigherNightlyVersion(version, latest.version))) latest = { value: release, version };
+    }
+    if (latest || releases.length < nightlyPageSize) return latest?.value;
+  }
 }
 
 export async function verifyInstaller(file: string, candidate: Candidate, cancellation?: UpdaterCancellation): Promise<void> {
@@ -312,6 +328,7 @@ export async function createUpdater(candidate: Candidate, target: Target): Promi
 
 type Dependencies = {
   target: Target;
+  channel?: { initial: UpdateChannel; save: (channel: UpdateChannel) => void };
   mac?: MacInstallerInstallation;
   installer?: (candidate: MacInstallerCandidate, installation: MacInstallerInstallation) => MacInstallerUpdate;
   publish: (state: UpdateState) => void;
@@ -329,6 +346,7 @@ type Dependencies = {
 
 export class Updates {
   private state: UpdateState;
+  private channel: UpdateChannel;
   private macInstaller?: MacInstallerUpdate;
   private running = false;
   private candidate?: Candidate;
@@ -339,13 +357,21 @@ export class Updates {
   private downloadInvalid = false;
   private cancel?: UpdaterCancellation;
   constructor(private deps: Dependencies) {
+    this.channel = deps.channel?.initial ?? "stable";
     const reason = unsupportedReason(deps.target);
     this.state = reason ? { phase: "unsupported", reason } : { phase: "idle" };
   }
-  snapshot() { return { ...this.state }; }
+  snapshot() { return this.deps.channel ? { ...this.state, channel: this.channel } : { ...this.state }; }
   private set(state: UpdateState) { if (!this.stopped) { this.state = this.deps.target.platform === "darwin" ? { ...state, method: "mac-installer" } : state; this.deps.publish(this.snapshot()); } }
   stop() { this.stopped = true; this.cancel?.cancel(); this.macInstaller?.stop(); }
   async dispose() { this.stop(); await this.macInstaller?.dispose(); }
+  async setChannel(channel: UpdateChannel) {
+    if (!this.deps.channel || this.running || this.stopped || this.state.phase === "unsupported" || channel === this.channel)
+      return this.snapshot();
+    this.deps.channel.save(channel);
+    this.channel = channel;
+    return this.command("check");
+  }
   async command(command: UpdateCommand) {
     if (this.running || this.stopped || this.state.phase === "unsupported") return this.snapshot();
     this.running = true;
@@ -364,10 +390,12 @@ export class Updates {
     this.candidate = undefined; this.updater = undefined; this.downloaded = undefined;
     this.set({ phase: "checking" });
     const read = this.deps.read || readMetadata;
+    const nightly = this.channel === "nightly" ? await readNightlyRelease(read) : undefined;
+    if (this.channel === "nightly" && !nightly) { this.set({ phase: "current" }); return; }
     if (this.deps.target.platform === "darwin") {
       let candidate: MacInstallerCandidate | null;
       try {
-        candidate = await macInstallerCandidate(JSON.parse(await read(macReleaseApi, 2 * 1024 * 1024)), this.deps.target, read);
+        candidate = await macInstallerCandidate(nightly ?? JSON.parse(await read(macReleaseApi, 2 * 1024 * 1024)), this.deps.target, read, this.channel);
       } catch (error) {
         if (error instanceof MacInstallerFailure || error instanceof SyntaxError) return fail("candidate");
         throw error;
@@ -379,13 +407,14 @@ export class Updates {
       return;
     }
     let candidate: Candidate | undefined;
-    for (const [index, source] of releaseSources.entries()) {
+    const sources = this.channel === "nightly" ? releaseSources.slice(0, 1) : releaseSources;
+    for (const [index, source] of sources.entries()) {
       try {
-        const release = releaseAssets(JSON.parse(await read(source.latest, 2 * 1024 * 1024)), this.deps.target, [source.root]);
+        const release = releaseAssets(nightly ?? JSON.parse(await read(source.latest, 2 * 1024 * 1024)), this.deps.target, [source.root], this.channel);
         if (release) candidate = validateCandidate(release, await read(release.manifest.browser_download_url, 65536));
       } catch (error) {
         // A missing or unusable release in the canonical repository falls back to the legacy one.
-        if (index === releaseSources.length - 1) throw error;
+        if (index === sources.length - 1) throw error;
       }
       if (candidate) break;
     }
@@ -480,13 +509,15 @@ export class Updates {
 export function registerUpdateIpc(ipc: {
   handle: (channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => unknown) => void;
 }, contents: () => { mainFrame: unknown; getURL: () => string } | undefined, origin: string, updates: Updates) {
-  for (const channel of ["update-state", "update-command"]) {
+  for (const channel of ["update-state", "update-command", "update-channel"]) {
     ipc.handle(channel, (event, ...args) => {
       const sender = contents();
       if (!sender || !trustedWindowSender(event, sender, origin) ||
-          (channel === "update-state" ? args.length !== 0 : args.length !== 1 || !["check", "download", "install"].includes(args[0] as string)))
+          (channel === "update-state" ? args.length !== 0 : args.length !== 1 || !(channel === "update-channel" ?
+            ["stable", "nightly"] : ["check", "download", "install"]).includes(args[0] as string)))
         throw new Error("Update request rejected.");
-      return channel === "update-state" ? updates.snapshot() : updates.command(args[0] as UpdateCommand);
+      return channel === "update-state" ? updates.snapshot() : channel === "update-channel"
+        ? updates.setChannel(args[0] as UpdateChannel) : updates.command(args[0] as UpdateCommand);
     });
   }
 }

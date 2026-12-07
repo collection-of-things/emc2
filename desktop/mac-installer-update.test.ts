@@ -46,6 +46,19 @@ test("candidate preflight rejects malformed, foreign, missing and ambiguous rele
     await assert.rejects(macInstallerCandidate(release(), value, async () => sums));
 });
 
+test("macOS nightly selection preserves the architecture and checksum requirements", async () => {
+  const version = "0.2.8-nightly.20261204.7";
+  const filename = name.replace("0.2.8", version);
+  const nightly = { ...release(), prerelease: true, tag_name: `v${version}`, assets: release().assets.map(item => ({
+    ...item, name: item.name.replace("0.2.8", version), browser_download_url: item.browser_download_url.replaceAll("0.2.8", version),
+  })) };
+  const read = async () => sums.replaceAll("0.2.8", version);
+  await assert.rejects(macInstallerCandidate(nightly, target, read));
+  const selected = await macInstallerCandidate(nightly, target, read, "nightly");
+  assert.deepEqual([selected?.version, selected?.asset.name, selected?.sha256], [version, filename, sha256]);
+  await assert.rejects(macInstallerCandidate(nightly, target, async () => sums, "nightly"));
+});
+
 test("DMG byte verification rejects tampering, truncation, symlinks and cancellation", async () => {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "emc2-dmg-")));
   const file = path.join(dir, name);

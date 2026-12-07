@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { version } from "../../package.json";
-import type { UpdateState } from "../../shared/updates";
+import type { UpdateChannel, UpdateState } from "../../shared/updates";
 
 const validBuild = (value: string | null | undefined) => value && /^[a-f0-9]{64}$/.test(value) ? value : undefined;
 
@@ -13,14 +13,14 @@ export function AboutVersion() {
   const active = useRef(false);
   const locked = useRef(false);
   const revision = useRef(0);
-  const check = async () => {
+  const check = async (channel?: UpdateChannel) => {
     if (locked.current) return;
     locked.current = true;
     setPending(true);
     const request = ++revision.current;
     try {
       let next: UpdateState;
-      if (bridge) next = await bridge.command("check");
+      if (bridge) next = channel && bridge.setChannel ? await bridge.setChannel(channel) : await bridge.command("check");
       else if (window.desktop || !build) next = { phase: "unavailable" };
       else {
         const response = await fetch("/auth/session", { cache: "no-store", signal: AbortSignal.timeout(5000) });
@@ -34,7 +34,7 @@ export function AboutVersion() {
       }
       if (active.current && request === revision.current) setState(next);
     } catch {
-      if (active.current && request === revision.current) setState({ phase: "error" });
+      if (active.current && request === revision.current) setState(previous => ({ phase: "error", channel: previous.channel }));
     } finally {
       locked.current = false;
       if (active.current) setPending(false);
@@ -56,7 +56,8 @@ export function AboutVersion() {
   }, [bridge]);
   const busy = pending || ["checking", "downloading", "installing"].includes(state.phase);
   const text = pending || state.phase === "checking" ? "Checking for updates…"
-    : state.phase === "current" ? desktop ? "You have the latest stable version." : "Latest version on this host."
+    : state.phase === "current" ? !desktop ? "Latest version on this host."
+      : state.channel === "nightly" ? "No newer nightly is available." : "No newer stable version is available."
     : ["available", "downloading", "ready", "installing"].includes(state.phase) ? desktop
       ? state.phase === "downloading" ? "Downloading update…" : state.phase === "installing" ? "Installing update…"
         : `Update ${state.version || ""} available. Use App update after closing Settings.`
@@ -70,5 +71,10 @@ export function AboutVersion() {
       <p role="status">{text}</p>
       <button type="button" className="button" disabled={busy || state.phase === "unsupported" || (desktop && !bridge) || (!desktop && !build)} onClick={() => void check()}>Check for updates</button>
     </dd></div>
+    {bridge?.setChannel && state.channel && state.phase !== "unsupported" && <div><dt>Update channel</dt><dd>
+      <label><input type="checkbox" checked={state.channel === "nightly"} disabled={busy}
+        onChange={event => void check(event.target.checked ? "nightly" : "stable")} /> Receive nightly updates</label>
+      <p className="note">Nightlies can be less reliable and use the same local data. Back up first. Switching back to stable does not downgrade the app.</p>
+    </dd></div>}
   </>;
 }
