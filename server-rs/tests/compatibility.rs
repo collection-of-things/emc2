@@ -131,6 +131,16 @@ impl Service {
         path: &str,
         headers: &[(&str, &str)],
     ) -> (u16, String, String) {
+        self.request_body(method, path, headers, None)
+    }
+
+    fn request_body(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> (u16, String, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -139,7 +149,16 @@ impl Service {
         for (name, value) in headers {
             write!(stream, "{name}: {value}\r\n").unwrap();
         }
-        write!(stream, "\r\n").unwrap();
+        if let Some(body) = body {
+            write!(
+                stream,
+                "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        } else {
+            write!(stream, "\r\n").unwrap();
+        }
         let mut response = Vec::new();
         stream.read_to_end(&mut response).unwrap();
         let split = response
@@ -325,6 +344,77 @@ fn unavailable_or_wrong_keys_do_not_create_storage() {
         .unwrap();
     assert!(!missing_store.status.success());
     assert!(!missing.exists());
+}
+
+#[test]
+fn inbox_autopilot_writes_match_node_and_survive_restart() {
+    let fixture = Fixture::new("empty");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let path = "/api/inbox-autopilot";
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    let get = |service: &Service| {
+        let (status, response_headers, body) = service.request_path("GET", path, &headers);
+        assert_eq!(status, 200, "{body}");
+        assert!(response_headers.contains("cache-control: no-store"));
+        body
+    };
+    let csrf = |service: &Service| {
+        let (_, _, body) = service.request_path("GET", "/api/csrf", &headers);
+        serde_json::from_str::<Value>(&body).unwrap()["csrf"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let put = |service: &Service, token: &str, json: &str| {
+        let mut auth = headers.to_vec();
+        auth.push(("X-CSRF-Token", token));
+        let (status, _, body) = service.request_body("PUT", path, &auth, Some(json));
+        (status, body)
+    };
+    let state = |service: &Service| {
+        let (_, _, body) = service.request_path("GET", "/api/state", &headers);
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let initial = get(&node);
+    assert_eq!(get(&rust), initial);
+    let rust_csrf = csrf(&rust);
+    let node_csrf = csrf(&node);
+    for invalid in [
+        "{}",
+        r#"{"enabled":true,"tabs":[]}"#,
+        r#"{"enabled":true,"tabs":["primary"]}"#,
+        r#"{"enabled":false,"tabs":["social","social"]}"#,
+        r#"{"enabled":false,"tabs":["social"],"extra":1}"#,
+    ] {
+        let expected = put(&node, &node_csrf, invalid);
+        assert_eq!(expected.0, 400);
+        assert_eq!(put(&rust, &rust_csrf, invalid), expected);
+    }
+    let updated = r#"{"enabled":true,"tabs":["transactions","updates"]}"#;
+    let (status, _, _) = rust.request_body("PUT", path, &headers, Some(updated));
+    assert_eq!(status, 403);
+    assert_eq!(get(&rust), initial);
+    let before = state(&rust);
+    assert_eq!(put(&rust, &rust_csrf, updated), (200, updated.into()));
+    let after = state(&rust);
+    assert_eq!(after["draftToken"], before["draftToken"]);
+    assert_eq!(after["mailCursor"], before["mailCursor"]);
+    assert_eq!(
+        after["inboxAutopilot"],
+        serde_json::from_str::<Value>(updated).unwrap()
+    );
+    drop(rust);
+    drop(node);
+    let node = Service::start(&mut fixture.node("serve"));
+    let rust = Service::start(&mut fixture.command(RUST));
+    assert_eq!(get(&node), updated);
+    assert_eq!(get(&rust), updated);
+    assert_eq!(put(&node, &csrf(&node), &initial), (200, initial.clone()));
+    assert_eq!(get(&rust), initial);
 }
 
 #[test]

@@ -3,7 +3,7 @@ use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -97,7 +97,8 @@ impl Store {
             Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))
         };
-        let db = open()?;
+        let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .or_else(|_| open())?;
         let data_version = data_version(&db)?;
         let first = db
             .query_row("SELECT value FROM records LIMIT 1", [], |row| {
@@ -124,6 +125,30 @@ impl Store {
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
         Ok(self.read(None, None)?.status)
+    }
+
+    pub fn inbox_autopilot(&self) -> Result<Value> {
+        let reader = self.reader()?;
+        Ok(inbox_autopilot(first(
+            &self.cipher,
+            &reader.db,
+            "inboxAutopilot",
+        )?))
+    }
+
+    pub fn save_inbox_autopilot(&self, value: &Value) -> Result<()> {
+        let mut reader = self.reader()?;
+        reader.db.pragma_update(None, "synchronous", "FULL")?;
+        let db = reader
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ciphertext = encrypt(&self.cipher, value)?;
+        db.execute(
+            "INSERT OR REPLACE INTO records (kind, id, value) VALUES ('inboxAutopilot', 'settings', ?)",
+            [ciphertext],
+        )?;
+        db.commit()?;
+        Ok(())
     }
 
     pub fn mail_body(&self, id: &str, account: &str, version: &str) -> Result<MailBody> {
@@ -338,6 +363,12 @@ impl Store {
     }
 }
 
+pub fn inbox_autopilot(saved: Option<Value>) -> Value {
+    saved
+        .filter(|value| !value.is_null())
+        .unwrap_or_else(|| json!({"enabled": false, "tabs": ["newsletters", "promotions"]}))
+}
+
 fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -406,6 +437,20 @@ fn get(cipher: &Aes256Gcm, db: &Connection, kind: &str, id: &str) -> Result<Opti
 
 fn decrypt(cipher: &Aes256Gcm, raw: &str) -> Result<Value> {
     Ok(wire_json::decode(&authenticate(cipher, raw)?)?)
+}
+
+fn encrypt(cipher: &Aes256Gcm, value: &Value) -> Result<String> {
+    let mut iv = [0; 12];
+    getrandom::fill(&mut iv).map_err(|_| anyhow!("Cannot generate a mail record nonce"))?;
+    let mut payload = Zeroizing::new(wire_json::encode(value).into_bytes());
+    let tag = cipher
+        .encrypt_in_place_detached(Nonce::from_slice(&iv), b"", &mut payload)
+        .map_err(|_| anyhow!("Cannot encrypt the mail record"))?;
+    let mut wire = Vec::with_capacity(iv.len() + tag.len() + payload.len());
+    wire.extend_from_slice(&iv);
+    wire.extend_from_slice(&tag);
+    wire.extend_from_slice(&payload);
+    Ok(STANDARD.encode(wire))
 }
 
 fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
