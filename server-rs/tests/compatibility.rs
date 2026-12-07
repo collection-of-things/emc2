@@ -390,6 +390,46 @@ fn local_body_and_csrf_match_node() {
 }
 
 #[test]
+fn native_reader_matches_node() {
+    let fixture = Fixture::new("native");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    let state: Value =
+        serde_json::from_str(&node.request_path("GET", "/api/state", &headers).2).unwrap();
+    let messages = state["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    for message in messages {
+        let id = message["id"].as_str().unwrap();
+        let version = message["contentVersion"].as_str().unwrap();
+        for (options, expected_status) in [
+            ("", 200),
+            ("&privacy=1", 200),
+            ("&privacy=1&images=1", 200),
+            ("&images=0", 200),
+            ("&privacy=2", 400),
+        ] {
+            let path = format!(
+                "/api/messages/{id}/body?accountId=imap&contentVersion={version}&view=native{options}"
+            );
+            let (status, _, expected) = node.request_path("GET", &path, &headers);
+            assert_eq!(status, expected_status);
+            let (status, response_headers, actual) = rust.request_path("GET", &path, &headers);
+            assert_eq!(status, expected_status, "{actual}");
+            assert!(response_headers.contains("cache-control: no-store"));
+            assert_eq!(
+                serde_json::from_str::<Value>(&actual).unwrap(),
+                serde_json::from_str::<Value>(&expected).unwrap(),
+                "{path}"
+            );
+        }
+    }
+}
+
+#[test]
 fn state_matches_node_and_refreshes_after_external_commits() {
     let fixture = Fixture::new("state");
     let db = fixture.profile.join("mail.sqlite");
