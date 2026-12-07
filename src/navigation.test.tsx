@@ -1031,6 +1031,8 @@ test("multiple IMAP accounts stay distinguishable and private, choose compose Fr
     await app.key("Escape");
     await app.click(app.button("Add account"));
     assert.equal(app.container.querySelector('[role="dialog"] h2')?.textContent, "Connect account");
+    assert.ok(app.container.querySelector('[role="dialog"] input[type="email"]'));
+    await app.click(app.button("Choose provider"));
     assert.ok(app.container.querySelector(".provider-row"), "existing provider choice is reused");
     assert.ok(app.accountButtons().every((item) => item.disabled));
     await app.key("Escape");
@@ -4327,6 +4329,8 @@ for (const result of ["success", "failure"] as const) test(`background connectio
     return original(input, options);
   };
   const chooseProvider = async () => {
+    await app.click(app.button("Connect account"));
+    await app.click(app.button("Choose provider"));
     const row = [...app.container.querySelectorAll('.provider-row')].find(row => row.querySelector('strong')?.textContent === "Fastmail");
     assert.ok(row);
     await app.click(row.querySelector<HTMLButtonElement>('button')!);

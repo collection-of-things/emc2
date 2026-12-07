@@ -31,7 +31,7 @@ import type { ThemePreview } from "./themes";
 import { ComposePanel, sendCompose, type Compose } from "./compose/ComposePanel";
 import { DraftList } from "./compose/DraftList";
 import { DraftSession, type DraftProgress } from "./compose/draft-session";
-import { ConnectDialog, ProviderChoices, type ImapProvider } from "./dialogs/ConnectDialog";
+import { AccountSetupDialog, type AccountSetup } from "./dialogs/ConnectDialog";
 import { LabelForm } from "./dialogs/LabelForm";
 import { FolderPicker } from "./dialogs/FolderPicker";
 import { FolderStatus } from "./mail/FolderStatus";
@@ -144,7 +144,12 @@ export function App() {
   const folderFavorites = useFolderFavorites();
   const [contextMenu, setContextMenu] = useState<ReturnType<typeof mailMenuRequest> | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
-  const [connecting, setConnecting] = useState<ImapProvider | "choose" | null>(null);
+  const [connecting, setConnecting] = useState<AccountSetup | null>(null);
+  const accountSetupOpener = useRef<HTMLElement | null>(null);
+  const openAccountSetup = () => {
+    accountSetupOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConnecting({ page: "address", email: "" });
+  };
   const connectionGeneration = useRef(0);
   useLayoutEffect(() => { connectionGeneration.current++; }, [connecting]);
   const [compose, setCompose] = useState<Compose | null>(null);
@@ -633,7 +638,7 @@ export function App() {
       window.desktop?.onAccountConnected((error) => {
         if (error) setNotice(error);
         else {
-          setConnecting(current => current === "choose" ? null : current);
+          setConnecting(current => current?.page === "choose" || current?.page === "gmail" || current?.page === "microsoft" ? null : current);
           void reload()
             .catch((error) => setNotice(error.message));
         }
@@ -662,7 +667,7 @@ export function App() {
     if (next.type === "visit") { navigation.visit(next.patch, next.search); setSearching(!!next.patch.query); }
     else if (next.type === "history") travel(next.direction);
     else if (next.type === "new") startCompose();
-    else if (next.type === "connect") setConnecting("choose");
+    else if (next.type === "connect") openAccountSetup();
     else if (next.type === "commands") setPalette(true);
     else if (next.type === "filters") setFiltersOpen(true);
     else if (next.type === "shortcuts") setShortcuts(true);
@@ -979,7 +984,7 @@ export function App() {
   };
   const startCompose = (reply?: Mail, all = false) => {
     if (!state.accounts.length) {
-      setConnecting("choose");
+      openAccountSetup();
       return;
     }
     if (compose || updateInstalling) return;
@@ -1629,7 +1634,7 @@ export function App() {
               privacy,
               blocked: toolbarBlocked || (!!compose && composeBusy),
               busy: composeBusy,
-              onAddAccount: () => fromSidebar(() => compose ? leaveCompose({ type: "connect" }) : setConnecting("choose")),
+              onAddAccount: () => fromSidebar(() => compose ? leaveCompose({ type: "connect" }) : openAccountSetup()),
               onCompose: () => fromSidebar(() => compose ? leaveCompose({ type: "new" }) : startCompose()),
               onDrafts: () => fromSidebar(() => switchView("drafts")),
               draftCount: state.draftCount,
@@ -1819,7 +1824,7 @@ export function App() {
                     clearName={view === "inbox" ? tabName(tab) : undefined}
                     viewName={viewNames[view]}
                     syncing={syncing}
-                    onConnect={() => setConnecting("choose")}
+                    onConnect={openAccountSetup}
                     onWiden={query.trim() && (view !== "all" || labelFilter !== "all" || readFilter !== "all" || relevanceFilter !== "all") ? () => navigate(widenMailSearch()) : undefined}
                     widenLabel={accountFilter === "all" ? "Search all cached mail across all accounts" : "Search all cached mail in this account"}
                     onReset={resetListControls}
@@ -1880,7 +1885,7 @@ export function App() {
               api={api}
               onMailSettingsChanged={reload}
               onViewAutoLabel={label => navigate({ page: "mail", view: "all", accountFilter: label.accountId, labelFilter: labelFilterKey(label), query: "", readFilter: "all", relevanceFilter: "all", opened: false, selectedId: null })}
-              onConnectAccount={setConnecting}
+              onConnectAccount={openAccountSetup}
               onNotice={(text) => pushToast(text, "info")}
               onCopied={(text) => pushToast(text, "success")}
               onError={setNotice}
@@ -1966,18 +1971,17 @@ export function App() {
           </Dialog>
           </MailPrivacy>
         )}
-        {connecting === "choose" ? (
-          <Dialog title="Connect account" onClose={() => setConnecting(null)}>
-            <p className="dialog-copy">Choose your email provider.</p>
-            <ProviderChoices api={api} googleConfigured={state.googleConfigured} googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly} microsoftConfigured={state.microsoftConfigured} busy={composeBusy} onChoose={setConnecting} />
-          </Dialog>
-        ) : connecting && (
-          <ConnectDialog
-            key={connecting}
-            provider={connecting}
-            busy={composeBusy || scopeBusy({ kind: "connect" })}
+        {connecting && (
+          <AccountSetupDialog
+            setup={connecting}
+            api={api}
+            googleConfigured={state.googleConfigured}
+            googleSignInOnDesktopOnly={state.googleSignInOnDesktopOnly}
+            microsoftConfigured={state.microsoftConfigured}
+            busy={composeBusy || (connecting.page === "credentials" && scopeBusy({ kind: "connect" }))}
+            onStep={setConnecting}
             onClose={() => setConnecting(null)}
-            onBack={() => setConnecting("choose")}
+            restoreFocusTo={accountSetupOpener.current}
             onConnect={async (input) => {
               const generation = connectionGeneration.current;
               if (scopeBusy({ kind: "connect" })) throw new Error("A connection check is already in progress.");

@@ -398,9 +398,11 @@ input[type="checkbox"][role="switch"]:disabled {
 }
 .field-grid {
   display: grid;
-  grid-template-columns: 1fr 100px;
+  grid-template-columns: minmax(0, 1fr) min(50%, calc(152px * var(--text-scale, 1)));
   gap: 12px;
 }
+.field-grid input[type="number"] { appearance: textfield; }
+.field-grid input[type="number"]::-webkit-inner-spin-button { appearance: none; }
 .form-actions {
   display: flex;
   align-items: center;

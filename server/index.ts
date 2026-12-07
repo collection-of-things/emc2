@@ -41,7 +41,8 @@ import { calendarScopes, removeGoogleCalendar, saveCalendarAccess } from "./goog
 import { mountInvitations } from "./invitations.js";
 import { mountOffers } from "./offers.js";
 import { mountCalendar } from "./calendar.js";
-import { oauth, providers, presets, validateImap, listGmailLabels, syncError } from "./providers.js";
+import { imapPresets } from "../shared/imap-presets.js";
+import { oauth, providers, validateImap, listGmailLabels, syncError } from "./providers.js";
 import { ImapWatch, sameImapAccount, type ImapWatchFactory } from "./imap-watch.js";
 import { GmailWatch } from "./gmail-watch.js";
 import {
@@ -585,6 +586,7 @@ function existingAccount(email: string, provider: Provider) {
   return matches[0];
 }
 const googleUnconfigured = "Save your Google client ID and secret in Emc² Settings, then try again.";
+const gmailMailScope = "https://www.googleapis.com/auth/gmail.modify";
 app.post("/api/oauth/google/start", (req, res) => {
   const { calendar = false, accountId } = z.object({
     calendar: z.boolean().optional(),
@@ -623,7 +625,7 @@ app.get("/api/oauth/google", (req, res) => {
       state,
       include_granted_scopes: true,
       login_hint: target?.email,
-      scope: ["https://www.googleapis.com/auth/gmail.modify", ...(calendar ? calendarScopes : [])],
+      scope: [gmailMailScope, ...(calendar ? calendarScopes : [])],
     }),
   );
 });
@@ -655,6 +657,8 @@ app.get("/api/oauth/google/callback", mailRequest(async (req, res) => {
     const target = consent.accountId ? get("account", consent.accountId) : undefined;
     if (consent.accountId && (!target || target.email.toLowerCase() !== email.toLowerCase())) refuse("Sign in with the Gmail account you chose in Emc².");
     const old = existingAccount(email, "gmail");
+    if (!old && tokens.scope !== undefined && !tokens.scope.split(/\s+/).some(scope => scope === gmailMailScope || scope === "https://mail.google.com/"))
+      refuse("Google did not grant both read and send access to Gmail. Try again and allow access to your mail.");
     const refreshToken = tokens.refresh_token || old?.credentials.refreshToken;
     if (!refreshToken)
       refuse("Google did not return offline access. Reconnect and grant consent.");
@@ -883,7 +887,7 @@ app.post("/api/accounts/imap", mailRequest(async (req, res) => {
   const id = old?.id || randomUUID();
   const credentials = {
     ...input,
-    ...(input.provider === "imap" ? {} : presets[input.provider]),
+    ...(input.provider === "imap" ? {} : imapPresets[input.provider]),
     username: input.provider === "imap" ? input.username : input.email,
   };
   if (!credentials.imapHost || !credentials.smtpHost)

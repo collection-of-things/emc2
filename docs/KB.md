@@ -1489,16 +1489,29 @@ account. See [Apple's notarization requirements](https://developer.apple.com/doc
 
 ## Account setup
 
-The empty inbox opens the account connection dialog directly. Settings uses
-the same connection path. Known providers supply their server settings; users
-enter an email address and provider-issued app password. Only custom IMAP
-requires manual hosts and ports. Connection errors stay in the dialog so users
-can correct their input.
+The empty inbox and Settings open the same email-first connection dialog.
+Exact consumer domains and supported aliases suggest Gmail, iCloud Mail,
+Fastmail, Yahoo Mail or Outlook (when Microsoft sign-in is configured and
+OAuth is available). Paired phones do not offer Microsoft OAuth; an Outlook
+address continues to the provider chooser with manual setup available.
+When Microsoft sign-in is configured, the chooser directs paired phone
+users to the desktop instead of displaying a sign-in button.
+Setup does not look up hosting for work or custom domains. The provider
+chooser is always available from the address step and
+carries the address into the chosen form, including manual IMAP/SMTP.
+Known providers use fixed server presets and link to app-password help;
+only custom IMAP requires manual hosts and ports.
+The IMAP port accepts any valid TLS port number. SMTP offers only 465 (TLS)
+and 587 (STARTTLS) because the service uses the port to choose the TLS mode.
+In Privacy mode, retained addresses are hidden when the email field is
+unfocused and are revealed only when the user focuses it. Setup validates
+the retained address before submission without revealing it.
 
-Google sign-in completion dismisses the provider chooser only. It preserves
-another provider's open form and any pending connection check. A pending check
-blocks duplicate submissions and form dismissal; a failed check leaves the
-entered details available for correction and retry.
+Google or Microsoft sign-in completion dismisses the provider chooser or
+provider-specific sign-in choices. It preserves an open credential form and any pending connection
+check. A pending check blocks duplicate submissions, but can continue after
+Close or Escape. A failed check leaves entered details in the open form for
+correction and retry.
 
 `src/onboarding.test.tsx` mounts the React forms in a synthetic DOM with the
 test-only `happy-dom` dependency. It exercises the desktop callback, pending
@@ -1516,9 +1529,11 @@ permits app passwords. It does not require a Google Cloud project. Google
 recommends OAuth, and administrators or account security policy can prevent
 app-password access. See [Google's requirements](https://support.google.com/accounts/answer/185833).
 
-Account creation validates incoming and outgoing access before writing the
-encrypted account record. Reconnecting cannot silently change between Google
-transports or mix their cached message IDs. Gmail IMAP sends rely on Google's
+IMAP account creation validates incoming and outgoing access before writing the
+encrypted account record. Gmail OAuth checks the mailbox profile and requires
+permission to read and send mail when adding a new account. Reconnecting cannot
+silently change between Google transports or mix their cached message IDs.
+Gmail IMAP sends rely on Google's
 Sent copy and do not append a second copy. Other providers retain the existing
 Sent-copy behavior, including the warning after successful delivery when
 copying to Sent fails.

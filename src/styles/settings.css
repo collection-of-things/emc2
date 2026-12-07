@@ -192,6 +192,7 @@
   white-space: nowrap;
   color: var(--text-4);
 }
+.dialog .provider-actions { justify-content: flex-end; }
 .dialog .provider-row {
   height: auto;
   min-height: 44px;

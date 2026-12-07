@@ -1,14 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { act, type ReactNode } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { Window as DOMWindow } from "happy-dom";
 import { App } from "./App";
 import { FALLBACK_DISMISS_KEY } from "./shell/CredentialFallbackNotice";
-import { ConnectDialog } from "./dialogs/ConnectDialog";
+import { AccountSetupDialog } from "./dialogs/ConnectDialog";
 import { SettingsPage } from "./settings/SettingsPage";
 import { defaults } from "./interaction";
 import { defaultAppearance } from "./appearance";
+import { PrivacyContext } from "./ui/Privacy";
 import type { Provider, State } from "../shared/types";
 
 const state: State = {
@@ -37,26 +38,40 @@ const settings = (googleConfigured: boolean, desktop?: unknown, googleSignInOnDe
     }
   }
 };
-const form = (provider: Exclude<Provider, "gmail" | "microsoft">, busy = false) => renderToStaticMarkup(
-  <ConnectDialog provider={provider} busy={busy} onClose={() => {}} onConnect={async () => {}} />,
+const noopApi = async <T,>() => ({} as T);
+type SignInOptions = Pick<ComponentProps<typeof AccountSetupDialog>, "googleSignInOnDesktopOnly" | "microsoftConfigured">;
+function credentialDialog(provider: Exclude<Provider, "gmail" | "microsoft">, busy: boolean,
+  props: Partial<Pick<ComponentProps<typeof AccountSetupDialog>, "onConnect" | "onClose" | "onStep">> = {}) {
+  return <AccountSetupDialog setup={{ page: "credentials", provider, email: "", back: "choose" }}
+    api={noopApi} busy={busy} googleConfigured={false}
+    onStep={() => {}} onClose={() => {}} onConnect={async () => {}} {...props} />;
+}
+const form = (provider: Exclude<Provider, "gmail" | "microsoft">, busy = false) => renderToStaticMarkup(credentialDialog(provider, busy));
+const chooser = (googleConfigured: boolean, options: SignInOptions = {}) => renderToStaticMarkup(
+  <AccountSetupDialog setup={{ page: "choose", email: "" }} api={noopApi}
+    busy={false} googleConfigured={googleConfigured} onStep={() => {}} onClose={() => {}} onConnect={async () => {}} {...options} />,
 );
 
 test("unconfigured Google sign-in is not offered and account onboarding stays separate from developer setup", () => {
   const html = settings(false);
   assert.doesNotMatch(html, /<button class="action">Continue with Google/);
+  assert.doesNotMatch(chooser(false), /<button class="action">Continue with Google/);
   assert.match(html, /Connect account/);
   assert.match(html, /<details[^>]*><summary>Google setup and sorting keys<\/summary>/);
 });
 test("configured Google sign-in is offered", () => {
-  const html = settings(true);
+  const html = chooser(true);
   assert.match(html, /<button class="action">Continue with Google/);
   assert.ok(!html.includes('href="/api/oauth/google'), "sign-in starts through the authenticated start route");
+  assert.doesNotMatch(settings(true), /<button class="action">Continue with Google/);
 });
 test("desktop phone settings direct Google sign-in to the desktop without hiding app-password onboarding", () => {
   const html = settings(true, undefined, true);
   assert.doesNotMatch(html, /Continue with Google|Open Google Cloud/);
-  assert.match(html, /Google sign-in is available on the desktop/);
-  assert.match(html, /Use app password/);
+  const providerHtml = chooser(true, { googleSignInOnDesktopOnly: true });
+  assert.doesNotMatch(providerHtml, /Continue with Google/);
+  assert.match(providerHtml, /Google sign-in is available on the desktop/);
+  assert.match(providerHtml, /Use app password/);
 });
 test("Gmail app password form explains Workspace and policy limits without server fields", () => {
   const html = form("gmail-imap");
@@ -151,11 +166,12 @@ const details = {
   username: "synthetic-user", imapHost: "imap.example.test",
   smtpHost: "smtp.example.test", imapPort: "1993", smtpPort: "587",
 };
-function fill(container: HTMLElement) {
+async function fill(container: HTMLElement) {
   for (const [name, value] of Object.entries(details)) {
     const input = container.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`);
-    if (input) input.value = value;
+    if (input && name !== "email") input.value = value;
   }
+  await setEmail(emailField(container), details.email);
 }
 function assertDetails(container: HTMLElement) {
   for (const [name, value] of Object.entries(details)) {
@@ -178,9 +194,10 @@ async function attemptDismissal(container: HTMLElement) {
   });
 }
 
-function mockApp(connection = Promise.resolve(new Response("{}"))) {
+function mockApp(connection = Promise.resolve(new Response("{}")), googleConfigured = true, options: SignInOptions = {}) {
   let connected: ((error: string | null) => void) | undefined;
   const calls: string[] = [];
+  const connectInputs: unknown[] = [];
   window.desktop = {
     platform: "darwin", materials: false, oauthUrl: "/api/oauth/google", windowCommand: () => {},
     onWindowState: () => () => {}, onMailChanged: () => () => {},
@@ -191,13 +208,18 @@ function mockApp(connection = Promise.resolve(new Response("{}"))) {
     const path = String(url);
     calls.push(`${init?.method} ${path}`);
     if (path === "/api/outbox") return Response.json([]);
-    if (path === "/api/state") return new Response(JSON.stringify({ ...state, syncing: true, googleConfigured: true, csrf: "synthetic-csrf" }));
+    if (path === "/api/state") return new Response(JSON.stringify({ ...state, syncing: true, googleConfigured, ...options, csrf: "synthetic-csrf" }));
+    if (path === "/api/oauth/microsoft/start" && init?.method === "POST") return Response.json({ url: "/api/oauth/microsoft" });
     if (path === "/api/sync") return new Response('{"errors":[]}');
-    if (path === "/api/accounts/imap" && init?.method === "POST") return connection;
+    if (path === "/api/accounts/imap" && init?.method === "POST") {
+      connectInputs.push(JSON.parse(String(init.body)));
+      return connection;
+    }
     throw new Error(`Unexpected API request: ${path}`);
   };
   return {
     calls,
+    connectInputs,
     googleConnected: async () => {
       assert.ok(connected, "App registered the actual desktop callback");
       await act(async () => connected!(null));
@@ -205,17 +227,275 @@ function mockApp(connection = Promise.resolve(new Response("{}"))) {
     },
   };
 }
-async function openChooser(container: HTMLElement) {
+function buttonWithText(container: HTMLElement, text: string) {
+  const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === text);
+  assert.ok(button, `Expected button: ${text}`);
+  return button;
+}
+const emailField = (container: HTMLElement) => element<HTMLInputElement>(container, '[name="email"]');
+const setEmail = (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+});
+
+async function openSetup(container: HTMLElement) {
+  if (!container.querySelector(".empty button")) {
+    const inbox = [...container.querySelectorAll<HTMLButtonElement>(".sidebar button")].find((button) => button.textContent?.trim().startsWith("Inbox"));
+    assert.ok(inbox);
+    await act(async () => inbox.click());
+  }
   await act(async () => element<HTMLButtonElement>(container, ".empty button").click());
   assert.equal(element(container, '[role="dialog"]').getAttribute("aria-label"), "Connect account");
+  assert.equal(document.activeElement, emailField(container));
+}
+async function openChooser(container: HTMLElement) {
+  await openSetup(container);
+  await act(async () => buttonWithText(container, "Choose provider").click());
 }
 async function choose(container: HTMLElement, provider: "icloud" | "imap") {
   const row = [...container.querySelectorAll<HTMLElement>(".provider-row")]
     .find((item) => item.querySelector(`.provider-icon.${provider}`));
   assert.ok(row);
   await act(async () => element<HTMLButtonElement>(row, "button").click());
-  fill(container);
+  await fill(container);
 }
+
+test("closing account setup returns focus to its Settings opener after changing steps", async () => withDOM(async ({ container, render }) => {
+  mockApp();
+  await render(<App />);
+  await act(async () => element<HTMLButtonElement>(container, '[aria-label="Settings"]').click());
+  await act(async () => buttonWithText(element(container, ".settings-navigation"), "Accounts").click());
+  const opener = buttonWithText(element(container, ".settings"), "Connect account");
+  const start = () => act(async () => { opener.focus(); opener.click(); });
+  await start();
+  await act(async () => buttonWithText(container, "Choose provider").click());
+  await act(async () => window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.ok(document.activeElement === opener, "Escape restores the original opener from the chooser");
+
+  await start();
+  await act(async () => buttonWithText(container, "Choose provider").click());
+  await act(async () => buttonWithText(container, "Enter server settings").click());
+  assert.equal(document.activeElement, emailField(container));
+  await act(async () => buttonWithText(container, "Back").click());
+  await act(async () => buttonWithText(container, "Back").click());
+  assert.equal(document.activeElement, emailField(container));
+  await act(async () => element<HTMLButtonElement>(container, '[aria-label="Connect account"] [aria-label="Close dialog"]').click());
+  assert.ok(document.activeElement === opener, "Close restores the original opener after Back");
+}));
+
+test("Privacy hides retained email through setup steps until the user focuses the field", async () => withDOM(async ({ container, render }) => {
+  localStorage.setItem("privacy", "on");
+  const api = mockApp();
+  await render(<App />);
+  if (!container.querySelector(".empty button")) {
+    const inbox = [...container.querySelectorAll<HTMLButtonElement>(".sidebar button")].find((button) => button.textContent?.trim().startsWith("Inbox"));
+    assert.ok(inbox);
+    await act(async () => inbox.click());
+  }
+  await act(async () => element<HTMLButtonElement>(container, ".empty button").click());
+  const email = "synthetic@icloud.com";
+  const input = emailField(container);
+  await act(async () => input.focus());
+  await setEmail(input, email);
+  await act(async () => submit(container));
+
+  const assertHidden = () => {
+    const field = emailField(container);
+    assert.equal(field.value, "");
+    assert.ok(document.activeElement !== field, "a step never automatically reveals its private email");
+    assert.ok(!container.innerHTML.includes(email), "the hidden email is absent from DOM attributes and text");
+    assert.equal(field.placeholder, "Hidden. Focus to edit.");
+  };
+  assertHidden();
+  await act(async () => buttonWithText(container, "Back").click());
+  assertHidden();
+  await act(async () => emailField(container).focus());
+  assert.equal(emailField(container).value, email);
+  await act(async () => emailField(container).blur());
+  assertHidden();
+
+  await act(async () => submit(container));
+  assertHidden();
+  element<HTMLInputElement>(container, '[name="password"]').value = "synthetic-password";
+  await act(async () => submit(container));
+  assert.deepEqual(api.connectInputs, [{ provider: "icloud", email, password: "synthetic-password" }]);
+}));
+
+for (const page of ["address", "credentials"] as const) {
+  test(`Privacy rejects a malformed retained email on the ${page} step`, async () => withDOM(async ({ container, render }) => {
+    const submissions: unknown[] = [];
+    await render(<PrivacyContext.Provider value={{ on: true, revealed: new Set(), toggle() {} }}>
+      <AccountSetupDialog setup={page === "address" ? { page, email: "" } : { page, provider: "icloud", email: "", back: "address" }}
+        api={noopApi} googleConfigured={false} busy={false} onClose={() => {}}
+        onStep={(step) => { submissions.push(step); }} onConnect={async (details) => { submissions.push(details); }} />
+    </PrivacyContext.Provider>);
+    const input = emailField(container);
+    await act(async () => input.focus());
+    await setEmail(input, "synthetic@icloud..com");
+    assert.equal(input.validity.typeMismatch, true);
+    await act(async () => input.blur());
+    assert.equal(input.value, "");
+    if (page === "credentials") element<HTMLInputElement>(container, '[name="password"]').value = "synthetic-password";
+    await act(async () => element<HTMLFormElement>(container, "form").requestSubmit());
+    assert.equal(submissions.length, 0, "malformed masked email was submitted");
+    assert.match(element(container, '[role="alert"]').textContent ?? "", /valid email address/i);
+    assert.equal(input.value, "", "validation does not reveal the email");
+    assert.ok(document.activeElement !== input, "validation leaves the private field unfocused");
+
+    await act(async () => input.focus());
+    const email = "synthetic@icloud.com";
+    await setEmail(input, email);
+    await act(async () => input.blur());
+    await act(async () => element<HTMLFormElement>(container, "form").requestSubmit());
+    assert.deepEqual(submissions, page === "address"
+      ? [{ page: "credentials", email, provider: "icloud", back: "address" }]
+      : [{ email, provider: "icloud", password: "synthetic-password" }]);
+    assert.equal(input.value, "");
+  }));
+}
+
+test("Settings opens email-first setup and a known alias prefills the provider form", async () => withDOM(async ({ container, render }) => {
+  const api = mockApp();
+  await render(<App />);
+  await act(async () => element<HTMLButtonElement>(container, '[aria-label="Settings"]').click());
+  await act(async () => buttonWithText(element(container, ".settings-navigation"), "Accounts").click());
+  await act(async () => buttonWithText(element(container, ".settings"), "Connect account").click());
+  assert.equal(document.activeElement, emailField(container));
+  assert.equal(container.querySelector(".provider-row"), null);
+  const email = "person@ME.COM";
+  await setEmail(emailField(container), email);
+  await act(async () => submit(element(container, '[aria-label="Connect account"]')));
+  const dialog = element(container, '[aria-label="Connect iCloud Mail"]');
+  assert.equal(emailField(dialog).value, email);
+  assert.match(dialog.textContent!, /imap\.mail\.me\.com:993.*smtp\.mail\.me\.com:587/);
+  assert.match(dialog.textContent!, /Generate an app password/);
+  assert.ok(!api.calls.some((call) => call.startsWith("POST /api/accounts/")));
+}));
+
+for (const googleConfigured of [false, true]) {
+  test(`known Gmail address offers the applicable methods (OAuth configured: ${googleConfigured})`, async () => withDOM(async ({ container, render }) => {
+    const api = mockApp(undefined, googleConfigured);
+    await render(<App />);
+    await openSetup(container);
+    const email = "person@googlemail.com";
+    await setEmail(emailField(container), email);
+    await act(async () => submit(container));
+    const google = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Continue with Google"));
+    assert.equal(!!google, googleConfigured);
+    if (googleConfigured) await act(async () => buttonWithText(container, "Use app password").click());
+    const dialog = element(container, '[aria-label="Connect Gmail"]');
+    assert.equal(emailField(dialog).value, email);
+    assert.match(dialog.textContent!, /2-Step Verification.*account and admin policy/);
+    assert.match(dialog.textContent!, /imap\.gmail\.com:993.*smtp\.gmail\.com:465/);
+    assert.equal(dialog.textContent!.includes("go back to sign in with Google"), googleConfigured);
+    await act(async () => buttonWithText(dialog, "Back").click());
+    if (googleConfigured) {
+      assert.ok(buttonWithText(container, "Back").matches(".provider-actions .button"));
+      assert.ok(buttonWithText(container, "Continue with Google"));
+      await api.googleConnected();
+      assert.equal(container.querySelector('[role="dialog"]'), null);
+    } else assert.equal(emailField(container).value, email);
+  }));
+}
+
+test("phone onboarding keeps Gmail OAuth desktop-only and offers app passwords", async () => withDOM(async ({ container, render }) => {
+  mockApp(undefined, true, { googleSignInOnDesktopOnly: true });
+  await render(<App />);
+  await openSetup(container);
+  await setEmail(emailField(container), "person@gmail.com");
+  await act(async () => submit(container));
+  const dialog = element(container, '[role="dialog"]');
+  assert.match(dialog.textContent!, /Google sign-in is available on the desktop/);
+  assert.doesNotMatch(dialog.textContent!, /Continue with Google|Sign in with Google in your browser/);
+  await act(async () => buttonWithText(dialog, "Use app password").click());
+  assert.equal(emailField(container).value, "person@gmail.com");
+}));
+
+test("known Outlook addresses offer configured Microsoft OAuth and preserve the manual fallback", async () => withDOM(async ({ container, render }) => {
+  const api = mockApp(undefined, true, { microsoftConfigured: true });
+  await render(<App />);
+  await openSetup(container);
+  const email = "person@OUTLOOK.COM";
+  await setEmail(emailField(container), email);
+  await act(async () => submit(container));
+  let dialog = element(container, '[role="dialog"]');
+  assert.match(dialog.textContent!, /This looks like an Outlook address/);
+  assert.doesNotMatch(dialog.textContent!, /Continue with Google/);
+  await act(async () => buttonWithText(dialog, "Back").click());
+  assert.equal(emailField(container).value, email);
+  await act(async () => buttonWithText(container, "Choose provider").click());
+  assert.ok(buttonWithText(container, "Continue with Microsoft"));
+  await act(async () => buttonWithText(container, "Enter server settings").click());
+  assert.equal(emailField(container).value, email);
+  await act(async () => buttonWithText(container, "Back").click());
+  await act(async () => buttonWithText(container, "Back").click());
+  await act(async () => submit(container));
+  dialog = element(container, '[role="dialog"]');
+  await act(async () => buttonWithText(dialog, "Continue with Microsoft").click());
+  assert.ok(api.calls.includes("POST /api/oauth/microsoft/start"));
+  await api.googleConnected();
+  assert.equal(container.querySelector('[role="dialog"]'), null);
+}));
+
+test("paired phones can continue to manual setup with an Outlook address without offering OAuth", async () => withDOM(async ({ container, render }) => {
+  const api = mockApp(undefined, true, { googleSignInOnDesktopOnly: true, microsoftConfigured: true });
+  await render(<App />);
+  await openSetup(container);
+  const email = "person@outlook.com";
+  await setEmail(emailField(container), email);
+  await act(async () => submit(container));
+  const dialog = element(container, '[role="dialog"]');
+  const microsoftRow = element(dialog, ".provider-row:has(.provider-icon.microsoft)");
+  assert.match(microsoftRow.textContent!, /Microsoft sign-in is available on the desktop\./);
+  assert.equal(microsoftRow.querySelector("button"), null);
+  assert.doesNotMatch(dialog.textContent!, /Continue with (Google|Microsoft)|Sign in with Microsoft in your browser/);
+  await act(async () => buttonWithText(dialog, "Enter server settings").click());
+  assert.equal(emailField(container).value, email);
+  assert.ok(!api.calls.some(call => call.includes("/api/oauth/")));
+}));
+
+test("a known domain without a mailbox does not suggest a provider", async () => withDOM(async ({ container, render }) => {
+  mockApp();
+  await render(<App />);
+  await openSetup(container);
+  for (const address of ["gmail.com", "@gmail.com"]) {
+    await setEmail(emailField(container), address);
+    await act(async () => submit(container));
+    assert.ok(buttonWithText(container, "Enter server settings"));
+    await act(async () => buttonWithText(container, "Back").click());
+  }
+}));
+
+test("unknown domains preserve the address across provider selection, manual setup, and a failed check", async () => withDOM(async ({ container, render }) => {
+  const connection = deferred<Response>();
+  const api = mockApp(connection.promise);
+  await render(<App />);
+  await openSetup(container);
+  const email = "person@gmail.com.example.test";
+  await setEmail(emailField(container), email);
+  await act(async () => submit(container));
+  const row = element(container, ".provider-row:has(.provider-icon.icloud)");
+  assert.ok(buttonWithText(container, "Back").matches(".provider-actions .button"));
+  await act(async () => element<HTMLButtonElement>(row, "button").click());
+  assert.equal(emailField(container).value, email);
+  await act(async () => buttonWithText(container, "Back").click());
+  await act(async () => buttonWithText(container, "Back").click());
+  assert.equal(emailField(container).value, email);
+  await act(async () => buttonWithText(container, "Choose provider").click());
+  await act(async () => buttonWithText(container, "Enter server settings").click());
+  const dialog = element(container, '[aria-label="Connect Custom IMAP"]');
+  assert.equal(emailField(dialog).value, email);
+  assert.ok(buttonWithText(dialog, "Back").matches(".form-actions .button"));
+  await fill(dialog);
+  await setEmail(emailField(dialog), email);
+  await act(async () => submit(dialog));
+  assert.ok(api.calls.includes("POST /api/accounts/imap"));
+  await act(async () => connection.resolve(Response.json({ error: "Synthetic outgoing server failure" }, { status: 400 })));
+  assert.ok([...dialog.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes("Synthetic outgoing server failure")));
+  assert.equal(emailField(dialog).value, email);
+  assert.equal(element<HTMLInputElement>(dialog, '[name="smtpHost"]').value, details.smtpHost);
+  assert.equal(element<HTMLInputElement>(dialog, '[name="password"]').value, details.password);
+}));
 
 test("Google callback dismisses the normal provider chooser", async () => withDOM(async ({ container, render }) => {
   const api = mockApp();
@@ -270,14 +550,15 @@ test("connection submission blocks duplicates, permits dismissal, and retains op
   const retry = deferred<void>();
   const inputs: unknown[] = [];
   let closed = 0, backed = 0, completed = 0;
-  await render(<ConnectDialog provider="imap" busy={false}
-    onClose={() => { closed++; }} onBack={() => { backed++; }}
-    onConnect={async (input) => {
+  await render(credentialDialog("imap", false, {
+    onClose: () => { closed++; }, onStep: () => { backed++; },
+    onConnect: async (input) => {
       inputs.push(input);
       await (inputs.length === 1 ? first.promise : retry.promise);
       completed++;
-    }} />);
-  fill(container);
+    },
+  }));
+  await fill(container);
   try {
     await act(async () => { submit(container); submit(container); });
     await act(async () => submit(container));
@@ -311,9 +592,9 @@ test("connection submission blocks duplicates, permits dismissal, and retains op
 test("initially busy connection rejects a dispatched submit and permits it when busy clears", async () => withDOM(async ({ container, render }) => {
   let submissions = 0;
   const onConnect = async () => { submissions++; };
-  const view = (busy: boolean) => <ConnectDialog provider="icloud" busy={busy} onClose={() => {}} onBack={() => {}} onConnect={onConnect} />;
+  const view = (busy: boolean) => credentialDialog("icloud", busy, { onConnect });
   await render(view(true));
-  fill(container);
+  await fill(container);
   await act(async () => submit(container));
   assert.equal(submissions, 0);
   assert.match(container.textContent!, /Wait for the current action/);
@@ -396,11 +677,18 @@ test("fallback warning collapses across mail and Settings and remains reopenable
 test("unconfigured Microsoft sign-in is not offered and shows Entra setup instructions", () => {
   const html = settings(false);
   assert.doesNotMatch(html, /<button class="action">Continue with Microsoft/);
+  assert.doesNotMatch(chooser(false), /<button class="action">Continue with Microsoft/);
   assert.match(html, /Microsoft Entra/);
   assert.match(html, /\/api\/oauth\/microsoft\/callback/);
 });
 
-test("configured Microsoft sign-in is offered and failed Microsoft account offers reconnect", () => {
+test("the chooser offers configured Microsoft sign-in through the authenticated start route", () => {
+  const providerHtml = chooser(false, { microsoftConfigured: true });
+  assert.match(providerHtml, /<button class="action">Continue with Microsoft/);
+  assert.ok(!providerHtml.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
+});
+
+test("a failed Microsoft account offers reconnect on desktop and guidance on paired phones", () => {
   const html = renderToStaticMarkup(
     <SettingsPage
       state={{
@@ -424,7 +712,6 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
       onAppearance={() => true}
     />,
   );
-  assert.match(html, /Continue with Microsoft/);
   assert.match(html, /Reconnect with Microsoft/);
   assert.ok(!html.includes('href="/api/oauth/microsoft'), "Microsoft sign-in starts through the authenticated start route");
 
@@ -490,7 +777,6 @@ test("configured Microsoft sign-in is offered and failed Microsoft account offer
       onAppearance={() => true}
     />,
   );
-  assert.match(phoneAccountsHtml, /Microsoft sign-in is available on the desktop/);
   assert.match(phoneAccountsHtml, /Reconnect with Microsoft on the desktop\./);
   assert.ok(!phoneAccountsHtml.includes("Continue with Microsoft"));
   assert.doesNotMatch(phoneAccountsHtml, /<button[^>]*>Reconnect with Microsoft<\/button>/);
