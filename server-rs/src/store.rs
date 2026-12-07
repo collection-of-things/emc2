@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire_json};
 
+mod rules;
 mod workspace_backup;
 mod workspace_edits;
 

@@ -12,9 +12,7 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
             .await
             .with_header("cache-control", "no-store");
     }
-    if request.path() != "/api" && !request.path().starts_with("/api/") {
-        return error(StatusCode::NOT_FOUND, "Not found.");
-    }
+    let api = request.path() == "/api" || request.path().starts_with("/api/");
     let headers = request.headers();
     let host = headers
         .get(header::HOST)
@@ -37,6 +35,8 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
         )
     } else if !origin_allowed {
         error(StatusCode::FORBIDDEN, "Origin not allowed.")
+    } else if !api {
+        next.run(request).await
     } else if !token_allowed
         && !(request.method() == Method::GET
             && matches!(

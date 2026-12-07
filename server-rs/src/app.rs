@@ -214,6 +214,7 @@ pub fn configure(settings: Settings, store: Store, port: u16) -> Application {
             services.instance(crate::mcp::Port(port));
             services.instance(crate::logos::Logos::default());
             services.instance(crate::workspace_backup::Backup::default());
+            services.instance(crate::http::desktop::Assets::from_env());
             services
                 .instance_as::<Settings>(settings)
                 .instance_as::<Store>(store);

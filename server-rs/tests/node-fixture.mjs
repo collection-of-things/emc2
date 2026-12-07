@@ -132,6 +132,7 @@ if (mode === "seed" || mode === "change") {
     put("commitment", "task", { id: "task", accountId: "imap", sourceMailId: "task-mail", status: "open", revision: 1, text: "Synthetic task" });
     put("calendarEvent", "busy-day", { id: "busy-day", source: "local", title: "Busy day", start: "2025-07-04", end: "2025-07-05", allDay: true, attendees: [], revision: 1, updatedAt: 1 });
   } else if (variant === "sorting") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
     put("rule", "teach", { id: "teach", sender: "sender@example.test", category: "other", relevance: 1, instruction: "Teach rule" });
     put("rule", "assistant", { id: "assistant", agentId: "synthetic", accountId: "imap", sender: "sender@example.test",
       condition: { field: "subject", contains: "invoice" }, category: "important", relevance: 2, instruction: "Assistant rule" });

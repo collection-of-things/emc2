@@ -405,6 +405,64 @@ fn desktop_guards_match_node_errors_and_do_not_grant_cors() {
 }
 
 #[test]
+fn desktop_assets_and_phone_status_preserve_desktop_boundaries() {
+    let fixture = Fixture::new("empty");
+    let assets = fixture.temp.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "<h1>Synthetic renderer</h1>").unwrap();
+    std::fs::write(assets.join("main.js"), "export const synthetic = true;").unwrap();
+    std::fs::write(assets.join(".private"), "private").unwrap();
+    let rust = Service::start(fixture.command(RUST).env("MAIL_STATIC_DIR", &assets));
+    let local = [("Host", "localhost")];
+    for path in ["/", "/settings/storage"] {
+        let (status, headers, body) = rust.request_path("GET", path, &local);
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("content-security-policy: default-src 'self'")
+        );
+        assert_eq!(body, "<h1>Synthetic renderer</h1>");
+    }
+    assert_eq!(
+        rust.request_path("GET", "/main.js", &local).2,
+        "export const synthetic = true;"
+    );
+    assert_eq!(rust.request_path("GET", "/.private", &local).0, 404);
+    assert_eq!(
+        rust.request_path("GET", "/", &[("Host", "other.test")]).0,
+        403
+    );
+    let desktop = [local[0], ("X-Desktop-Token", fixture.token.as_str())];
+    let node = Service::start(&mut fixture.node("serve"));
+    let phone = "/api/phone-access";
+    assert_eq!(rust.request_path("GET", phone, &local).0, 403);
+    let read = |service: &Service| {
+        let (status, _, body) = service.request_path("GET", phone, &desktop);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    assert_eq!(read(&rust), read(&node));
+    for service in [&rust, &node] {
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        for path in ["/api/phone-access/enable", "/api/phone-access/disable"] {
+            assert_eq!(
+                service
+                    .request_body("POST", path, &headers, Some(r#"{"confirm":true}"#))
+                    .0,
+                403
+            );
+        }
+    }
+}
+
+#[test]
 fn protected_profile_requires_the_handed_off_key() {
     let fixture = Fixture::new("full");
     std::fs::write(fixture.profile.join("key"), fixture.key).unwrap();
@@ -1481,6 +1539,60 @@ fn work_sessions_match_node_overlap_and_replay_guards() {
         outcomes.push((normalize(&created), replay));
     }
     assert_eq!(outcomes[0], outcomes[1]);
+}
+
+#[test]
+fn teaching_rules_matches_node_and_requires_current_preview() {
+    use serde_json::json;
+    let mut previews = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("sorting");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let post = |path: &str, input: &Value, expected| {
+            let (status, _, body) =
+                service.request_body("POST", path, &headers, Some(&input.to_string()));
+            assert_eq!(status, expected, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let mut input = json!({"sender":"sender@example.test","accountId":"imap","instruction":"  Synthetic Teach rule  ","category":"important","relevance":3,"condition":{"contains":"invoice","field":"subject"}});
+        let preview = post("/api/rules/preview", &input, 200);
+        assert_eq!(preview["count"], 1);
+        assert_eq!(preview["examples"][0]["id"], "invoice");
+        assert_eq!(preview["rule"]["instruction"], "Synthetic Teach rule");
+        input["previewDigest"] = preview["digest"].clone();
+        input["applyExisting"] = true.into();
+        let mut changed = input.clone();
+        changed["instruction"] = "Changed rule".into();
+        post("/api/rules", &changed, 409);
+        assert_eq!(post("/api/rules", &input, 200), json!({"ok":true}));
+        post("/api/rules", &input, 409);
+        let state: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/state", &desktop).2).unwrap();
+        let invoice = state["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mail| mail["id"] == "invoice")
+            .unwrap();
+        assert_eq!(invoice["reason"], "Synthetic Teach rule");
+        previews.push(preview);
+    }
+    assert_eq!(previews[0], previews[1]);
 }
 
 #[test]

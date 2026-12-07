@@ -95,7 +95,11 @@ pub fn matches_rule(mail: &Value, rule: &Value) -> bool {
 }
 
 pub fn has_matching_rule(mail: &Value, rules: &[Value]) -> bool {
-    matching_rule(mail, rules, &string(mail, "address").to_lowercase()).is_some()
+    winning_rule(mail, rules).is_some()
+}
+
+pub fn winning_rule<'a>(mail: &Value, rules: &'a [Value]) -> Option<&'a Value> {
+    matching_rule(mail, rules, &string(mail, "address").to_lowercase())
 }
 
 fn rule_matches_sender(mail: &Value, rule: &Value, address: &str) -> bool {

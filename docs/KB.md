@@ -2636,6 +2636,10 @@ commitment and project edits, project decisions, contacts, local calendar events
 and work sessions, and sender logos. Workspace backup export, preview and import
 use the existing encrypted version 1 format ([ADR 0100](adr/0100-encrypted-workspace-backup.md)
 and [ADR 0101](adr/0101-attachment-envelope.md)).
+Teach rule saves require a preview digest for the current rule and matching
+mail. The binary serves the renderer from `MAIL_STATIC_DIR` (default `dist`)
+with the desktop content security policy. Phone-access management remains
+exclusive to the Node browser target.
 The service can read calendar operations and change selected Google calendar
 IDs, but does not yet refresh Google calendars or write remote events. MCP
 exposes connection status and account listing only. The Node

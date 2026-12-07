@@ -11,6 +11,7 @@ mod mcp;
 mod outbox;
 mod providers;
 mod routes;
+mod rules;
 mod saved_views;
 mod search;
 mod sorting;

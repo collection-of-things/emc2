@@ -9,6 +9,7 @@ use crate::providers;
 
 pub fn api(route: &mut Router) {
     route.get("/api/csrf", csrf);
+    crate::http::desktop::routes(route);
     crate::contacts::routes(route);
     crate::calendar::routes(route);
     crate::mcp::routes(route);
@@ -17,6 +18,7 @@ pub fn api(route: &mut Router) {
     crate::workspace::routes(route);
     crate::workspace_backup::routes(route);
     crate::workspace_edits::routes(route);
+    crate::rules::routes(route);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
     route.post("/api/sync", providers::sync);
