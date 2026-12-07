@@ -12,7 +12,7 @@ export type Toast = { id: number; text: string; kind: "info" | "success" | "erro
 
 export const NotificationContext = createContext<((text: string, kind?: Toast["kind"]) => void) | null>(null);
 export const NotificationHostContext = createContext<((host: HTMLElement) => () => void) | null>(null);
-const NotificationTargetContext = createContext<HTMLElement | null>(null);
+export const NotificationTargetContext = createContext<HTMLElement | null>(null);
 
 export function NotificationProvider({ push, children }: { push: NonNullable<React.ContextType<typeof NotificationContext>>; children: ReactNode }) {
   const [hosts, setHosts] = useState<HTMLElement[]>([]);

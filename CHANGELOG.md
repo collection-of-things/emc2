@@ -19,7 +19,7 @@ unversioned history without treating it as a release record.
 ### Before the Rust update
 
 - The next Emc² update is planned to move to Rust. Before installing it, go to **Settings → About and storage → Encrypted workspace backup** in the desktop app. Enter and confirm a passphrase of at least 12 characters, choose **Export encrypted backup**, and keep the file and passphrase separately. This saves local workspace records and draft attachments, not your mailbox, calendar, account credentials, or full app profile. See the [backup guide](https://github.com/collection-of-things/emc2/blob/v0.3.0/docs/storage-and-backups.md#encrypted-workspace-backups).
-- The 0.3.0 desktop app shows a dismissible reminder with a shortcut to the backup settings.
+- The 0.3.0 desktop app shows a dismissible reminder with a shortcut to the backup settings. Closing Settings returns keyboard focus to that shortcut.
 
 ### Added
 

@@ -18,10 +18,18 @@ test("the desktop Rust backup reminder opens the backup panel and stays dismisse
   const bridge = { workspaceBackup: { save: async () => true, open: async () => null } };
   const app = await mount(true, undefined, bridge);
   assert.match(app.container.textContent!, /The next update moves to Rust/);
-  await app.click(app.button("Open backup settings"));
+  const opener = app.button("Open backup settings");
+  await act(async () => {
+    opener.focus();
+    const enter = new app.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    if (opener.dispatchEvent(enter)) opener.click();
+  });
   assert.equal(app.container.querySelector('[role="dialog"] h2')?.textContent, "Settings");
   assert.ok(app.button("Export encrypted backup"));
+  assert.ok(app.window.document.activeElement === app.button("Close settings"));
   await app.click(app.button("Close settings"));
+  assert.equal(app.window.document.activeElement?.textContent?.trim() === "Open backup settings", true,
+    `focus should return to Open backup settings, not ${app.window.document.activeElement?.tagName}`);
   await app.click(app.button("Dismiss Rust backup reminder"));
   assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
   const saved = Object.entries(app.storage);
