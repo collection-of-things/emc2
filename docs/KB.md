@@ -3090,6 +3090,8 @@ harness remains separate.
 The native reader requests an account/version-bound view of the body from the
 desktop-token-authenticated API. The service applies the shared HTML allowlist
 and privacy rules and returns native text and formatting data, not raw HTML.
+Node and Rust read the same tag and attribute rules from
+`shared/mail-content-policy.json`; Rust embeds the file at build time.
 Remote images use the existing message-scoped proxy without a referrer; native
 links go to the system browser after HTTP(S) validation. The preview stores only
 its normal image preference in local app data. Privacy starts off, and its
