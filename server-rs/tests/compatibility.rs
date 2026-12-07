@@ -335,7 +335,7 @@ fn state_matches_node_and_refreshes_after_external_commits() {
     );
     let cold = read(&rust, "/api/state");
     assert_eq!(cold["mailMode"], "snapshot");
-    assert_eq!(cold["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(cold["messages"].as_array().unwrap().len(), 8);
     assert_eq!(cold["messages"][0]["preview"], "Cached synthetic preview");
     assert_eq!(cold["messages"][1]["inboxTab"], "social");
     assert_eq!(cold["messages"][2]["inboxTab"], "primary");
@@ -349,6 +349,24 @@ fn state_matches_node_and_refreshes_after_external_commits() {
     {
         let node = Service::start(&mut fixture.node("serve"));
         let expected = read(&node, "/api/state");
+        for (id, tab) in [
+            ("z-code-before-20", "primary"),
+            ("z-code-before-21", "promotions"),
+            ("z-code-after-20", "primary"),
+            ("z-code-after-21", "promotions"),
+        ] {
+            let inbox_tab = |state: &Value| {
+                state["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|mail| mail["id"] == id)
+                    .unwrap()["inboxTab"]
+                    .clone()
+            };
+            assert_eq!(inbox_tab(&expected), tab, "Node: {id}");
+            assert_eq!(inbox_tab(&cold), tab, "Rust: {id}");
+        }
         assert_eq!(normalize(cold.clone()), normalize(expected.clone()));
         assert_eq!(
             normalize(unchanged),

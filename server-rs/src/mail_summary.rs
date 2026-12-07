@@ -213,8 +213,8 @@ fn code_near_digits(text: &str) -> bool {
         let start = text[..m.start()].encode_utf16().count();
         let end = start + 4;
         // Scan adjacent units, then continue a digit run past the distance cap.
-        let scan = |side: Vec<&u16>| {
-            for (i, unit) in side.iter().take(21).enumerate() {
+        let scan = |side: Vec<&u16>, positions: usize| {
+            for (i, unit) in side.iter().take(positions).enumerate() {
                 if **unit == 46 {
                     break;
                 }
@@ -227,8 +227,8 @@ fn code_near_digits(text: &str) -> bool {
             }
             false
         };
-        scan(units[..start].iter().rev().take(24).collect())
-            || scan(units[end..].iter().take(24).collect())
+        scan(units[..start].iter().rev().take(23).collect(), 20)
+            || scan(units[end..].iter().take(24).collect(), 21)
     })
 }
 

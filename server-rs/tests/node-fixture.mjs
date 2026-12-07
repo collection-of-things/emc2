@@ -48,6 +48,16 @@ if (mode === "seed" || mode === "change") {
         put("mail", "b-missing", mail("b-missing", "Newsletter", { body: "Classify", attachments: [{ id: "one", filename: "synthetic.txt", size: 12, contentType: "text/plain", hidden: "Not projected" }] }));
         put("mail", "c-stale", mail("c-stale", "Password reset", { handled: { reason: "synthetic" } }));
         put("mail", "d-code", mail("d-code", "code 1245, invoice"));
+        for (const [side, distance, subject] of [
+          ["before", 20, "1245" + " ".repeat(19) + "code sale"],
+          ["before", 21, "1245" + " ".repeat(20) + "code sale"],
+          ["after", 20, "sale code" + " ".repeat(20) + "1245"],
+          ["after", 21, "sale code" + " ".repeat(21) + "1245"],
+        ]) {
+          const id = `z-code-${side}-${distance}`;
+          put("mail", id, mail(id, subject));
+          remove("mailSummary", id);
+        }
         const cached = get("mailSummary", "a-valid");
         put("mailSummary", "a-valid", { ...cached, summary: { ...cached.summary, preview: "Cached synthetic preview" } });
         remove("mailSummary", "b-missing");
