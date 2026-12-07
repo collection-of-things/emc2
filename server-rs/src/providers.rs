@@ -109,8 +109,15 @@ pub async fn remove_imap_id(store: Inject<Store>, dispatch: Inject<Dispatch>) ->
 }
 
 async fn remove_account(store: Inject<Store>, dispatch: Inject<Dispatch>, id: String) -> Response {
-    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.remove_account(&id)))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        let result = dispatch.while_running(|| store.remove_account(&id));
+        if matches!(result, Some(Ok(Ok(())))) {
+            let _ = dispatch.events.prune(&store);
+            dispatch.events.changed();
+        }
+        result
+    })
+    .await
     {
         Ok(Some(Ok(Ok(())))) => json_body(r#"{"ok":true}"#.into()),
         Ok(Some(Ok(Err(message)))) => error(StatusCode::BAD_REQUEST, message),

@@ -8,7 +8,7 @@ use laravel::{
 use serde_json::{Value, json};
 use tokio::sync::broadcast::{self, Sender, error::RecvError};
 
-use crate::{compose_markup::js_whitespace, wire_json};
+use crate::{compose_markup::js_whitespace, store::Store, wire_json};
 
 pub struct Events {
     arrivals: Mutex<(u64, VecDeque<Value>)>,
@@ -53,8 +53,36 @@ impl Events {
         let _ = self.live.send(("oauth", json!(error)));
     }
 
-    pub fn state(&self, status: &mut Value) {
-        let arrivals = self.arrivals.lock().unwrap();
+    pub fn prune(&self, store: &Store) -> anyhow::Result<()> {
+        self.snapshot(store).map(|_| ())
+    }
+
+    pub fn state(&self, store: &Store, status: &mut Value) -> anyhow::Result<()> {
+        Self::write_state(&self.snapshot(store)?, status);
+        Ok(())
+    }
+
+    fn snapshot(&self, store: &Store) -> anyhow::Result<(u64, VecDeque<Value>)> {
+        let (sequence, mut history) = self.arrivals.lock().unwrap().clone();
+        if !history.is_empty() {
+            let ids = history
+                .iter()
+                .filter_map(|entry| crate::providers::string(&entry["mail"]["id"]).ok())
+                .collect::<Vec<_>>();
+            let missing = store.missing_mail_ids(ids.iter().map(String::as_str))?;
+            let exists = |entry: &Value| {
+                crate::providers::string(&entry["mail"]["id"])
+                    .is_ok_and(|id| !missing.contains(id.as_str()))
+            };
+            history.retain(exists);
+            self.arrivals.lock().unwrap().1.retain(|entry| {
+                entry["sequence"].as_u64().is_some_and(|n| n > sequence) || exists(entry)
+            });
+        }
+        Ok((sequence, history))
+    }
+
+    fn write_state(arrivals: &(u64, VecDeque<Value>), status: &mut Value) {
         status["unreadArrivals"] = json!(arrivals.0);
         status["mailArrivals"] = json!(arrivals.1);
     }
@@ -131,7 +159,7 @@ mod tests {
             ("new-mail", json!(vec![fresh; 1001]))
         );
         let mut state = json!({});
-        events.state(&mut state);
+        Events::write_state(&events.arrivals.lock().unwrap(), &mut state);
         assert_eq!(state["unreadArrivals"], 1001);
         let history = state["mailArrivals"].as_array().unwrap();
         assert_eq!(history.len(), 1000);

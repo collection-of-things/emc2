@@ -131,7 +131,7 @@ fn validate(schema: &Value, value: &Value) -> bool {
                 && fields.iter().all(|(key, value)| {
                     schema["properties"]
                         .get(key)
-                        .map_or(schema["additionalProperties"] != false, |schema| {
+                        .map_or(schema["additionalProperties"] == true, |schema| {
                             validate(schema, value)
                         })
                 })

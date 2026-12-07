@@ -59,6 +59,7 @@ struct DispatchState {
     draining: usize,
     active: bool,
     maintenance: bool,
+    mcp: usize,
 }
 
 pub struct Attempt<'a>(&'a Dispatch);
@@ -71,6 +72,15 @@ impl Drop for Attempt<'_> {
 }
 
 struct Drain(Arc<Dispatch>);
+
+pub struct McpWork<'a>(&'a Dispatch);
+
+impl Drop for McpWork<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().mcp -= 1;
+        self.0.finished.notify_waiters();
+    }
+}
 
 pub struct Maintenance<'a>(&'a Dispatch);
 
@@ -88,6 +98,15 @@ impl Drop for Drain {
 }
 
 impl Dispatch {
+    pub fn track_mcp(&self) -> Option<McpWork<'_>> {
+        let mut state = self.state.lock().unwrap();
+        if state.paused || state.maintenance {
+            return None;
+        }
+        state.mcp += 1;
+        Some(McpWork(self))
+    }
+
     pub fn while_running<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
         let state = self.state.lock().unwrap();
         (!state.paused && !state.maintenance).then(work)
@@ -139,7 +158,7 @@ impl Dispatch {
             let finished = self.finished.notified();
             let done = {
                 let state = self.state.lock().unwrap();
-                !state.active && !(include_maintenance && state.maintenance)
+                !state.active && state.mcp == 0 && !(include_maintenance && state.maintenance)
             };
             if done {
                 return;
