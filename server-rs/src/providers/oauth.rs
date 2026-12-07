@@ -136,6 +136,12 @@ pub async fn start(
     pending: Inject<Pending>,
     request: Request,
 ) -> Response {
+    if !settings.oauth_origin_known {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Google sign-in requires APP_URL when SERVER_PORT is 0.",
+        );
+    }
     let input = if request.content().is_none_or(|body| body.is_empty()) {
         Some(json!({}))
     } else {

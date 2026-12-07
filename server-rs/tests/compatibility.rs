@@ -403,6 +403,43 @@ fn draft_reads_match_node_without_returning_other_accounts() {
 }
 
 #[test]
+fn standalone_google_oauth_defaults_to_the_rust_listener() {
+    let fixture = Fixture::new("empty");
+    let mut command = fixture.command(RUST);
+    command
+        .env_remove("APP_URL")
+        .env("SERVER_PORT", "32145")
+        .env("GOOGLE_CLIENT_ID", "synthetic-client")
+        .env("GOOGLE_CLIENT_SECRET", "synthetic-only");
+    let service = Service::start(&mut command);
+    let headers = [
+        ("Host", "127.0.0.1"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let csrf: Value =
+        serde_json::from_str(&service.request_path("GET", "/api/csrf", &headers).2).unwrap();
+    let headers = [
+        headers[0],
+        headers[1],
+        ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+    ];
+    let (status, _, body) =
+        service.request_body("POST", "/api/oauth/google/start", &headers, Some("{}"));
+    assert_eq!(status, 200, "{body}");
+    let start: Value = serde_json::from_str(&body).unwrap();
+    let (status, response, _) =
+        service.request_path("GET", start["url"].as_str().unwrap(), &[headers[0]]);
+    assert_eq!(status, 302);
+    assert!(
+        response.contains(&format!(
+            "redirect_uri=http%3a%2f%2f127.0.0.1%3a{}%2fapi%2foauth%2fgoogle%2fcallback",
+            service.port
+        )),
+        "OAuth did not advertise the Rust listener"
+    );
+}
+
+#[test]
 fn google_oauth_requires_authenticated_start_and_single_use_browser_state() {
     for node in [true, false] {
         let fixture = Fixture::new("empty");
