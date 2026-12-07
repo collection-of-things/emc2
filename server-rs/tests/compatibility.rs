@@ -122,24 +122,51 @@ impl Service {
     }
 
     fn request(&self, method: &str, headers: &[(&str, &str)]) -> (u16, String, String) {
+        self.request_path(method, "/api/bootstrap", headers)
+    }
+
+    fn request_path(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (u16, String, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        write!(
-            stream,
-            "{method} /api/bootstrap HTTP/1.1\r\nConnection: close\r\n"
-        )
-        .unwrap();
+        write!(stream, "{method} {path} HTTP/1.1\r\nConnection: close\r\n").unwrap();
         for (name, value) in headers {
             write!(stream, "{name}: {value}\r\n").unwrap();
         }
         write!(stream, "\r\n").unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let split = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .unwrap();
+        let headers = std::str::from_utf8(&response[..split])
+            .unwrap()
+            .to_ascii_lowercase();
+        let mut raw = &response[split + 4..];
+        let mut body = Vec::new();
+        if headers.contains("transfer-encoding: chunked") {
+            loop {
+                let line = raw.windows(2).position(|bytes| bytes == b"\r\n").unwrap();
+                let len =
+                    usize::from_str_radix(std::str::from_utf8(&raw[..line]).unwrap(), 16).unwrap();
+                if len == 0 {
+                    break;
+                }
+                body.extend_from_slice(&raw[line + 2..line + 2 + len]);
+                raw = &raw[line + 4 + len..];
+            }
+        } else {
+            body.extend_from_slice(raw);
+        }
         let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
-        (status, headers.to_ascii_lowercase(), body.into())
+        (status, headers, String::from_utf8(body).unwrap())
     }
 }
 
@@ -270,4 +297,70 @@ fn unavailable_or_wrong_keys_do_not_create_storage() {
         .unwrap();
     assert!(!missing_store.status.success());
     assert!(!missing.exists());
+}
+
+#[test]
+fn state_matches_node_and_refreshes_after_external_commits() {
+    let fixture = Fixture::new("state");
+    let db = fixture.profile.join("mail.sqlite");
+    let before = std::fs::read(&db).unwrap();
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let read = |service: &Service, path: &str| {
+        let (status, response_headers, body) = service.request_path("GET", path, &headers);
+        assert_eq!(status, 200, "{body}");
+        assert!(response_headers.contains("cache-control: no-store"));
+        assert!(!body.contains("Synthetic body not in summary") && !body.contains("Not projected"));
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let normalize = |mut state: Value| {
+        for field in ["csrf", "draftToken", "mailCursor"] {
+            state.as_object_mut().unwrap().shift_remove(field);
+        }
+        state
+    };
+    let delta = |snapshot: &Value| {
+        format!(
+            "/api/state?mailCursor={}",
+            snapshot["mailCursor"].as_str().unwrap()
+        )
+    };
+    let rust = Service::start(&mut fixture.command(RUST));
+    assert_eq!(
+        rust.request_path("GET", "/api/state", &[("Host", "localhost")])
+            .0,
+        403
+    );
+    let cold = read(&rust, "/api/state");
+    assert_eq!(cold["mailMode"], "snapshot");
+    assert_eq!(cold["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(cold["messages"][0]["preview"], "Cached synthetic preview");
+    assert_eq!(cold["messages"][1]["inboxTab"], "social");
+    assert_eq!(cold["messages"][2]["inboxTab"], "primary");
+    assert_eq!(cold["messages"][3]["inboxTab"], "primary");
+    assert_eq!(read(&rust, "/api/state"), cold);
+    let unchanged = read(&rust, &delta(&cold));
+    assert_eq!(unchanged["mailMode"], "delta");
+    assert_eq!(unchanged["messages"], serde_json::json!([]));
+    assert_eq!(read(&rust, "/api/state?mailCursor=invalid"), cold);
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+    {
+        let node = Service::start(&mut fixture.node("serve"));
+        let expected = read(&node, "/api/state");
+        assert_eq!(normalize(cold.clone()), normalize(expected.clone()));
+        assert_eq!(
+            normalize(unchanged),
+            normalize(read(&node, &delta(&expected)))
+        );
+    }
+    assert!(fixture.node("change").status().unwrap().success());
+    let refreshed = read(&rust, &delta(&cold));
+    assert_eq!(refreshed["mailMode"], "snapshot");
+    assert_ne!(refreshed["mailCursor"], cold["mailCursor"]);
+    assert_eq!(refreshed["messages"][0]["id"], "b-missing");
+    assert_eq!(refreshed["messages"][3]["id"], "z-added");
+    let node = Service::start(&mut fixture.node("serve"));
+    assert_eq!(normalize(refreshed), normalize(read(&node, "/api/state")));
 }

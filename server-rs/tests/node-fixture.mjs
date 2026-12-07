@@ -11,15 +11,56 @@ process.env.MAIL_CONFIG_PATH = path.join(profile, "absent.env");
 process.env.MAIL_STATIC_DIR = path.join(profile, "absent-assets");
 
 async function run() {
-if (mode === "seed") {
+if (mode === "seed" || mode === "change") {
+  const variant = process.argv[4];
+  if (mode === "change") assert.equal(readFileSync(path.join(profile, "synthetic"), "utf8"), "emc2 Node fixture\n");
+  else
   mkdirSync(profile, { mode: 0o700 });
-  const { closeStore, put, transaction } = await import("../../server/store.ts");
-  if (process.argv[4] === "split-surrogate") {
+  const { closeStore, get, put, remove, transaction } = await import("../../server/store.ts");
+  const mail = (id, subject, changes = {}) => ({
+    id, accountId: "imap", remoteId: id, sender: "Synthetic", address: "sender@example.test",
+    to: "reader@example.test", subject, preview: "Preview", body: "Synthetic body not in summary",
+    date: 1700000000000, unread: true, pinned: false, labelIds: [], category: "other",
+    relevance: 1, reason: "", archived: false, snoozedUntil: null, ...changes,
+  });
+  if (mode === "change") {
+    transaction(() => {
+      remove("mail", "a-valid");
+      put("mail", "z-added", mail("z-added", "Invoice"));
+    });
+    closeStore();
+    return;
+  }
+  if (variant === "state") {
+    const count = Number(process.argv[5] || 0);
+    if (count > 0) {
+      for (let offset = 0; offset < count; offset += 250) transaction(() => {
+        for (let index = offset; index < Math.min(offset + 250, count); index++) {
+          const id = `mail-${String(index).padStart(5, "0")}`;
+          put("mail", id, mail(id, index % 2 ? "Weekly digest" : "Invoice", { body: "Synthetic message. ".repeat(128) }));
+        }
+      });
+    } else {
+      transaction(() => {
+        put("rule", "Z", { id: "Z", sender: "unrelated@example.test", category: "important" });
+        put("rule", "a", { id: "a", sender: "sender@example.test", condition: { field: "body", contains: "classify" }, tab: "social" });
+        put("mail", "a-valid", mail("a-valid", "Newsletter"));
+        put("mail", "b-missing", mail("b-missing", "Newsletter", { body: "Classify", attachments: [{ id: "one", filename: "synthetic.txt", size: 12, contentType: "text/plain", hidden: "Not projected" }] }));
+        put("mail", "c-stale", mail("c-stale", "Password reset", { handled: { reason: "synthetic" } }));
+        put("mail", "d-code", mail("d-code", "code 1245, invoice"));
+        const cached = get("mailSummary", "a-valid");
+        put("mailSummary", "a-valid", { ...cached, summary: { ...cached.summary, preview: "Cached synthetic preview" } });
+        remove("mailSummary", "b-missing");
+        remove("mailSummary", "d-code");
+        put("mailSummary", "c-stale", { version: 1, sourceDigest: "wrong", rulesDigest: "wrong", summary: { id: "c-stale", inboxTab: "promotions" } });
+      });
+    }
+  } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
     put("mail", "split", { id: "split", preview });
     put("label", "split", { id: "split", name: preview });
-  } else if (process.argv[4] !== "empty") {
+  } else if (variant !== "empty") {
     transaction(() => {
       put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: { password: "synthetic-only" } });
       put("account", "gmail", { id: "gmail", email: "gmail@example.test", provider: "gmail", credentials: { refreshToken: "synthetic-only" } });

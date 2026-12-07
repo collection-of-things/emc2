@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Added
 
+- The opt-in Rust mail service now serves desktop mailbox metadata through `/api/state` without changing the encrypted profile or the default Node launchers.
 - An opt-in Laravel for Rust mail service reads desktop bootstrap status from an existing encrypted profile. Electron and the GPUI preview still use the Node service.
 - Inbox autopilot can automatically mark new lowest-relevance newsletters and promotions handled, with optional Social, Transactions and Updates categories. It is off by default, skips the first mailbox import, protects Primary, important, pinned, security, ruled and correspondent mail, and leaves provider read/archive state unchanged so mail can return from Handled.
 

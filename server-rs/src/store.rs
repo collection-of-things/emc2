@@ -5,21 +5,35 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
-use std::{env, fs, path::Path, sync::Mutex};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::wire_json;
+use crate::{mail_summary, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
     state: Mutex<Reader>,
+    mailbox: Mutex<Connection>,
 }
 
 struct Reader {
     db: Connection,
     data_version: i64,
     draft_token: Uuid,
+    generation: Uuid,
+    messages: Option<Arc<str>>,
+}
+
+pub struct MailState {
+    pub status: Bootstrap,
+    pub cursor: String,
+    pub messages: Option<Arc<str>>,
 }
 
 pub struct Bootstrap {
@@ -63,11 +77,12 @@ impl Store {
     fn open(directory: &Path, key: &[u8]) -> Result<Self> {
         let cipher = Aes256Gcm::new_from_slice(key)
             .map_err(|_| anyhow!("The existing mail store key is invalid"))?;
-        let db = Connection::open_with_flags(
-            directory.join("mail.sqlite"),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))?;
+        let path = directory.join("mail.sqlite");
+        let open = || {
+            Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))
+        };
+        let db = open()?;
         let data_version = data_version(&db)?;
         let first = db
             .query_row("SELECT value FROM records LIMIT 1", [], |row| {
@@ -81,33 +96,116 @@ impl Store {
         }
         Ok(Self {
             cipher,
+            mailbox: Mutex::new(open()?),
             state: Mutex::new(Reader {
                 db,
                 data_version,
                 draft_token: Uuid::new_v4(),
+                generation: Uuid::new_v4(),
+                messages: None,
             }),
         })
     }
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
-        let mut reader = self
-            .state
+        Ok(self.read(None, None)?.status)
+    }
+
+    pub fn mail_state(&self, cursor: Option<&str>) -> Result<MailState> {
+        let mut mailbox = self
+            .mailbox
             .lock()
-            .map_err(|_| anyhow!("The mail store reader is unavailable"))?;
-        let current = data_version(&reader.db)?;
-        if current != reader.data_version {
-            reader.data_version = current;
-            reader.draft_token = Uuid::new_v4();
+            .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+        self.read(Some(&mut mailbox), cursor)
+    }
+
+    fn reader(&self) -> Result<std::sync::MutexGuard<'_, Reader>> {
+        self.state
+            .lock()
+            .map_err(|_| anyhow!("The mail store reader is unavailable"))
+    }
+
+    fn read(
+        &self,
+        mut mailbox: Option<&mut Connection>,
+        cursor: Option<&str>,
+    ) -> Result<MailState> {
+        for _ in 0..2 {
+            let mut reader = self.reader()?;
+            let current = data_version(&reader.db)?;
+            if current != reader.data_version {
+                reader.data_version = current;
+                reader.draft_token = Uuid::new_v4();
+                reader.generation = Uuid::new_v4();
+                reader.messages = None;
+            }
+            let draft_token = reader.draft_token;
+            let generation = reader.generation;
+            let delta = cursor
+                .and_then(|cursor| cursor.split_once(':'))
+                .is_some_and(|(id, revision)| {
+                    id == generation.to_string()
+                        && !revision.is_empty()
+                        && revision.bytes().all(|byte| byte == b'0')
+                });
+            let cached = reader.messages.clone();
+            let db = reader.db.transaction()?;
+            let (rules, rules_digest) = if mailbox.is_some() && !delta && cached.is_none() {
+                let (rules, digest) = read_rules(&self.cipher, &db)?;
+                (rules, Some(digest))
+            } else {
+                (all(&self.cipher, &db, "rule")?, None)
+            };
+            let status = self.read_status(&db, draft_token, rules)?;
+            db.commit()?;
+            drop(reader);
+            let messages = if let Some(mailbox) = mailbox.as_deref_mut().filter(|_| !delta) {
+                Some(match cached {
+                    Some(messages) => messages,
+                    None => {
+                        let snapshot = mailbox.transaction()?;
+                        let messages = self.read_messages(
+                            &snapshot,
+                            &status.rules,
+                            rules_digest.as_deref().expect("cold rules digest"),
+                        )?;
+                        snapshot.commit()?;
+                        messages
+                    }
+                })
+            } else {
+                None
+            };
+            let mut reader = self.reader()?;
+            if data_version(&reader.db)? == current {
+                if let Some(messages) = &messages {
+                    reader.messages = Some(Arc::clone(messages));
+                }
+                return Ok(MailState {
+                    status,
+                    cursor: format!("{generation}:0"),
+                    messages,
+                });
+            }
         }
-        let draft_token = reader.draft_token;
-        let db = reader.db.transaction()?;
-        let mut accounts = all(&self.cipher, &db, "account")?;
+        Err(anyhow!(
+            "Mail changed during read. Reload the app and try again."
+        ))
+    }
+
+    fn read_status(
+        &self,
+        db: &Connection,
+        draft_token: Uuid,
+        rules: Vec<Value>,
+    ) -> Result<Bootstrap> {
+        let mut accounts = all(&self.cipher, db, "account")?;
         for account in &mut accounts {
             let account = account.as_object_mut().context("Invalid account record")?;
             account.shift_remove("credentials");
             account.shift_remove("syncStatus");
         }
-        let last_sync = first(&self.cipher, &db, "meta")?
+        let last_sync = first(&self.cipher, db, "meta")?
             .and_then(|value| value.get("lastSync").cloned())
             .filter(|value| match value {
                 Value::Null | Value::Bool(false) => false,
@@ -121,21 +219,97 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
-        let result = Bootstrap {
+        Ok(Bootstrap {
             accounts,
-            labels: all(&self.cipher, &db, "label")?,
-            rules: all(&self.cipher, &db, "rule")?,
-            compose: first(&self.cipher, &db, "compose")?,
-            privacy: get(&self.cipher, &db, "privacyWords", "words")?,
-            autopilot: first(&self.cipher, &db, "inboxAutopilot")?,
-            config: get(&self.cipher, &db, "config", "connection")?.unwrap_or_else(|| json!({})),
+            labels: all(&self.cipher, db, "label")?,
+            rules,
+            compose: first(&self.cipher, db, "compose")?,
+            privacy: get(&self.cipher, db, "privacyWords", "words")?,
+            autopilot: first(&self.cipher, db, "inboxAutopilot")?,
+            config: get(&self.cipher, db, "config", "connection")?.unwrap_or_else(|| json!({})),
             draft_count,
             draft_token,
             last_sync,
-        };
-        db.commit()?;
-        Ok(result)
+        })
     }
+
+    fn read_messages(
+        &self,
+        db: &Connection,
+        rules: &[Value],
+        rules_digest: &str,
+    ) -> Result<Arc<str>> {
+        let mut statement = db.prepare_cached(
+            "SELECT m.id, m.value, s.value FROM records m LEFT JOIN records s
+             ON s.kind = 'mailSummary' AND s.id = m.id WHERE m.kind = 'mail' ORDER BY m.id",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut messages = String::from("[");
+        while let Some(row) = rows.next()? {
+            let id = row.get_ref(0)?.as_str()?;
+            let source = row.get_ref(1)?.as_str()?;
+            let summary = row
+                .get_ref(2)?
+                .as_str_or_null()?
+                .filter(|summary| !summary.is_empty())
+                .map(|summary| decrypt(&self.cipher, summary))
+                .transpose()?;
+            let trusted = summary.as_ref().filter(|entry| {
+                entry["version"].as_f64() == Some(1.0)
+                    && entry["rulesDigest"] == rules_digest
+                    && entry["summary"]["id"] == wire_json::literal(id)
+                    && entry["sourceDigest"] == digest(source.as_bytes())
+            });
+            let fallback;
+            let projected = if let Some(trusted) = trusted {
+                &trusted["summary"]
+            } else {
+                let plaintext = authenticate(&self.cipher, source)?;
+                let mail = wire_json::decode(&plaintext)?;
+                fallback = mail_summary::project(&mail, rules, digest(&plaintext));
+                &fallback
+            };
+            if messages.len() > 1 {
+                messages.push(',');
+            }
+            messages.push_str(&wire_json::encode(projected));
+        }
+        messages.push(']');
+        Ok(messages.into())
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn read_rules(cipher: &Aes256Gcm, db: &Connection) -> Result<(Vec<Value>, String)> {
+    let mut statement = db.prepare_cached("SELECT value FROM records WHERE kind = 'rule'")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut values = Vec::new();
+    let mut raw = Vec::new();
+    for row in rows {
+        let plaintext = authenticate(cipher, &row?)?;
+        values.push(wire_json::decode(&plaintext)?);
+        raw.push(plaintext);
+    }
+    let mut indices: Vec<_> = (0..values.len()).collect();
+    indices.sort_by(|&a, &b| {
+        mail_summary::COLLATION.compare(
+            values[a]["id"].as_str().unwrap_or_default(),
+            values[b]["id"].as_str().unwrap_or_default(),
+        )
+    });
+    let mut hash = Sha256::new();
+    hash.update(b"[");
+    for (position, index) in indices.into_iter().enumerate() {
+        if position != 0 {
+            hash.update(b",");
+        }
+        hash.update(&raw[index]);
+    }
+    hash.update(b"]");
+    Ok((values, hex::encode(hash.finalize())))
 }
 
 fn data_version(db: &Connection) -> Result<i64> {
