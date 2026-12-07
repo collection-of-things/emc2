@@ -1613,6 +1613,46 @@ mod tests {
         result.unwrap();
     }
 
+    #[tokio::test]
+    async fn due_mail_retries_admission_after_background_work() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic"}),
+        ));
+        let now = now_millis().unwrap();
+        let db = store.open_writer().unwrap();
+        store.put_record(&db, "outbox", "due", &json!({
+            "id":"due", "state":"pending", "review":false, "dueAt":now, "scheduledFor":now,
+            "sourceDraftId":"due", "sourceRevision":1, "accountId":"synthetic",
+            "payload":{"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Text"}
+        })).unwrap();
+        let mut dispatch = outbox::Dispatch::default();
+        dispatch.deliver = Some(Arc::new(|_| {
+            Box::pin(async { outbox::Delivery::Sent(None) })
+        }));
+        dispatch.online = Some(Arc::new(|| true));
+        let dispatch = Arc::new(dispatch);
+        let busy = dispatch.admit().unwrap();
+        let worker = tokio::spawn(outbox::Dispatch::run(store.clone(), dispatch.clone()));
+        tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+        let pending = get(&store.cipher, &db, "outbox", "due").unwrap().unwrap();
+        assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["review"], false);
+        drop(busy);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if get(&store.cipher, &db, "outbox", "due").unwrap().unwrap()["state"] == "sent" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        worker.abort();
+    }
+
     #[test]
     fn outbox_claim_and_receipt_survive_restart_without_retrying() {
         let profile = tempfile::tempdir().unwrap();

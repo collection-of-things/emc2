@@ -170,13 +170,16 @@ impl Dispatch {
                 break;
             }
             let online = dispatch.online.as_ref().is_some_and(|online| online());
-            let response = submit_inner(
+            let Ok(response) = submit_inner(
                 store.clone().into(),
                 dispatch.clone().into(),
                 id,
                 Some(online),
             )
-            .await;
+            .await
+            else {
+                break;
+            };
             if response.status().is_server_error() {
                 let hold = store.clone();
                 if !matches!(
@@ -200,7 +203,8 @@ pub async fn submit(
         return error(StatusCode::BAD_REQUEST, "Invalid outbox request.");
     }
     match tokio::spawn(submit_inner(store, dispatch, id, None)).await {
-        Ok(response) => response,
+        Ok(Ok(response)) => response,
+        Ok(Err(message)) => error(StatusCode::SERVICE_UNAVAILABLE, message),
         _ => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "The send outcome could not be saved. Do not resend.",
@@ -213,40 +217,39 @@ async fn submit_inner(
     dispatch: Inject<Dispatch>,
     id: String,
     scheduled: Option<bool>,
-) -> Response {
+) -> Result<Response, &'static str> {
     let Some(deliver) = dispatch.deliver.as_ref() else {
-        return error(
+        return Ok(error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Mail delivery is not available in this service.",
-        );
+        ));
     };
-    let _attempt = match dispatch.admit() {
-        Ok(attempt) => attempt,
-        Err(message) => return error(StatusCode::SERVICE_UNAVAILABLE, message),
-    };
+    let _attempt = dispatch.admit()?;
     let begin_store = store.clone();
     let begin_id = id.clone();
     let Ok(Ok(begun)) =
         tokio::task::spawn_blocking(move || begin_store.begin_submission(&begin_id, scheduled))
             .await
     else {
-        return error(
+        return Ok(error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "The mail store could not be written.",
-        );
+        ));
     };
     let payload = match begun {
         Ok(payload) => payload,
-        Err(message) => return error(StatusCode::BAD_REQUEST, message),
+        Err(message) => return Ok(error(StatusCode::BAD_REQUEST, message)),
     };
     let delivery = deliver(payload).await;
-    match tokio::task::spawn_blocking(move || store.finish_submission(&id, delivery)).await {
-        Ok(Ok(())) => json_body(r#"{"ok":true}"#.into()),
-        _ => error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "The send outcome could not be saved. Do not resend.",
-        ),
-    }
+    Ok(
+        match tokio::task::spawn_blocking(move || store.finish_submission(&id, delivery)).await {
+            Ok(Ok(())) => json_body(r#"{"ok":true}"#.into()),
+            _ => error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The send outcome could not be saved. Do not resend.",
+            ),
+        },
+    )
 }
 
 pub async fn drain(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
