@@ -242,12 +242,12 @@ fn send_outcome(status: StatusCode) -> Delivery {
     }
 }
 
-pub async fn sync(store: Arc<Store>, settings: &Settings, account: &Value) -> Result<()> {
+pub async fn sync(store: Arc<Store>, settings: &Settings, account: &Value) -> Result<Vec<String>> {
     let access = authenticate(&store, settings, account).await?;
     sync_with_access(store, account, &access).await
 }
 
-async fn sync_with_access(store: Arc<Store>, account: &Value, access: &str) -> Result<()> {
+async fn sync_with_access(store: Arc<Store>, account: &Value, access: &str) -> Result<Vec<String>> {
     sync_inbox(client()?, GMAIL, store, account, access).await
 }
 
@@ -257,7 +257,7 @@ async fn sync_inbox(
     store: Arc<Store>,
     account: &Value,
     access: &str,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let revision = revision_at(client, endpoint, access).await?;
     let cached = Arc::new(
         tokio::task::spawn_blocking({
@@ -286,6 +286,7 @@ async fn sync_inbox(
         }
     }
     let mut seen = HashSet::new();
+    let mut fresh = Vec::new();
     let mut pages = HashSet::new();
     let mut page_token = None::<String>;
     loop {
@@ -365,10 +366,12 @@ async fn sync_inbox(
             let store = store.clone();
             let account = account.clone();
             let cached = cached.clone();
-            tokio::task::spawn_blocking(move || {
-                store.save_provider_batch(&account, vec![(id, unread, Some(incoming))], &cached)
-            })
-            .await??;
+            fresh.extend(
+                tokio::task::spawn_blocking(move || {
+                    store.save_provider_batch(&account, vec![(id, unread, Some(incoming))], &cached)
+                })
+                .await??,
+            );
         }
         let Some(token) = page.get("nextPageToken") else {
             break;
@@ -396,7 +399,8 @@ async fn sync_inbox(
             Some(&label_records),
         )
     })
-    .await?
+    .await??;
+    Ok(fresh)
 }
 
 pub async fn watch(
@@ -416,7 +420,8 @@ pub async fn watch(
             let access = authenticate(&store, &settings, &account).await?;
             let revision = profile_revision(&access).await?;
             if history.as_ref() != Some(&revision) {
-                sync_with_access(store.clone(), &account, &access).await?;
+                let fresh = sync_with_access(store.clone(), &account, &access).await?;
+                let _ = crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh).await;
                 let store = store.clone();
                 tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
                 history = Some(revision);

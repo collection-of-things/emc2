@@ -51,6 +51,23 @@ pub enum RemoteWork {
     Update { account: Value, mail: Value },
 }
 
+pub async fn delete_rule(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.delete_rule(&id)))
+        .await
+    {
+        Ok(Some(Ok(()))) => json_body(r#"{"ok":true}"#.into()),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, crate::outbox::PAUSED),
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The mail store could not be written.",
+        ),
+    }
+}
+
 pub async fn apply(
     store: Inject<Store>,
     dispatch: Inject<Dispatch>,

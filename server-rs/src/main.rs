@@ -1,14 +1,22 @@
 mod app;
+mod calendar;
 mod compose_markup;
+mod contacts;
 mod drafts;
 mod http;
+mod logos;
 mod mail_actions;
 mod mail_summary;
+mod mcp;
 mod outbox;
 mod providers;
 mod routes;
+mod saved_views;
+mod search;
+mod sorting;
 mod store;
 mod wire_json;
+mod workspace;
 
 use anyhow::{Context, Result};
 
@@ -21,7 +29,7 @@ async fn main() -> Result<()> {
     let settings = app::Settings::from_env(port)?;
     let store = store::Store::from_env()?;
     store.hold_outbox(true)?;
-    app::configure(settings, store)
+    app::configure(settings, store, port)
         .serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
         .await?;
     Ok(())

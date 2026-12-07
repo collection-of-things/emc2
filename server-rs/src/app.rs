@@ -23,6 +23,8 @@ pub struct Settings {
     google_client_secret: Option<String>,
     jev_api_key: Option<String>,
     jev_provider: Option<String>,
+    jev_endpoint: Option<String>,
+    jev_model: Option<String>,
 }
 
 impl Settings {
@@ -61,6 +63,8 @@ impl Settings {
                 .map(|value| wire_json::literal(&value)),
             jev_api_key: env::var("TYPESAFE_API_KEY").ok(),
             jev_provider: env::var("TYPESAFE_PROVIDER").ok(),
+            jev_endpoint: env::var("TYPESAFE_ENDPOINT").ok(),
+            jev_model: env::var("TYPESAFE_MODEL").ok(),
         })
     }
 
@@ -75,11 +79,67 @@ impl Settings {
         ))
     }
 
+    pub fn decision_model(&self, saved: &Value) -> anyhow::Result<Option<crate::sorting::Model>> {
+        let Some(key) =
+            setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY").filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        let provider = self.checked_jev_provider(saved)?;
+        let (endpoint, model) = match provider {
+            "vercel" => (
+                "https://ai-gateway.vercel.sh/typesafe/v1/systemone",
+                "typesafe-ai/jev",
+            ),
+            "openrouter" => (
+                "https://openrouter.ai/api/alpha/decisions",
+                "typesafe/jev-1.13",
+            ),
+            _ => ("https://api.typesafe.ai/v1/systemone", "jev-latest"),
+        };
+        crate::sorting::Model::new(
+            key,
+            self.jev_endpoint
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or(endpoint),
+            self.jev_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .unwrap_or(model),
+        )
+        .map(Some)
+    }
+
     pub fn bootstrap(&self, rows: Bootstrap) -> Result<Value> {
         let saved = &rows.config;
         let google_id =
             setting(&self.google_client_id, saved, "GOOGLE_CLIENT_ID").filter(|s| !s.is_empty());
         let google_secret = setting(&self.google_client_secret, saved, "GOOGLE_CLIENT_SECRET");
+        let jev_key = setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY");
+        let provider = self.checked_jev_provider(saved)?;
+        Ok(json!({
+            "draftCount": rows.draft_count,
+            "draftToken": rows.draft_token.to_string(),
+            "composePreferences": rows.compose.filter(|value| !value.is_null()).unwrap_or_else(crate::http::settings::empty_compose),
+            "privacyWords": rows.privacy.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"hidden": [], "visible": []})),
+            "csrf": self.csrf,
+            "accounts": rows.accounts,
+            "labels": rows.labels,
+            "rules": rows.rules,
+            "googleConfigured": google_id.is_some() && google_secret.is_some_and(|s| !s.is_empty()),
+            "googleClientId": google_id,
+            "jevConfigured": jev_key.is_some_and(|s| !s.is_empty()),
+            "jevProvider": provider,
+            "inboxAutopilot": inbox_autopilot(rows.autopilot),
+            "lastSync": rows.last_sync,
+            "syncing": false,
+        }))
+    }
+
+    fn checked_jev_provider(&self, saved: &Value) -> Result<&'static str> {
         let jev_key = setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY");
         let provider = jev_provider(setting(&self.jev_provider, saved, "TYPESAFE_PROVIDER"));
         let inherited_provider = jev_provider(self.jev_provider.as_deref());
@@ -95,27 +155,42 @@ impl Settings {
                 || provider == stored_provider,
             "The saved decision-model key belongs to another provider"
         );
-        Ok(json!({
-            "draftCount": rows.draft_count,
-            "draftToken": rows.draft_token.to_string(),
-            "composePreferences": rows.compose.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"templates": [], "signatures": {}})),
-            "privacyWords": rows.privacy.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"hidden": [], "visible": []})),
-            "csrf": self.csrf,
-            "accounts": rows.accounts,
-            "labels": rows.labels,
-            "rules": rows.rules,
-            "googleConfigured": google_id.is_some() && google_secret.is_some_and(|s| !s.is_empty()),
-            "googleClientId": google_id,
-            "jevConfigured": jev_key.is_some_and(|s| !s.is_empty()),
-            "jevProvider": provider,
-            "inboxAutopilot": inbox_autopilot(rows.autopilot),
-            "lastSync": rows.last_sync,
-            "syncing": false,
-        }))
+        Ok(provider)
+    }
+
+    pub fn update_provider_config(
+        &self,
+        saved: &mut serde_json::Map<String, Value>,
+        updates: &serde_json::Map<String, Value>,
+    ) -> Result<()> {
+        let old = jev_provider(saved.get("TYPESAFE_PROVIDER").and_then(Value::as_str));
+        let requested = updates.get("TYPESAFE_PROVIDER").and_then(Value::as_str);
+        let replacing_key = updates.contains_key("TYPESAFE_API_KEY");
+        if let Some(provider) = requested {
+            ensure!(
+                self.jev_provider
+                    .as_deref()
+                    .is_none_or(|launch| jev_provider(Some(launch)) == provider),
+                "Change the inherited provider and credential together in the launch environment."
+            );
+            if !replacing_key && provider != old {
+                saved.shift_remove("TYPESAFE_API_KEY");
+            }
+        }
+        saved.shift_remove("OPENAI_API_KEY");
+        saved.extend(updates.clone());
+        if replacing_key && let Some(provider) = requested.or(self.jev_provider.as_deref()) {
+            saved.insert(
+                "TYPESAFE_PROVIDER".into(),
+                jev_provider(Some(provider)).into(),
+            );
+        }
+        self.checked_jev_provider(&Value::Object(saved.clone()))?;
+        Ok(())
     }
 }
 
-fn jev_provider(value: Option<&str>) -> &str {
+fn jev_provider(value: Option<&str>) -> &'static str {
     match value {
         Some("vercel") => "vercel",
         Some("openrouter") => "openrouter",
@@ -127,7 +202,7 @@ fn setting<'a>(explicit: &'a Option<String>, saved: &'a Value, name: &str) -> Op
     explicit.as_deref().or_else(|| saved[name].as_str())
 }
 
-pub fn configure(settings: Settings, store: Store) -> Application {
+pub fn configure(settings: Settings, store: Store, port: u16) -> Application {
     let store = Arc::new(store);
     let settings = Arc::new(settings);
     Application::configure()
@@ -136,6 +211,8 @@ pub fn configure(settings: Settings, store: Store) -> Application {
         .with_services(move |services| {
             services.instance(crate::providers::dispatch(store.clone(), settings.clone()));
             services.instance(crate::providers::oauth::Pending::default());
+            services.instance(crate::mcp::Port(port));
+            services.instance(crate::logos::Logos::default());
             services
                 .instance_as::<Settings>(settings)
                 .instance_as::<Store>(store);

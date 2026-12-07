@@ -16,7 +16,7 @@ if (mode === "seed" || mode === "change") {
   if (mode === "change") assert.equal(readFileSync(path.join(profile, "synthetic"), "utf8"), "emc2 Node fixture\n");
   else
   mkdirSync(profile, { mode: 0o700 });
-  const { closeStore, get, put, remove, transaction } = await import("../../server/store.ts");
+  const { appendUpload, beginUpload, closeStore, finishUpload, get, put, remove, transaction } = await import("../../server/store.ts");
   const mail = (id, subject, changes = {}) => ({
     id, accountId: "imap", remoteId: id, sender: "Synthetic", address: "sender@example.test",
     to: "reader@example.test", subject, preview: "Preview", body: "Synthetic body not in summary",
@@ -65,16 +65,21 @@ if (mode === "seed" || mode === "change") {
         put("mailSummary", "c-stale", { version: 1, sourceDigest: "wrong", rulesDigest: "wrong", summary: { id: "c-stale", inboxTab: "promotions" } });
       });
     }
-  } else if (variant === "draft-reads" || variant === "draft-mutations") {
-    put("account", "first", { id: "first", email: "first@example.test", provider: "imap", credentials: {} });
+  } else if (variant === "draft-reads" || variant === "draft-mutations" || variant === "search") {
+    put("account", "first", { id: "first", email: "first@example.test", ...(variant === "search" ? { name: "Café" } : {}), provider: "imap", credentials: {} });
     put("account", "second", { id: "second", email: "second@example.test", provider: "imap", credentials: {} });
     for (const [suffix, accountId, updatedAt] of [[1, "first", 10], [2, "first", 20], [3, "first", 20], [4, "second", 40]]) {
       const id = `01000000-0000-4000-8000-00000000000${suffix}`;
       put("draft", id, {
         id, accountId, revision: 1, updatedAt, to: "reader@example.test", cc: [], subject: "Synthetic draft",
-        body: " \uFEFF" + "x".repeat(198) + "\n\t😀 private end",
+        body: variant === "search" ? "Synthetic draft body" : " \uFEFF" + "x".repeat(198) + "\n\t😀 private end",
         sendUnknown: suffix === 2, bcc: ["bcc@example.test"], attachments: [{ filename: "synthetic.txt", contentType: "text/plain", content: "c3ludGhldGlj" }],
       });
+    }
+    if (variant === "search") {
+      put("mail", "alpha", mail("alpha", "Café receipt", { accountId: "first", body: "Blue grape", pinned: true }));
+      put("mail", "beta", mail("beta", "Thai เก่ง", { accountId: "second", body: "Blue pear", unread: false }));
+      put("mail", "disconnected", mail("disconnected", "Café receipt"));
     }
     if (variant === "draft-mutations") {
       put("outbox", "02000000-0000-4000-8000-000000000001", {
@@ -82,6 +87,59 @@ if (mode === "seed" || mode === "change") {
         sourceDraftId: "01000000-0000-4000-8000-000000000003", sourceRevision: 1,
         accountId: "first", createdAt: 1, updatedAt: 1, dueAt: 1, review: true,
       });
+    }
+  } else if (variant === "workspace") {
+    const { fingerprint } = await import("../../server/workspace.ts");
+    put("mail", "source", mail("source", "Source", { messageId: "root", threadId: "thread" }));
+    put("mail", "reply", mail("reply", "Reply", { inReplyTo: "root", references: ["absent"], date: 1700000000001 }));
+    put("mail", "other-account", mail("other-account", "Cross-account", { accountId: "other", threadId: "thread" }));
+    put("mail", "different-token-space", mail("different-token-space", "Reference only", { messageId: "thread" }));
+    put("commitment", "available", { id: "available", sourceMailId: "source" });
+    put("commitment", "removed", { id: "removed", sourceMailId: "absent" });
+    put("coverage", "imap", { accountId: "imap", truncated: true, bound: 25 });
+    put("agentProvider", "legacy", { id: "legacy" });
+    put("proposal", "fresh", { id: "fresh", agentId: "legacy", action: "draft", createdAt: 1, sourceMailId: "source", sourceFingerprint: fingerprint("source") });
+    put("proposal", "stale", { id: "stale", action: "read", sourceMailId: "reply", sourceFingerprint: "old" });
+    put("proposal", "unavailable", { id: "unavailable", action: "archive", sourceMailId: "absent" });
+  } else if (variant === "calendar-selection") {
+    const { createHash } = await import("node:crypto");
+    const from = "2025-07-01T00:00:00.000Z", to = "2025-08-02T00:00:00.000Z";
+    put("account", "gmail", { id: "gmail", email: "gmail@example.test", provider: "gmail", credentials: {} });
+    put("googleCalendar", "gmail", { accountId: "gmail", access: true, calendars: [{ id: "main", name: "Synthetic", selected: true }] });
+    put("googleCalendarWindow", createHash("sha256").update(JSON.stringify(["gmail", from, to])).digest("hex"), { accountId: "gmail", from, to, events: [], syncedAt: 1, stale: false });
+    put("calendarOperation", "operation", { id: "operation", accountId: "gmail", eventId: "synthetic", revision: 1, kind: "google-insert", state: "unknown", input: "internal" });
+  } else if (variant === "work-sessions") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
+    put("mail", "task-mail", mail("task-mail", "Synthetic task"));
+    put("commitment", "task", { id: "task", accountId: "imap", sourceMailId: "task-mail", status: "open", revision: 1, text: "Synthetic task" });
+    put("calendarEvent", "busy-day", { id: "busy-day", source: "local", title: "Busy day", start: "2025-07-04", end: "2025-07-05", allDay: true, attendees: [], revision: 1, updatedAt: 1 });
+  } else if (variant === "sorting") {
+    put("rule", "teach", { id: "teach", sender: "sender@example.test", category: "other", relevance: 1, instruction: "Teach rule" });
+    put("rule", "assistant", { id: "assistant", agentId: "synthetic", accountId: "imap", sender: "sender@example.test",
+      condition: { field: "subject", contains: "invoice" }, category: "important", relevance: 2, instruction: "Assistant rule" });
+    put("mail", "invoice", mail("invoice", "Synthetic invoice"));
+    put("mail", "sale", mail("sale", "Synthetic sale"));
+    put("mail", "unrelated", mail("unrelated", "Synthetic invoice", { address: "other@example.test" }));
+  } else if (variant === "attachment-download" || variant === "account-removal") {
+    put("account", "imap", { id: "imap", email: "fixture@example.test", provider: "imap", credentials: {} });
+    const filename = "café notes.txt";
+    const body = Buffer.from("Synthetic attachment\n");
+    const upload = beginUpload("imap", filename, "text/plain", body.length);
+    appendUpload(upload, 0, body);
+    finishUpload(upload, body.length);
+    put("mail", "with-files", mail("with-files", "Synthetic attachments", { attachments: [
+      { id: "direct", filename, size: body.length, contentType: "text/plain" },
+      { id: "chunked", filename, size: body.length, contentType: "text/plain", uploadId: upload },
+      { id: "missing", filename, size: body.length, contentType: "text/plain", unavailable: true },
+      { id: "wrong-account", filename, size: body.length, contentType: "text/plain" },
+    ] }));
+    put("attachment", "with-files:direct", { accountId: "imap", content: body.toString("base64") });
+    put("attachment", "with-files:wrong-account", { accountId: "other", content: body.toString("base64") });
+    if (variant === "account-removal") {
+      put("account", "other", { id: "other", email: "other@example.test", provider: "imap", credentials: {} });
+      put("mail", "retained", mail("retained", "Another account's mail", { accountId: "other" }));
+      put("compose", "preferences", { templates: [], signatures: { imap: "Remove", other: "Keep" } });
+      put("agent", "grant", { id: "grant", accountIds: ["imap", "other"] });
     }
   } else if (variant === "body") {
     put("mail", "synthetic/☀", mail("synthetic/☀", "Local message", { body: "Synthetic body \ud83d" }));

@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Added
 
+- The opt-in Rust mail service adds local search and saved views, account renaming and removal, cached attachment downloads, contacts, local calendar events and work sessions, sender logos, and initial MCP connection discovery.
 - The opt-in Rust mail service supports Google sign-in and can sync Gmail Inbox mail, update it remotely, and submit queued messages through the Gmail API.
 - The opt-in Rust mail service can sync IMAP Inbox mail, apply remote mail actions, and send queued mail over TLS SMTP.
 - The opt-in Rust mail service can save and delete local drafts, undo local mail actions, and hold durable outbox entries for review.

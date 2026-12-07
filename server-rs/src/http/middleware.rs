@@ -6,6 +6,12 @@ use crate::{app::Settings, http::handlers::error};
 
 #[middleware]
 pub async fn desktop_session(settings: Inject<Settings>, request: Request, next: Next) -> Response {
+    if request.path() == "/mcp" {
+        return next
+            .run(request)
+            .await
+            .with_header("cache-control", "no-store");
+    }
     if request.path() != "/api" && !request.path().starts_with("/api/") {
         return error(StatusCode::NOT_FOUND, "Not found.");
     }
@@ -22,6 +28,8 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
     }) && origins.next().is_none();
     let token_allowed = matches_secret(&request, "x-desktop-token", &settings.desktop_token);
     let csrf_allowed = matches_secret(&request, "x-csrf-token", &settings.csrf);
+    let is_logo = matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.path().starts_with("/api/logo/");
     let response = if !matches!(host, Some("127.0.0.1" | "localhost")) {
         error(
             StatusCode::FORBIDDEN,
@@ -42,7 +50,11 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
     } else {
         next.run(request).await
     };
-    response.with_header("cache-control", "no-store")
+    if is_logo && response.headers().contains_key("cache-control") {
+        response
+    } else {
+        response.with_header("cache-control", "no-store")
+    }
 }
 
 fn matches_secret(request: &Request, name: &'static str, secret: &str) -> bool {

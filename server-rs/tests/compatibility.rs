@@ -440,6 +440,1013 @@ fn standalone_google_oauth_defaults_to_the_rust_listener() {
 }
 
 #[test]
+fn logo_reads_match_node_using_only_synthetic_cached_images() {
+    let fixture = Fixture::new("empty");
+    let logos = fixture.profile.join("logos");
+    std::fs::create_dir(&logos).unwrap();
+    let image = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    std::fs::write(logos.join("synthetic.example.svg"), image).unwrap();
+    let node = Service::start(&mut fixture.node("serve"));
+    let rust = Service::start(&mut fixture.command(RUST));
+    let auth = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    for service in [&node, &rust] {
+        let (status, headers, body) =
+            service.request_path("GET", "/api/logo/synthetic.example", &auth);
+        assert_eq!((status, body.as_str()), (200, image));
+        assert!(headers.contains("cache-control: public, max-age=604800"));
+        assert!(headers.contains("content-type: image/svg+xml"));
+        assert!(headers.contains("x-content-type-options: nosniff"));
+        assert!(headers.contains(
+            "content-security-policy: default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        ));
+        let (status, headers, _) = service.request_path("GET", "/api/logo/gmail.com", &auth);
+        assert_eq!(status, 404);
+        assert!(headers.contains("cache-control: public, max-age=600"));
+    }
+    assert_eq!(
+        rust.request_path(
+            "GET",
+            "/api/logo/synthetic.example",
+            &[("Host", "localhost")]
+        )
+        .0,
+        403
+    );
+    assert_eq!(rust.request_path("POST", "/api/logos/sync", &auth).0, 403);
+}
+
+#[test]
+fn mcp_is_local_disabled_by_default_and_uses_separate_bearer_auth() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let settings_headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"synthetic","version":"1"}}}"#;
+        let base = [
+            ("Host", "localhost"),
+            ("Accept", "application/json, text/event-stream"),
+        ];
+        let request = |headers: &[(&str, &str)]| {
+            service.request_body("POST", "/mcp", headers, Some(initialize))
+        };
+        assert_eq!(request(&base).0, 404);
+        assert_eq!(
+            service
+                .request_body("PATCH", "/api/mcp", &desktop, Some(r#"{"enabled":true}"#))
+                .0,
+            403
+        );
+        let (code, _, body) = service.request_body(
+            "PATCH",
+            "/api/mcp",
+            &settings_headers,
+            Some(r#"{"enabled":true}"#),
+        );
+        assert_eq!(code, 200);
+        let settings: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(settings["allowSending"], false);
+        let bearer = format!("Bearer {}", settings["token"].as_str().unwrap());
+        let (code, headers, _) = request(&base);
+        assert_eq!(code, 401);
+        assert!(headers.contains("www-authenticate: bearer"));
+        let authenticated = [base[0], base[1], ("Authorization", bearer.as_str())];
+        assert_eq!(
+            request(&[
+                authenticated[0],
+                authenticated[1],
+                authenticated[2],
+                ("Origin", "https://example.test")
+            ])
+            .0,
+            403
+        );
+        assert_eq!(
+            request(&[("Host", "example.test"), authenticated[1], authenticated[2]]).0,
+            403
+        );
+        assert_eq!(request(&[authenticated[0], authenticated[2]]).0, 406);
+        let (code, headers, body) = request(&authenticated);
+        assert_eq!(code, 200, "{body}");
+        assert!(headers.contains("content-type: application/json"));
+        assert!(headers.contains("cache-control: no-store"));
+        let result: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(result["result"]["protocolVersion"], "2025-03-26");
+        assert!(!headers.contains("mcp-session-id:"));
+        assert_eq!(service.request_path("GET", "/mcp", &authenticated).0, 405);
+        let (code, _, body) = service.request_body(
+            "POST",
+            "/mcp",
+            &authenticated,
+            Some(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+        );
+        assert_eq!((code, body.as_str()), (202, ""));
+        let (code, _, body) = service.request_body(
+            "POST",
+            "/mcp",
+            &authenticated,
+            Some(r#"[{"jsonrpc":"2.0","id":3,"method":"ping"},{"jsonrpc":"2.0","id":4,"method":"ping"}]"#),
+        );
+        assert_eq!(code, 200);
+        let replies: Vec<Value> = serde_json::from_str(&body).unwrap();
+        assert_eq!(replies.len(), 2);
+        assert!(
+            replies
+                .iter()
+                .any(|reply| reply["id"] == 3 && reply["result"].is_object())
+        );
+        assert!(
+            replies
+                .iter()
+                .any(|reply| reply["id"] == 4 && reply["result"].is_object())
+        );
+        let (code, _, body) = request(&authenticated);
+        assert_eq!(code, 200, "{body}");
+        let (code, _, body) = service.request_body("POST", "/mcp", &authenticated,
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}"#));
+        assert_eq!(code, 200);
+        let result: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(result["result"]["isError"], true);
+        assert!(
+            result["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("MCP_ASSISTANT_REQUIRED")
+        );
+        let (code, _, _) = service.request_body(
+            "PATCH",
+            "/api/mcp",
+            &settings_headers,
+            Some(r#"{"regenerateToken":true}"#),
+        );
+        assert_eq!(code, 200);
+        assert_eq!(request(&authenticated).0, 401);
+    }
+}
+
+#[test]
+fn compose_and_privacy_settings_match_node_and_persist() {
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-reads");
+        let start = || {
+            Service::start(&mut if node {
+                fixture.node("serve")
+            } else {
+                fixture.command(RUST)
+            })
+        };
+        let service = start();
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let get_bootstrap = |service: &Service| {
+            let (status, _, body) = service.request("GET", &desktop);
+            assert_eq!(status, 200);
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let initial = get_bootstrap(&service);
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", initial["csrf"].as_str().unwrap()),
+        ];
+        let compose = "/api/compose-preferences";
+        let privacy = "/api/privacy-words";
+        let put = |path, input| service.request_body("PUT", path, &headers, Some(input));
+        assert_eq!(
+            put(
+                compose,
+                r#"{"templates":[],"signatures":{"missing":"hello"}}"#
+            )
+            .0,
+            400
+        );
+        assert_eq!(
+            put(
+                compose,
+                r#"{"templates":[],"signatures":{},"undoSendSeconds":30}"#
+            )
+            .0,
+            200
+        );
+        let (status, _, body) = put(
+            compose,
+            r#"{"templates":[{"id":"one","name":" Greeting ","subject":"Hello","body":"Hi"}],"signatures":{"first":"Regards"}}"#,
+        );
+        assert_eq!(status, 200, "{body}");
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(saved["undoSendSeconds"], 30);
+        assert_eq!(saved["templates"][0]["name"], "Greeting");
+        assert_eq!(
+            service
+                .request_body(
+                    "PUT",
+                    privacy,
+                    &desktop,
+                    Some(r#"{"hidden":[],"visible":[]}"#)
+                )
+                .0,
+            403
+        );
+        assert_eq!(
+            put(
+                privacy,
+                r#"{"hidden":["Synthetic Name"],"visible":["synthetic name"]}"#
+            )
+            .0,
+            400
+        );
+        let (status, _, body) = put(
+            privacy,
+            r#"{"hidden":[" Synthetic  Name ","synthetic name"],"visible":["Team"]}"#,
+        );
+        assert_eq!(status, 200, "{body}");
+        let words: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            words,
+            serde_json::json!({"hidden":["synthetic name"],"visible":["Team"]})
+        );
+        drop(service);
+        let service = start();
+        let reopened = get_bootstrap(&service);
+        assert_eq!(reopened["privacyWords"], words);
+        assert_eq!(reopened["composePreferences"], saved);
+        let (status, _, body) = service.request_path("GET", compose, &desktop);
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), saved);
+    }
+}
+
+#[test]
+fn connection_settings_match_node_and_do_not_reuse_another_vendors_key() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let bootstrap = || {
+            let (status, _, body) = service.request("GET", &desktop);
+            assert_eq!(status, 200);
+            assert!(!body.contains("synthetic-credential"));
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let first = bootstrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", first["csrf"].as_str().unwrap()),
+        ];
+        let configure = |input: &str, headers: &[(&str, &str)]| {
+            service
+                .request_body("POST", "/api/config", headers, Some(input))
+                .0
+        };
+        let input = r#"{"jevProvider":"vercel","jevApiKey":"synthetic-credential"}"#;
+        assert_eq!(configure(input, &desktop), 403);
+        assert_eq!(configure(input, &headers), 200);
+        let configured = bootstrap();
+        assert_eq!(configured["jevProvider"], "vercel");
+        assert_eq!(configured["jevConfigured"], true);
+        assert_eq!(configure(r#"{"jevProvider":"openrouter"}"#, &headers), 200);
+        let switched = bootstrap();
+        assert_eq!(switched["jevProvider"], "openrouter");
+        assert_eq!(switched["jevConfigured"], false);
+        drop(service);
+        let other = Service::start(&mut if node {
+            fixture.command(RUST)
+        } else {
+            fixture.node("serve")
+        });
+        let (status, _, body) = other.request("GET", &desktop);
+        assert_eq!(status, 200);
+        let reopened: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(reopened["jevProvider"], "openrouter");
+        assert_eq!(reopened["jevConfigured"], false);
+    }
+}
+
+#[test]
+fn local_calendar_events_match_node_revision_and_time_guards() {
+    let mut outcomes = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-reads");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let route = "/api/calendar/events";
+        let range = "/api/calendar/events?from=2025-07-01T00:00:00Z&to=2025-08-02T00:00:00Z";
+        let input = serde_json::json!({"id":"bdc635ad-7acf-4639-a481-5b4f1ba40239","title":" Synthetic meeting ",
+            "start":"2025-07-04T10:00:00+02:00","end":"2025-07-04T11:00:00+02:00","allDay":false,
+            "accountId":"first","attendees":["guest@example.test","GUEST@example.test"]});
+        let invalid = serde_json::json!({"title":"Invalid","start":"2025-02-29","end":"2025-03-01","allDay":true});
+        assert_eq!(
+            service
+                .request_body("POST", route, &headers, Some(&invalid.to_string()))
+                .0,
+            400
+        );
+        assert_eq!(
+            service
+                .request_body("POST", route, &desktop, Some(&input.to_string()))
+                .0,
+            403
+        );
+        let (status, _, body) =
+            service.request_body("POST", route, &headers, Some(&input.to_string()));
+        assert_eq!(status, 201, "{body}");
+        assert_eq!(
+            service
+                .request_body("POST", route, &headers, Some(&input.to_string()))
+                .0,
+            200
+        );
+        let normalize = |mut event: Value| {
+            event.as_object_mut().unwrap().shift_remove("updatedAt");
+            event
+        };
+        let created = normalize(serde_json::from_str(&body).unwrap());
+        assert_eq!(
+            created["attendees"],
+            serde_json::json!([{"email":"guest@example.test"}])
+        );
+        assert_eq!(created["title"], "Synthetic meeting");
+        let (status, _, body) = service.request_path("GET", range, &desktop);
+        assert_eq!(status, 200, "{body}");
+        let results: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(results["events"].as_array().unwrap().len(), 1);
+        assert_eq!(normalize(results["events"][0].clone()), created);
+        let resource = format!("{route}/{}", input["id"].as_str().unwrap());
+        let mut edit = input;
+        edit.as_object_mut().unwrap().shift_remove("id");
+        edit["title"] = "Edited synthetic meeting".into();
+        edit["revision"] = 1.into();
+        let (status, _, body) =
+            service.request_body("PATCH", &resource, &headers, Some(&edit.to_string()));
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            service
+                .request_body("DELETE", &resource, &headers, Some(r#"{"revision":1}"#))
+                .0,
+            409
+        );
+        assert_eq!(
+            service
+                .request_body("DELETE", &resource, &headers, Some(r#"{"revision":2}"#))
+                .0,
+            200
+        );
+        outcomes.push((created, normalize(serde_json::from_str(&body).unwrap())));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
+#[test]
+fn workspace_reads_and_conversations_match_node() {
+    let fixture = Fixture::new("workspace");
+    let node = Service::start(&mut fixture.node("serve"));
+    let rust = Service::start(&mut fixture.command(RUST));
+    let desktop = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    for path in [
+        "/api/workspace",
+        "/api/agent/proposals",
+        "/api/messages/source/conversation",
+        "/api/messages/absent/conversation",
+    ] {
+        let (status, _, body) = node.request_path("GET", path, &desktop);
+        assert_eq!(
+            status,
+            if path.contains("/absent/") { 400 } else { 200 },
+            "{path}: {body}"
+        );
+        let (actual_status, _, actual) = rust.request_path("GET", path, &desktop);
+        assert_eq!(actual_status, status, "{path}: {actual}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&actual).unwrap(),
+            serde_json::from_str::<Value>(&body).unwrap(),
+            "{path}"
+        );
+    }
+    let (_, _, body) = rust.request_path("GET", "/api/workspace", &desktop);
+    let snapshot: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(snapshot["commitments"][0]["sourceUnavailable"], false);
+    assert_eq!(snapshot["commitments"][1]["sourceUnavailable"], true);
+    assert_eq!(snapshot["proposals"][0]["sourceChanged"], false);
+    assert_eq!(snapshot["proposals"][0]["origin"], "app");
+    assert_eq!(snapshot["proposals"][1]["sourceChanged"], true);
+    assert_eq!(snapshot["proposals"][2]["sourceChanged"], true);
+}
+
+#[test]
+fn cached_attachment_download_matches_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("attachment-download");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let download = |id| {
+            service.request_path(
+                "GET",
+                &format!("/api/messages/with-files/attachments/{id}"),
+                &desktop,
+            )
+        };
+        for file in ["direct", "chunked"] {
+            let (status, headers, body) = download(file);
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(body, "Synthetic attachment\n");
+            assert!(headers.contains("content-type: application/octet-stream"));
+            assert!(headers.contains(
+                "content-disposition: attachment; filename*=utf-8''caf%c3%a9%20notes.txt"
+            ));
+            assert!(headers.contains("x-content-type-options: nosniff"));
+            assert!(headers.contains("content-security-policy: default-src 'none'; sandbox"));
+        }
+        assert_eq!(download("missing").0, 404);
+        assert_eq!(download("wrong-account").0, 404);
+    }
+}
+
+#[test]
+fn saved_views_match_node_revision_guards() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let base = "/api/saved-views";
+        let definition = serde_json::json!({
+            "view":"inbox","tab":"primary","query":"café","accountFilter":"all",
+            "labelFilter":"all","readFilter":"all","relevanceFilter":"all","sort":"newest",
+        });
+        let body = serde_json::json!({"name":"  Coffee  ","definition":definition}).to_string();
+        assert_eq!(
+            service.request_body("POST", base, &desktop, Some(&body)).0,
+            403
+        );
+        let (status, _, body) = service.request_body("POST", base, &headers, Some(&body));
+        assert_eq!(status, 201, "{body}");
+        let view: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(view["name"], "Coffee");
+        assert_eq!(view["revision"], 1);
+        assert_eq!(view["definition"], definition);
+        let path = format!("{base}/{}", view["id"].as_str().unwrap());
+        assert_eq!(
+            service
+                .request_body(
+                    "PATCH",
+                    &path,
+                    &headers,
+                    Some(r#"{"name":"Tea","revision":1}"#)
+                )
+                .0,
+            200
+        );
+        assert_eq!(
+            service
+                .request_body("DELETE", &path, &headers, Some(r#"{"revision":1}"#))
+                .0,
+            409
+        );
+        let views: Value =
+            serde_json::from_str(&service.request_path("GET", base, &desktop).2).unwrap();
+        assert_eq!(views[0]["name"], "Tea");
+        assert_eq!(views[0]["revision"], 2);
+        assert_eq!(
+            service
+                .request_body("DELETE", &path, &headers, Some(r#"{"revision":2}"#))
+                .0,
+            200
+        );
+        assert_eq!(
+            service
+                .request_body("DELETE", &path, &headers, Some(r#"{"revision":2}"#))
+                .0,
+            404
+        );
+    }
+}
+
+#[test]
+fn cached_search_matches_node() {
+    let mut outputs = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("search");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let headers = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let state: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/state", &headers).2).unwrap();
+        let results: Vec<_> = [
+            "subject:cafe account:cafe is:pinned",
+            "body:\"blue grape\" -is:read",
+            "is:read after:2023-01-01",
+            "recepit",
+            "synthetic account:cafe",
+            "before:2023-02-31",
+            "เกง",
+            "\"",
+        ]
+        .into_iter()
+        .map(|query| {
+            let query_string: String = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("query", query)
+                .finish();
+            let (status, _, body) = service.request_path(
+                "GET",
+                &format!("/api/messages/search?{query_string}"),
+                &headers,
+            );
+            assert_eq!(status, 200, "{query}: {body}");
+            let mut data: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(data["mailCursor"], state["mailCursor"], "{query}");
+            assert_eq!(data["draftToken"], state["draftToken"], "{query}");
+            data.as_object_mut().unwrap().shift_remove("mailCursor");
+            data.as_object_mut().unwrap().shift_remove("draftToken");
+            data
+        })
+        .collect();
+        assert_eq!(results[0]["matches"][0]["id"], "alpha");
+        assert_eq!(results[2]["matches"][0]["id"], "beta");
+        assert_eq!(results[3]["typos"], true);
+        let matches = results[4]["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 4);
+        assert_eq!(matches[0]["id"], "alpha");
+        assert!(
+            matches[1..]
+                .iter()
+                .all(|item| item["kind"] == "draft" && item["accountId"] == "first")
+        );
+        assert!(results[5]["error"].is_string());
+        assert_eq!(results[6]["matches"], serde_json::json!([]));
+        outputs.push(results);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+#[test]
+fn account_removal_matches_node_and_preserves_other_accounts() {
+    for node in [true, false] {
+        let fixture = Fixture::new("account-removal");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let route = "/api/accounts/imap";
+        assert_eq!(service.request_path("DELETE", route, &desktop).0, 403);
+        let (status, _, body) = service.request_path("DELETE", route, &headers);
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(service.request_path("DELETE", route, &headers).0, 400);
+        let (_, _, body) = service.request("GET", &desktop);
+        let bootstrap: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(bootstrap["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(bootstrap["accounts"][0]["id"], "other");
+        let db = rusqlite::Connection::open(fixture.profile.join("mail.sqlite")).unwrap();
+        let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT COUNT(*) FROM attachment_chunks"), 0);
+        assert_eq!(
+            count("SELECT COUNT(*) FROM records WHERE kind='mail' AND id='with-files'"),
+            0
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM records WHERE kind='mail' AND id='retained'"),
+            1
+        );
+        assert_eq!(
+            count("SELECT COUNT(*) FROM records WHERE kind='attachment'"),
+            1
+        );
+    }
+}
+
+#[test]
+fn account_names_match_node_and_do_not_expose_credentials() {
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-reads");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let route = "/api/accounts/first";
+        let rename = |body| service.request_body("PATCH", route, &headers, Some(body));
+        let account = || {
+            let (status, _, body) = service.request_path("GET", "/api/bootstrap", &desktop);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()["accounts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|account| account["id"] == "first")
+                .unwrap()
+                .clone()
+        };
+        let original = account();
+        assert!(original.get("credentials").is_none());
+        assert_eq!(
+            service
+                .request_body("PATCH", route, &desktop, Some(r#"{"name":"Work"}"#))
+                .0,
+            403
+        );
+        assert_eq!(rename(r#"{"name":"Work\u202e"}"#).0, 400);
+        assert_eq!(rename(r#"{"name":"Work","credentials":{}}"#).0, 400);
+        assert_eq!(account(), original);
+        let (status, _, body) = rename(r#"{"name":"  Work 東京  "}"#);
+        assert_eq!(status, 200, "{body}");
+        let mut expected = original.clone();
+        expected["name"] = "Work 東京".into();
+        assert_eq!(account(), expected);
+        assert_eq!(rename(r#"{"name":"   "}"#).0, 200);
+        assert_eq!(account(), original);
+    }
+}
+
+#[test]
+fn calendar_selection_invalidates_cached_windows_and_operations_hide_internal_fields() {
+    for node in [true, false] {
+        let fixture = Fixture::new("calendar-selection");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (status, _, body) = service.request_path(
+            "GET",
+            "/api/calendar/operations?eventId=synthetic",
+            &desktop,
+        );
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            serde_json::json!([{"id":"operation","kind":"google-insert","state":"unknown"}])
+        );
+        let range = "/api/calendar/events?from=2025-07-01T00:00:00Z&to=2025-08-02T00:00:00Z";
+        let current = || {
+            let (status, _, body) = service.request_path("GET", range, &desktop);
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str::<Value>(&body).unwrap()["google"][0].clone()
+        };
+        assert_eq!(current()["syncedAt"], 1);
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let select = |input| {
+            service.request_body("PATCH", "/api/calendar/google/gmail", &headers, Some(input))
+        };
+        assert_eq!(select(r#"{"selectedIds":["unlisted"]}"#).0, 400);
+        assert_eq!(current()["syncedAt"], 1);
+        assert_eq!(select(r#"{"selectedIds":["main","main"]}"#).0, 200);
+        let calendar = current();
+        assert_eq!(calendar["selectedIds"], serde_json::json!(["main"]));
+        assert_eq!(calendar["syncedAt"], 0);
+        assert_eq!(calendar["stale"], true);
+    }
+}
+
+#[test]
+fn work_sessions_match_node_overlap_and_replay_guards() {
+    let mut outcomes = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("work-sessions");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let route = "/api/calendar/work-sessions";
+        let mut input = serde_json::json!({
+            "id":"bdc635ad-7acf-4639-a481-5b4f1ba40239","commitmentId":"task","commitmentRevision":1,
+            "start":"2025-07-05T01:00:00Z","end":"2025-07-05T02:00:00Z","busy":true,"timeZone":"America/New_York"
+        });
+        let write = |method, path, body: &Value| {
+            service.request_body(method, path, &headers, Some(&body.to_string()))
+        };
+        assert_eq!(write("POST", route, &input).0, 409);
+        input["busy"] = false.into();
+        let (status, _, created) = write("POST", route, &input);
+        assert_eq!(status, 201, "{created}");
+        let id = input["id"].as_str().unwrap();
+        let resource = format!("{route}/{id}");
+        let finish = format!("{resource}/finish");
+        assert_eq!(
+            write("POST", &finish, &serde_json::json!({"revision":1})).0,
+            200
+        );
+        assert_eq!(
+            write("DELETE", &resource, &serde_json::json!({"revision":1})).0,
+            409
+        );
+        assert_eq!(
+            write("DELETE", &resource, &serde_json::json!({"revision":2})).0,
+            200
+        );
+        let (status, _, replay) = write("POST", route, &input);
+        assert_eq!(status, 200, "{replay}");
+        let (status, _, list) =
+            service.request_path("GET", &format!("{route}?commitmentId=task"), &desktop);
+        assert_eq!(status, 200, "{list}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&list).unwrap(),
+            serde_json::json!({"sessions":[],"available":true})
+        );
+        let normalize = |body: &str| {
+            let mut event: Value = serde_json::from_str(body).unwrap();
+            event.as_object_mut().unwrap().shift_remove("updatedAt");
+            event
+        };
+        let replay = normalize(&replay);
+        assert_eq!(replay["workSession"]["status"], "removed");
+        outcomes.push((normalize(&created), replay));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
+#[test]
+fn deleting_rules_reclassifies_only_matching_mail_with_node_priority() {
+    let mut outcomes = Vec::new();
+    for node in [true, false] {
+        let fixture = Fixture::new("sorting");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let read = || {
+            let (status, _, body) = service.request_path("GET", "/api/state", &desktop);
+            assert_eq!(status, 200, "{body}");
+            let state: Value = serde_json::from_str(&body).unwrap();
+            state["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|mail| {
+                    (
+                        mail["id"].as_str().unwrap().to_owned(),
+                        mail["reason"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(
+            service
+                .request_path("DELETE", "/api/rules/teach", &desktop)
+                .0,
+            403
+        );
+        assert_eq!(
+            service
+                .request_path("DELETE", "/api/rules/teach", &headers)
+                .0,
+            200
+        );
+        let after_teach = read();
+        assert_eq!(after_teach["invoice"], "Assistant rule");
+        assert_eq!(after_teach["sale"], "Newsletter or promotion");
+        assert_eq!(after_teach["unrelated"], "");
+        assert_eq!(
+            service
+                .request_path("DELETE", "/api/rules/assistant", &headers)
+                .0,
+            200
+        );
+        let after_assistant = read();
+        assert_eq!(after_assistant["invoice"], "May need your attention");
+        outcomes.push((after_teach, after_assistant));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
+}
+
+#[test]
+fn saved_contacts_match_node_guards_and_persist_in_the_encrypted_profile() {
+    for node in [true, false] {
+        let fixture = Fixture::new("draft-mutations");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let route = "/api/contacts";
+        let desktop = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let input = r#"{"name":"  Synthetic Person  ","email":"synthetic@example.test","accountId":"first"}"#;
+        assert_eq!(service.request_path("GET", route, &desktop[..1]).0, 403);
+        assert_eq!(
+            service.request_body("POST", route, &desktop, Some(input)).0,
+            403
+        );
+        let (status, _, body) = service.request_body("POST", route, &headers, Some(input));
+        assert_eq!(status, 201, "{body}");
+        let original: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(original["name"], "Synthetic Person");
+        assert_eq!(original["kind"], "saved");
+        assert_eq!(original["accountId"], "first");
+        let id = original["id"].as_str().unwrap();
+        let resource = format!("{route}/{id}");
+        let duplicate = r#"{"name":"","email":"SYNTHETIC@example.test","accountId":"first"}"#;
+        assert_eq!(
+            service
+                .request_body("POST", route, &headers, Some(duplicate))
+                .0,
+            409
+        );
+        let suggestions = "/api/contacts/suggestions?query=person&accountId=first";
+        let (status, _, body) = service.request_path("GET", suggestions, &desktop);
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            serde_json::json!([original])
+        );
+        let edited = r#"{"name":"Synthetic Updated","email":"updated@example.test"}"#;
+        assert_eq!(
+            service
+                .request_body("PUT", &resource, &headers, Some(edited))
+                .0,
+            200
+        );
+        drop(service);
+        let service = Service::start(&mut command);
+        let persisted: Value =
+            serde_json::from_str(&service.request_path("GET", route, &desktop).2).unwrap();
+        assert_eq!(persisted["saved"][0]["id"], id);
+        assert_eq!(persisted["saved"][0]["email"], "updated@example.test");
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        let headers = [
+            desktop[0],
+            desktop[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let import = serde_json::json!({"accountId":"first","format":"csv",
+            "content":"Name,E-mail 1 - Value\nChanged,updated@example.test\nFresh,fresh@example.test\nBad,invalid"});
+        let preview_path = "/api/contacts/import/preview";
+        let commit_path = "/api/contacts/import";
+        let (status, _, body) =
+            service.request_body("POST", preview_path, &headers, Some(&import.to_string()));
+        assert_eq!(status, 200, "{body}");
+        let preview: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(preview["added"], 1);
+        assert_eq!(preview["changed"], 1);
+        assert_eq!(preview["skipped"], 1);
+        assert_eq!(
+            service.request_path("GET", route, &desktop).2,
+            persisted.to_string()
+        );
+        let mut stale = import.clone();
+        stale["revision"] = "0".repeat(64).into();
+        assert_eq!(
+            service
+                .request_body("POST", commit_path, &headers, Some(&stale.to_string()))
+                .0,
+            409
+        );
+        let mut commit = import;
+        commit["revision"] = preview["revision"].clone();
+        assert_eq!(
+            service
+                .request_body("POST", commit_path, &headers, Some(&commit.to_string()))
+                .0,
+            200
+        );
+        assert_eq!(service.request_path("DELETE", &resource, &headers).0, 200);
+        assert_eq!(service.request_path("DELETE", &resource, &headers).0, 404);
+    }
+}
+
+#[test]
 fn google_oauth_requires_authenticated_start_and_single_use_browser_state() {
     for node in [true, false] {
         let fixture = Fixture::new("empty");

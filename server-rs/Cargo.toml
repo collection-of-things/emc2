@@ -10,11 +10,15 @@ aes-gcm = "0.10.3"
 anyhow = "1"
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hex = "0.4"
+hickory-resolver = "0.26.4"
 icu_collator = "2.4"
+icu_normalizer = "2.4"
 if-addrs = "0.15"
 imap-proto = "0.17"
+jiff = "1.1"
 laravel-rust = { version = "=0.2.0", default-features = false }
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
 mail-parser = { version = "1", features = ["full_encoding"] }

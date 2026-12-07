@@ -15,7 +15,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{drafts, mail_actions, mail_summary, outbox, wire_json};
+use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
@@ -137,12 +137,1268 @@ impl Store {
         all(&self.cipher, &self.reader()?.db, "account")
     }
 
+    pub fn logo_directory(&self) -> &Path {
+        self.path.parent().expect("store directory")
+    }
+
+    pub fn logo_domains(&self) -> Result<Vec<String>> {
+        let reader = self.reader()?;
+        let mut stmt = reader
+            .db
+            .prepare_cached("SELECT value FROM records WHERE kind = 'mail'")?;
+        let mut rows = stmt.query([])?;
+        let mut domains = std::collections::BTreeSet::new();
+        while let Some(row) = rows.next()? {
+            let mail = decrypt(&self.cipher, &row.get::<_, String>(0)?)?;
+            if let Some(domain) = crate::logos::domain(mail["address"].as_str().unwrap_or_default())
+            {
+                domains.insert(domain);
+                if domains.len() > 300 {
+                    domains.pop_last();
+                }
+            }
+        }
+        Ok(domains.into_iter().collect())
+    }
+
+    pub fn contacts(&self) -> Result<(Vec<Value>, Vec<Value>)> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let ids: std::collections::HashSet<_> = all(&self.cipher, &db, "account")?
+            .into_iter()
+            .filter_map(|account| account["id"].as_str().map(str::to_owned))
+            .collect();
+        let connected = |item: &Value| {
+            item["accountId"]
+                .as_str()
+                .is_some_and(|id| ids.contains(id))
+        };
+        let mut saved: Vec<_> = all(&self.cipher, &db, "contact")?
+            .into_iter()
+            .filter(connected)
+            .collect();
+        let mut recent: Vec<_> = all(&self.cipher, &db, "recentRecipient")?
+            .into_iter()
+            .filter(connected)
+            .collect();
+        contacts::sort_saved(&mut saved);
+        contacts::sort_recent(&mut recent);
+        Ok((saved, recent))
+    }
+
+    pub fn change_contact(&self, change: contacts::Change) -> Result<contacts::Outcome> {
+        use contacts::Change;
+        use laravel::http::StatusCode;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let missing = (StatusCode::NOT_FOUND, "Contact not found.");
+        let (id, account, fields, mut contact, status) = match change {
+            Change::Import(input) => return self.import_contacts(db, input),
+            Change::Delete { id, recent } => {
+                let kind = if recent { "recentRecipient" } else { "contact" };
+                if get(&self.cipher, &db, kind, &id)?.is_none() {
+                    return Ok(Err(missing));
+                }
+                remove_record(&db, kind, &id)?;
+                db.commit()?;
+                return Ok(Ok((StatusCode::OK, json!({"ok":true}))));
+            }
+            Change::Create { account, fields } => {
+                if get(&self.cipher, &db, "account", &account)?.is_none() {
+                    return Ok(Err((StatusCode::NOT_FOUND, "Account not found.")));
+                }
+                let id = Uuid::new_v4().to_string();
+                let contact = json!({"kind":"saved","id":id,"accountId":account});
+                (id, account, fields, contact, StatusCode::CREATED)
+            }
+            Change::Update { id, fields } => {
+                let Some(contact) = get(&self.cipher, &db, "contact", &id)? else {
+                    return Ok(Err(missing));
+                };
+                let account = contact["accountId"]
+                    .as_str()
+                    .context("Missing account ID")?
+                    .to_owned();
+                (id, account, fields, contact, StatusCode::OK)
+            }
+        };
+        let existing: Vec<_> = all(&self.cipher, &db, "contact")?
+            .into_iter()
+            .filter(|item| item["accountId"] == account)
+            .collect();
+        let email = fields["email"].as_str().context("Missing address")?;
+        if existing.iter().any(|item| {
+            item["id"] != id
+                && item["email"]
+                    .as_str()
+                    .is_some_and(|other| other.eq_ignore_ascii_case(email))
+        }) {
+            return Ok(Err((
+                StatusCode::CONFLICT,
+                "This account already has a contact with that address.",
+            )));
+        }
+        if status == StatusCode::CREATED && existing.len() >= 1000 {
+            return Ok(Err((
+                StatusCode::CONFLICT,
+                "Contact limit reached for this account. Delete a contact before adding another.",
+            )));
+        }
+        contact["name"] = fields["name"].clone();
+        contact["email"] = fields["email"].clone();
+        contact["updatedAt"] = now_millis()?.into();
+        self.put_record(&db, "contact", &id, &contact)?;
+        db.commit()?;
+        Ok(Ok((status, contact)))
+    }
+
+    fn import_contacts(
+        &self,
+        db: rusqlite::Transaction<'_>,
+        input: contacts::Import,
+    ) -> Result<contacts::Outcome> {
+        use laravel::http::StatusCode;
+        if get(&self.cipher, &db, "account", &input.account)?.is_none() {
+            return Ok(Err((StatusCode::NOT_FOUND, "Account not found.")));
+        }
+        let mut existing: Vec<_> = all(&self.cipher, &db, "contact")?
+            .into_iter()
+            .filter(|item| item["accountId"] == input.account)
+            .collect();
+        existing.sort_by(|a, b| {
+            mail_summary::COLLATION.compare(
+                a["id"].as_str().unwrap_or_default(),
+                b["id"].as_str().unwrap_or_default(),
+            )
+        });
+        let mut hash = Sha256::new();
+        for (i, item) in existing.iter().enumerate() {
+            if i > 0 {
+                hash.update(b"\n");
+            }
+            for field in ["id", "email", "name"] {
+                hash.update(
+                    String::from_utf16_lossy(
+                        &wire_json::units(item[field].as_str().unwrap_or_default())
+                            .collect::<Vec<_>>(),
+                    )
+                    .as_bytes(),
+                );
+                hash.update(b"\0");
+            }
+            if item["updatedAt"].is_number() {
+                hash.update(item["updatedAt"].to_string().as_bytes());
+            }
+        }
+        let revision = hex::encode(hash.finalize());
+        if input
+            .revision
+            .as_ref()
+            .is_some_and(|value| value != &revision)
+        {
+            return Ok(Err((
+                StatusCode::CONFLICT,
+                "Contacts changed since this preview. Preview the file again.",
+            )));
+        }
+        let addresses: std::collections::HashMap<_, _> = existing
+            .iter()
+            .filter_map(|item| Some((item["email"].as_str()?.to_lowercase(), item)))
+            .collect();
+        let mut fresh = Vec::new();
+        let mut changes = Vec::new();
+        let mut updates = Vec::new();
+        let mut unchanged = 0;
+        let mut found = std::collections::HashSet::new();
+        for fields in input.contacts {
+            let email = fields["email"]
+                .as_str()
+                .context("Missing address")?
+                .to_lowercase();
+            if let Some(other) = addresses.get(&email) {
+                if fields["name"] != "" && fields["name"] != other["name"] {
+                    changes.push(json!({"email":other["email"],"name":fields["name"],"previousName":other["name"]}));
+                    if input.update_names && input.revision.is_some() {
+                        let mut contact = (*other).clone();
+                        contact["name"] = fields["name"].clone();
+                        contact["updatedAt"] = now_millis()?.into();
+                        updates.push(contact);
+                    }
+                } else {
+                    unchanged += 1;
+                }
+            } else {
+                fresh.push(fields);
+            }
+            found.insert(email);
+        }
+        if existing.len() + fresh.len() > 1000 {
+            return Ok(Err((
+                StatusCode::CONFLICT,
+                "This import exceeds the 1000-contact limit for this account. Choose a smaller export or remove contacts first.",
+            )));
+        }
+        if input.revision.is_some() {
+            for item in &fresh {
+                let id = Uuid::new_v4().to_string();
+                let contact = json!({"kind":"saved","id":id,"accountId":input.account,"name":item["name"],"email":item["email"],"updatedAt":now_millis()?});
+                self.put_record(&db, "contact", &id, &contact)?;
+            }
+            for item in updates {
+                self.put_record(
+                    &db,
+                    "contact",
+                    item["id"].as_str().context("Missing contact ID")?,
+                    &item,
+                )?;
+            }
+            db.commit()?;
+        }
+        let missing = existing
+            .iter()
+            .filter(|row| {
+                row["email"]
+                    .as_str()
+                    .is_none_or(|value| !found.contains(&value.to_lowercase()))
+            })
+            .count();
+        Ok(Ok((
+            StatusCode::OK,
+            json!({
+                "added":fresh.len(),"changed":changes.len(),"updated":if input.update_names { changes.len() } else { 0 },
+                "unchanged":unchanged,"missing":missing,"skipped":input.skipped,"sample":&fresh[..fresh.len().min(5)],
+                "changes":changes,"revision":revision
+            }),
+        )))
+    }
+
+    fn record_recent_recipients(&self, payload: &Value) -> Result<()> {
+        let account = payload["accountId"]
+            .as_str()
+            .context("Missing account ID")?;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let accounts = all(&self.cipher, &db, "account")?;
+        if !accounts.iter().any(|item| item["id"] == account) {
+            return Ok(());
+        }
+        let mut recent: Vec<_> = all(&self.cipher, &db, "recentRecipient")?
+            .into_iter()
+            .filter(|item| item["accountId"] == account)
+            .collect();
+        let mut last = recent
+            .iter()
+            .filter_map(|item| item["lastSentAt"].as_u64())
+            .max()
+            .unwrap_or(0);
+        for email in ["to", "cc", "bcc"]
+            .iter()
+            .flat_map(|key| payload[key].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+        {
+            if accounts.iter().any(|item| {
+                item["email"]
+                    .as_str()
+                    .is_some_and(|own| own.eq_ignore_ascii_case(email))
+            }) {
+                continue;
+            }
+            last = now_millis()?.max(last.saturating_add(1));
+            let found = recent.iter().position(|item| {
+                item["email"]
+                    .as_str()
+                    .is_some_and(|address| address.eq_ignore_ascii_case(email))
+            });
+            let mut recipient = found.map(|index| recent.swap_remove(index)).unwrap_or_else(|| json!({
+                "kind":"recent","id":Uuid::new_v4().to_string(),"accountId":account,"email":email
+            }));
+            recipient["lastSentAt"] = last.into();
+            self.put_record(
+                &db,
+                "recentRecipient",
+                recipient["id"].as_str().context("Missing recipient ID")?,
+                &recipient,
+            )?;
+            recent.push(recipient);
+        }
+        contacts::sort_recent(&mut recent);
+        for item in recent.iter().skip(200) {
+            remove_record(
+                &db,
+                "recentRecipient",
+                item["id"].as_str().context("Missing recipient ID")?,
+            )?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
+    pub fn calendar_events(&self, range: &calendar::Range) -> Result<calendar::Outcome> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let mut events = all(&self.cipher, &db, "calendarEvent")?;
+        if let Err(problem) = calendar::visible_events(&mut events, range) {
+            return Ok(Err(problem));
+        }
+        let mut google = Vec::new();
+        for account in all(&self.cipher, &db, "account")?
+            .into_iter()
+            .filter(|a| a["provider"] == "gmail")
+        {
+            let id = account["id"].as_str().context("Missing account ID")?;
+            let connection = get(&self.cipher, &db, "googleCalendar", id)?;
+            let saved = connection.as_ref().unwrap_or(&Value::Null);
+            let cache = get(
+                &self.cipher,
+                &db,
+                "googleCalendarWindow",
+                &calendar::window_id(id, range),
+            )?;
+            let window = cache.as_ref().unwrap_or(&Value::Null);
+            if let Some(cached) = window["events"].as_array() {
+                events.extend(cached.iter().cloned());
+            }
+            let access = saved["access"] == true;
+            let status = if connection.is_none() {
+                "not-connected"
+            } else if saved["error"] == "api-disabled" {
+                "api-disabled"
+            } else if !access {
+                "needs-consent"
+            } else {
+                "connected"
+            };
+            let mut item = json!({
+                "accountId":id,"status":status,
+                "calendars":saved.get("calendars").cloned().unwrap_or_else(|| json!([])),
+                "syncedAt":window["syncedAt"].as_u64().unwrap_or_default(),
+                "stale":cache.is_none() || window["stale"] == true || !access || !saved["error"].is_null()
+            });
+            if let Some(selected) = saved.get("selectedIds") {
+                item["selectedIds"] = selected.clone();
+            }
+            if let Some(error) = saved.get("error").or_else(|| window.get("error")) {
+                item["error"] = error.clone();
+            }
+            google.push(item);
+        }
+        calendar::sort_events(&mut events);
+        Ok(Ok((
+            laravel::http::StatusCode::OK,
+            json!({"events":events,"google":google}),
+        )))
+    }
+
+    pub fn calendar_operations(&self, event: &str) -> Result<calendar::Outcome> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let mut operations = Vec::new();
+        for op in all(&self.cipher, &db, "calendarOperation")? {
+            if op["eventId"] != event
+                || !op["kind"]
+                    .as_str()
+                    .is_some_and(|kind| kind.starts_with("google-"))
+            {
+                continue;
+            }
+            if let Some(account) = op["accountId"].as_str()
+                && get(&self.cipher, &db, "account", account)?.is_some()
+            {
+                operations.push(Value::Object(
+                    [
+                        "id",
+                        "state",
+                        "kind",
+                        "requestId",
+                        "response",
+                        "result",
+                        "sourceMailId",
+                        "sourceFingerprint",
+                    ]
+                    .into_iter()
+                    .filter_map(|key| op.get(key).map(|value| (key.into(), value.clone())))
+                    .collect(),
+                ));
+            }
+        }
+        Ok(Ok((
+            laravel::http::StatusCode::OK,
+            Value::Array(operations),
+        )))
+    }
+
+    pub fn select_calendars(
+        &self,
+        account: &str,
+        selected: Vec<Value>,
+    ) -> Result<calendar::Outcome> {
+        use laravel::http::StatusCode;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = get(&self.cipher, &db, "account", account)?;
+        let Some(mut connection) =
+            get(&self.cipher, &db, "googleCalendar", account)?.filter(|value| {
+                value["access"] == true
+                    && current.is_some_and(|account| account["provider"] == "gmail")
+            })
+        else {
+            return Ok(Err(calendar::conflict("Connect Google Calendar first.")));
+        };
+        let calendars = connection["calendars"]
+            .as_array()
+            .context("Invalid calendar list")?;
+        if selected
+            .iter()
+            .any(|id| !calendars.iter().any(|calendar| &calendar["id"] == id))
+        {
+            return Ok(Err((
+                StatusCode::BAD_REQUEST,
+                "Choose calendars from this account.",
+            )));
+        }
+        connection["selectedIds"] = selected.into();
+        connection["generation"] = Uuid::new_v4().to_string().into();
+        self.put_record(&db, "googleCalendar", account, &connection)?;
+        for window in all(&self.cipher, &db, "googleCalendarWindow")? {
+            if window["accountId"] == account {
+                let from = window["from"]
+                    .as_str()
+                    .context("Missing calendar window start")?;
+                let to = window["to"]
+                    .as_str()
+                    .context("Missing calendar window end")?;
+                remove_record(
+                    &db,
+                    "googleCalendarWindow",
+                    &calendar::window_key(account, from, to),
+                )?;
+            }
+        }
+        db.commit()?;
+        Ok(Ok((StatusCode::OK, json!({"ok":true}))))
+    }
+
+    fn session_parent(&self, db: &Connection, id: &str) -> Result<Option<Value>> {
+        let Some(parent) = get(&self.cipher, db, "commitment", id)? else {
+            return Ok(None);
+        };
+        let (Some(account), Some(source)) = (
+            parent["accountId"].as_str(),
+            parent["sourceMailId"].as_str(),
+        ) else {
+            return Ok(None);
+        };
+        if matches!(parent["status"].as_str(), Some("done" | "cancelled"))
+            || get(&self.cipher, db, "account", account)?.is_none()
+            || !get(&self.cipher, db, "mail", source)?
+                .is_some_and(|mail| mail["accountId"] == account)
+        {
+            return Ok(None);
+        }
+        Ok(Some(parent))
+    }
+
+    pub fn calendar_sessions(&self, id: &str) -> Result<calendar::Outcome> {
+        use laravel::http::StatusCode;
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let parent = self.session_parent(&db, id)?;
+        let mut sessions = Vec::new();
+        for event in all(&self.cipher, &db, "calendarEvent")? {
+            if event.get("workSession").is_none() {
+                continue;
+            }
+            let metadata = match calendar::session_metadata(&event) {
+                Ok(metadata) => metadata,
+                Err(problem) => return Ok(Err(problem)),
+            };
+            if metadata["commitmentId"] == id && metadata["status"] != "removed" {
+                sessions.push(event);
+            }
+        }
+        calendar::sort_events(&mut sessions);
+        let available = parent.as_ref().is_some_and(|parent| {
+            sessions
+                .iter()
+                .all(|session| session_binding(session, parent))
+        });
+        let mut result = json!({"sessions":sessions,"available":available});
+        if !available {
+            result["reason"] = if parent.is_none() {
+                calendar::PARENT_UNAVAILABLE
+            } else {
+                "Session source/account changed. Review saved work before scheduling."
+            }
+            .into();
+        }
+        Ok(Ok((StatusCode::OK, result)))
+    }
+
+    pub fn calendar_session(&self, id: &str) -> Result<calendar::Outcome> {
+        Ok(self
+            .saved_session(&self.reader()?.db, id, None)?
+            .map(|event| (laravel::http::StatusCode::OK, event)))
+    }
+
+    fn saved_session(
+        &self,
+        db: &Connection,
+        id: &str,
+        expected: Option<u64>,
+    ) -> Result<Result<Value, calendar::Problem>> {
+        let Some(event) = get(&self.cipher, db, "calendarEvent", id)?
+            .filter(|event| event.get("workSession").is_some())
+        else {
+            return Ok(Err((
+                laravel::http::StatusCode::NOT_FOUND,
+                "Work session not found.",
+            )));
+        };
+        if let Err(problem) = calendar::session_metadata(&event) {
+            return Ok(Err(problem));
+        }
+        if expected.is_some() && drafts::revision(&event["revision"]) != expected {
+            return Ok(Err(calendar::conflict(
+                "Work session changed. Read its saved state before continuing.",
+            )));
+        }
+        Ok(Ok(event))
+    }
+
+    pub fn change_session(&self, change: calendar::SessionChange) -> Result<calendar::Outcome> {
+        use calendar::{SessionChange, conflict};
+        use laravel::http::StatusCode;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (id, status, mut event) = match change {
+            SessionChange::Create(id, commitment, expected, times) => {
+                let creation = hex::encode(Sha256::digest(wire_json::encode(&json!([
+                    id,
+                    commitment,
+                    expected,
+                    times.start,
+                    times.end,
+                    times.busy,
+                    times.zone
+                ]))));
+                if let Some(event) = get(&self.cipher, &db, "calendarEvent", &id)? {
+                    if event.get("workSession").is_some() {
+                        match calendar::session_metadata(&event) {
+                            Ok(metadata) if metadata["creationInput"] == creation => {
+                                return Ok(Ok((StatusCode::OK, event)));
+                            }
+                            Err(problem) => return Ok(Err(problem)),
+                            _ => {}
+                        }
+                    }
+                    return Ok(Err(conflict(
+                        "This UUID already belongs to different saved work. Read the saved record.",
+                    )));
+                }
+                let parent = match self.scheduling_parent(&db, &commitment, expected, None)? {
+                    Ok(parent) => parent,
+                    Err(problem) => return Ok(Err(problem)),
+                };
+                if let Err(problem) = times.check(all(&self.cipher, &db, "calendarEvent")?, None) {
+                    return Ok(Err(problem));
+                }
+                let title = wire_json::from_units(
+                    wire_json::units(parent["text"].as_str().context("Invalid task title")?)
+                        .take(300),
+                );
+                let event = json!({
+                    "id":id,"source":"local","title":title,"accountId":parent["accountId"],
+                    "sourceMailId":parent["sourceMailId"],"start":times.start,"end":times.end,
+                    "allDay":false,"attendees":[],"revision":1,
+                    "workSession":{"commitmentId":parent["id"],"status":"planned","busy":times.busy,"creationInput":creation}
+                });
+                (id, StatusCode::CREATED, event)
+            }
+            SessionChange::Edit(id, expected, parent_revision, times) => {
+                let mut event = match self.saved_session(&db, &id, Some(expected))? {
+                    Ok(event) => event,
+                    Err(problem) => return Ok(Err(problem)),
+                };
+                if event["workSession"]["status"] != "planned" {
+                    return Ok(Err(conflict(
+                        "Only a planned session can move. Removed sessions cannot be restored.",
+                    )));
+                }
+                if let Err(problem) = self.scheduling_parent(
+                    &db,
+                    event["workSession"]["commitmentId"].as_str().unwrap(),
+                    parent_revision,
+                    Some(&event),
+                )? {
+                    return Ok(Err(problem));
+                }
+                if let Err(problem) =
+                    times.check(all(&self.cipher, &db, "calendarEvent")?, Some(&id))
+                {
+                    return Ok(Err(problem));
+                }
+                event["start"] = times.start.into();
+                event["end"] = times.end.into();
+                event["workSession"]["busy"] = times.busy.into();
+                event["revision"] = (expected + 1).into();
+                (id, StatusCode::OK, event)
+            }
+            SessionChange::Transition(id, expected, status) => {
+                let mut event = match self.saved_session(&db, &id, Some(expected))? {
+                    Ok(event) => event,
+                    Err(problem) => return Ok(Err(problem)),
+                };
+                let current = &event["workSession"]["status"];
+                if current == "removed" || status == "finished" && current != "planned" {
+                    return Ok(Err(conflict(
+                        "This session is already finished or removed. Read its saved state.",
+                    )));
+                }
+                event["workSession"]["status"] = status.into();
+                event["revision"] = (expected + 1).into();
+                (id, StatusCode::OK, event)
+            }
+        };
+        event["updatedAt"] = now_millis()?.into();
+        self.put_record(&db, "calendarEvent", &id, &event)?;
+        db.commit()?;
+        Ok(Ok((status, event)))
+    }
+
+    fn scheduling_parent(
+        &self,
+        db: &Connection,
+        commitment: &str,
+        revision: u64,
+        binding: Option<&Value>,
+    ) -> Result<Result<Value, calendar::Problem>> {
+        use calendar::conflict;
+        let Some(parent) = self
+            .session_parent(db, commitment)?
+            .filter(|parent| binding.is_none_or(|event| session_binding(event, parent)))
+        else {
+            return Ok(Err(conflict(calendar::PARENT_UNAVAILABLE)));
+        };
+        if drafts::revision(&parent["revision"]) != Some(revision) {
+            return Ok(Err(conflict(
+                "Task changed. Refresh and review it before scheduling.",
+            )));
+        }
+        Ok(Ok(parent))
+    }
+
+    pub fn change_calendar(&self, change: calendar::Change) -> Result<calendar::Outcome> {
+        use calendar::Change;
+        use laravel::http::StatusCode;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let fields = [
+            "title",
+            "start",
+            "end",
+            "allDay",
+            "accountId",
+            "location",
+            "description",
+            "meetLink",
+            "sourceMailId",
+            "attendees",
+        ];
+        let (id, input, expected) = match change {
+            Change::Create(id, input) => (id, Some(input), None),
+            Change::Edit(id, expected, input) => (id, Some(input), Some(expected)),
+            Change::Delete(id, expected) => (id, None, Some(expected)),
+        };
+        let current = get(&self.cipher, &db, "calendarEvent", &id)?;
+        if expected.is_some() && current.is_none() {
+            return Ok(Err((StatusCode::NOT_FOUND, "Event not found.")));
+        }
+        if current
+            .as_ref()
+            .is_some_and(|event| event.get("workSession").is_some())
+        {
+            let message = if expected.is_none() {
+                "Use the work session controls for this saved UUID."
+            } else {
+                "Use the work session controls. Sessions cannot be changed through ordinary events."
+            };
+            return Ok(Err((StatusCode::CONFLICT, message)));
+        }
+        if let Some(input) = &input {
+            let account = input["accountId"].as_str();
+            if let Some(account) = account
+                && get(&self.cipher, &db, "account", account)?.is_none()
+            {
+                return Ok(Err((
+                    StatusCode::BAD_REQUEST,
+                    "Choose a connected account.",
+                )));
+            }
+            if let Some(source) = input["sourceMailId"].as_str() {
+                let mail = get(&self.cipher, &db, "mail", source)?;
+                if mail.is_none()
+                    && !current
+                        .as_ref()
+                        .is_some_and(|event| event["sourceMailId"] == source)
+                {
+                    return Ok(Err((
+                        StatusCode::BAD_REQUEST,
+                        "The linked email is no longer available.",
+                    )));
+                }
+                let source_account = mail
+                    .as_ref()
+                    .or(current.as_ref())
+                    .and_then(|value| value["accountId"].as_str());
+                if account.is_none() || source_account != account {
+                    return Ok(Err((
+                        StatusCode::BAD_REQUEST,
+                        "The linked email belongs to another account.",
+                    )));
+                }
+            }
+        }
+        let (status, mut event) = match (current, expected, input) {
+            (Some(event), None, Some(input)) => {
+                if event["revision"] == 1
+                    && fields
+                        .iter()
+                        .all(|field| event.get(field) == input.get(field))
+                {
+                    return Ok(Ok((StatusCode::OK, event)));
+                }
+                return Ok(Err((
+                    StatusCode::CONFLICT,
+                    "This event was already saved with different details. Refresh the calendar.",
+                )));
+            }
+            (Some(mut event), Some(expected), input) => {
+                if event["source"] != "local" {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        if input.is_some() {
+                            "Edit synced events in their own calendar."
+                        } else {
+                            "Delete synced events in their own calendar."
+                        },
+                    )));
+                }
+                if drafts::revision(&event["revision"]) != Some(expected) {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        if input.is_some() {
+                            "Event changed. Refresh before saving."
+                        } else {
+                            "Event changed. Refresh before deleting."
+                        },
+                    )));
+                }
+                let Some(input) = input else {
+                    remove_record(&db, "calendarEvent", &id)?;
+                    db.commit()?;
+                    return Ok(Ok((StatusCode::OK, json!({"ok":true}))));
+                };
+                if event["uid"].as_str().is_some_and(|uid| !uid.is_empty())
+                    && input["accountId"] != event["accountId"]
+                {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        "An invited event cannot change accounts.",
+                    )));
+                }
+                let object = event.as_object_mut().context("Invalid event record")?;
+                for field in fields {
+                    if let Some(value) = input.get(field) {
+                        object.insert(field.into(), value.clone());
+                    } else {
+                        object.shift_remove(field);
+                    }
+                }
+                event["revision"] = (expected + 1).into();
+                (StatusCode::OK, event)
+            }
+            (None, None, Some(mut input)) => {
+                input["id"] = json!(id);
+                input["source"] = "local".into();
+                input["revision"] = 1.into();
+                (StatusCode::CREATED, input)
+            }
+            _ => anyhow::bail!("Invalid calendar change"),
+        };
+        event["updatedAt"] = now_millis()?.into();
+        self.put_record(&db, "calendarEvent", &id, &event)?;
+        db.commit()?;
+        Ok(Ok((status, event)))
+    }
+
+    pub fn delete_rule(&self, id: &str) -> Result<()> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(rule) = get(&self.cipher, &db, "rule", id)? {
+            remove_record(&db, "rule", id)?;
+            let rules = all(&self.cipher, &db, "rule")?;
+            for mut mail in all(&self.cipher, &db, "mail")? {
+                if mail_summary::matches_rule(&mail, &rule) {
+                    mail_summary::sort_incoming(&mut mail, &rules);
+                    self.put_record(
+                        &db,
+                        "mail",
+                        mail["id"].as_str().context("Missing mail ID")?,
+                        &mail,
+                    )?;
+                }
+            }
+        }
+        db.commit()?;
+        Ok(())
+    }
+
     pub fn provider_config(&self) -> Result<Value> {
         Ok(get(&self.cipher, &self.reader()?.db, "config", "connection")?.unwrap_or_default())
     }
 
+    pub fn mcp_context(&self, bearer: &str) -> Result<crate::mcp::Access> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let settings = first(&self.cipher, &db, "mcp")?.unwrap_or_else(crate::mcp::defaults);
+        if settings["enabled"] != true {
+            return Ok(crate::mcp::Access::Disabled);
+        }
+        let agents = all(&self.cipher, &db, "agent")?;
+        let agent = agents
+            .into_iter()
+            .find(|grant| crate::mcp::token_matches(bearer, &grant["token"]));
+        if agent.is_none() && !crate::mcp::token_matches(bearer, &settings["token"]) {
+            return Ok(crate::mcp::Access::Unauthorized);
+        }
+        let accounts = if let Some(ids) = agent
+            .as_ref()
+            .and_then(|grant| grant["accountIds"].as_array())
+        {
+            all(&self.cipher, &db, "account")?.into_iter().filter(|account| ids.contains(&account["id"]))
+                .map(|account| json!({"id":account["id"],"email":account["email"],"provider":account["provider"]})).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(crate::mcp::Access::Authorized { agent, accounts })
+    }
+
+    pub fn mcp_settings(&self) -> Result<Value> {
+        Ok(first(&self.cipher, &self.reader()?.db, "mcp")?.unwrap_or_else(crate::mcp::defaults))
+    }
+
+    pub fn update_mcp_settings(&self, input: &Value) -> Result<Value> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut settings = first(&self.cipher, &db, "mcp")?.unwrap_or_else(crate::mcp::defaults);
+        for field in ["enabled", "allowSending"] {
+            if let Some(value) = input.get(field) {
+                settings[field] = value.clone();
+            }
+        }
+        let has_token = settings["token"]
+            .as_str()
+            .is_some_and(|token| !token.is_empty());
+        if (!has_token && settings["enabled"] == true)
+            || (has_token && input["regenerateToken"] == true)
+        {
+            let mut token = [0; 32];
+            getrandom::fill(&mut token).map_err(|_| anyhow!("Cannot generate an MCP token"))?;
+            settings["token"] = hex::encode(token).into();
+        }
+        self.put_record(&db, "mcp", "settings", &settings)?;
+        db.commit()?;
+        Ok(settings)
+    }
+
+    pub fn compose_preferences(&self) -> Result<Value> {
+        Ok(first(&self.cipher, &self.reader()?.db, "compose")?
+            .unwrap_or_else(crate::http::settings::empty_compose))
+    }
+
+    pub fn save_compose(&self, mut input: Value) -> Result<Option<Value>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for id in input["signatures"]
+            .as_object()
+            .context("Invalid signatures")?
+            .keys()
+        {
+            if get(&self.cipher, &db, "account", id)?.is_none() {
+                return Ok(None);
+            }
+        }
+        if input.get("undoSendSeconds").is_none()
+            && let Some(previous) = get(&self.cipher, &db, "compose", "preferences")?
+            && let Some(delay) = previous.get("undoSendSeconds")
+        {
+            input["undoSendSeconds"] = delay.clone();
+        }
+        self.put_record(&db, "compose", "preferences", &input)?;
+        db.commit()?;
+        Ok(Some(input))
+    }
+
+    pub fn save_privacy_words(&self, input: &Value) -> Result<()> {
+        self.put_record(&self.open_writer()?, "privacyWords", "words", input)
+    }
+
+    pub fn update_provider_config(
+        &self,
+        update: impl FnOnce(&mut serde_json::Map<String, Value>) -> Result<()>,
+    ) -> Result<Result<()>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut config = match get(&self.cipher, &db, "config", "connection")? {
+            None => serde_json::Map::new(),
+            Some(Value::Object(config)) => config,
+            _ => anyhow::bail!("Invalid stored connection settings"),
+        };
+        if let Err(error) = update(&mut config) {
+            return Ok(Err(error));
+        }
+        self.put_record(&db, "config", "connection", &Value::Object(config))?;
+        db.commit()?;
+        Ok(Ok(()))
+    }
+
     pub fn provider_account(&self, id: &str) -> Result<Option<Value>> {
         get(&self.cipher, &self.reader()?.db, "account", id)
+    }
+
+    pub fn workspace(&self, proposals_only: bool) -> Result<Value> {
+        let mut mailbox = self
+            .mailbox
+            .lock()
+            .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+        let db = mailbox.transaction()?;
+        let mut proposals = all(&self.cipher, &db, "proposal")?;
+        let has_source = proposals
+            .iter()
+            .any(|p| p["sourceMailId"].as_str().is_some_and(|id| !id.is_empty()));
+        let mail = if has_source {
+            self.workspace_envelopes(&db)?
+        } else {
+            Vec::new()
+        };
+        let conversations = crate::workspace::Conversations::new(&mail);
+        let mut fingerprints = std::collections::HashMap::new();
+        for proposal in &mut proposals {
+            let source = proposal["sourceMailId"]
+                .as_str()
+                .filter(|id| !id.is_empty());
+            if let Some(source) = source
+                && !fingerprints.contains_key(source)
+                && let Some(members) = conversations.members(source)
+            {
+                let messages = self.conversation_messages(&db, &members)?;
+                let hash = crate::workspace::fingerprint(&messages);
+                for mail in members {
+                    fingerprints.insert(
+                        mail["id"].as_str().context("Invalid mail ID")?,
+                        hash.clone(),
+                    );
+                }
+            }
+            let changed = source.is_some_and(|id| {
+                fingerprints
+                    .get(id)
+                    .is_none_or(|hash| proposal["sourceFingerprint"] != *hash)
+            });
+            let legacy_app = proposal["origin"].as_str().is_none_or(str::is_empty)
+                && proposal["action"] == "draft"
+                && proposal["createdAt"]
+                    .as_f64()
+                    .is_some_and(|time| time < 1794070125000.0)
+                && proposal["agentId"].is_string()
+                && get(
+                    &self.cipher,
+                    &db,
+                    "agentProvider",
+                    &crate::providers::string(&proposal["agentId"])?,
+                )?
+                .is_some();
+            if legacy_app {
+                proposal["origin"] = "app".into();
+            }
+            proposal["sourceChanged"] = changed.into();
+        }
+        let result = if proposals_only {
+            Value::Array(proposals)
+        } else {
+            let mut commitments = all(&self.cipher, &db, "commitment")?;
+            let mut exists =
+                db.prepare_cached("SELECT 1 FROM records WHERE kind = 'mail' AND id = ?")?;
+            for item in &mut commitments {
+                let available = if item["sourceMailId"].is_string() {
+                    exists.exists([crate::providers::string(&item["sourceMailId"])?])?
+                } else {
+                    false
+                };
+                item["sourceUnavailable"] = (!available).into();
+            }
+            json!({
+                "commitments": commitments,
+                "projects": all(&self.cipher, &db, "project")?,
+                "decisions": all(&self.cipher, &db, "decision")?,
+                "coverage": all(&self.cipher, &db, "coverage")?,
+                "proposals": proposals,
+            })
+        };
+        db.commit()?;
+        Ok(result)
+    }
+
+    fn workspace_envelopes(&self, db: &Connection) -> Result<Vec<Value>> {
+        let mut select = db.prepare_cached("SELECT value FROM records WHERE kind = 'mail'")?;
+        let mut rows = select.query([])?;
+        let mut messages = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mail = decrypt(&self.cipher, row.get_ref(0)?.as_str()?)?;
+            messages.push(Value::Object(
+                [
+                    "id",
+                    "accountId",
+                    "date",
+                    "threadId",
+                    "messageId",
+                    "inReplyTo",
+                    "references",
+                ]
+                .into_iter()
+                .filter_map(|key| Some((key.into(), mail.get(key)?.clone())))
+                .collect(),
+            ));
+        }
+        Ok(messages)
+    }
+
+    fn conversation_messages(&self, db: &Connection, members: &[&Value]) -> Result<Vec<Value>> {
+        members
+            .iter()
+            .map(|mail| {
+                let key = crate::providers::string(&mail["id"])?;
+                get(&self.cipher, db, "mail", &key)?.context("Message not found")
+            })
+            .collect()
+    }
+
+    pub fn conversation(&self, id: &str) -> Result<Option<Value>> {
+        let mut mailbox = self
+            .mailbox
+            .lock()
+            .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+        let db = mailbox.transaction()?;
+        let Some(source) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(None);
+        };
+        let account = crate::providers::string(&source["accountId"])?;
+        let mail = self.workspace_envelopes(&db)?;
+        let index = crate::workspace::Conversations::new(&mail);
+        let members = index
+            .members(&wire_json::literal(id))
+            .context("Message not found")?;
+        let messages = self.conversation_messages(&db, &members)?;
+        let observed: std::collections::HashSet<_> = messages
+            .iter()
+            .filter_map(|m| m["messageId"].as_str())
+            .collect();
+        let mut missing = std::collections::HashSet::new();
+        let mut gaps = vec![Value::from(
+            "Local evidence only. Inbox and bounded Sent imports do not prove conversation completeness.",
+        )];
+        for message in &messages {
+            let refs = message["references"].as_array().into_iter().flatten();
+            for reference in std::iter::once(&message["inReplyTo"])
+                .chain(refs)
+                .filter_map(Value::as_str)
+            {
+                if !reference.is_empty()
+                    && !observed.contains(reference)
+                    && missing.insert(reference)
+                {
+                    gaps.push(format!("Referenced message unavailable: {reference}").into());
+                }
+            }
+        }
+        let coverage = get(&self.cipher, &db, "coverage", &account)?;
+        if let Some(value) = &coverage {
+            if let Some(message) = value["error"].as_str().filter(|value| !value.is_empty()) {
+                gaps.push(message.into());
+            }
+            if value["truncated"] == true {
+                gaps.push(
+                    format!("Sent evidence is limited to {} messages.", value["bound"]).into(),
+                );
+            }
+        } else {
+            gaps.push("Sent evidence has not been imported.".into());
+        }
+        let mut result =
+            json!({"accountId": source["accountId"], "messages": messages, "gaps": gaps});
+        if let Some(coverage) = coverage {
+            result["coverage"] = coverage;
+        }
+        db.commit()?;
+        Ok(Some(result))
+    }
+
+    pub fn saved_views(&self) -> Result<Vec<Value>> {
+        all(&self.cipher, &self.reader()?.db, "savedView")
+    }
+
+    pub fn change_saved_view(
+        &self,
+        change: crate::saved_views::Change,
+    ) -> Result<crate::saved_views::Outcome> {
+        use crate::saved_views::Change;
+        use laravel::http::StatusCode;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (status, value) = match change {
+            Change::Create(mut view) => {
+                let count: i64 = db.query_row(
+                    "SELECT count(*) FROM records WHERE kind = 'savedView'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if count >= 100 {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        "Saved view limit reached. Delete a view before adding another.",
+                    )));
+                }
+                let id = Uuid::new_v4().to_string();
+                view["id"] = id.clone().into();
+                view["revision"] = 1.into();
+                self.put_record(&db, "savedView", &id, &view)?;
+                (StatusCode::CREATED, view)
+            }
+            change => {
+                let (id, rev, name) = match change {
+                    Change::Rename(id, rev, name) => (id, rev, Some(name)),
+                    Change::Delete(id, rev) => (id, rev, None),
+                    Change::Create(_) => unreachable!(),
+                };
+                let Some(mut view) = get(&self.cipher, &db, "savedView", &id)? else {
+                    return Ok(Err((
+                        StatusCode::NOT_FOUND,
+                        "This saved view no longer exists. Reopen Commands to refresh.",
+                    )));
+                };
+                if drafts::revision(&view["revision"]) != Some(rev) {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        "This saved view changed. Reopen Commands before editing it.",
+                    )));
+                }
+                if let Some(name) = name {
+                    view["name"] = name.into();
+                    view["revision"] = (rev + 1).into();
+                    self.put_record(&db, "savedView", &id, &view)?;
+                    (StatusCode::OK, view)
+                } else {
+                    remove_record(&db, "savedView", &id)?;
+                    (StatusCode::OK, json!({"ok":true}))
+                }
+            }
+        };
+        db.commit()?;
+        Ok(Ok((status, value)))
+    }
+
+    pub fn rename_account(&self, id: &str, name: &str) -> Result<bool> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut account) = get(&self.cipher, &db, "account", id)? else {
+            return Ok(false);
+        };
+        let fields = account.as_object_mut().context("Invalid account record")?;
+        if name.is_empty() {
+            fields.shift_remove("name");
+        } else {
+            fields.insert("name".into(), name.into());
+        }
+        self.put_record(&db, "account", id, &account)?;
+        db.commit()?;
+        Ok(true)
+    }
+
+    pub fn remove_account(&self, id: &str) -> Result<Result<(), &'static str>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if get(&self.cipher, &db, "account", id)?.is_none() {
+            return Ok(Err("Account not found."));
+        }
+        let account_id = wire_json::literal(id);
+        for kind in [
+            "outbox",
+            "draft",
+            "upload",
+            "attachmentHold",
+            "attachment",
+            "contact",
+            "recentRecipient",
+            "googleCalendarWindow",
+            "calendarOffer",
+            "calendarOperation",
+            "rule",
+            "proposal",
+            "mail",
+            "label",
+        ] {
+            let keys = {
+                let mut select =
+                    db.prepare_cached("SELECT id, value FROM records WHERE kind = ?")?;
+                let mut rows = select.query([kind])?;
+                let mut keys = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let value = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+                    if value["accountId"] == account_id {
+                        if kind == "outbox" && value["state"] == "submitting" {
+                            return Ok(Err(
+                                "Wait for this account's send to finish before removing it.",
+                            ));
+                        }
+                        keys.push(row.get::<_, String>(0)?);
+                    }
+                }
+                keys
+            };
+            for key in keys {
+                if kind == "mail" {
+                    remove_record(&db, "mailSummary", &key)?;
+                }
+                if kind == "upload" {
+                    db.execute("DELETE FROM attachment_chunks WHERE id = ?", [&key])?;
+                }
+                remove_record(&db, kind, &key)?;
+            }
+        }
+        for kind in ["account", "coverage", "googleCalendar"] {
+            remove_record(&db, kind, id)?;
+        }
+        if let Some(mut preferences) = first(&self.cipher, &db, "compose")?
+            && let Some(signatures) = preferences["signatures"].as_object_mut()
+            && signatures
+                .shift_remove(wire_json::literal(id).as_str())
+                .is_some()
+        {
+            self.put_record(&db, "compose", "preferences", &preferences)?;
+        }
+        for mut grant in all(&self.cipher, &db, "agent")? {
+            if let Some(ids) = grant["accountIds"].as_array_mut()
+                && ids.iter().any(|value| value == &account_id)
+            {
+                ids.retain(|value| value != &account_id);
+                let key = crate::providers::string(&grant["id"])?;
+                self.put_record(&db, "agent", &key, &grant)?;
+            }
+        }
+        db.commit()?;
+        Ok(Ok(()))
     }
 
     pub fn connect_gmail(
@@ -253,35 +1509,97 @@ impl Store {
                             .all(|field| meta[field] == file[field]),
                     "Attachment changed"
                 );
-                let size = file["size"].as_u64().context("Invalid attachment size")? as usize;
-                ensure!(size <= 25 * 1024 * 1024, "Attachment exceeds its limit");
-                let mut bytes = Vec::with_capacity(size);
-                let mut statement = db.prepare_cached(
-                    "SELECT seq, value FROM attachment_chunks WHERE id = ? ORDER BY seq",
-                )?;
-                let mut rows = statement.query([id])?;
-                let mut seq = 0;
-                while let Some(row) = rows.next()? {
-                    ensure!(
-                        row.get::<_, i64>(0)? == seq && seq < 401,
-                        "Attachment chunks changed"
-                    );
-                    let encoded = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
-                    let chunk = STANDARD
-                        .decode(encoded.as_str().context("Attachment bytes unavailable")?)?;
-                    ensure!(
-                        chunk.len() <= 65536 && bytes.len() + chunk.len() <= size,
-                        "Invalid attachment chunk"
-                    );
-                    bytes.extend(chunk);
-                    seq += 1;
-                }
-                ensure!(bytes.len() == size, "Incomplete attachment");
-                file["content"] = STANDARD.encode(bytes).into();
+                file["content"] = STANDARD.encode(self.upload_bytes(&db, id, &meta)?).into();
             }
         }
         db.commit()?;
         Ok((account, result))
+    }
+
+    fn upload_bytes(&self, db: &Connection, id: &str, meta: &Value) -> Result<Vec<u8>> {
+        let size = meta["size"].as_u64().context("Invalid attachment size")?;
+        ensure!(size <= 25 * 1024 * 1024, "Attachment exceeds its limit");
+        let size = size as usize;
+        let mut bytes = Vec::with_capacity(size);
+        let mut statement = db
+            .prepare_cached("SELECT seq, value FROM attachment_chunks WHERE id = ? ORDER BY seq")?;
+        let mut rows = statement.query([id])?;
+        let mut seq = 0;
+        while let Some(row) = rows.next()? {
+            ensure!(
+                row.get::<_, i64>(0)? == seq && seq < 401,
+                "Attachment chunks changed"
+            );
+            let encoded = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+            let chunk =
+                STANDARD.decode(encoded.as_str().context("Attachment bytes unavailable")?)?;
+            ensure!(
+                chunk.len() <= 65536 && bytes.len() + chunk.len() <= size,
+                "Invalid attachment chunk"
+            );
+            bytes.extend(chunk);
+            seq += 1;
+        }
+        ensure!(bytes.len() == size, "Incomplete attachment");
+        Ok(bytes)
+    }
+
+    pub fn mail_attachment(
+        &self,
+        id: &str,
+        attachment_id: &str,
+    ) -> Result<Result<(String, Vec<u8>), (laravel::http::StatusCode, &'static str)>> {
+        use laravel::http::StatusCode;
+        let mut mailbox = self
+            .mailbox
+            .lock()
+            .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+        let db = mailbox.transaction()?;
+        let Some(mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(Err((StatusCode::BAD_REQUEST, "Message not found.")));
+        };
+        let missing = (
+            StatusCode::NOT_FOUND,
+            "Attachment bytes unavailable. They were not downloaded within the import limit.",
+        );
+        let Some(metadata) = mail["attachments"].as_array().and_then(|files| {
+            let attachment_id = wire_json::literal(attachment_id);
+            files
+                .iter()
+                .find(|file| file["id"] == attachment_id && file["unavailable"] != true)
+        }) else {
+            return Ok(Err(missing));
+        };
+        let filename = crate::providers::string(&metadata["filename"])?;
+        let bytes =
+            if let Some(upload_id) = metadata["uploadId"].as_str().filter(|id| !id.is_empty()) {
+                let Some(upload) = get(&self.cipher, &db, "upload", upload_id)?.filter(|upload| {
+                    upload["complete"] == true && upload["accountId"] == mail["accountId"]
+                }) else {
+                    return Ok(Err((
+                        StatusCode::NOT_FOUND,
+                        "Attachment bytes unavailable.",
+                    )));
+                };
+                self.upload_bytes(&db, upload_id, &upload)?
+            } else {
+                let Some(attachment) = get(
+                    &self.cipher,
+                    &db,
+                    "attachment",
+                    &format!("{id}:{attachment_id}"),
+                )?
+                .filter(|attachment| attachment["accountId"] == mail["accountId"]) else {
+                    return Ok(Err(missing));
+                };
+                STANDARD.decode(
+                    attachment["content"]
+                        .as_str()
+                        .context("Attachment bytes unavailable")?,
+                )?
+            };
+        db.commit()?;
+        Ok(Ok((filename, bytes)))
     }
 
     pub fn cached_provider_mail(
@@ -315,7 +1633,7 @@ impl Store {
         account: &Value,
         batch: Vec<(String, bool, Option<crate::providers::Incoming>)>,
         cached: &std::collections::HashMap<String, String>,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         let account_id = crate::providers::string(&account["id"])?;
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -325,6 +1643,7 @@ impl Store {
             "Account changed"
         );
         let rules = all(&self.cipher, &db, "rule")?;
+        let mut fresh = Vec::new();
         for (remote, unread, incoming) in batch {
             let id = cached
                 .get(&remote)
@@ -364,6 +1683,9 @@ impl Store {
                         self.put_record(&db, "attachment", &id, &attachment)?;
                     }
                     let mut mail = incoming.mail;
+                    if !mail_summary::has_matching_rule(&mail, &rules) {
+                        fresh.push(id.clone());
+                    }
                     mail_summary::sort_incoming(&mut mail, &rules);
                     mail["snoozedUntil"] = Value::Null;
                     if let Some(flags) = get(&self.cipher, &db, "workspaceMailState", &id)?
@@ -391,6 +1713,51 @@ impl Store {
             if previous.as_ref() != Some(&mail) {
                 self.put_record(&db, "mail", &id, &mail)?;
             }
+        }
+        db.commit()?;
+        Ok(fresh)
+    }
+
+    pub fn decision_mail(&self, account: &Value, id: &str) -> Result<Option<Value>> {
+        let reader = self.reader()?;
+        let account_id = crate::providers::string(&account["id"])?;
+        if !get(&self.cipher, &reader.db, "account", &account_id)?
+            .is_some_and(|current| crate::providers::same_account(&current, account))
+        {
+            return Ok(None);
+        }
+        let rules = all(&self.cipher, &reader.db, "rule")?;
+        Ok(get(&self.cipher, &reader.db, "mail", id)?.filter(|mail| {
+            mail["accountId"] == account["id"] && !mail_summary::has_matching_rule(mail, &rules)
+        }))
+    }
+
+    pub fn save_decision(
+        &self,
+        account: &Value,
+        id: &str,
+        source: &Value,
+        fields: &Value,
+    ) -> Result<()> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let account_id = crate::providers::string(&account["id"])?;
+        if !get(&self.cipher, &db, "account", &account_id)?
+            .is_some_and(|current| crate::providers::same_account(&current, account))
+        {
+            return Ok(());
+        }
+        let rules = all(&self.cipher, &db, "rule")?;
+        if let Some(mut mail) = get(&self.cipher, &db, "mail", id)?.filter(|mail| {
+            ["accountId", "remoteId", "address", "subject", "preview"]
+                .iter()
+                .all(|field| mail[*field] == source[*field])
+                && !mail_summary::has_matching_rule(mail, &rules)
+        }) {
+            for field in ["category", "relevance", "reason"] {
+                mail[field] = fields[field].clone();
+            }
+            self.put_record(&db, "mail", id, &mail)?;
         }
         db.commit()?;
         Ok(())
@@ -1186,6 +2553,9 @@ impl Store {
         }
         self.put_record(&db, "outbox", id, &entry)?;
         db.commit()?;
+        if state == "sent" {
+            let _ = self.record_recent_recipients(&entry["payload"]);
+        }
         Ok(())
     }
 
@@ -1296,6 +2666,109 @@ impl Store {
             .lock()
             .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
         self.read(Some(&mut mailbox), cursor)
+    }
+
+    pub fn search_mail(&self, query: &str) -> Result<Value> {
+        for _ in 0..2 {
+            let mut mailbox = self
+                .mailbox
+                .lock()
+                .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+            let mut reader = self.reader()?;
+            let db = mailbox.transaction()?;
+            // Pin the mailbox snapshot between two reads of the reader's version.
+            let before = data_version(&reader.db)?;
+            let accounts = all(&self.cipher, &db, "account")?;
+            let current = data_version(&reader.db)?;
+            if before != current {
+                continue;
+            }
+            if current != reader.data_version {
+                reader.data_version = current;
+                reader.generation = Uuid::new_v4();
+                reader.draft_token = Uuid::new_v4();
+                reader.messages = None;
+            }
+            let mut result = json!({
+                "mailCursor": format!("{}:0", reader.generation),
+                "draftToken": reader.draft_token.to_string(),
+                "matches": [],
+            });
+            drop(reader);
+            if let Some(search) = crate::search::Search::compile(query, &accounts) {
+                let accounts: std::collections::HashMap<_, _> = accounts
+                    .iter()
+                    .filter_map(|account| Some((account["id"].as_str()?, account)))
+                    .collect();
+                let scan = |typos| -> Result<Vec<Value>> {
+                    let mut matches = Vec::new();
+                    let mut select = db.prepare_cached(
+                        "SELECT id, value FROM records WHERE kind = ? ORDER BY id",
+                    )?;
+                    let mut rows = select.query(["mail"])?;
+                    while let Some(row) = rows.next()? {
+                        let plaintext = authenticate(&self.cipher, row.get_ref(1)?.as_str()?)?;
+                        let mail = wire_json::decode(&plaintext)?;
+                        if mail["accountId"]
+                            .as_str()
+                            .is_some_and(|id| accounts.contains_key(id))
+                            && search.matches(&mail, false, typos)
+                        {
+                            matches.push(json!({
+                                "kind": "mail", "id": wire_json::literal(row.get_ref(0)?.as_str()?),
+                                "accountId": mail["accountId"], "contentVersion": digest(&plaintext),
+                            }));
+                        }
+                    }
+                    drop(rows);
+                    let mut rows = select.query(["draft"])?;
+                    while let Some(row) = rows.next()? {
+                        let draft =
+                            drafts::normalize_to(decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?);
+                        let Some(account) =
+                            draft["accountId"].as_str().and_then(|id| accounts.get(id))
+                        else {
+                            continue;
+                        };
+                        let recipients = |key: &str| {
+                            draft[key]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let searchable = json!({
+                            "accountId": draft["accountId"], "sender": account["name"], "address": account["email"],
+                            "to": recipients("to"), "cc": recipients("cc"), "subject": draft["subject"],
+                            "body": draft["body"], "date": draft["updatedAt"],
+                        });
+                        if search.matches(&searchable, true, typos) {
+                            let mut summary = drafts::summary(draft)?;
+                            summary["kind"] = "draft".into();
+                            matches.push(summary);
+                        }
+                    }
+                    Ok(matches)
+                };
+                let mut matches = scan(false)?;
+                if matches.is_empty() && search.typo_eligible() {
+                    matches = scan(true)?;
+                    if !matches.is_empty() {
+                        result["typos"] = true.into();
+                    }
+                }
+                result["matches"] = matches.into();
+            } else {
+                result["error"] = crate::search::INVALID.into();
+            }
+            db.commit()?;
+            return Ok(result);
+        }
+        Err(anyhow!(
+            "Cache changed during search. Refresh and try again."
+        ))
     }
 
     fn reader(&self) -> Result<std::sync::MutexGuard<'_, Reader>> {
@@ -1532,6 +3005,10 @@ fn put_ciphertext(db: &Connection, kind: &str, id: &str, ciphertext: &str) -> Re
         params![kind, id, ciphertext],
     )?;
     Ok(())
+}
+
+fn session_binding(session: &Value, parent: &Value) -> bool {
+    session["accountId"] == parent["accountId"] && session["sourceMailId"] == parent["sourceMailId"]
 }
 
 fn remove_record(db: &Connection, kind: &str, id: &str) -> Result<()> {
@@ -1916,13 +3393,21 @@ mod tests {
         .unwrap();
         let key = [7; 32];
         let store = Store::open(profile.path(), &key).unwrap();
+        store
+            .put_record(
+                &db,
+                "account",
+                "synthetic",
+                &json!({"id":"synthetic","email":"own@example.test"}),
+            )
+            .unwrap();
         for (entry, draft) in [
             ("warned", "a"),
             ("interrupted", "b"),
             ("rejected", "c"),
             ("ambiguous", "d"),
         ] {
-            let payload = json!({"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Synthetic fixture"});
+            let payload = json!({"accountId":"synthetic","to":[format!("{entry}@example.test"),"own@example.test"],"subject":"Test","body":"Synthetic fixture"});
             let record = json!({"id":entry,"sourceDraftId":draft,"sourceRevision":1,"accountId":"synthetic","state":"pending","payload":payload});
             store.put_record(&db, "outbox", entry, &record).unwrap();
             store
@@ -1958,6 +3443,9 @@ mod tests {
         drop(store);
         let store = Store::open(profile.path(), &key).unwrap();
         store.hold_outbox(true).unwrap();
+        let (_, recent) = store.contacts().unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0]["email"], "warned@example.test");
         for (entry, state) in [
             ("warned", "sent"),
             ("interrupted", "unknown"),

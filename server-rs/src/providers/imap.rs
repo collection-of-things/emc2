@@ -225,7 +225,7 @@ async fn connect(account: &Value) -> Result<Imap> {
     .await?
 }
 
-pub async fn sync(store: Arc<Store>, account: &Value) -> Result<()> {
+pub async fn sync(store: Arc<Store>, account: &Value) -> Result<Vec<String>> {
     let mut session = connect(account).await?;
     sync_inbox(&mut session, store, account).await
 }
@@ -234,7 +234,7 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<S>,
     store: Arc<Store>,
     account: &Value,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let initial = timeout(IO, inbox_snapshot(session)).await??;
     let (exists, validity, _) = initial;
     let cached = Arc::new(
@@ -302,6 +302,7 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     }
     ensure!(seen.len() == exists as usize, "IMAP listing incomplete");
     let mut batch = Vec::new();
+    let mut fresh = Vec::new();
     for (uid, size, unread) in rows {
         let remote = format!("{validity}:{uid}");
         if cached.contains_key(&remote) {
@@ -324,16 +325,18 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
         if batch.len() >= 32
             || (size as usize <= mime::RAW_LIMIT && batch.last().is_some_and(|row| row.2.is_some()))
         {
-            save_batch(
-                store.clone(),
-                account.clone(),
-                std::mem::take(&mut batch),
-                cached.clone(),
-            )
-            .await?;
+            fresh.extend(
+                save_batch(
+                    store.clone(),
+                    account.clone(),
+                    std::mem::take(&mut batch),
+                    cached.clone(),
+                )
+                .await?,
+            );
         }
     }
-    save_batch(store.clone(), account.clone(), batch, cached.clone()).await?;
+    fresh.extend(save_batch(store.clone(), account.clone(), batch, cached.clone()).await?);
     let latest = timeout(IO, inbox_snapshot(session)).await??;
     ensure!(latest == initial, "IMAP listing changed");
     let _ = timeout(Duration::from_secs(2), session.logout()).await;
@@ -352,7 +355,8 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
             None,
         )
     })
-    .await?
+    .await??;
+    Ok(fresh)
 }
 
 async fn inbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
@@ -452,9 +456,9 @@ async fn save_batch(
     account: Value,
     batch: Vec<(String, bool, Option<mime::Incoming>)>,
     cached: Arc<HashMap<String, String>>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if batch.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     tokio::task::spawn_blocking(move || store.save_provider_batch(&account, batch, &cached)).await?
 }

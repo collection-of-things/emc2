@@ -2630,6 +2630,15 @@ mail. It stores OAuth credentials in the encrypted profile. OAuth consent
 requires a single-use launch ticket and the callback requires matching
 single-use state and a browser cookie. See [ADR 0221](adr/0221-rust-gmail-oauth.md).
 
+The opt-in binary also supports cached mail and draft search, saved views,
+account renaming and removal, cached attachment downloads, workspace reads, contacts, local
+calendar events and work sessions, and sender logos. It can read calendar
+operations and change selected Google calendar IDs, but does not yet refresh
+Google calendars or write remote
+events. MCP exposes connection status and account listing only. The Node
+launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)
+for the remaining parity gaps.
+
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
 [bounded runner](../CONTRIBUTING.md#bounded-local-verification):
