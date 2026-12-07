@@ -422,6 +422,7 @@ else {
                 showWindow();
               },
             },
+            () => net.isOnline(),
           );
           closeMailService = sidecar.close;
           return sidecar;

@@ -9,7 +9,10 @@ pub use mime::Incoming;
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -156,7 +159,11 @@ async fn endpoint(
     Ok((host, addresses))
 }
 
-pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
+pub fn dispatch(
+    store: Arc<Store>,
+    settings: Arc<Settings>,
+    desktop_online: Option<Arc<AtomicBool>>,
+) -> Dispatch {
     let mut dispatch = Dispatch::default();
     let delivery_store = store.clone();
     let delivery_settings = settings.clone();
@@ -193,9 +200,14 @@ pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
             .ok_or_else(|| "The IMAP action could not be confirmed. Check your provider before trying again.".into())
         })
     }));
-    dispatch.online = Some(Arc::new(|| {
-        if_addrs::get_if_addrs()
-            .is_ok_and(|addresses| addresses.iter().any(|address| !address.is_loopback()))
+    dispatch.online = Some(Arc::new(move || {
+        desktop_online.as_ref().map_or_else(
+            || {
+                if_addrs::get_if_addrs()
+                    .is_ok_and(|addresses| addresses.iter().any(|address| !address.is_loopback()))
+            },
+            |online| online.load(Ordering::SeqCst),
+        )
     }));
     dispatch
 }

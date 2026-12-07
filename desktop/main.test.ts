@@ -25,6 +25,7 @@ await build({
   plugins: [{ name: "startup-adapters", setup(builder) {
     builder.onResolve({ filter: /^node:child_process$/ }, args => args.namespace === "fixture" ? ({ path: args.path, external: true }) : ({ path: "child-process", namespace: "fixture" }));
     builder.onResolve({ filter: /^\.\/updates\.js$/ }, () => ({ path: "updates", namespace: "fixture" }));
+    builder.onResolve({ filter: /^\.\/mail-sidecar\.js$/ }, () => ({ path: "sidecar", namespace: "fixture" }));
     builder.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "fixture" }));
     // The one runtime dependency main.ts loads is resolved from this repository.
     builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({ path: require.resolve("jsonc-parser"), external: true }));
@@ -56,6 +57,21 @@ await build({
           }
         }
         export function registerUpdateIpc() {}
+      ` : module === "sidecar" ? `
+        import { appendFileSync } from "node:fs";
+        const config = JSON.parse(process.env.TEST_STARTUP);
+        const audit = value => appendFileSync(config.audit, JSON.stringify({helper:false, value}) + '\\n');
+        export async function startMailSidecar(_path, _origin, _token, _env, _events, online) {
+          if (config.verifySidecarOnlineCheck) audit('sidecar:online:' + (online ? online() : 'missing'));
+          return {
+            closed: new Promise(resolve => setImmediate(resolve)),
+            isAlive: () => true,
+            holdPendingOutbox() { audit('sidecar:hold-dead'); throw Error('Sidecar stopped'); },
+            resumeMail() {},
+            async quiesceMail() {},
+            async close() {},
+          };
+        }
       ` : module === "child-process" ? `
         import { spawn as realSpawn } from "node:child_process";
         export function spawn(executable, args, options) {
@@ -168,7 +184,7 @@ await build({
             return Buffer.concat([iv, cipher.getAuthTag(), bytes]);
           }
         };
-        export const net = { isOnline: () => true };
+        export const net = { isOnline: () => !config.offline };
         export const powerMonitor = { on(event, callback) { if (config.scheduledPower) callback(); } };
         export const dialog = {
           showErrorBox(_title, message) { console.error('dialog:' + message); },
@@ -1035,6 +1051,13 @@ for (const outboxQuitCase of ["cancel", "accept"]) test(`ordinary quit holds pen
     assert.ok(events.includes("outbox:drained"));
   } else assert.equal(events.includes("outbox:draining"), false);
   preserved(current.profile, current);
+});
+
+test("Rust sidecar is given Electron's online state", () => {
+  const current = fixture("Emc²"), audit = path.join(current.appData, "sidecar-online-audit");
+  const result = launch(current.appData, { offline: true, verifySidecarOnlineCheck: true, audit, packaged: false, env: { EMC2_MAIL_SERVICE: "rust" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(audit, "utf8"), /sidecar:online:false/);
 });
 
 test("native suspend and resume hold scheduled mail before dispatch", () => {

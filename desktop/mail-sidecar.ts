@@ -42,11 +42,13 @@ export async function readMailSidecarEvents(body: ReadableStream<Uint8Array>, ev
 
 export async function startMailSidecar(
   executable: string, origin: string, token: string, env: NodeJS.ProcessEnv, events: DesktopEvents,
+  online: () => boolean = () => false,
 ) {
   const child = spawn(executable, [], { env, stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
   const subscription = new AbortController();
   let stopped = false;
-  const stop = () => { stopped = true; subscription.abort(); };
+  let onlineTimer: NodeJS.Timeout | undefined;
+  const stop = () => { stopped = true; subscription.abort(); clearInterval(onlineTimer); };
   const isAlive = () => !stopped && child.exitCode === null && child.signalCode === null;
   const closed = new Promise<void>((resolve) => child.once("close", () => { stop(); resolve(); }));
   child.once("exit", stop);
@@ -54,6 +56,7 @@ export async function startMailSidecar(
   child.stdin.on("error", () => {});
   const close = () => {
     subscription.abort();
+    clearInterval(onlineTimer);
     child.stdin.end();
     const timer = setTimeout(() => { child.kill("SIGKILL"); }, 3000);
     return closed.finally(() => clearTimeout(timer));
@@ -70,6 +73,17 @@ export async function startMailSidecar(
     return response.json();
   };
   try {
+    let previous: boolean | undefined;
+    const reportOnline = () => {
+      const current = online();
+      if (isAlive() && current !== previous) {
+        previous = current;
+        child.stdin.write(current ? "1" : "0");
+      }
+    };
+    reportOnline();
+    onlineTimer = setInterval(reportOnline, 250);
+    onlineTimer.unref();
     const deadline = Date.now() + 15000;
     const lines = createInterface({
       input: child.stderr,
