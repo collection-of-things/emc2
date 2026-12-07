@@ -1521,11 +1521,11 @@ test("Settings keeps mail navigation, uses a section rail and shows one section 
     assert.equal(settings.getAttribute("aria-label"), "Settings");
     await app.click(settings);
     assert.ok(app.container.querySelector('[aria-label="Mail views"]'), "mail navigation remains visible");
-    assert.equal(app.container.querySelectorAll(".settings-navigation button").length, 12);
+    assert.equal(app.container.querySelectorAll(".settings-navigation button").length, 13);
     const rail = app.container.querySelector('.settings-navigation')!;
     assert.deepEqual([...rail.querySelectorAll('[role="group"]')].map(group => group.getAttribute('aria-label')),
       ["Connections", "Mail", "Assistants", "Preferences", "System"]);
-    assert.equal(new Set([...rail.querySelectorAll('button')].map(button => button.textContent)).size, 12,
+    assert.equal(new Set([...rail.querySelectorAll('button')].map(button => button.textContent)).size, 13,
       "each existing section remains reachable once");
     assert.match(app.container.querySelector(".settings-section-heading")!.textContent!, /Choose how mail opens/);
     const filter = rail.querySelector<HTMLInputElement>('.settings-filter input')!;
@@ -2917,6 +2917,25 @@ test("global search enters all accounts once, preserves narrowing and restores s
   } finally { await app.close(); }
 });
 
+test("opening Sent from Waiting retains Waiting in back history", async () => {
+  const app = await mount(false, state => {
+    const sent = state.messages[0];
+    sent.direction = "sent";
+    state.replyReminders = [{ id: "reminder", source: sent, subject: sent.subject, dueAt: Date.now() + 60_000 }];
+  });
+  try {
+    await app.click(app.button("Waiting"));
+    await app.click(app.button("Open Sent"));
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "sent");
+    assert.ok(app.container.querySelector(".message"));
+    await app.click(app.back());
+    assert.equal(app.container.querySelector(".message"), null);
+    await app.click(app.back());
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "waiting");
+    assert.ok(app.button("Open Sent"));
+  } finally { await app.close(); }
+});
+
 test("Find pinned mail searches this view or All cached and keeps the selected account", async () => {
   const app = await mount(false, state => {
     state.messages[0].pinned = true;
@@ -2946,6 +2965,19 @@ test("Find pinned mail searches this view or All cached and keeps the selected a
     assert.ok(options.includes("Find pinned mail in this view"));
     assert.ok(options.includes("Find pinned mail in All cached"));
     assert.equal(app.mutations.length, 0, "finding pins never changes mail");
+  } finally { await app.close(); }
+});
+
+test("finding pinned mail from Waiting searches All cached", async () => {
+  const app = await mount(false, state => { state.messages[0].pinned = true; });
+  try {
+    await app.click(app.button("Waiting"));
+    await app.click(app.button("Commands"));
+    const findPinned = [...app.container.querySelectorAll<HTMLElement>(".command-option")].find(option => option.textContent === "Find pinned mail in this view");
+    assert.ok(findPinned);
+    await app.click(findPinned);
+    assert.equal(app.container.querySelector(".app")?.getAttribute("data-view"), "all");
+    assert.match(app.container.querySelector(".row")?.textContent ?? "", /Alpha/);
   } finally { await app.close(); }
 });
 
@@ -3385,12 +3417,14 @@ test("phone Settings section picker switches panels without changing saved mail"
     await app.click(app.button("Settings"));
     const picker = app.container.querySelector<HTMLSelectElement>('select[aria-label="Settings section"]')!;
     assert.ok(picker);
-    assert.equal(picker.options.length, 12);
+    assert.equal(picker.options.length, 13);
     assert.equal(Array.from(picker.options).some(option => option.value === "contacts"), false);
     assert.ok(Array.from(picker.options).some(option => option.value === "phone-access"));
     const change = async (section: string) => {
       await act(async () => { picker.value = section; picker.dispatchEvent(new app.window.Event("change", { bubbles: true })); });
     };
+    await change("reply-reminders");
+    assert.equal(app.container.querySelector(".settings-section-heading h1")?.textContent, "Follow-up reminders");
     await change("appearance");
     assert.equal(app.container.querySelector(".settings-section-heading h1")?.textContent, "Appearance");
     assert.equal(app.container.querySelector("[data-interaction-settings]"), null);

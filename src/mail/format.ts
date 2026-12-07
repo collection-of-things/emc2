@@ -3,7 +3,7 @@ import { inboxTabs, type InboxTab } from "../../shared/inbox-tabs";
 import { Archive, Bell, Clock, Inbox, Megaphone, Newspaper, Receipt, Users, Check, CircleCheck, Reply, Calendar, Folder, Cpu, MailStack } from "../ui/icons";
 
 export type View = MailLocation["view"];
-export const viewOrder: View[] = ["actions", "calendar", "projects", "agents", "contacts", "attention", "inbox", "snoozed", "handled", "archive", "sent", "all", "drafts"];
+export const viewOrder: View[] = ["actions", "calendar", "projects", "agents", "contacts", "attention", "inbox", "snoozed", "handled", "archive", "sent", "waiting", "all", "drafts"];
 // Sidebar order matches the view order used for pane motion.
 export const sidebarViews = [
   { view: "actions", Icon: Check },
@@ -17,6 +17,7 @@ export const sidebarViews = [
   { view: "handled", Icon: CircleCheck },
   { view: "archive", Icon: Archive },
   { view: "sent", Icon: Reply },
+  { view: "waiting", Icon: Bell },
   { view: "all", Icon: MailStack },
 ] as const;
 
@@ -28,6 +29,7 @@ export const viewNames: Record<View, string> = {
   contacts: "Contacts",
   drafts: "Drafts",
   sent: "Sent",
+  waiting: "Waiting",
   all: "All cached",
   attention: "Needs attention",
   inbox: "Inbox",
@@ -45,16 +47,19 @@ export const tabIcons: Record<InboxTab, typeof Inbox> = {
 };
 export const tabName = (id: InboxTab) => inboxTabs.find((tab) => tab.id === id)!.label;
 export const relevanceNames = ["", "Low", "Medium", "High"];
-// Today's mail shows its time, this year's its day and time, older mail the full date.
-export function readerDate(date: number) {
+export function shortMailDate(date: number, now = Date.now(), includeTime = false) {
   const value = new Date(date);
-  const now = new Date();
+  const today = new Date(now);
   const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  if (value.toDateString() === now.toDateString()) return value.toLocaleTimeString(undefined, time);
+  if (value.toDateString() === today.toDateString()) return value.toLocaleTimeString(undefined, time);
+  const sameYear = value.getFullYear() === today.getFullYear();
   return value.toLocaleString(undefined, {
-    month: "short", day: "numeric", ...(value.getFullYear() === now.getFullYear() ? time : { year: "numeric" }),
+    month: "short", day: "numeric", ...(!sameYear && { year: "numeric" }), ...((sameYear || includeTime) && time),
   });
 }
+
+export const readerDate = shortMailDate;
+
 export const relative = (date: number) => {
   const minutes = Math.max(0, Math.floor((Date.now() - date) / 60000));
   return minutes < 1

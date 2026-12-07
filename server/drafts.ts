@@ -8,6 +8,7 @@ import { attachmentsSchema } from "./providers.js";
 import { z } from "zod";
 import type { Draft, DraftSummary } from "../shared/types.js";
 import { all, draftSummary, get, put, remove, transaction, validateAttachmentRefs } from "./store.js";
+import { reminderAtSchema } from "./reply-reminders.js";
 
 export const MAX_DRAFTS_PER_ACCOUNT = 100;
 const accountIdSchema = z.string().min(1).max(200);
@@ -33,6 +34,7 @@ export const contentSchema = z.object({
   threadId: z.string().max(100).optional(),
   references: z.array(z.string().max(998)).max(100).optional(),
   sendUnknown: z.boolean().optional(),
+  replyReminderAt: reminderAtSchema.optional(),
 }).strict().refine(validComposeMarkup, "Formatted content must match its plain text alternative");
 const { html: _richHtml, ...plainDraftShape } = contentSchema.shape;
 export const plainContentSchema = z.object({ ...plainDraftShape, to: z.union([plainDraftShape.to, z.string().max(10000).transform(value => [value])]) }).strict();

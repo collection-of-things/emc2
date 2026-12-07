@@ -54,6 +54,7 @@ export function Sidebar({
     inboxCount?: number;
     attentionCount?: number;
     snoozedCount?: number;
+    waitingDueCount?: number;
     handledCount?: number;
     dueCount?: number;
     accounts: Account[];
@@ -116,11 +117,11 @@ export function Sidebar({
           {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings || openFolder ? null : mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
             <Heading id={group} folded={folded.has(group)} onFold={fold}>{group === "workspace" ? "Workspace" : "Mail"}</Heading>
             {!folded.has(group) && sidebarViews.filter(({ view }) => ["actions", "calendar", "projects", "agents", "contacts"].includes(view) === (group === "workspace")).map(({ view, Icon }) => {
-              const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : view === "attention" ? mail.attentionCount : null;
+              const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "waiting" ? mail.waitingDueCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : view === "attention" ? mail.attentionCount : null;
               if (view === "snoozed" && total === 0 && mail.view !== view) return null;
               return (
                 <Fragment key={view}><button
-                  aria-label={view === "actions" ? mail.dueCount === undefined ? "Today, due follow-ups unavailable" : `Today, ${mail.dueCount} due follow-ups` : undefined}
+                  aria-label={view === "actions" ? mail.dueCount === undefined ? "Today, due follow-ups unavailable" : `Today, ${mail.dueCount} due follow-ups` : view === "waiting" && total ? `Waiting, ${total} due` : undefined}
                   className={!settings && !openFolder && mail.view === view ? "active" : undefined}
                   aria-current={!settings && !openFolder && mail.view === view ? "page" : undefined}
                   onClick={() => mail.onView(view)}

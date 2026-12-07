@@ -33,7 +33,7 @@ function fixture(record?: Draft) {
     if (request.method === "POST") {
       const content = request.body as DraftContent;
       for (const key of Object.keys(content))
-        assert.ok(["to", "cc", "bcc", "attachments", "subject", "body", "html", "inReplyTo", "threadId", "references", "sendUnknown"].includes(key));
+        assert.ok(["to", "cc", "bcc", "attachments", "subject", "body", "html", "inReplyTo", "threadId", "references", "sendUnknown", "replyReminderAt"].includes(key));
       remote = saved({ ...content, accountId: initial.accountId }, 1);
       return structuredClone(remote);
     }
@@ -116,6 +116,16 @@ test("constructors are silent; blank new composers and unchanged recovery do not
   await recovered.flush();
   assert.deepEqual(f.methods(), []);
   assert.equal(f.progress.at(-1)?.phase, "saved");
+});
+
+test("keeping a blank draft with only a no-reply reminder saves its date", async () => {
+  const f = fixture();
+  const session = f.session(blank);
+  const replyReminderAt = Date.now() + 60_000;
+  session.change({ ...blank, replyReminderAt });
+  await session.flush();
+  assert.deepEqual(f.methods(), ["POST"]);
+  assert.equal(f.remote?.replyReminderAt, replyReminderAt);
 });
 
 test("create writes content only and preserves reply metadata", async () => {

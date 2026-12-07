@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ComponentType, type MouseEvent } from "react";
 import type { RendererMail as Mail } from "../../shared/types";
-import { Archive, ArrowLeft, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sort, Sun, TaskSquare, Trash } from "../ui/icons";
+import { Archive, ArrowLeft, Bell, CalendarPlus, Check, ChevronDown, ChevronUp, CircleCheck, Clock, Close, Inbox, Mail as MailUnread, More, Pin, Reply, Sort, Sun, TaskSquare, Trash } from "../ui/icons";
 
 type Icon = ComponentType<{ color?: string; size?: number }>;
 
@@ -40,7 +40,7 @@ export function Tool({ label, text = label, title, Icon, className, disabled, bu
 export function MailActions({
   mail, opened, reading, busy, mutationBusy = busy, syncing, snoozed, trashUnavailable, shortcut, paper,
   onRead, onUnread, onInbox, onReply, onArchive, onTrash, onSnooze, onUnsnooze, onClose,
-  onPrevious, onNext, previousDisabled, nextDisabled, onPin, onHandle, onUnhandle, onTrack, onSchedule, onTogglePaper, onMoveTab,
+  onPrevious, onNext, previousDisabled, nextDisabled, onPin, onHandle, onUnhandle, onTrack, onSchedule, onTogglePaper, onMoveTab, onRemind, reminderLabel,
 }: {
   mail: Mail;
   opened: boolean;
@@ -71,6 +71,8 @@ export function MailActions({
   onTrack?: () => void;
   onSchedule?: () => void;
   onMoveTab?: () => void;
+  onRemind?: () => void;
+  reminderLabel?: string;
   /* The dark scheme's per-message light reading surface; off in light mode. */
   paper?: boolean;
   onTogglePaper?: () => void;
@@ -100,7 +102,9 @@ export function MailActions({
         {onInbox && mail.archived && <Tool label="Move to Inbox" Icon={Inbox} disabled={mutationBusy || syncing || mail.direction === "sent"} onClick={onInbox} />}
         <Tool label="Move to Trash" text="Trash" title={trashUnavailable || "Move to Trash"} Icon={Trash}
           disabled={mutationBusy || syncing || !!trashUnavailable} onClick={onTrash} />
-        {snoozed ? (
+        {mail.direction === "sent" && onRemind ? (
+          <Tool label={reminderLabel ?? "Remind me if no reply"} text="Reminder" Icon={Bell} disabled={busy} onClick={onRemind} />
+        ) : snoozed ? (
           <Tool label="Return to inbox" Icon={Inbox} disabled={mutationBusy || syncing} onClick={onUnsnooze} />
         ) : (
           <Tool label="Snooze" title={`Snooze (${shortcut("snooze")})`} Icon={Clock}

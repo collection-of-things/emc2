@@ -5,6 +5,8 @@ import { WorkspaceBackup } from "./WorkspaceBackup";
 import { notificationDefaults, type NotificationPreferences } from "../notifications";
 import { NotificationSettings } from "./NotificationSettings";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
+import { replyReminderDefaults, type ReplyReminderPreferences } from "../../shared/reply-reminders";
+import { ReplyReminderSettings } from "../mail/ReplyReminders";
 import { Fragment, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { jevProviders, type Account, type RendererState as State } from "../../shared/types";
 import { inboxAutopilotDefaults } from "../../shared/inbox-autopilot";
@@ -69,6 +71,7 @@ export function SettingsPage({
   scheme,
   onAppearance,
   onComposePreferences,
+  onReminderPreferences,
   composeDraft,
   composeSaving = false,
   onComposeDraft,
@@ -111,6 +114,7 @@ export function SettingsPage({
   scheme: Scheme;
   onAppearance: (value: Appearance) => boolean;
   onComposePreferences?: (value: ComposePreferences) => Promise<void>;
+  onReminderPreferences?: (value: ReplyReminderPreferences) => Promise<unknown>;
   composeDraft?: ComposePreferences;
   composeSaving?: boolean;
   onComposeDraft?: (value: ComposePreferences) => void;
@@ -266,6 +270,10 @@ export function SettingsPage({
         {section === "compose" && onComposePreferences && <section>
           <ComposeSettings accounts={state.accounts} value={state.composePreferences ?? emptyComposePreferences}
             draft={composeDraft} onDraftChange={onComposeDraft} onSave={onComposePreferences} busy={pending("compose") || composeSaving} />
+        </section>}
+        {section === "reply-reminders" && onReminderPreferences && <section>
+          <ReplyReminderSettings value={state.replyReminderPreferences ?? replyReminderDefaults}
+            onSave={onReminderPreferences} busy={pending("reply-reminders")} />
         </section>}
         {section === "sorting" && <section>
           <AutoLabelSettings labels={state.autoLabels ?? []} runs={state.autoLabelRuns ?? []} accounts={state.accounts} ai={state.jevConfigured}

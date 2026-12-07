@@ -12,7 +12,7 @@ import { ReaderContent } from "./MessageContent";
 import { mailBodyKey, useMailBody } from "../mail-body";
 import { UnsubscribeAction } from "./UnsubscribeAction";
 import { Close, More, Reply, Star } from "../ui/icons";
-import { readerDate, tabName } from "./format";
+import { shortMailDate, tabName } from "./format";
 
 function placementReason(decision: InboxDecision, autoLabel?: string, teachRule?: string) {
   const placement = `In ${tabName(decision.tab)}`;
@@ -103,7 +103,7 @@ function SingleReader({ mail, provider, labels, busy, isMutationPending, api, on
           </div>
           {fromMeta}
           <time dateTime={new Date(mail.date).toISOString()} title={new Date(mail.date).toLocaleString()}>
-            {readerDate(mail.date)}
+            {shortMailDate(mail.date)}
           </time>
           {onReply && <span className="reader-head-actions">
             {onPin && <button type="button" className="icon" aria-pressed={!!mail.pinned} aria-label={mail.pinned ? "Unpin email" : "Pin email"} title={mail.pinned ? "Unpin" : "Pin"} disabled={mutationBusy} onClick={onPin}><Star size={18} color="currentColor" /></button>}

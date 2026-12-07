@@ -49,6 +49,7 @@ export type DraftContent = {
   threadId?: string;
   references?: string[];
   sendUnknown?: boolean;
+  replyReminderAt?: number;
 };
 export type Draft = DraftContent & {
   calendarContext?: { eventId: string; revision: number; sourceMailId?: string; sourceFingerprint?: string };
@@ -280,6 +281,8 @@ export type StateResponse = Omit<State, "messages"> & MailChanges & { csrf: stri
 export type BootstrapResponse = Omit<StateResponse, keyof MailChanges | "unreadArrivals" | "mailArrivals">;
 
 export type State<T = Mail> = {
+  replyReminderPreferences?: import("./reply-reminders").ReplyReminderPreferences;
+  replyReminders?: import("./reply-reminders").ReplyReminder[];
   draftCount?: number;
   draftToken?: string;
   composePreferences?: ComposePreferences;

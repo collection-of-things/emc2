@@ -22,6 +22,7 @@ export function composeContent(value: Compose): Compose {
     threadId: value.threadId,
     references: value.references?.slice(),
     sendUnknown: Boolean(value.sendUnknown),
+    ...(value.replyReminderAt !== undefined ? { replyReminderAt: value.replyReminderAt } : {}),
   };
 }
 
@@ -39,7 +40,7 @@ const same = (left: Compose, right: Compose) =>
 const signaturePrefill = (value: Compose): boolean =>
   value.body.startsWith("\n\n-- \n") && !value.to.some(Boolean) && !value.subject &&
   !value.inReplyTo && !value.threadId && !value.references?.length && !value.cc?.length &&
-  !value.bcc?.length && !value.attachments?.length && !value.sendUnknown && !value.html && !value.invitation;
+  !value.bcc?.length && !value.attachments?.length && !value.sendUnknown && !value.html && !value.invitation && value.replyReminderAt === undefined;
 
 export class DraftSession {
   public content: Compose;
@@ -88,7 +89,8 @@ export class DraftSession {
     const value = this.content;
     return Boolean(value.to.some(Boolean) || value.subject ||
       (value.body && !(this.opened && same(value, this.opened))) || value.inReplyTo ||
-      value.threadId || value.references?.length || value.cc?.length || value.bcc?.length || value.attachments?.length || value.sendUnknown);
+      value.threadId || value.references?.length || value.cc?.length || value.bcc?.length || value.attachments?.length ||
+      value.sendUnknown || value.replyReminderAt !== undefined);
   }
 
   get dirty(): boolean {

@@ -161,7 +161,7 @@ function saveProviderChange(id: string, action: "read" | "unread" | "inbox" | "a
   return updated;
 }
 
-export async function sendMail(value: unknown, beforeExecution?: () => void) {
+export async function sendMail(value: unknown, beforeExecution?: () => void, messageId?: string) {
   return trackMailWork(async () => {
     const input = sendSchema.parse(value);
     const a = account(input.accountId);
@@ -173,20 +173,23 @@ export async function sendMail(value: unknown, beforeExecution?: () => void) {
       try { releaseAttachmentHold(hold); cleanupUploads(); return undefined; }
       catch { return "Email was sent, but attachment cleanup failed. Do not resend."; }
     };
+    let assignedMessageId: string | undefined;
     try {
-      await providers[a.provider].send(a, input);
+      const receipt = await providers[a.provider].send(a, input, messageId);
+      assignedMessageId = receipt?.messageId;
     } catch (error) {
       if (error instanceof SentCopyError) {
         rememberRecipients(input);
         const warning = cleanup();
-        return { ok: true, warning: [error.message, warning].filter(Boolean).join(" ") };
+        return { ok: true, warning: [error.message, warning].filter(Boolean).join(" "),
+          ...(error.messageId ? { messageId: error.messageId } : {}) };
       }
       if (error instanceof AttachmentPreflightError) { try { releaseAttachmentHold(hold); } catch {} }
       throw error;
     }
     rememberRecipients(input);
     const warning = cleanup();
-    return { ok: true, ...(warning ? { warning } : {}) };
+    return { ok: true, ...(warning ? { warning } : {}), ...(assignedMessageId ? { messageId: assignedMessageId } : {}) };
   });
 }
 

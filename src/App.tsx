@@ -1,4 +1,6 @@
 import { OutboxNotices } from "./compose/OutboxNotices";
+import { replyReminderDefaults, type ReplyReminder } from "../shared/reply-reminders";
+import { ReplyReminderDialog, WaitingView, reminderFor, useReminderClock } from "./mail/ReplyReminders";
 import type { LocalMailUndo, LocalMailActionResponse } from "../shared/local-mail-undo";
 import { mailSearchScope, widenMailSearch } from "./mail-search-scope";
 import { SearchToolbar } from "./shell/SearchToolbar";
@@ -122,7 +124,9 @@ export function App() {
   const inlineWorkView = view === "actions" || view === "projects" || view === "calendar";
   const contactsView = view === "contacts";
   const workView = view === "actions" || view === "calendar" || view === "projects" || view === "agents";
-  const nonMailView = workView || contactsView;
+  const waitingView = view === "waiting";
+  const nonMailView = workView || contactsView || waitingView;
+  const [reminderEditor, setReminderEditor] = useState<{ mail?: Mail; item?: ReplyReminder }>();
   const setSettings = (next: boolean | ((current: boolean) => boolean)) => {
     const value = typeof next === "function" ? next(settings) : next;
     navigate({ page: value ? "settings" : "mail" });
@@ -207,7 +211,7 @@ export function App() {
   const [reviewingUnsubscribe, setReviewingUnsubscribe] = useState(false);
   const [railSelect, setRailSelect] = useState<HTMLElement | null>(null);
   const [railActions, setRailActions] = useState<HTMLElement | null>(null);
-  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || folderDialog || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail);
+  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || folderDialog || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail || reminderEditor);
   const navigationBlocked = settings || !!compose || toolbarBlocked;
   const navigate = (patch: Partial<MailLocation>, search = false) => {
     if (toolbarBlocked) return false;
@@ -754,8 +758,8 @@ export function App() {
   // Keep list sorting out of draft keystrokes, selection and unrelated toolbar
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
-  const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
+  const filtered = useMemo(() => waitingView ? [] : filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
+    [state.messages, waitingView, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
@@ -909,11 +913,17 @@ export function App() {
     readerFocusPending.current = true;
     openMail(mail);
   };
-  const jumpTo = (mail: Mail) => {
-    openMail(mail, {
-      view: mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox", tab: tabOf(mail),
-      accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
-    });
+  const mailDestination = (mail: Mail): Partial<MailLocation> => ({
+    view: mail.direction === "sent" ? "sent" : mail.archived ? "archive" : isSnoozed(mail) ? "snoozed" : mail.handled ? "handled" : "inbox", tab: tabOf(mail),
+    accountFilter: "all", labelFilter: "all", query: "", readFilter: "all", relevanceFilter: "all",
+  });
+  const jumpTo = (mail: Mail) => openMail(mail, mailDestination(mail));
+  const openReminderMail = (id: string) => {
+    if (navigationBlocked) return;
+    const mail = state.messages.find(item => item.id === id);
+    if (!mail || !navigate({ ...mailDestination(mail), selectedId: mail.id, opened: true })) return;
+    readerFocusPending.current = true;
+    markRead(mail);
   };
   const requestNotificationMail = useCallback((id: string) => {
     // Refresh before resolving the exact accepted ID; never choose the newest snapshot row.
@@ -1383,6 +1393,12 @@ export function App() {
     </button>
   );
   const fullReader = opened && !split;
+  const reminders = state.replyReminders ?? [];
+  const reminderNow = useReminderClock(state.replyReminders);
+  const reminderPreferences = state.replyReminderPreferences ?? replyReminderDefaults;
+  const reminderDueCount = reminders.filter(item => !item.reply && item.dueAt <= reminderNow).length;
+  const selectedReminder = selected ? reminderFor(selected, reminders) : undefined;
+  const editingReminder = reminderEditor?.item && (reminders.find(item => item.id === reminderEditor.item!.id) ?? reminderEditor.item);
   const showInboxCategories = view === "inbox" && !query && !(fullReader && appearance.readerToolbar === "actions");
   const combinedReaderToolbar = fullReader && appearance.readerToolbar !== "separate";
   const actions = selected && (
@@ -1405,6 +1421,8 @@ export function App() {
       onReply={() => startCompose(selected)}
       onArchive={() => archive(selected)}
       onSnooze={(event) => showSnooze(selected, event)}
+      onRemind={selected.direction === "sent" ? () => setReminderEditor({ mail: selected, item: selectedReminder }) : undefined}
+      reminderLabel={selectedReminder ? selectedReminder.reply ? "View cleared reminder" : "Edit no-reply reminder" : undefined}
       onUnsnooze={() => void changeMessage(selected, "unsnooze")}
       onPin={() => void changeMessage(selected, selected.pinned ? "unpin" : "pin")}
       onHandle={() => void changeMessage(selected, "handle")}
@@ -1478,11 +1496,11 @@ export function App() {
     sidebar: toggleSidebar,
   };
   const findPinned = (scope: PinnedScope) => {
-    navigate({ page: "mail", ...(scope === "all" || contactsView ? { view: "all" as const } : {}), query: "is:pinned", selectedId: null, opened: false });
+    navigate({ page: "mail", ...(scope === "all" || contactsView || waitingView ? { view: "all" as const } : {}), query: "is:pinned", selectedId: null, opened: false });
     setSearching(true);
     setFiltersOpen(false);
   };
-  const paletteViews = ["attention", "actions", "calendar", "projects", "agents", "contacts", "sent", "all"] as const;
+  const paletteViews = ["attention", "actions", "calendar", "projects", "agents", "contacts", "sent", "waiting", "all"] as const;
   type PaletteId =
     | keyof typeof paletteActions
     | `view-${(typeof paletteViews)[number]}`
@@ -1589,7 +1607,7 @@ export function App() {
         />
         {palette && !updateInstalling && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
         {savedViews.dialog}
-        <div className="frame" inert={settings || updateInstalling || palette || scheduledOpen || savedViews.editing}>
+        <div className="frame" inert={settings || updateInstalling || palette || scheduledOpen || savedViews.editing || !!reminderEditor}>
           {!roomy && mobileSidebarOpen && <button type="button" className="mobile-sidebar-backdrop" aria-label="Close navigation" onClick={() => { setMobileSidebarOpen(false); requestAnimationFrame(() => document.getElementById("sidebar-toggle")?.focus()); }} />}
           <Sidebar
             open={sidebarShown}
@@ -1601,6 +1619,7 @@ export function App() {
               onView: (next) => fromSidebar(() => switchView(next)),
               inboxCount: loaded ? inboxMail.length : undefined,
               snoozedCount: loaded ? snoozedCount : undefined,
+              waitingDueCount: loaded ? reminderDueCount : undefined,
               handledCount: loaded ? handledCount : undefined,
               attentionCount: loaded ? attentionCount : undefined,
               dueCount,
@@ -1684,6 +1703,14 @@ export function App() {
             </div>
         {contactsView ? (
           <div className="contacts-pane" inert={!!compose}><ContactsPage key={accountFilter} api={api} accounts={state.accounts} accountFilter={accountFilter} busy={composeBusy} /></div>
+        ) : waitingView ? (
+          <main className="work-pane" inert={!!compose} ref={listRef} tabIndex={-1}>
+            {mailLoadError && <p role="status">{mailLoadError} Reminder evidence may be out of date.</p>}
+            <WaitingView reminders={reminders.filter(item => accountFilter === "all" || item.source.accountId === accountFilter)}
+              messages={state.messages} accounts={state.accounts} loaded={loaded} now={reminderNow}
+              onEdit={item => setReminderEditor({ item })}
+              onOpen={openReminderMail} />
+          </main>
         ) : view === "drafts" ? (
           <main className="drafts-pane" inert={!!compose}>
             <h1 className="pane-title visually-hidden">Drafts</h1>
@@ -1827,6 +1854,10 @@ export function App() {
           <div className="settings-pane" inert={toolbarBlocked}>
             <CredentialFallbackNotice mode={window.desktop?.credentialFallback} />
             <SettingsPage
+              onReminderPreferences={value => perform({ kind: "settings", section: "reply-reminders" }, async () => {
+                const saved = await api<typeof value>("/reply-reminders/preferences", "PUT", value);
+                setState(current => ({ ...current, replyReminderPreferences: saved }));
+              }, "Reminder defaults saved.")}
               notifications={notifications}
               onNotifications={(value) => {
                 setNotifications(value);
@@ -1980,6 +2011,7 @@ export function App() {
           onSaved={() => { setMeetingMail(null); pushToast("Meeting added to your Emc² calendar. No invitation was sent.", "success"); }} />}
         {compose && placeComposer(
           <ComposePanel
+            reminderPreferences={reminderPreferences}
             inline={inlineReply}
             onPopOut={at => { setPoppedScheduleAt(at); setReplyPoppedOut(true); }}
             initialScheduleAt={poppedScheduleAt}
@@ -2016,6 +2048,10 @@ export function App() {
               const session = draftSession.current;
               if (!session || composeBusy || draftAdmissionLock.current || sendLock.current || attachmentTask.current || updateInstalling) return;
               const snapshot = { ...session.content, to: session.content.to.map(value => value.trim()).filter(Boolean), cc: session.content.cc?.map((value) => value.trim()).filter(Boolean), bcc: session.content.bcc?.map(value => value.trim()).filter(Boolean) };
+              if (snapshot.replyReminderAt !== undefined && snapshot.replyReminderAt <= Math.max(Date.now(), scheduleAt || 0)) {
+                setNotice("Choose a reminder time after sending.");
+                return;
+              }
               sendTask.current = sendCompose(snapshot, {
                 lock: sendLock,
                 prepare: async () => {
@@ -2082,6 +2118,11 @@ export function App() {
             next ? `Moved to ${tabName(next)}.` : "Email follows sorting rules again.");
           }}
         />}
+        {reminderEditor && (editingReminder || reminderEditor.mail) && <ReplyReminderDialog
+          item={editingReminder} mail={reminderEditor.mail} messages={state.messages} preferences={reminderPreferences} now={reminderNow}
+          account={state.accounts.find(account => account.id === (editingReminder?.source.accountId ?? reminderEditor.mail?.accountId))}
+          api={api} onClose={() => setReminderEditor(undefined)}
+          onChanged={() => reload().catch(() => setNotice("Reminder updated, but the list could not be refreshed."))} />}
         {snooze && (
           <SnoozeMenu
             {...snooze}

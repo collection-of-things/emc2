@@ -31,6 +31,11 @@ export function reuseMailState<T extends State>(current: T, incoming: T & Partia
     ...(incoming.privacyWords ? { privacyWords:
       JSON.stringify(current.privacyWords) === JSON.stringify(incoming.privacyWords)
         ? current.privacyWords : incoming.privacyWords } : {}),
+    ...(incoming.replyReminders ? { replyReminders: reuseRecords(current.replyReminders ?? [], incoming.replyReminders, item => item.id) } : {}),
+    ...(incoming.replyReminderPreferences ? { replyReminderPreferences:
+      current.replyReminderPreferences?.time === incoming.replyReminderPreferences.time &&
+      current.replyReminderPreferences?.weekdaysOnly === incoming.replyReminderPreferences.weekdaysOnly
+        ? current.replyReminderPreferences : incoming.replyReminderPreferences } : {}),
     accounts: reuseRecords(current.accounts, incoming.accounts, (account) => account.id),
     messages,
     labels: reuseRecords(current.labels, incoming.labels, (label) => `${label.accountId}:${label.id}`),

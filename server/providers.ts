@@ -297,7 +297,9 @@ export async function validateImap(a: StoredAccount) {
     else client.close();
   }
 }
-export class SentCopyError extends Error {}
+export class SentCopyError extends Error {
+  constructor(message: string, readonly messageId?: string) { super(message); }
+}
 // `peek` reads summary metadata only; it lets sync answer flag questions
 // without reopening the encrypted record for unchanged mail.
 type CachedMail = Pick<ReadonlyMap<string, Mail>, "size" | "get" | "has"> & { peek?: (id: string) => MailSummary | undefined };
@@ -420,6 +422,31 @@ type GraphMessageSummary = {
 };
 type GraphMessagePage = { value?: GraphMessageSummary[]; "@odata.nextLink"?: string };
 
+async function sendMicrosoftMime(a: StoredAccount, body: string, withReminder: boolean) {
+  const mime = { method: "POST", headers: { "Content-Type": "text/plain" }, body, timeout: 60000 };
+  if (!withReminder) {
+    await microsoftGraphRequest(a, "/v1.0/me/sendMail", mime);
+    return;
+  }
+  const prefer = { Prefer: 'IdType="ImmutableId"' };
+  let draft: { id: string; internetMessageId?: string };
+  try {
+    draft = await microsoftGraphJson<typeof draft>(a, "/v1.0/me/messages", { ...mime, headers: { ...mime.headers, ...prefer } });
+    if (typeof draft?.id !== "string" || !draft.id) throw new Error("Missing draft identity.");
+  } catch {
+    throw new AttachmentPreflightError("Microsoft could not prepare the message for sending.");
+  }
+  const path = `/v1.0/me/messages/${encodeURIComponent(draft.id)}`;
+  await microsoftGraphRequest(a, `${path}/send`, { method: "POST", headers: prefer, timeout: 60000 });
+  // Sent Items may not have the accepted message yet. Retain Graph's assigned
+  // draft Message-ID if the Sent copy cannot be read immediately.
+  const sent = await microsoftGraphJson<{ isDraft?: boolean; internetMessageId?: string }>(
+    a, `${path}?$select=isDraft,internetMessageId`, { headers: prefer, signal: AbortSignal.timeout(3000) },
+  ).catch(() => undefined);
+  const messageId = sent?.isDraft === false && sent.internetMessageId || draft.internetMessageId;
+  return { messageId: typeof messageId === "string" && messageId ? messageId : undefined };
+}
+
 function graphRecipients(list?: GraphRecipient | GraphRecipient[]): string {
   const items = Array.isArray(list) ? list : list ? [list] : [];
   return items
@@ -456,7 +483,7 @@ export const providers: Record<
     // Changes read state for many messages in one provider round trip. Returns
     // the ids it left untouched for the single-message path.
     updateFlags: (a: StoredAccount, mails: Mail[], action: "read" | "unread") => Promise<string[]>;
-    send: (a: StoredAccount, input: SendInput) => Promise<void>;
+    send: (a: StoredAccount, input: SendInput, messageId?: string) => Promise<void | { messageId?: string }>;
   }
 > & { gmail: { thread: (a: StoredAccount, threadId: string) => Promise<Incoming[]> } } = {
   gmail: {
@@ -687,10 +714,11 @@ export const providers: Record<
       });
       return [];
     },
-    async send(a, input) {
+    async send(a, input, messageId) {
       input = sendSchema.parse(input);
-      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input, messageId);
       const message = new MailComposer({
+        messageId,
         from: a.email,
         to: input.to,
         cc: input.cc,
@@ -942,9 +970,9 @@ export const providers: Record<
       }
       return untouched;
     },
-    async send(a, input) {
+    async send(a, input, messageId) {
       input = sendSchema.parse(input);
-      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input, messageId);
       const message = new MailComposer({
         from: a.email,
         to: input.to,
@@ -960,12 +988,7 @@ export const providers: Record<
       }).compile();
       message.keepBcc = true;
       const raw = await message.build();
-      await microsoftGraphRequest(a, "/v1.0/me/sendMail", {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: raw.toString("base64"),
-        timeout: 60000,
-      });
+      return sendMicrosoftMime(a, raw.toString("base64"), messageId !== undefined);
     },
   },
   "gmail-imap": imapProvider(),
@@ -1427,10 +1450,11 @@ function imapProvider() {
       }
       return [...untouched];
     },
-    async send(a: StoredAccount, input: SendInput) {
+    async send(a: StoredAccount, input: SendInput, messageId?: string) {
       input = sendSchema.parse(input);
-      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input);
+      if (input.attachments?.some(file => "id" in file)) return sendReferenced(a, input, messageId);
       const raw = await new MailComposer({
+        messageId,
         from: a.email,
         to: input.to,
         cc: input.cc,
@@ -1562,13 +1586,14 @@ async function saveSentCopy(a: StoredAccount, raw: Buffer, warnings: string[] = 
 // Referenced envelopes are spooled as encrypted chunks, measured, then replayed.
 // The SMTP transport passes envelope.size to its connection, which rejects an
 // advertised SIZE overflow before MAIL FROM on that same connection.
-async function sendReferenced(a: StoredAccount, input: SendInput) {
+async function sendReferenced(a: StoredAccount, input: SendInput, messageId?: string) {
   let admitted = false;
   return attachmentWork(async () => {
     admitted = true;
     const { uploadBytes, eraseUpload, account } = await import("./store.js");
     const keepBcc = a.provider === "gmail" || a.provider === "microsoft";
     const message = new MailComposer({
+      messageId: a.provider === "microsoft" ? undefined : messageId,
       from: a.email, to: input.to, cc: input.cc, ...(keepBcc ? { bcc: input.bcc } : {}),
       subject: input.subject, text: input.body, html: input.html,
       inReplyTo: input.inReplyTo, references: input.references || input.inReplyTo,
@@ -1581,6 +1606,7 @@ async function sendReferenced(a: StoredAccount, input: SendInput) {
     signal.addEventListener("abort", abort, { once: true });
     let spool: { id: string; size: number } | undefined;
     let submitted = false, accepted = false, partialRejection = false;
+    let assignedMessageId: string | undefined;
     try {
       spool = await storeAttachmentBytes(a.id, "message.eml", "message/rfc822", source, signal, MIME_BYTES);
       const current = account(a.id);
@@ -1604,13 +1630,10 @@ async function sendReferenced(a: StoredAccount, input: SendInput) {
         for await (const chunk of uploadBytes(spool.id)) chunks.push(chunk);
         const body = Buffer.concat(chunks).toString("base64");
         submitted = true;
-        await microsoftGraphRequest(a, "/v1.0/me/sendMail", {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body,
-          timeout: 60000,
-        });
+        const receipt = await sendMicrosoftMime(a, body, messageId !== undefined);
         accepted = true;
+        assignedMessageId = receipt?.messageId;
+        return receipt;
       } else {
         const transport = smtp(a);
         const raw = Readable.from(uploadBytes(spool.id));
@@ -1641,7 +1664,7 @@ async function sendReferenced(a: StoredAccount, input: SendInput) {
       signal.removeEventListener("abort", abort); source.destroy();
       if (spool) {
         try { eraseUpload(spool.id); }
-        catch (error) { if (accepted) throw new SentCopyError("Email was sent, but temporary attachment cleanup failed. Do not resend."); throw error; }
+        catch (error) { if (accepted) throw new SentCopyError("Email was sent, but temporary attachment cleanup failed. Do not resend.", assignedMessageId); throw error; }
       }
     }
   }).catch(error => {

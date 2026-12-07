@@ -13,7 +13,7 @@ const commitment = (id: string, sourceMailId = "mail-a", accountId = "a"): Commi
 });
 
 // Synthetic App boundary. Every request is handled here, including mail reads.
-async function mount(items: Commitment[] = [], fullReading = false) {
+async function mount(items: Commitment[] = [], fullReading = false, proposals: Workspace["proposals"] = []) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://localhost/" });
   const globals = { window: dom.window, document: dom.window.document, navigator: dom.window.navigator,
     localStorage: dom.window.localStorage, location: dom.window.location, history: dom.window.history,
@@ -33,7 +33,7 @@ async function mount(items: Commitment[] = [], fullReading = false) {
   const state: State = { accounts: [{ id: "a", email: "reader@example.test", provider: "imap" }, { id: "b", email: "other@example.test", provider: "imap" }],
     messages: [mail("mail-a"), mail("sent-a", "a", "sent"), mail("mail-b", "b")], labels: [], rules: [], googleConfigured: false,
     googleClientId: null, jevConfigured: false, jevProvider: "typesafe", lastSync: null, syncing: false };
-  const workspace: Workspace = { commitments: structuredClone(items), projects: [], decisions: [], coverage: [], proposals: [] };
+  const workspace: Workspace = { commitments: structuredClone(items), projects: [], decisions: [], coverage: [], proposals: structuredClone(proposals) };
   const requests: { url: string; method: string; body: Record<string, any> }[] = [];
   const events: CalendarEvent[] = [];
   let changed: (() => void) | undefined;
@@ -153,6 +153,27 @@ async function mount(items: Commitment[] = [], fullReading = false) {
   };
 }
 
+test("opening assistant evidence does not add a menu history entry", async () => {
+  const ui = await mount([], false, [{
+    id: "proposal", agentId: "assistant", accountId: "a", action: "archive", payload: { mailId: "mail-a" },
+    status: "pending", digest: "synthetic", createdAt: 1,
+  }]);
+  const view = () => ui.container.querySelector(".app")?.getAttribute("data-view");
+  try {
+    await ui.click(ui.sidebar("Sent"));
+    await ui.click(ui.sidebar("Agent review"));
+    const source = ui.container.querySelector<HTMLButtonElement>(".agent-proposal .work-source");
+    assert.ok(source);
+    await ui.click(source);
+    assert.equal(view(), "inbox");
+    assert.ok(ui.container.querySelector(".message"));
+    await ui.click(ui.button("Back"));
+    assert.equal(ui.container.querySelector(".message"), null);
+    await ui.click(ui.button("Back"));
+    assert.equal(view(), "sent");
+  } finally { await ui.close(); }
+});
+
 test("tracking saves from one explicit status choice without editing a form or marking mail read", async () => {
   const ui = await mount(); try {
     await ui.openQuick("mail-a", false);
@@ -163,7 +184,8 @@ test("tracking saves from one explicit status choice without editing a form or m
     assert.equal(ui.workspace.commitments[0].sourceMailId, "mail-a");
     assert.equal(ui.container.querySelector('[role="dialog"][aria-label="Track work"]'), null);
     assert.equal(ui.requests.some(call => call.url === "/messages/mail-a" && call.method === "PATCH"), false);
-    await ui.openQuick("mail-a", false); await ui.click(ui.button("Waiting"));
+    await ui.openQuick("mail-a", false);
+    await ui.click(ui.button("Waiting", ui.container.querySelector('[role="dialog"][aria-label="Track work"]')!));
     assert.equal(ui.workspace.commitments.length, 1);
     assert.equal(ui.workspace.commitments[0].status, "waiting");
   } finally { await ui.close(); }
