@@ -19,7 +19,7 @@ colors:
   veil-hover: "#333338"
 typography:
   body:
-    fontFamily: "Inter Variable, Inter, -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontFamily: "Katagami Sans, -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.45
@@ -529,7 +529,7 @@ Client action icons use local outline SVGs with a consistent 24px grid, 1.75px s
 
 Sender provider badges are small rounded squares that keep their brand colors: Gmail's multicolor mark and the outline envelope sit on the raised surface, the iCloud cloud is blue, and Fastmail, Yahoo and other recognized mail hosts show their bundled SVG marks. Their glyphs remain visible in both comfortable and compact rows, so reduced density never leaves an empty outline over the sender logo.
 
-Inter Variable is bundled as the interface face so Windows, macOS and Linux share one neutral SF-like text rhythm; system UI faces remain the fallback. 14px in comfortable inbox rows, 13px in compact rows, 15px sender name and Settings headings, 22px message heading, 15px message body at 1.5 line height, with 0.85em paragraph spacing in a 65ch column.
+Katagami Sans is bundled as the interface face on Windows, macOS and Linux, with system UI fallbacks. 14px in comfortable inbox rows, 13px in compact rows, 15px sender name and Settings headings, 22px message heading, 15px message body at 1.5 line height, with 0.85em paragraph spacing in a 65ch column.
 
 The mail list mounts viewport rows with overscan and retains selected/focused rows. All filtered mail stays available to counts, keyboard navigation and scrolling. Geometry includes row margins and sticky dates for both wide rows and side-by-side cards; ordinary scrolling does not focus or snap to selection.
 
