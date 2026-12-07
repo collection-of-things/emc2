@@ -204,6 +204,58 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.match(workflow, /cancel-in-progress: false/);
 });
 
+test("publishing validates existing lightweight and annotated tags by their commit", { skip: process.platform === "win32" }, () => {
+  const command = job("publish").match(/- name: Create the release tag\n[\s\S]*?        run: \|\n([\s\S]*?)(?=      - )/)[1].replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(path.join(tmpdir(), "emc2-publish-tag-"));
+  try {
+    const env = { ...process.env, GIT_AUTHOR_NAME: "Example", GIT_AUTHOR_EMAIL: "example@example.test", GIT_COMMITTER_NAME: "Example", GIT_COMMITTER_EMAIL: "example@example.test", GITHUB_REPOSITORY: "example/emc2" };
+    const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", stdio: "pipe" }).trim();
+    git("init", "--quiet");
+    git("commit", "--quiet", "--allow-empty", "-m", "Synthetic release source");
+    const sha = git("rev-parse", "HEAD");
+    git("tag", "v0.3.1");
+    git("tag", "-a", "v0.4.0", "-m", "Synthetic annotated release");
+    git("tag", "-a", "v0.4.2", "-m", "Synthetic nested annotated release", "v0.4.0");
+    assert.notEqual(git("rev-parse", "v0.4.0"), sha);
+    git("commit", "--quiet", "--allow-empty", "-m", "Synthetic later source");
+
+    const mock = `
+      gh() {
+        test "$1" = api || return 1
+        case "$2" in
+          repos/example/emc2/git/ref/tags/*)
+            local oid
+            oid=$(git rev-parse --verify "refs/tags/\${2##*/}") || return 1
+            if [[ "$4" == .object.sha ]]; then
+              printf '%s\\n' "$oid"
+            else
+              printf '%s\\t%s\\n' "$(git cat-file -t "$oid")" "$oid"
+            fi
+            ;;
+          repos/example/emc2/git/tags/*)
+            local target
+            target=$(git cat-file tag "\${2##*/}" | sed -n '1s/^object //p') || return 1
+            printf '%s\\t%s\\n' "$(git cat-file -t "$target")" "$target"
+            ;;
+          repos/example/emc2/git/refs)
+            [[ "$4" == "ref=refs/tags/$TAG" && "$6" == "sha=$GITHUB_SHA" ]] || return 1
+            ! git show-ref --verify --quiet "refs/tags/$TAG"
+            ;;
+          *) return 1 ;;
+        esac
+      }
+    `;
+    const run = (TAG, GITHUB_SHA = sha) => execFileSync("bash", ["-e", "-o", "pipefail", "-c", mock + command], { cwd: dir, env: { ...env, TAG, GITHUB_SHA }, stdio: "pipe" });
+    run("v0.3.1");
+    run("v0.4.0");
+    run("v0.4.2");
+    assert.throws(() => run("v0.4.0", git("rev-parse", "HEAD")));
+    run("v0.4.1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("release notes come from CHANGELOG.md before tagging or publishing", () => {
   const publish = job("publish");
   assert.equal(existsSync(new URL("../.github/release.yml", import.meta.url)), false);

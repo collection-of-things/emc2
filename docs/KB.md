@@ -1751,7 +1751,8 @@ No workflow creates a version commit; only the push lane creates a release tag.
   four expected nonempty regular installer files and both updater manifests,
   rejects symlinks and unexpected files, and generates deterministic SHA-256
   checksums. Per-platform Windows/Linux version, filename, size and SHA512
-  validation remains before upload. Publication verifies the existing tag.
+  validation remains before upload. Publication verifies that an existing tag,
+  lightweight or annotated, resolves to the build commit.
 
 | Platform | Architecture | Installer | Runner |
 | --- | --- | --- | --- |

@@ -270,7 +270,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.checks.outputs.version }}
         run: |
-          if sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
+          query='.object | [.type, .sha] | @tsv'
+          if object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq "$query" 2>/dev/null)"; then
+            IFS=$'\t' read -r type sha <<< "$object"
+            while [ "$type" = tag ]; do
+              object="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq "$query")"
+              IFS=$'\t' read -r type sha <<< "$object"
+            done
+            test "$type" = commit
             test "$sha" = "$GITHUB_SHA"
           else
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" > /dev/null
