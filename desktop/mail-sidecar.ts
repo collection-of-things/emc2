@@ -131,6 +131,7 @@ export async function startMailSidecar(
     const mutation = (path: string, timeout: number) => request(path, timeout, csrf);
     return {
       close,
+      closed,
       isAlive,
       holdPendingOutbox: async (quit = false): Promise<number> =>
         (await mutation(quit ? "/api/lifecycle/hold?quit=1" : "/api/lifecycle/hold", 5000)).pending,

@@ -1060,6 +1060,15 @@ test("Rust sidecar is given Electron's online state", () => {
   assert.match(readFileSync(audit, "utf8"), /sidecar:online:false/);
 });
 
+test("quit succeeds after the Rust sidecar stops", () => {
+  const current = fixture("Emc²"), audit = path.join(current.appData, "sidecar-quit-audit");
+  const result = launch(current.appData, { quitDisposal: "idle", audit, packaged: false, env: { EMC2_MAIL_SERVICE: "rust" } }, [], false);
+  assert.equal(result.status, 0, result.stderr);
+  const events = readFileSync(audit, "utf8").trim().split("\n").map(line => JSON.parse(line).value);
+  assert.equal(events.includes("sidecar:hold-dead"), false);
+  assert.equal(events.at(-1), "quit:final");
+});
+
 test("native suspend and resume hold scheduled mail before dispatch", () => {
   const current = fixture("Emc²"), audit = path.join(current.appData, "scheduled-power-audit");
   const result = launch(current.appData, { scheduledPower: true, audit });

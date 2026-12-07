@@ -431,6 +431,9 @@ else {
         }
       })();
       quitBackend = backend;
+      if ("closed" in backend) {
+        void backend.closed.then(() => { if (quitBackend === backend) quitBackend = undefined; });
+      }
       const serviceAlive = () => !("isAlive" in backend) || backend.isAlive();
       const hold = () => { void Promise.resolve().then(() => backend.holdPendingOutbox()).catch(() => {
         console.error("Pending mail could not be held.");
@@ -756,7 +759,13 @@ else {
       if (quitDrainRunning) return;
       const backend = quitBackend;
       quitDrainRunning = true;
+      const finishQuit = () => {
+        quitDrainRunning = false;
+        quitDrainComplete = true;
+        setImmediate(() => app.quit());
+      };
       void Promise.resolve().then(() => backend.holdPendingOutbox(true)).then(async (pending) => {
+        if (quitBackend !== backend) { finishQuit(); return; }
         if (pending && dialog.showMessageBoxSync({
           type: "question", buttons: ["Keep app open", "Quit and keep pending mail"], defaultId: 0, cancelId: 0,
           message: "Pending mail has not been sent.",
@@ -768,10 +777,9 @@ else {
           return;
         }
         await backend.quiesceMail(30000);
-        quitDrainRunning = false;
-        quitDrainComplete = true;
-        setImmediate(() => app.quit());
+        finishQuit();
       }).catch(() => {
+        if (quitBackend !== backend) { finishQuit(); return; }
         quitDrainRunning = false;
         quitting = false;
         backend.resumeMail();
