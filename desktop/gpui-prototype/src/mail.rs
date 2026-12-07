@@ -1,6 +1,8 @@
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{env, error::Error, fmt::Write, time::Duration};
 
+use crate::reader_model::Reader;
+
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 /// Talks to the per-run loopback service that the launcher owns.
@@ -32,7 +34,6 @@ pub struct Summary {
     pub account_id: String,
     pub content_version: String,
     pub sender: String,
-    pub address: String,
     pub subject: String,
     pub preview: String,
     pub date: u64,
@@ -53,17 +54,6 @@ impl Summary {
             && self.handled.is_none()
             && self.inbox_tab == "primary"
     }
-}
-
-#[derive(Deserialize)]
-pub struct Body {
-    pub body: String,
-    pub html: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct BodyResponse {
-    mail: Body,
 }
 
 impl MailApi {
@@ -93,12 +83,49 @@ impl MailApi {
     }
 
     /// Fetches a body tied to the exact summary the inbox displayed.
-    pub fn body(&self, id: &str, account: &str, version: &str) -> Result<Body> {
-        let response: BodyResponse = self.get(
+    pub fn body(
+        &self,
+        id: &str,
+        account: &str,
+        version: &str,
+        privacy: bool,
+        images: bool,
+    ) -> Result<Reader> {
+        self.get(
             &body_route(id)?,
-            &[("accountId", account), ("contentVersion", version)],
-        )?;
-        Ok(response.mail)
+            &[
+                ("accountId", account),
+                ("contentVersion", version),
+                ("view", "native"),
+                ("privacy", if privacy { "1" } else { "0" }),
+                ("images", if images { "1" } else { "0" }),
+            ],
+        )
+    }
+
+    pub fn image(&self, id: &str, source: &str) -> Result<(String, Vec<u8>)> {
+        let mut response = self
+            .client
+            .get(format!(
+                "http://127.0.0.1:{}/api/{}/remote-image",
+                self.port,
+                message_route(id)?
+            ))
+            .header("X-Desktop-Token", &self.token)
+            .query("src", source)
+            .call()?;
+        let mime = response
+            .headers()
+            .get("content-type")
+            .ok_or("Image has no type.")?
+            .to_str()?
+            .to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(5 * 1024 * 1024)
+            .read_to_vec()?;
+        Ok((mime, bytes))
     }
 
     /// Uses GET and the same per-run desktop token as the baseline.
@@ -117,6 +144,10 @@ impl MailApi {
 }
 
 fn body_route(id: &str) -> Result<String> {
+    Ok(format!("{}/body", message_route(id)?))
+}
+
+fn message_route(id: &str) -> Result<String> {
     if matches!(id, "" | "." | "..") {
         return Err("Invalid message ID.".into());
     }
@@ -128,7 +159,6 @@ fn body_route(id: &str) -> Result<String> {
             write!(route, "%{byte:02X}").unwrap();
         }
     }
-    route.push_str("/body");
     Ok(route)
 }
 

@@ -1,9 +1,19 @@
 //! Native inbox window for the Windows preview and memory comparison.
 mod reader;
 
-use std::env;
+use std::{
+    env, fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use emc2_gpui_prototype::mail::{Body, MailApi, Snapshot};
+use emc2_gpui_prototype::{
+    mail::{MailApi, Snapshot},
+    reader_model::{Reader, ReaderSettings},
+};
 use gpui::{
     App, Application, Bounds, ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight,
     KeyDownEvent, MouseButton, Pixels, ScrollStrategy, Styled, TitlebarOptions,
@@ -26,10 +36,16 @@ struct Inbox {
     rows: Vec<usize>,
     selected: usize,
     open: Option<usize>,
-    body: Option<Body>,
+    body: Option<Reader>,
+    images: reader::ImageCache,
+    settings: ReaderSettings,
+    preference: Option<PathBuf>,
+    preference_error: bool,
+    image_request: Arc<AtomicBool>,
     load_error: Option<String>,
     body_error: Option<String>,
     focus: FocusHandle,
+    reader_toggles: [FocusHandle; 2],
     scroll: UniformListScrollHandle,
     list_width: Pixels,
     drag_start: Option<(Pixels, Pixels)>,
@@ -45,6 +61,11 @@ impl Inbox {
         let focus = cx.focus_handle();
         focus.focus(window);
         let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
+        let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
+        let saved_images = preference
+            .as_ref()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .is_none_or(|value| value != "off");
         if automated {
             let command = cx.background_executor().spawn(async {
                 let mut line = String::new();
@@ -91,9 +112,18 @@ impl Inbox {
             selected: 0,
             open: None,
             body: None,
+            images: Default::default(),
+            settings: ReaderSettings::new(saved_images),
+            preference,
+            preference_error: false,
+            image_request: Default::default(),
             load_error: None,
             body_error: None,
             focus,
+            reader_toggles: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             scroll: UniformListScrollHandle::new(),
             list_width: px(550.),
             drag_start: None,
@@ -121,13 +151,19 @@ impl Inbox {
         self.selected = row;
         self.open = Some(row);
         self.body = None;
+        self.image_request.store(true, Ordering::Relaxed);
+        self.image_request = Default::default();
+        self.images.clear();
         self.body_error = None;
         self.body_request += 1;
         let request = self.body_request;
         let api = self.api.clone();
+        let worker_id = id.clone();
+        let privacy = self.settings.privacy;
+        let images = self.settings.images();
         let load = cx
             .background_executor()
-            .spawn(async move { api.body(&id, &account, &version) });
+            .spawn(async move { api.body(&worker_id, &account, &version, privacy, images) });
         cx.spawn(async move |this, cx| {
             let body = load.await;
             this.update(cx, |inbox, cx| {
@@ -135,7 +171,12 @@ impl Inbox {
                     return;
                 }
                 match body {
-                    Ok(body) => inbox.body = Some(body),
+                    Ok(body) => {
+                        if images {
+                            inbox.load_images(id, body.image_sources(), request, cx);
+                        }
+                        inbox.body = Some(body);
+                    }
                     Err(error) => {
                         eprintln!("READER_ERROR {error}");
                         inbox.body_error = Some(error.to_string())
@@ -149,9 +190,100 @@ impl Inbox {
         cx.notify();
     }
 
+    fn load_images(&self, id: String, sources: Vec<String>, request: u64, cx: &mut Context<Self>) {
+        if sources.is_empty() {
+            return;
+        }
+        let api = self.api.clone();
+        let canceled = self.image_request.clone();
+        let load = cx.background_executor().spawn(async move {
+            let mut loaded = reader::ImageCache::new();
+            let mut budget = 24 * 1024 * 1024;
+            for source in sources {
+                if canceled.load(Ordering::Relaxed) || budget == 0 {
+                    break;
+                }
+                if let Ok((mime, bytes)) = api.image(&id, &source)
+                    && let Some(image) = reader::decode_image(&mime, &bytes)
+                    && let Some(size) = image.as_bytes(0).map(<[u8]>::len)
+                    && size <= budget
+                {
+                    loaded.insert(source, image);
+                    budget -= size;
+                }
+            }
+            loaded
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = load.await;
+            this.update(cx, |inbox, cx| {
+                if inbox.body_request == request && inbox.open.is_some() {
+                    inbox.images = loaded;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn update_reader_settings(&mut self, toggle_privacy: bool, cx: &mut Context<Self>) {
+        if toggle_privacy {
+            self.settings.toggle_privacy();
+        } else if let Some(saved) = self.settings.toggle_images()
+            && let Some(path) = &self.preference
+        {
+            let write = || {
+                if let Some(directory) = path.parent() {
+                    fs::create_dir_all(directory)?;
+                }
+                fs::write(path, if saved { "on" } else { "off" })
+            };
+            self.preference_error = write().is_err();
+        }
+        if let Some(row) = self.open {
+            self.open_row(row, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
-    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.automated || self.rows.is_empty() || event.keystroke.modifiers.modified() {
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.automated {
+            return;
+        }
+        if event.keystroke.key == "tab" {
+            let [privacy, images] = &self.reader_toggles;
+            let reverse = event.keystroke.modifiers.shift;
+            let target = if privacy.is_focused(window) {
+                if reverse { &self.focus } else { images }
+            } else if images.is_focused(window) {
+                if reverse { privacy } else { &self.focus }
+            } else if reverse {
+                images
+            } else {
+                privacy
+            };
+            target.focus(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if event.keystroke.key == "p" {
+            return self.update_reader_settings(true, cx);
+        }
+        if self
+            .reader_toggles
+            .iter()
+            .any(|handle| handle.is_focused(window))
+        {
+            return;
+        }
+        if self.rows.is_empty() {
             return;
         }
         let strategy = match event.keystroke.key.as_str() {
@@ -167,6 +299,8 @@ impl Inbox {
             "escape" => {
                 self.open = None;
                 self.body = None;
+                self.image_request.store(true, Ordering::Relaxed);
+                self.images.clear();
                 return cx.notify();
             }
             _ => return,
@@ -182,10 +316,23 @@ impl Inbox {
             .as_ref()
             .expect("rows require a snapshot")
             .messages[self.rows[row]];
-        let sender = message.sender.clone();
+        let hidden = self.settings.privacy;
+        let sender = if hidden {
+            "••••••••".into()
+        } else {
+            message.sender.clone()
+        };
         let initial = sender.chars().next().unwrap_or(' ').to_string();
-        let subject = message.subject.clone();
-        let preview = message.preview.clone();
+        let subject = if hidden {
+            "••••••••".into()
+        } else {
+            message.subject.clone()
+        };
+        let preview = if hidden {
+            String::new()
+        } else {
+            message.preview.clone()
+        };
         div()
             .id(("message", row))
             .h(px(58.))
@@ -257,55 +404,58 @@ impl Inbox {
 
     /// Shows the current body or a loading or empty state.
     fn reader(&mut self, window: &mut Window) -> Div {
-        let content = match (self.open, &self.snapshot) {
-            (Some(row), Some(snapshot)) => {
-                let message = &snapshot.messages[self.rows[row]];
-                let content = self.body.as_ref().map(reader::content);
-                if let Some((_, formatted)) = &content {
-                    if self.reported_body != Some(self.body_request) {
-                        self.reported_body = Some(self.body_request);
-                        let id = message.id.clone();
-                        let formatted = *formatted;
-                        window
-                            .on_next_frame(move |_, _| eprintln!("READER_READY {id} {formatted}"));
+        let content =
+            match (self.open, &self.snapshot) {
+                (Some(row), Some(snapshot)) => {
+                    let message = &snapshot.messages[self.rows[row]];
+                    let body = self.body.as_ref();
+                    let content = body.map(|body| reader::content(body, &self.images));
+                    if let Some((_, formatted)) = &content {
+                        if self.reported_body != Some(self.body_request) {
+                            self.reported_body = Some(self.body_request);
+                            let id = message.id.clone();
+                            let formatted = *formatted;
+                            window.on_next_frame(move |_, _| {
+                                eprintln!("READER_READY {id} {formatted}")
+                            });
+                        }
                     }
-                }
-                div()
-                    .max_w(px(620.))
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(message.subject.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(message.sender.clone()),
-                            )
-                            .child(div().text_color(rgb(MUTED)).child(message.address.clone())),
-                    )
-                    .child(div().h(px(1.)).bg(rgb(RULE)))
-                    .when_some(content, |this, (element, _)| this.child(element))
-                    .when(self.body.is_none(), |this| {
-                        this.child(
-                            self.body_error
-                                .clone()
-                                .unwrap_or_else(|| "Loading message…".into()),
+                    div()
+                        .max_w(px(620.))
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
                         )
-                    })
-            }
-            _ => div()
-                .text_color(rgb(MUTED))
-                .child("Open a message to read it here."),
-        };
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                    body.map(|body| body.sender.clone()).unwrap_or_default(),
+                                ))
+                                .child(div().text_color(rgb(MUTED)).child(
+                                    body.map(|body| body.address.clone()).unwrap_or_default(),
+                                )),
+                        )
+                        .child(div().h(px(1.)).bg(rgb(RULE)))
+                        .when_some(content, |this, (element, _)| this.child(element))
+                        .when(self.body.is_none(), |this| {
+                            this.child(
+                                self.body_error
+                                    .clone()
+                                    .unwrap_or_else(|| "Loading message…".into()),
+                            )
+                        })
+                }
+                _ => div()
+                    .text_color(rgb(MUTED))
+                    .child("Open a message to read it here."),
+            };
         div().flex_1().min_w_0().h_full().bg(rgb(PANE)).child(
             div()
                 .id("reader")
@@ -370,8 +520,12 @@ impl Render for Inbox {
             )
             .when_some(self.snapshot.as_ref(), |this, snapshot| {
                 this.children(snapshot.accounts.iter().map(|account| {
-                    let label = account.name.as_ref().unwrap_or(&account.email);
-                    div().px_2().py_1().child(label.clone())
+                    let label = if self.settings.privacy {
+                        "••••••••".into()
+                    } else {
+                        account.name.as_ref().unwrap_or(&account.email).clone()
+                    };
+                    div().px_2().py_1().child(label)
                 }))
             });
         let list = div()
@@ -404,6 +558,71 @@ impl Render for Inbox {
                         )
                     }),
             )
+            .when(!self.automated, |list| {
+                list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_4()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(rgb(RULE))
+                        .children(
+                            [
+                                (
+                                    true,
+                                    if self.settings.privacy {
+                                        "Privacy: on"
+                                    } else {
+                                        "Privacy: off"
+                                    },
+                                ),
+                                (
+                                    false,
+                                    if self.settings.images() {
+                                        "Images: on"
+                                    } else {
+                                        "Images: off"
+                                    },
+                                ),
+                            ]
+                            .map(|(privacy, label)| {
+                                let focus = &self.reader_toggles[usize::from(!privacy)];
+                                div()
+                                    .id(if privacy {
+                                        "privacy-toggle"
+                                    } else {
+                                        "image-toggle"
+                                    })
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .border_1()
+                                    .track_focus(focus)
+                                    .border_color(rgb(if focus.is_focused(window) {
+                                        ACCENT
+                                    } else {
+                                        RULE
+                                    }))
+                                    .hover(|control| control.bg(rgb(SELECTED)))
+                                    .cursor_pointer()
+                                    .child(label)
+                                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                                        inbox.reader_toggles[usize::from(!privacy)].focus(window);
+                                        inbox.update_reader_settings(privacy, cx);
+                                    }))
+                            }),
+                        )
+                        .when(self.preference_error, |tools| {
+                            tools.child(
+                                div()
+                                    .text_color(rgb(MUTED))
+                                    .child("Image preference could not be saved."),
+                            )
+                        }),
+                )
+            })
             .when(self.snapshot.is_none(), |this| {
                 this.child(
                     div().p_4().child(

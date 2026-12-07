@@ -70,6 +70,9 @@ export async function startPreviewService() {
 async function launch() {
   if (process.platform !== "win32" || process.arch !== "x64" || process.argv.length !== 2)
     throw new Error("The GPUI preview requires Windows x64 and does not accept profile arguments.");
+  const localData = process.env.LOCALAPPDATA;
+  if (!localData || !path.isAbsolute(localData))
+    throw new Error("The GPUI preview requires the Windows local app data directory.");
   const build = spawnSync("cargo", ["build", "--release", "--locked", "-j", "4"], {
     cwd: home, env: { ...process.env, CARGO_TARGET_DIR: path.join(home, "target") },
     stdio: "inherit", timeout: 900_000, windowsHide: true,
@@ -89,6 +92,7 @@ async function launch() {
         ...systemEnv,
         EMC2_PROTOTYPE_PORT: String(service.port),
         EMC2_PROTOTYPE_TITLE: "Emc² GPUI Preview (synthetic profile)",
+        EMC2_PREVIEW_IMAGE_PREF: path.join(localData, "Emc2 GPUI Preview", "remote-images"),
         MAIL_DESKTOP_TOKEN: service.token,
       },
       stdio: "ignore",

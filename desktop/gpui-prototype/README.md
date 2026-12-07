@@ -17,6 +17,15 @@ message and removes it when the window closes. It cannot open saved profiles
 or connect real accounts. The launcher owns the profile/key handoff and keeps
 the database key out of the GPUI process.
 
+Open a message with Enter or a double-click. The native reader supports
+headings, emphasis, lists, tables, browser links, and remote bitmap images.
+Images are on by default; the Images toggle saves the normal preference under
+`%LOCALAPPDATA%\Emc2 GPUI Preview`. Privacy starts off. When enabled, it masks
+inbox details and redacts the reader using the shared mail rules. Images start
+off in each Privacy session; turning them on there does not change the saved
+preference. Unsupported formatting falls back to plain text when no supported
+content can be shown.
+
 ## Benchmark harness
 
 This standalone experiment measures the RAM cost of replacing the Emc² desktop

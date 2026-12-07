@@ -31,6 +31,7 @@ import { mountContacts, removeAccountContacts } from "./contacts.js";
 import { mountSavedViews } from "./saved-views.js";
 import { mountUnsubscribe } from "./unsubscribe.js";
 import { mountRemoteImage } from "./remote-image.js";
+import { nativeReader } from "./native-reader.js";
 import { calendarScopes, removeGoogleCalendar, saveCalendarAccess } from "./google-calendar.js";
 import { mountInvitations } from "./invitations.js";
 import { mountOffers } from "./offers.js";
@@ -304,12 +305,32 @@ app.get("/api/messages/search", async (req, res) => {
     if (!controller.signal.aborted) throw error;
   } finally { res.off("close", cancel); }
 });
-app.get("/api/messages/:id/body", (req, res) => {
+app.get("/api/messages/:id/body", async (req, res) => {
   const input = z.object({ accountId: z.string().min(1), contentVersion: z.string().min(1) }).parse(req.query);
   const mail = get("mail", z.string().parse(req.params.id));
   if (!mail || mail.accountId !== input.accountId) return res.status(404).json({ error: "Message not found." });
   const contentVersion = mailSummary(mail).contentVersion;
   if (contentVersion !== input.contentVersion) return res.status(409).json({ error: "Email changed. Reload before opening its content." });
+  if (req.query.view === "native") {
+    if (!process.env.MAIL_DESKTOP_TOKEN) return res.sendStatus(404);
+    const options = z.object({ privacy: z.enum(["0", "1"]).optional(), images: z.enum(["0", "1"]).optional() }).parse(req.query);
+    const privacy = options.privacy === "1";
+    const images = options.images === undefined ? !privacy : options.images === "1";
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once("close", cancel);
+    try {
+      const summaries = privacy ? (await mailSummaryChanges(undefined, undefined, controller.signal)).messages : undefined;
+      if (!res.destroyed) res.set("Cache-Control", "no-store").json(nativeReader(mail, { privacy, images, summaries,
+        accounts: privacy ? all("account") : undefined,
+        words: privacy ? get("privacyWords", "words") : undefined,
+      }));
+      return;
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+      return;
+    } finally { res.off("close", cancel); }
+  }
   // This endpoint reads only the local encrypted record, including legacy plain text.
   res.json({ mail, contentVersion });
 });
