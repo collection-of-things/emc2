@@ -1,18 +1,25 @@
-mod gmail;
-mod imap;
+pub mod accounts;
+pub(crate) mod gmail;
+pub(crate) mod imap;
 mod mime;
 pub mod oauth;
 mod smtp;
 
 pub use mime::Incoming;
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, ensure};
 use laravel::{
     container::Inject,
-    http::{Response, StatusCode},
+    http::{Request, Response, StatusCode},
+    routing::Params,
 };
+use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::{
@@ -27,7 +34,7 @@ const CONNECT: Duration = Duration::from_secs(15);
 const IO: Duration = Duration::from_secs(30);
 const IMAP_PROVIDERS: [&str; 5] = ["imap", "gmail-imap", "icloud", "fastmail", "yahoo"];
 
-fn is_imap(account: &Value) -> bool {
+pub(crate) fn is_imap(account: &Value) -> bool {
     account["provider"]
         .as_str()
         .is_some_and(|provider| IMAP_PROVIDERS.contains(&provider))
@@ -37,6 +44,79 @@ pub fn string(value: &Value) -> Result<String> {
     Ok(String::from_utf16(
         &wire_json::units(value.as_str().context("Missing mail setting")?).collect::<Vec<_>>(),
     )?)
+}
+
+pub async fn rename(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+    request: Request,
+) -> Response {
+    rename_account(store, dispatch, id, request).await
+}
+
+pub async fn rename_imap_id(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    request: Request,
+) -> Response {
+    rename_account(store, dispatch, "imap".into(), request).await
+}
+
+async fn rename_account(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    id: String,
+    request: Request,
+) -> Response {
+    static CONTROL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]").unwrap());
+    let Some(name) = crate::drafts::json_input(&request).and_then(|input| {
+        if input.as_object()?.len() != 1 {
+            return None;
+        }
+        let name = input["name"].as_str()?;
+        if CONTROL.is_match(name) {
+            return None;
+        }
+        let name = name.trim_matches(crate::compose_markup::js_whitespace);
+        (wire_json::units(name).take(81).count() <= 80).then(|| name.to_owned())
+    }) else {
+        return error(StatusCode::BAD_REQUEST, "Invalid account name.");
+    };
+    match tokio::task::spawn_blocking(move || {
+        dispatch.while_running(|| store.rename_account(&id, &name))
+    })
+    .await
+    {
+        Ok(Some(Ok(true))) => json_body(r#"{"ok":true}"#.into()),
+        Ok(Some(Ok(false))) => error(StatusCode::NOT_FOUND, "Account not found."),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, crate::outbox::PAUSED),
+        _ => unreadable_store(),
+    }
+}
+
+pub async fn remove(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+) -> Response {
+    remove_account(store, dispatch, id).await
+}
+
+pub async fn remove_imap_id(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
+    remove_account(store, dispatch, "imap".into()).await
+}
+
+async fn remove_account(store: Inject<Store>, dispatch: Inject<Dispatch>, id: String) -> Response {
+    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.remove_account(&id)))
+        .await
+    {
+        Ok(Some(Ok(Ok(())))) => json_body(r#"{"ok":true}"#.into()),
+        Ok(Some(Ok(Err(message)))) => error(StatusCode::BAD_REQUEST, message),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, crate::outbox::PAUSED),
+        _ => unreadable_store(),
+    }
 }
 
 async fn endpoint(
@@ -113,14 +193,50 @@ pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
     dispatch
 }
 
-async fn sync_one(store: Arc<Store>, settings: &Settings, account: Value) -> Result<()> {
-    if account["provider"] == "gmail" {
-        gmail::sync(store, settings, &account).await
+async fn sync_one(
+    store: Arc<Store>,
+    settings: &Settings,
+    dispatch: &Dispatch,
+    account: Value,
+) -> Result<bool> {
+    let fresh = if account["provider"] == "gmail" {
+        gmail::sync(store.clone(), settings, &account).await?
     } else if is_imap(&account) {
-        imap::sync(store, &account).await
+        imap::sync(store.clone(), &account).await?
     } else {
         anyhow::bail!("Unsupported mail provider")
+    };
+    let failed = crate::sorting::sort_fresh(store.clone(), settings, &account, fresh.clone())
+        .await
+        .is_err();
+    automate_arrivals(store, dispatch, &account, fresh).await;
+    Ok(failed)
+}
+
+async fn automate_arrivals(
+    store: Arc<Store>,
+    dispatch: &Dispatch,
+    account: &Value,
+    fresh: Vec<String>,
+) {
+    if fresh.is_empty() {
+        return;
     }
+    let read = store.clone();
+    let account = account.clone();
+    let Ok(Ok(Some((agents, ids)))) = tokio::task::spawn_blocking(move || {
+        let agents = read.automation_agents()?;
+        if agents.is_empty() {
+            return Ok::<_, anyhow::Error>(None);
+        }
+        let ids = read.unread_arrival_ids(&account, &fresh)?;
+        Ok(Some((agents, ids)))
+    })
+    .await
+    else {
+        return;
+    };
+    crate::agent_provider::on_new_mail(store, dispatch, &agents, &ids).await;
 }
 
 pub async fn sync(
@@ -142,10 +258,13 @@ pub async fn sync(
         let mut errors = Vec::new();
         for account in accounts {
             let email = string(&account["email"]).unwrap_or_default();
-            if sync_one(store.clone(), &settings, account).await.is_err() {
-                errors.push(wire_json::literal(&format!(
+            match sync_one(store.clone(), &settings, &dispatch, account).await {
+                Ok(false) => {}
+                Ok(true) => errors
+                    .push("AI sorting unavailable. Mail was synced using local sorting.".into()),
+                Err(_) => errors.push(wire_json::literal(&format!(
                     "{email}: Mail synchronization could not be completed."
-                )));
+                ))),
             }
         }
         if !matches!(
@@ -215,7 +334,21 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                             loop {
                                 let result = imap::watch_once(&watched, || async {
                                     let Ok(_work) = dispatch.admit() else { return };
-                                    if imap::sync(store.clone(), &watched).await.is_ok() {
+                                    if let Ok(fresh) = imap::sync(store.clone(), &watched).await {
+                                        let _ = crate::sorting::sort_fresh(
+                                            store.clone(),
+                                            &settings,
+                                            &watched,
+                                            fresh.clone(),
+                                        )
+                                        .await;
+                                        automate_arrivals(
+                                            store.clone(),
+                                            &dispatch,
+                                            &watched,
+                                            fresh,
+                                        )
+                                        .await;
                                         let store = store.clone();
                                         let _ = tokio::task::spawn_blocking(move || {
                                             store.record_sync_time()

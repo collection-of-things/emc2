@@ -13,6 +13,36 @@ pub async fn csrf(settings: Inject<Settings>) -> Json<Value> {
     Json(json!({"csrf": settings.csrf}))
 }
 
+pub async fn mail_attachment(
+    store: Inject<Store>,
+    Params((id, attachment_id)): Params<(String, String)>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || store.mail_attachment(&id, &attachment_id)).await {
+        Ok(Ok(Ok((filename, bytes)))) => {
+            let mut encoded = String::new();
+            for byte in filename.bytes() {
+                if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+                    encoded.push(byte as char);
+                } else {
+                    use std::fmt::Write;
+                    write!(encoded, "%{byte:02X}").unwrap();
+                }
+            }
+            bytes
+                .into_response()
+                .with_header("content-type", "application/octet-stream")
+                .with_header(
+                    "content-disposition",
+                    format!("attachment; filename*=UTF-8''{encoded}"),
+                )
+                .with_header("x-content-type-options", "nosniff")
+                .with_header("content-security-policy", "default-src 'none'; sandbox")
+        }
+        Ok(Ok(Err((status, message)))) => error(status, message),
+        _ => unreadable_store(),
+    }
+}
+
 pub async fn mail_body(
     settings: Inject<Settings>,
     store: Inject<Store>,

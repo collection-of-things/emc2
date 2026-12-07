@@ -9,9 +9,13 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use async_imap::{Client, Session, extensions::idle::IdleResponse, types::NameAttribute};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use imap_proto::{
-    AttributeValue, MailboxDatum, MessageSection, Response, ResponseCode, SectionPath, Status,
-    rfc4315::UidSetMember,
+    AttributeValue, BodyParams, BodyStructure, ContentEncoding, MailboxDatum, MessageSection,
+    Response, ResponseCode, SectionPath, Status, rfc4315::UidSetMember,
 };
 use rustls::{ClientConfig, RootCertStore, pki_types::ServerName};
 use serde_json::{Value, json};
@@ -225,16 +229,23 @@ async fn connect(account: &Value) -> Result<Imap> {
     .await?
 }
 
-pub async fn sync(store: Arc<Store>, account: &Value) -> Result<()> {
+pub async fn sync(store: Arc<Store>, account: &Value) -> Result<Vec<String>> {
     let mut session = connect(account).await?;
     sync_inbox(&mut session, store, account).await
+}
+
+pub async fn verify(account: &Value) -> Result<()> {
+    let mut session = connect(account).await?;
+    timeout(IO, session.select("INBOX")).await??;
+    let _ = timeout(CONNECT, session.logout()).await;
+    Ok(())
 }
 
 async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<S>,
     store: Arc<Store>,
     account: &Value,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let initial = timeout(IO, inbox_snapshot(session)).await??;
     let (exists, validity, _) = initial;
     let cached = Arc::new(
@@ -302,6 +313,7 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     }
     ensure!(seen.len() == exists as usize, "IMAP listing incomplete");
     let mut batch = Vec::new();
+    let mut fresh = Vec::new();
     for (uid, size, unread) in rows {
         let remote = format!("{validity}:{uid}");
         if cached.contains_key(&remote) {
@@ -324,16 +336,18 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
         if batch.len() >= 32
             || (size as usize <= mime::RAW_LIMIT && batch.last().is_some_and(|row| row.2.is_some()))
         {
-            save_batch(
-                store.clone(),
-                account.clone(),
-                std::mem::take(&mut batch),
-                cached.clone(),
-            )
-            .await?;
+            fresh.extend(
+                save_batch(
+                    store.clone(),
+                    account.clone(),
+                    std::mem::take(&mut batch),
+                    cached.clone(),
+                )
+                .await?,
+            );
         }
     }
-    save_batch(store.clone(), account.clone(), batch, cached.clone()).await?;
+    fresh.extend(save_batch(store.clone(), account.clone(), batch, cached.clone()).await?);
     let latest = timeout(IO, inbox_snapshot(session)).await??;
     ensure!(latest == initial, "IMAP listing changed");
     let _ = timeout(Duration::from_secs(2), session.logout()).await;
@@ -352,14 +366,22 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
             None,
         )
     })
-    .await?
+    .await??;
+    Ok(fresh)
 }
 
 async fn inbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<S>,
 ) -> Result<(u32, u32, Option<u32>)> {
+    mailbox_snapshot(session, "EXAMINE INBOX").await
+}
+
+async fn mailbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    command: &str,
+) -> Result<(u32, u32, Option<u32>)> {
     let (mut exists, mut validity, mut next) = (None, None, None);
-    responses(session, "EXAMINE INBOX", |response| {
+    responses(session, command, |response| {
         match response {
             Response::MailboxData(MailboxDatum::Exists(count)) => {
                 ensure!(exists.replace(*count).is_none(), "IMAP listing changed");
@@ -452,9 +474,9 @@ async fn save_batch(
     account: Value,
     batch: Vec<(String, bool, Option<mime::Incoming>)>,
     cached: Arc<HashMap<String, String>>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     if batch.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     tokio::task::spawn_blocking(move || store.save_provider_batch(&account, batch, &cached)).await?
 }
@@ -602,6 +624,579 @@ pub async fn save_sent(account: &Value, raw: &[u8]) -> Result<()> {
     session.append(&sent, Some("(\\Seen)"), None, raw).await?;
     session.logout().await?;
     Ok(())
+}
+
+pub async fn sent(account: &Value, bound: usize) -> Result<(Vec<mime::Incoming>, bool)> {
+    let mut session = connect(account).await?;
+    let result = timeout(
+        Duration::from_secs(120),
+        read_sent(&mut session, account, bound),
+    )
+    .await??;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(result)
+}
+
+pub async fn search(
+    account: &Value,
+    queries: &[String],
+    ids: &HashSet<String>,
+    message_ids: &HashSet<String>,
+) -> Result<crate::provider_search::Found> {
+    let mut session = connect(account).await?;
+    let found = timeout(
+        Duration::from_secs(120),
+        read_search(&mut session, account, queries, ids, message_ids),
+    )
+    .await??;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(found)
+}
+
+pub async fn recover_content(account: &Value, mail: &Value) -> Result<mime::Incoming> {
+    let remote = string(&mail["remoteId"])?;
+    ensure!(
+        mail["direction"] != "sent" && !remote.starts_with("sent:"),
+        "Content recovery for this Sent email is unsupported. Sync Sent again."
+    );
+    ensure!(
+        mail["archived"] != true,
+        "Content is unavailable for this older archived IMAP email."
+    );
+    let (validity, uid) = remote
+        .split_once(':')
+        .and_then(|(validity, uid)| {
+            let validity = validity.parse::<u32>().ok()?;
+            let uid = uid.parse::<u32>().ok()?;
+            (validity != 0 && uid != 0).then_some((validity, uid))
+        })
+        .context("Email identifiers are unavailable. Sync and try again.")?;
+    let mut session = connect(account).await?;
+    let incoming = timeout(IO, async {
+        let initial = mailbox_snapshot(&mut session, "EXAMINE \"INBOX\"").await?;
+        ensure!(
+            initial.1 == validity,
+            "Mailbox identifiers changed. Sync before loading content."
+        );
+        let incoming = message_source(&mut session, uid, false, true, |raw| {
+            mime::parse(account, &remote, raw, mail["unread"] == true)
+        })
+        .await?;
+        ensure!(
+            mail["messageId"].is_null() || incoming.mail["messageId"] == mail["messageId"],
+            "Email identity changed. Content was not loaded."
+        );
+        Ok::<_, anyhow::Error>(incoming)
+    })
+    .await??;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(incoming)
+}
+
+pub async fn recover_attachment(account: &Value, mail: &Value, file: &Value) -> Result<Vec<u8>> {
+    use crate::workspace_edits::Rejected;
+    use laravel::http::StatusCode;
+    let bad_identity = || {
+        Rejected(
+            StatusCode::BAD_REQUEST,
+            "Mailbox identity unavailable. Sync before downloading.",
+        )
+    };
+    let path = if mail["mailbox"].is_null() {
+        ensure!(mail["archived"] != true, bad_identity());
+        INBOX.to_owned()
+    } else {
+        string(&mail["mailbox"]["path"]).map_err(|_| bad_identity())?
+    };
+    let remote = if mail["mailbox"].is_null() {
+        string(&mail["remoteId"])?
+    } else {
+        let uid = &mail["mailbox"]["uid"];
+        format!(
+            "{}:{}",
+            string(&mail["mailbox"]["uidValidity"])?,
+            uid.as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| uid.to_string())
+        )
+    };
+    let (validity, uid) = remote
+        .split_once(':')
+        .and_then(|(a, b)| {
+            let (a, b) = (a.parse::<u32>().ok()?, b.parse::<u32>().ok()?);
+            (a != 0 && b != 0).then_some((a, b))
+        })
+        .ok_or_else(bad_identity)?;
+    let mut session = connect(account).await?;
+    let bytes = read_attachment(&mut session, &path, validity, uid, mail, file).await?;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(bytes)
+}
+
+async fn read_attachment<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    path: &str,
+    validity: u32,
+    uid: u32,
+    mail: &Value,
+    file: &Value,
+) -> Result<Vec<u8>> {
+    use crate::{
+        attachments::{MAX, provider_filename},
+        workspace_edits::Rejected,
+    };
+    use laravel::http::StatusCode;
+    let (_, current, _) =
+        mailbox_snapshot(session, &format!("EXAMINE {}", quote_mailbox(path)?)).await?;
+    ensure!(
+        validity == current,
+        Rejected(
+            StatusCode::BAD_REQUEST,
+            "Mailbox identifiers changed. Sync before downloading."
+        )
+    );
+    let mut found = None;
+    let ambiguous = || {
+        Rejected(
+            StatusCode::BAD_REQUEST,
+            "Attachment part identity is ambiguous. Sync before downloading.",
+        )
+    };
+    responses(
+        session,
+        format!("UID FETCH {uid} (UID ENVELOPE BODYSTRUCTURE)"),
+        |response| {
+            let Response::Fetch(_, fields) = response else {
+                return Ok(());
+            };
+            let envelope = fields.iter().find_map(|field| match field {
+                AttributeValue::Envelope(value) => Some(value),
+                _ => None,
+            });
+            let tree = fields.iter().find_map(|field| match field {
+                AttributeValue::BodyStructure(value) => Some(value),
+                _ => None,
+            });
+            let (Some(envelope), Some(tree)) = (envelope, tree) else {
+                return Ok(());
+            };
+            ensure!(
+                fields
+                    .iter()
+                    .any(|field| matches!(field, AttributeValue::Uid(found) if *found == uid))
+                    && (mail["messageId"].is_null()
+                        || envelope
+                            .message_id
+                            .as_deref()
+                            .and_then(|value| std::str::from_utf8(value).ok())
+                            .is_some_and(|value| mail["messageId"] == wire_json::literal(value))),
+                Rejected(StatusCode::BAD_REQUEST, "Email identity changed.")
+            );
+            let mut stack = vec![(Vec::<u32>::new(), tree)];
+            while let Some((mut indexes, body)) = stack.pop() {
+                ensure!(indexes.len() < 32, ambiguous());
+                let (common, other) = match body {
+                    BodyStructure::Multipart { bodies, .. } => {
+                        for (i, child) in bodies.iter().enumerate() {
+                            let mut path = indexes.clone();
+                            path.push(i as u32 + 1);
+                            stack.push((path, child));
+                        }
+                        continue;
+                    }
+                    BodyStructure::Message {
+                        common,
+                        other,
+                        body,
+                        ..
+                    } => {
+                        if indexes.is_empty() {
+                            indexes.push(1);
+                        }
+                        let mut path = indexes.clone();
+                        if !matches!(**body, BodyStructure::Multipart { .. }) {
+                            path.push(1);
+                        }
+                        stack.push((path, body));
+                        (common, other)
+                    }
+                    BodyStructure::Text { common, other, .. }
+                    | BodyStructure::Basic { common, other, .. } => (common, other),
+                };
+                if indexes.is_empty() {
+                    indexes.push(1);
+                }
+                let part = indexes
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let filename = common
+                    .disposition
+                    .as_ref()
+                    .and_then(|d| part_parameter(&d.params, "filename"))
+                    .or_else(|| part_parameter(&common.ty.params, "name"));
+                if filename.is_some_and(|filename| file["filename"] == provider_filename(filename))
+                    && (file["remotePart"].is_null() || file["remotePart"] == part)
+                {
+                    ensure!(
+                        found
+                            .replace((
+                                indexes,
+                                part,
+                                other.octets as usize,
+                                match &other.transfer_encoding {
+                                    ContentEncoding::SevenBit => ContentEncoding::SevenBit,
+                                    ContentEncoding::EightBit => ContentEncoding::EightBit,
+                                    ContentEncoding::Binary => ContentEncoding::Binary,
+                                    ContentEncoding::Base64 => ContentEncoding::Base64,
+                                    ContentEncoding::QuotedPrintable =>
+                                        ContentEncoding::QuotedPrintable,
+                                    ContentEncoding::Other(_) =>
+                                        anyhow::bail!("Unsupported attachment encoding"),
+                                }
+                            ))
+                            .is_none(),
+                        ambiguous()
+                    );
+                }
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    let (indexes, part, encoded_size, encoding) = found.ok_or_else(ambiguous)?;
+    const CHUNK: usize = 65_536;
+    ensure!(
+        encoded_size <= MAX * 4,
+        Rejected(StatusCode::BAD_REQUEST, "Attachment byte limit exceeded.")
+    );
+    let mut data = Vec::new();
+    for offset in (0..encoded_size).step_by(CHUNK) {
+        let count = (encoded_size - offset).min(CHUNK);
+        let mut fetched = false;
+        responses(
+            session,
+            format!("UID FETCH {uid} (UID BODY.PEEK[{part}]<{offset}.{count}>)"),
+            |response| {
+                let Response::Fetch(_, fields) = response else {
+                    return Ok(());
+                };
+                let Some(chunk) = fields.iter().find_map(|field| match field {
+                    AttributeValue::BodySection {
+                        section: Some(SectionPath::Part(path, None)),
+                        index: Some(start),
+                        data: Some(data),
+                    } if path == &indexes && *start as usize == offset => Some(data),
+                    _ => None,
+                }) else {
+                    return Ok(());
+                };
+                ensure!(
+                    !fetched
+                        && chunk.len() == count
+                        && fields.iter().any(
+                            |field| matches!(field, AttributeValue::Uid(found) if *found == uid)
+                        ),
+                    "Attachment source changed"
+                );
+                fetched = true;
+                data.extend_from_slice(chunk);
+                Ok(())
+            },
+        )
+        .await?;
+        ensure!(
+            fetched,
+            Rejected(
+                StatusCode::BAD_REQUEST,
+                "Attachment part is no longer available. Sync before downloading."
+            )
+        );
+    }
+    let bytes = match encoding {
+        ContentEncoding::Base64 => {
+            data.retain(|b| !b.is_ascii_whitespace());
+            STANDARD.decode(data)?
+        }
+        ContentEncoding::QuotedPrintable => {
+            quoted_printable::decode(data, quoted_printable::ParseMode::Robust)?
+        }
+        ContentEncoding::SevenBit | ContentEncoding::EightBit | ContentEncoding::Binary => data,
+        ContentEncoding::Other(_) => anyhow::bail!("Unsupported attachment encoding"),
+    };
+    ensure!(
+        bytes.len() <= MAX,
+        Rejected(StatusCode::BAD_REQUEST, "Attachment byte limit exceeded.")
+    );
+    Ok(bytes)
+}
+
+fn part_parameter<'a>(params: &'a BodyParams<'_>, name: &str) -> Option<&'a str> {
+    params
+        .as_ref()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_ref())
+}
+
+async fn read_search<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    account: &Value,
+    queries: &[String],
+    ids: &HashSet<String>,
+    message_ids: &HashSet<String>,
+) -> Result<crate::provider_search::Found> {
+    use crate::provider_search::{Found, LIMIT};
+    let folders = list(session).await?;
+    let roles: &[(&str, NameAttribute<'static>)] = if account["provider"] == "gmail-imap" {
+        &[("all", NameAttribute::All)]
+    } else {
+        &[
+            ("archive", NameAttribute::Archive),
+            ("sent", NameAttribute::Sent),
+        ]
+    };
+    let mut boxes = Vec::new();
+    for (name, flag) in roles {
+        if let Some(path) = role(&folders, flag.clone()).unwrap_or_default() {
+            boxes.push((*name, path));
+        }
+    }
+    if boxes.is_empty() {
+        return Err(crate::workspace_edits::Rejected(
+            laravel::http::StatusCode::BAD_REQUEST,
+            "This account declares no archive or Sent folder to search.",
+        )
+        .into());
+    }
+    let account_id = string(&account["id"])?;
+    let mut found = Found {
+        messages: vec![],
+        examined: 0,
+        complete: true,
+        mailboxes: Some(vec![]),
+    };
+    let mut seen = HashSet::new();
+    for (name, path) in boxes {
+        if found.examined >= LIMIT {
+            found.complete = false;
+            break;
+        }
+        let command = format!("EXAMINE {}", quote_mailbox(&path)?);
+        let initial = mailbox_snapshot(session, &command).await?;
+        let (_, validity, _) = initial;
+        found.mailboxes.as_mut().unwrap().push(name);
+        let charset = if queries.iter().all(|query| query.is_ascii()) {
+            ""
+        } else {
+            "CHARSET UTF-8 "
+        };
+        let mut matches: Option<HashSet<u32>> = None;
+        for query in queries {
+            let mut listed = None;
+            responses(
+                session,
+                format!("UID SEARCH {charset}{query}"),
+                |response| {
+                    ensure!(!listing_change(response), "Search mailbox changed");
+                    if let Response::MailboxData(MailboxDatum::Search(uids)) = response {
+                        ensure!(
+                            listed.replace(uids.clone()).is_none(),
+                            "Duplicate IMAP search results"
+                        );
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            let mut uids = listed.context("IMAP search results unavailable")?;
+            const SEARCH_RESULTS_MAX: usize = 10_000;
+            if uids.len() > SEARCH_RESULTS_MAX {
+                found.complete = false;
+                uids.select_nth_unstable_by(SEARCH_RESULTS_MAX, |a, b| b.cmp(a));
+                uids.truncate(SEARCH_RESULTS_MAX);
+            }
+            matches = Some(match matches {
+                None => uids.into_iter().collect(),
+                Some(previous) => uids
+                    .into_iter()
+                    .filter(|uid| previous.contains(uid))
+                    .collect(),
+            });
+        }
+        let mut uids: Vec<_> = matches
+            .context("IMAP search terms unavailable")?
+            .into_iter()
+            .collect();
+        uids.retain(|uid| *uid != 0);
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        let remaining = LIMIT - found.examined;
+        found.complete &= uids.len() <= remaining;
+        uids.truncate(remaining);
+        found.examined += uids.len();
+        let folder = URL_SAFE_NO_PAD.encode(path.as_bytes());
+        let prefix = if name == "sent" { "sent" } else { "mailbox" };
+        for uid in uids {
+            let remote = format!("{prefix}:{folder}:{validity}:{uid}");
+            if ids.contains(&format!("{account_id}:{remote}")) {
+                continue;
+            }
+            let mut envelope = None;
+            responses(
+                session,
+                format!("UID FETCH {uid} (UID FLAGS ENVELOPE)"),
+                |response| {
+                    ensure!(!listing_change(response), "Search mailbox changed");
+                    if let Response::Fetch(_, fields) = response {
+                        ensure!(
+                            fields.iter().any(
+                                |field| matches!(field, AttributeValue::Uid(found) if *found == uid)
+                            ),
+                            "Search message identity changed"
+                        );
+                        let (mut message_id, mut unread) = (None, None);
+                        for field in fields {
+                            match field {
+                                AttributeValue::Envelope(value) => {
+                                    message_id = value
+                                        .message_id
+                                        .as_deref()
+                                        .and_then(|id| std::str::from_utf8(id).ok())
+                                        .map(str::to_owned);
+                                }
+                                AttributeValue::Flags(flags) => {
+                                    unread = Some(
+                                        !flags
+                                            .iter()
+                                            .any(|flag| flag.eq_ignore_ascii_case("\\Seen")),
+                                    )
+                                }
+                                _ => {}
+                            }
+                        }
+                        ensure!(
+                            envelope
+                                .replace((message_id, unread.context("Message flags unavailable")?))
+                                .is_none(),
+                            "Search message identity changed"
+                        );
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            let (message_id, unread) = envelope.context("Search message identity unavailable")?;
+            if message_id.is_some_and(|id| message_ids.contains(&id) || !seen.insert(id)) {
+                continue;
+            }
+            let mut incoming = message_source(session, uid, false, true, |raw| {
+                mime::parse(account, &remote, raw, unread)
+            })
+            .await?;
+            if name == "sent" {
+                incoming.mail["direction"] = "sent".into();
+            }
+            incoming.mail["mailbox"] = json!({"path":wire_json::literal(&path),"uidValidity":validity.to_string(),"uid":uid});
+            found.messages.push(incoming);
+        }
+        ensure!(
+            mailbox_snapshot(session, &command).await? == initial,
+            "Search mailbox changed"
+        );
+    }
+    Ok(found)
+}
+
+async fn read_sent<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    account: &Value,
+    bound: usize,
+) -> Result<(Vec<mime::Incoming>, bool)> {
+    let folders = list(session).await?;
+    let path = match role(&folders, NameAttribute::Sent)? {
+        Some(path) => path,
+        None => {
+            let mut candidates = folders.iter().filter(|(path, _)| {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                matches!(
+                    name.trim().to_lowercase().as_str(),
+                    "sent" | "sent items" | "sent messages" | "sent mail"
+                )
+            });
+            let (path, attributes) = candidates.next().context("Sent folder unavailable")?;
+            ensure!(
+                candidates.next().is_none() && selectable(attributes),
+                "Ambiguous or unsafe Sent folder"
+            );
+            path.clone()
+        }
+    };
+    let command = format!("EXAMINE {}", quote_mailbox(&path)?);
+    let initial = mailbox_snapshot(session, &command).await?;
+    let (exists, validity, _) = initial;
+    let count = exists.min(bound as u32);
+    let mut messages = Vec::new();
+    let mut seen = HashSet::new();
+    let mut sequences = HashSet::new();
+    if count != 0 {
+        let start = exists - count + 1;
+        responses(
+            session,
+            format!("FETCH {start}:{exists} (UID FLAGS)"),
+            |response| {
+                ensure!(!listing_change(response), "Sent mailbox changed");
+                if let Response::Fetch(sequence, fields) = response {
+                    ensure!(
+                        (start..=exists).contains(sequence) && sequences.insert(*sequence),
+                        "Sent mailbox changed"
+                    );
+                    let uid = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Uid(uid) if *uid != 0 => Some(*uid),
+                            _ => None,
+                        })
+                        .context("Sent message UID missing")?;
+                    let flags = fields
+                        .iter()
+                        .find_map(|field| match field {
+                            AttributeValue::Flags(flags) => Some(flags),
+                            _ => None,
+                        })
+                        .context("Sent message flags missing")?;
+                    ensure!(seen.insert(uid), "Duplicate Sent message");
+                    messages.push((
+                        uid,
+                        !flags.iter().any(|flag| flag.eq_ignore_ascii_case("\\Seen")),
+                    ));
+                }
+                Ok(())
+            },
+        )
+        .await?;
+    }
+    ensure!(
+        messages.len() == count as usize,
+        "Incomplete Sent mailbox listing"
+    );
+    let mut imported = Vec::new();
+    let folder = URL_SAFE_NO_PAD.encode(path.as_bytes());
+    for (uid, unread) in messages {
+        let remote = format!("sent:{folder}:{validity}:{uid}");
+        let mut incoming = message_source(session, uid, false, true, |raw| {
+            mime::parse(account, &remote, raw, unread)
+        })
+        .await?;
+        incoming.mail["direction"] = "sent".into();
+        incoming.mail["mailbox"] = json!({"path": wire_json::literal(&path), "uidValidity": validity.to_string(), "uid": uid});
+        imported.push(incoming);
+    }
+    ensure!(
+        mailbox_snapshot(session, &command).await? == initial,
+        "Sent mailbox changed"
+    );
+    Ok((imported, exists > count))
 }
 
 fn quote_mailbox(mailbox: &str) -> Result<String> {
@@ -868,6 +1463,93 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, duplex};
 
     #[tokio::test]
+    async fn provider_search_reads_uncached_archive_mail_without_marking_it_read() {
+        let snapshot = "* 2 EXISTS\r\n* OK [UIDVALIDITY 4] valid\r\n* OK [UIDNEXT 8] next\r\n$TAG OK [READ-ONLY] selected\r\n";
+        let raw = "From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Search evidence\r\n\r\nSynthetic body";
+        let command = format!("UID FETCH 7 (UID BODY.PEEK[]<0.{}>)", mime::RAW_LIMIT + 1);
+        let mut session = scripted(vec![
+            ("LOGIN \"synthetic-user\" \"synthetic-password\"", "$TAG OK login\r\n".into()),
+            ("LIST \"\" \"*\"", "* LIST (\\Archive) \"/\" \"Archive\"\r\n$TAG OK list\r\n".into()),
+            ("EXAMINE \"Archive\"", snapshot.into()),
+            ("UID SEARCH SUBJECT \"Search\"", "* SEARCH 6 7\r\n$TAG OK search\r\n".into()),
+            ("UID FETCH 7 (UID FLAGS ENVELOPE)", "* 2 FETCH (UID 7 FLAGS () ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL \"<new@example.test>\"))\r\n$TAG OK fetched\r\n".into()),
+            (&command, format!("* 2 FETCH (UID 7 BODY[]<0> {{{}}}\r\n{raw})\r\n$TAG OK fetched\r\n", raw.len())),
+            ("EXAMINE \"Archive\"", snapshot.into()),
+        ]).await;
+        let account = json!({"id":"synthetic","email":"reader@example.test","provider":"imap"});
+        let found = read_search(
+            &mut session,
+            &account,
+            &[r#"SUBJECT "Search""#.into()],
+            &HashSet::from(["synthetic:mailbox:QXJjaGl2ZQ:4:6".into()]),
+            &HashSet::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(found.examined, 2);
+        assert!(found.complete);
+        assert_eq!(found.mailboxes, Some(vec!["archive"]));
+        assert_eq!(found.messages.len(), 1);
+        assert_eq!(found.messages[0].mail["remoteId"], "mailbox:QXJjaGl2ZQ:4:7");
+        assert_eq!(found.messages[0].mail["unread"], true);
+    }
+
+    #[tokio::test]
+    async fn attachment_download_confirms_part_and_uses_peek() {
+        let mut session = scripted(vec![
+            ("LOGIN \"synthetic-user\" \"synthetic-password\"", "$TAG OK login\r\n".into()),
+            ("EXAMINE \"INBOX\"", "* 1 EXISTS\r\n* OK [UIDVALIDITY 4] valid\r\n$TAG OK [READ-ONLY] selected\r\n".into()),
+            ("UID FETCH 7 (UID ENVELOPE BODYSTRUCTURE)", "* 1 FETCH (UID 7 ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL NIL \"<synthetic@example.test>\") BODYSTRUCTURE (\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"notes.txt\") NIL NIL \"BASE64\" 4))\r\n$TAG OK fetched\r\n".into()),
+            ("UID FETCH 7 (UID BODY.PEEK[1]<0.4>)", "* 1 FETCH (UID 7 BODY[1]<0> {4}\r\nYWJj)\r\n$TAG OK fetched\r\n".into()),
+        ]).await;
+        let mail = json!({"messageId":"<synthetic@example.test>"});
+        let file = json!({"filename":"notes.txt","remotePart":"1"});
+        assert_eq!(
+            read_attachment(&mut session, "INBOX", 4, 7, &mail, &file)
+                .await
+                .unwrap(),
+            b"abc"
+        );
+    }
+
+    #[tokio::test]
+    async fn sent_import_reads_latest_message_without_changing_flags() {
+        let snapshot = "* 2 EXISTS\r\n* OK [UIDVALIDITY 4] valid\r\n* OK [UIDNEXT 8] next\r\n$TAG OK [READ-ONLY] selected\r\n";
+        let raw = "From: reader@example.test\r\nTo: sender@example.test\r\nSubject: Sent evidence\r\n\r\nSynthetic body";
+        let command = format!("UID FETCH 7 (UID BODY.PEEK[]<0.{}>)", mime::RAW_LIMIT + 1);
+        let mut session = scripted(vec![
+            (
+                "LOGIN \"synthetic-user\" \"synthetic-password\"",
+                "$TAG OK login\r\n".into(),
+            ),
+            (
+                "LIST \"\" \"*\"",
+                "* LIST (\\Sent) \"/\" \"Sent\"\r\n$TAG OK list\r\n".into(),
+            ),
+            ("EXAMINE \"Sent\"", snapshot.into()),
+            (
+                "FETCH 2:2 (UID FLAGS)",
+                "* 2 FETCH (UID 7 FLAGS (\\Seen))\r\n$TAG OK fetched\r\n".into(),
+            ),
+            (
+                &command,
+                format!(
+                    "* 2 FETCH (UID 7 BODY[]<0> {{{}}}\r\n{raw})\r\n$TAG OK fetched\r\n",
+                    raw.len()
+                ),
+            ),
+            ("EXAMINE \"Sent\"", snapshot.into()),
+        ])
+        .await;
+        let account = json!({"id":"synthetic","email":"reader@example.test","provider":"imap"});
+        let (messages, truncated) = read_sent(&mut session, &account, 1).await.unwrap();
+        assert!(truncated);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].mail["remoteId"], "sent:U2VudA:4:7");
+        assert_eq!(messages[0].mail["unread"], false);
+    }
+
+    #[tokio::test]
     async fn archived_mail_in_unflagged_archive_can_be_marked_read() {
         let mut session = scripted(vec![
             (
@@ -903,8 +1585,12 @@ mod tests {
         .unwrap();
     }
 
-    async fn scripted(script: Vec<(&'static str, String)>) -> Imap<DuplexStream> {
+    async fn scripted(script: Vec<(&str, String)>) -> Imap<DuplexStream> {
         let (client, peer) = duplex(4096);
+        let script: Vec<_> = script
+            .into_iter()
+            .map(|(command, reply)| (command.to_owned(), reply))
+            .collect();
         tokio::spawn(async move {
             let mut peer = BufReader::new(peer);
             for (expected, reply) in script {

@@ -12,6 +12,11 @@ use serde_json::Value;
 use super::{CONNECT, IO, endpoint, imap, mime, string};
 use crate::outbox::Delivery;
 
+pub async fn verify(account: &Value) -> anyhow::Result<()> {
+    let _session = tokio::time::timeout(CONNECT, connect(account)).await??;
+    Ok(())
+}
+
 pub async fn deliver(account: &Value, payload: &Value) -> Delivery {
     let Ok((raw, from, recipients)) = mime::compose(account, payload) else {
         return Delivery::Rejected;

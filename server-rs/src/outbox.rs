@@ -57,6 +57,7 @@ struct DispatchState {
     paused: bool,
     draining: usize,
     active: bool,
+    maintenance: bool,
 }
 
 pub struct Attempt<'a>(&'a Dispatch);
@@ -70,6 +71,15 @@ impl Drop for Attempt<'_> {
 
 struct Drain(Arc<Dispatch>);
 
+pub struct Maintenance<'a>(&'a Dispatch);
+
+impl Drop for Maintenance<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().maintenance = false;
+        self.0.finished.notify_waiters();
+    }
+}
+
 impl Drop for Drain {
     fn drop(&mut self) {
         self.0.state.lock().unwrap().draining -= 1;
@@ -79,11 +89,11 @@ impl Drop for Drain {
 impl Dispatch {
     pub fn while_running<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
         let state = self.state.lock().unwrap();
-        (!state.paused).then(work)
+        (!state.paused && !state.maintenance).then(work)
     }
     pub fn admit(&self) -> Result<Attempt<'_>, &'static str> {
         let mut state = self.state.lock().unwrap();
-        if state.paused {
+        if state.paused || state.maintenance {
             return Err(PAUSED);
         }
         if state.active {
@@ -97,9 +107,18 @@ impl Dispatch {
         self.state.lock().unwrap().paused = true;
     }
 
+    pub fn start_maintenance(&self) -> Option<Maintenance<'_>> {
+        let mut state = self.state.lock().unwrap();
+        if state.paused || state.maintenance {
+            return None;
+        }
+        state.maintenance = true;
+        Some(Maintenance(self))
+    }
+
     pub fn resume(&self) -> bool {
         let mut state = self.state.lock().unwrap();
-        if state.draining != 0 {
+        if state.draining != 0 || state.maintenance {
             return false;
         }
         state.paused = false;
@@ -107,9 +126,21 @@ impl Dispatch {
     }
 
     pub async fn drained(&self) {
+        self.wait_idle(true).await;
+    }
+
+    pub async fn wait_until_idle(&self) {
+        self.wait_idle(false).await;
+    }
+
+    async fn wait_idle(&self, include_maintenance: bool) {
         loop {
             let finished = self.finished.notified();
-            if !self.state.lock().unwrap().active {
+            let done = {
+                let state = self.state.lock().unwrap();
+                !state.active && !(include_maintenance && state.maintenance)
+            };
+            if done {
                 return;
             }
             finished.await;
@@ -128,7 +159,7 @@ impl Dispatch {
             let recovering =
                 previous.is_none_or(|previous| now < previous || now - previous > 2000);
             previous = Some(now);
-            if dispatch.state.lock().unwrap().paused {
+            if dispatch.while_running(|| ()).is_none() {
                 continue;
             }
             let scan = store.clone();

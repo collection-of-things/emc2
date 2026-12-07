@@ -2554,6 +2554,11 @@ cached with mail and rendered as plain text; unsupported messages expose no RSVP
 | POST `/api/calendar/google/:accountId/rsvp` | `{ eventId, response, requestId, reconcile? }` | Event-pane own-attendee RSVP; accepted, tentative or declined |
 | GET `/api/calendar/operations?eventId` | Exact event ID | Saved Google status, request/source identity and sanitized result for review |
 
+The Rust service uses the same encrypted Google Calendar window and operation
+records. Changing the calendar selection invalidates in-flight sync results.
+Meeting inserts and RSVPs save an unknown operation before the single remote
+write; explicit reconciliation reads remote state without submitting again.
+
 Local draft preparation saves event, draft and replay record atomically. Stable
 UID and advancing sequence protect update/cancellation ordering. The composer
 fixes calendar details and recipients while allowing body edits. Ordinary Send
@@ -2740,6 +2745,56 @@ Inbox and labels, poll Gmail history, apply remote actions and submit queued
 mail. It stores OAuth credentials in the encrypted profile. OAuth consent
 requires a single-use launch ticket and the callback requires matching
 single-use state and a browser cookie. See [ADR 0221](adr/0221-rust-gmail-oauth.md).
+
+The opt-in binary also supports cached mail and draft search, saved views,
+account renaming and removal, cached attachment downloads, workspace reads,
+commitment and project edits, project decisions, contacts, local calendar events
+and work sessions, and sender logos. Workspace backup export, preview and import
+use the existing encrypted version 1 format ([ADR 0100](adr/0100-encrypted-workspace-backup.md)
+and [ADR 0101](adr/0101-attachment-envelope.md)).
+Teach rule saves require a preview digest for the current rule and matching
+mail. The binary serves the renderer from `MAIL_STATIC_DIR` (default `dist`)
+with the desktop content security policy. Phone-access management remains
+exclusive to the Node browser target.
+The Rust service verifies IMAP and SMTP settings before saving an IMAP
+connection, and reconnect uses the saved credentials. Draft attachment
+uploads use encrypted chunks. Storage compaction pauses mail work before
+cleaning unreferenced attachment data and compacting SQLite.
+Forwarding uses cached text and locally available attachments. Batch mail
+actions check each message's account and report individual outcomes.
+Gmail conversation expansion imports up to 100 messages from the selected
+thread without changing provider flags. Sent import preserves cached Inbox
+flags and records unknown coverage on provider failure.
+Assistant grants and proposal review use the existing encrypted records.
+Assistant provider and automatic reply settings use revision checks; provider
+keys stay in encrypted storage and are not returned by the settings API.
+Assistant reply preparation pins HTTPS requests to validated public addresses,
+rechecks the source and grant, and saves a proposal for review. Scans apply the
+saved scope and daily limit. Approving a reply creates an editable local draft,
+not an outbox entry.
+Rust parses List-Unsubscribe metadata during MIME import. The confirmation
+route checks it against the stored message before acting; mailto creates an
+ordinary draft, and the HTTPS paths reject private destinations and redirects.
+Provider search examines up to 100 Gmail results or messages in declared IMAP
+archive/Sent folders (All Mail for Gmail IMAP). It leaves mailbox flags
+unchanged and does not overwrite messages already cached locally.
+Rust recovers missing message content from Gmail or the confirmed IMAP INBOX
+UID. Its remote image route only fetches a stored reference and checks every
+resolved address before tunneling the bounded HTTPS response back to the reader.
+Attachment recovery checks provider part identity and size before caching the
+bytes as an encrypted upload. IMAP recovery uses BODY.PEEK.
+The service saves working-hours settings using the existing encrypted
+availability record and lists saved offers for the source conversation. It can review invitations and apply cancellations and
+attendee responses against a reviewed local event. Invitation and RSVP drafts
+are saved atomically with their local event and replay receipt. Delivery
+rechecks the reviewed draft and calendar context before generating calendar
+MIME. The service refreshes selected Google calendars and records reviewed
+meeting and attendee writes before submitting them. An uncertain write can be
+reconciled explicitly without resubmission. Availability offers can be checked,
+prepared as a draft, and booked after a fresh conflict check. MCP
+exposes connection status and account listing only. The Node
+launcher remains the default; see [ADR 0222](adr/0222-rust-local-routes.md)
+for the remaining parity gaps.
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
@@ -3710,7 +3765,7 @@ The format, exclusions and merge rules are recorded in
 requires a single-use preview receipt and writes through `store.transaction`.
 Templates/signatures merge within the existing compose record. Uncached flags
 use encrypted `workspaceMailState` records and apply once when the exact mail
-ID is first cached. Account identity hints map typed references to a uniquely
+ID is first cached, including by a Sent evidence import. Account identity hints map typed references to a uniquely
 matching connected email/provider. Pending/executing proposals become unknown
 history; no grants or credentials are imported. Calendar and provider cache
 recovery are outside this format. Reload after import for all views to refresh.

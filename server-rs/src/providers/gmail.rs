@@ -36,7 +36,7 @@ impl std::fmt::Display for ResponseTooLarge {
 
 impl std::error::Error for ResponseTooLarge {}
 
-fn client() -> Result<&'static Client> {
+pub(crate) fn client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
@@ -108,7 +108,11 @@ pub async fn exchange(
     Ok((profile, tokens))
 }
 
-async fn authenticate(store: &Store, settings: &Settings, account: &Value) -> Result<String> {
+pub(crate) async fn authenticate(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+) -> Result<String> {
     let credentials = settings
         .google_credentials(&store.provider_config()?)
         .context("Google client is not configured")?;
@@ -242,12 +246,377 @@ fn send_outcome(status: StatusCode) -> Delivery {
     }
 }
 
-pub async fn sync(store: Arc<Store>, settings: &Settings, account: &Value) -> Result<()> {
+pub async fn sync(store: Arc<Store>, settings: &Settings, account: &Value) -> Result<Vec<String>> {
     let access = authenticate(&store, settings, account).await?;
     sync_with_access(store, account, &access).await
 }
 
-async fn sync_with_access(store: Arc<Store>, account: &Value, access: &str) -> Result<()> {
+pub async fn thread(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    thread_id: &Value,
+) -> Result<Vec<mime::Incoming>> {
+    let thread_id = opaque(thread_id)?;
+    ensure!(
+        thread_id.len() <= 100,
+        "Invalid Gmail conversation identity"
+    );
+    let access = authenticate(store, settings, account).await?;
+    read_thread(client()?, GMAIL, account, &access, &thread_id).await
+}
+
+async fn read_thread(
+    client: &Client,
+    endpoint: &str,
+    account: &Value,
+    access: &str,
+    thread_id: &str,
+) -> Result<Vec<mime::Incoming>> {
+    let result = read(
+        client
+            .get(format!("{endpoint}/threads/{thread_id}?format=minimal"))
+            .bearer_auth(access),
+        JSON_LIMIT,
+    )
+    .await?;
+    let items = result
+        .get("messages")
+        .map(|value| value.as_array().context("Invalid Gmail message listing"))
+        .transpose()?;
+    let mut messages = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items.into_iter().flatten() {
+        ensure!(
+            messages.len() < 100,
+            "Gmail conversation exceeds the retrieval bound"
+        );
+        let id = opaque(&item["id"])?;
+        ensure!(seen.insert(id.clone()), "Duplicate Gmail message");
+        let message = read_raw(client, endpoint, access, &id).await?;
+        ensure!(
+            message["threadId"].as_str() == Some(thread_id)
+                && message
+                    .get("id")
+                    .is_none_or(|value| value.as_str() == Some(&id)),
+            "Gmail conversation identity changed"
+        );
+        messages.push(evidence(account, &id, &message, false)?);
+    }
+    Ok(messages)
+}
+
+async fn read_raw(client: &Client, endpoint: &str, access: &str, id: &str) -> Result<Value> {
+    read(
+        client
+            .get(format!("{endpoint}/messages/{id}?format=raw"))
+            .bearer_auth(access),
+        mime::RAW_LIMIT * 4 / 3 + 65536,
+    )
+    .await
+}
+
+pub async fn search(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    query: &str,
+    cached: &HashSet<String>,
+) -> Result<crate::provider_search::Found> {
+    let access = authenticate(store, settings, account).await?;
+    read_search(client()?, GMAIL, account, &access, query, cached).await
+}
+
+pub async fn recover_content(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    mail: &Value,
+) -> Result<mime::Incoming> {
+    let id = opaque(&mail["remoteId"])?;
+    let access = authenticate(store, settings, account).await?;
+    let message = read_raw(client()?, GMAIL, &access, &id).await?;
+    ensure!(
+        message.get("id").is_none_or(|returned| returned == &id),
+        "Email identity changed. Content was not loaded."
+    );
+    evidence(account, &id, &message, false)
+}
+
+pub async fn recover_attachment(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    mail: &Value,
+    file: &Value,
+) -> Result<Vec<u8>> {
+    use crate::{
+        attachments::{MAX, provider_filename},
+        workspace_edits::Rejected,
+    };
+    let id = opaque(&mail["remoteId"])?;
+    let access = authenticate(store, settings, account).await?;
+    let client = client()?;
+    let message_url = format!("{GMAIL}/messages/{id}");
+    let mut fields = "filename,headers,body(attachmentId,size)".to_owned();
+    for _ in 0..16 {
+        fields = format!("filename,headers,body(attachmentId,size),parts({fields})");
+    }
+    let mut metadata_url = url::Url::parse(&message_url)?;
+    metadata_url
+        .query_pairs_mut()
+        .append_pair("format", "full")
+        .append_pair("fields", &format!("id,payload({fields})"));
+    let metadata = read(client.get(metadata_url).bearer_auth(&access), JSON_LIMIT).await?;
+    let header = metadata["payload"]["headers"]
+        .as_array()
+        .and_then(|headers| {
+            headers.iter().find(|header| {
+                header["name"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("message-id"))
+            })
+        })
+        .map(|header| &header["value"]);
+    ensure!(
+        metadata["id"] == id && (mail["messageId"].is_null() || header == Some(&mail["messageId"])),
+        Rejected(StatusCode::BAD_REQUEST, "Email identity changed.")
+    );
+    let mut parts = vec![&metadata["payload"]];
+    let mut selected = None;
+    let ambiguous = || {
+        Rejected(
+            StatusCode::BAD_REQUEST,
+            "Attachment part identity is ambiguous. Sync before downloading.",
+        )
+    };
+    while let Some(part) = parts.pop() {
+        if let Some(children) = part["parts"].as_array() {
+            parts.extend(children);
+        }
+        let identity = &part["body"]["attachmentId"];
+        if !identity.is_null()
+            && part["filename"]
+                .as_str()
+                .is_some_and(|filename| file["filename"] == provider_filename(filename))
+            && part["body"]["size"] == file["size"]
+            && (file["remotePart"].is_null() || file["remotePart"] == *identity)
+        {
+            ensure!(selected.replace(identity).is_none(), ambiguous());
+        }
+    }
+    let part = selected.ok_or_else(ambiguous)?;
+    let part = string(part)?;
+    ensure!(
+        !part.is_empty()
+            && part.len() <= 4096
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
+        ambiguous()
+    );
+    let attachment = read(
+        client
+            .get(format!("{message_url}/attachments/{part}"))
+            .bearer_auth(&access),
+        MAX.div_ceil(3) * 4 + 65536,
+    )
+    .await?;
+    let data = attachment["data"]
+        .as_str()
+        .context("Attachment data unavailable")?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(data)
+        .or_else(|_| URL_SAFE.decode(data))?;
+    ensure!(
+        bytes.len() <= MAX,
+        Rejected(StatusCode::BAD_REQUEST, "Attachment byte limit exceeded.")
+    );
+    Ok(bytes)
+}
+
+async fn read_search(
+    client: &Client,
+    endpoint: &str,
+    account: &Value,
+    access: &str,
+    query: &str,
+    cached: &HashSet<String>,
+) -> Result<crate::provider_search::Found> {
+    use crate::provider_search::{Found, LIMIT};
+    let account_id = string(&account["id"])?;
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    let mut pages = HashSet::new();
+    let mut token = String::new();
+    loop {
+        ensure!(
+            pages.len() < LIMIT && pages.insert(token.clone()),
+            "Gmail search exceeded its retrieval bound."
+        );
+        let mut url = url::Url::parse(&format!("{endpoint}/messages"))?;
+        url.query_pairs_mut()
+            .append_pair("q", query)
+            .append_pair("maxResults", &(LIMIT - ids.len()).to_string());
+        if !token.is_empty() {
+            url.query_pairs_mut().append_pair("pageToken", &token);
+        }
+        let page = read(client.get(url).bearer_auth(access), JSON_LIMIT).await?;
+        let items = page
+            .get("messages")
+            .map(|items| items.as_array().context("Invalid Gmail message listing"))
+            .transpose()?;
+        for item in items.into_iter().flatten() {
+            let id = opaque(&item["id"])?;
+            ensure!(
+                ids.len() < LIMIT && seen.insert(id.clone()),
+                "Invalid Gmail search listing"
+            );
+            ids.push(id);
+        }
+        token = page
+            .get("nextPageToken")
+            .map(string)
+            .transpose()?
+            .unwrap_or_default();
+        if token.is_empty() || ids.len() >= LIMIT {
+            break;
+        }
+    }
+    let mut messages = Vec::new();
+    for id in &ids {
+        if cached.contains(&format!("{account_id}:{id}")) {
+            continue;
+        }
+        let message = read_raw(client, endpoint, access, id).await?;
+        ensure!(
+            message
+                .get("id")
+                .is_none_or(|value| value.as_str() == Some(id)),
+            "Gmail message identity changed"
+        );
+        messages.push(evidence(account, id, &message, false)?);
+    }
+    Ok(Found {
+        messages,
+        examined: ids.len(),
+        complete: token.is_empty(),
+        mailboxes: None,
+    })
+}
+
+fn evidence(
+    account: &Value,
+    id: &str,
+    message: &Value,
+    sent_import: bool,
+) -> Result<mime::Incoming> {
+    let labels = message["labelIds"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let has_label = |label: &str| labels.iter().any(|value| value == label);
+    ensure!(
+        !sent_import || has_label("SENT"),
+        "Gmail Sent evidence changed"
+    );
+    let encoded = message["raw"]
+        .as_str()
+        .context("Gmail source unavailable")?;
+    let raw = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .or_else(|_| URL_SAFE.decode(encoded))?;
+    let mut incoming = mime::parse(account, id, &raw, !sent_import && has_label("UNREAD"))?;
+    if let Some(date) = message["internalDate"]
+        .as_str()
+        .and_then(|date| date.parse::<i64>().ok())
+    {
+        incoming.mail["date"] = date.into();
+    }
+    if let Some(thread) = message.get("threadId") {
+        incoming.mail["threadId"] = opaque(thread)?.into();
+    }
+    incoming.mail["labelIds"] = json!(labels);
+    incoming.mail["direction"] = if sent_import || has_label("SENT") && !has_label("INBOX") {
+        "sent"
+    } else {
+        "received"
+    }
+    .into();
+    Ok(incoming)
+}
+
+pub async fn sent(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    bound: usize,
+) -> Result<(Vec<mime::Incoming>, bool)> {
+    let access = authenticate(store, settings, account).await?;
+    read_sent(client()?, GMAIL, account, &access, bound).await
+}
+
+async fn read_sent(
+    client: &Client,
+    endpoint: &str,
+    account: &Value,
+    access: &str,
+    bound: usize,
+) -> Result<(Vec<mime::Incoming>, bool)> {
+    let mut messages = Vec::new();
+    let mut ids = HashSet::new();
+    let mut pages = HashSet::new();
+    let mut token = String::new();
+    loop {
+        let mut url = url::Url::parse(&format!("{endpoint}/messages"))?;
+        url.query_pairs_mut()
+            .append_pair("labelIds", "SENT")
+            .append_pair("maxResults", &(bound - messages.len()).to_string());
+        if !token.is_empty() {
+            url.query_pairs_mut().append_pair("pageToken", &token);
+        }
+        let page = read(client.get(url).bearer_auth(access), JSON_LIMIT).await?;
+        let items = page
+            .get("messages")
+            .map(|value| value.as_array().context("Invalid Gmail message listing"))
+            .transpose()?;
+        for item in items.into_iter().flatten() {
+            ensure!(
+                messages.len() < bound,
+                "Gmail Sent listing exceeded its bound"
+            );
+            let id = opaque(&item["id"])?;
+            ensure!(ids.insert(id.clone()), "Duplicate Gmail message");
+            let mut message = read_raw(client, endpoint, access, &id).await?;
+            ensure!(
+                message
+                    .get("id")
+                    .is_none_or(|value| value.as_str() == Some(&id)),
+                "Gmail message identity changed"
+            );
+            if message.get("threadId").is_none()
+                && let Some(thread) = item.get("threadId")
+            {
+                message["threadId"] = thread.clone();
+            }
+            messages.push(evidence(account, &id, &message, true)?);
+        }
+        token = page
+            .get("nextPageToken")
+            .map(string)
+            .transpose()?
+            .unwrap_or_default();
+        if token.is_empty() || messages.len() == bound {
+            return Ok((messages, !token.is_empty()));
+        }
+        ensure!(
+            token.len() <= 4096 && pages.len() < 99 && pages.insert(token.clone()),
+            "Invalid Gmail pagination"
+        );
+    }
+}
+
+async fn sync_with_access(store: Arc<Store>, account: &Value, access: &str) -> Result<Vec<String>> {
     sync_inbox(client()?, GMAIL, store, account, access).await
 }
 
@@ -257,7 +626,7 @@ async fn sync_inbox(
     store: Arc<Store>,
     account: &Value,
     access: &str,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let revision = revision_at(client, endpoint, access).await?;
     let cached = Arc::new(
         tokio::task::spawn_blocking({
@@ -286,6 +655,7 @@ async fn sync_inbox(
         }
     }
     let mut seen = HashSet::new();
+    let mut fresh = Vec::new();
     let mut pages = HashSet::new();
     let mut page_token = None::<String>;
     loop {
@@ -365,10 +735,12 @@ async fn sync_inbox(
             let store = store.clone();
             let account = account.clone();
             let cached = cached.clone();
-            tokio::task::spawn_blocking(move || {
-                store.save_provider_batch(&account, vec![(id, unread, Some(incoming))], &cached)
-            })
-            .await??;
+            fresh.extend(
+                tokio::task::spawn_blocking(move || {
+                    store.save_provider_batch(&account, vec![(id, unread, Some(incoming))], &cached)
+                })
+                .await??,
+            );
         }
         let Some(token) = page.get("nextPageToken") else {
             break;
@@ -396,7 +768,8 @@ async fn sync_inbox(
             Some(&label_records),
         )
     })
-    .await?
+    .await??;
+    Ok(fresh)
 }
 
 pub async fn watch(
@@ -416,7 +789,11 @@ pub async fn watch(
             let access = authenticate(&store, &settings, &account).await?;
             let revision = profile_revision(&access).await?;
             if history.as_ref() != Some(&revision) {
-                sync_with_access(store.clone(), &account, &access).await?;
+                let fresh = sync_with_access(store.clone(), &account, &access).await?;
+                let _ =
+                    crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh.clone())
+                        .await;
+                super::automate_arrivals(store.clone(), &dispatch, &account, fresh).await;
                 let store = store.clone();
                 tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
                 history = Some(revision);
@@ -436,6 +813,111 @@ pub async fn watch(
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn gmail_search_pages_without_refetching_cached_messages() {
+        let account = json!({"id":"synthetic","provider":"gmail","email":"reader@example.test"});
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", peer.local_addr().unwrap());
+        let raw = URL_SAFE_NO_PAD
+            .encode(b"From: sender@example.test\r\nSubject: Search evidence\r\n\r\nSynthetic body");
+        let server = tokio::spawn(async move {
+            for (path, data) in [
+                (
+                    "/messages?q=invoice&maxResults=100",
+                    json!({"messages":[{"id":"cached"}],"nextPageToken":"next"}),
+                ),
+                (
+                    "/messages?q=invoice&maxResults=99&pageToken=next",
+                    json!({"messages":[{"id":"fresh"}]}),
+                ),
+                (
+                    "/messages/fresh?format=raw",
+                    json!({"id":"fresh","labelIds":["UNREAD","INBOX"],"raw":raw}),
+                ),
+            ] {
+                let (connection, _) = peer.accept().await.unwrap();
+                let mut stream = BufReader::new(connection);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert_eq!(line.trim_end(), format!("GET {path} HTTP/1.1"));
+                while line != "\r\n" {
+                    line.clear();
+                    assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                }
+                let body = data.to_string();
+                stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let result = read_search(
+            &Client::new(),
+            &endpoint,
+            &account,
+            "synthetic",
+            "invoice",
+            &HashSet::from(["synthetic:cached".into()]),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(result.examined, 2);
+        assert!(result.complete);
+        assert_eq!(result.messages.len(), 1);
+        assert_eq!(result.messages[0].mail["id"], "synthetic:fresh");
+        assert_eq!(result.messages[0].mail["unread"], true);
+    }
+
+    #[tokio::test]
+    async fn gmail_thread_only_imports_messages_bound_to_that_thread() {
+        let account = json!({"id":"synthetic","provider":"gmail","email":"reader@example.test"});
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", peer.local_addr().unwrap());
+        let raw = URL_SAFE_NO_PAD.encode(b"From: sender@example.test\r\nTo: reader@example.test\r\nSubject: Conversation\r\n\r\nSynthetic body");
+        let server = tokio::spawn(async move {
+            for remote_thread in ["thread-1", "thread-2"] {
+                for (path, data) in [
+                    (
+                        "/threads/thread-1?format=minimal",
+                        json!({"messages":[{"id":"msg-1"}]}),
+                    ),
+                    (
+                        "/messages/msg-1?format=raw",
+                        json!({"id":"msg-1","threadId":remote_thread,"labelIds":["SENT"],"raw":raw,"internalDate":"1700000000000"}),
+                    ),
+                ] {
+                    let (connection, _) = peer.accept().await.unwrap();
+                    let mut stream = BufReader::new(connection);
+                    let mut line = String::new();
+                    stream.read_line(&mut line).await.unwrap();
+                    assert_eq!(line.trim_end(), format!("GET {path} HTTP/1.1"));
+                    while line != "\r\n" {
+                        line.clear();
+                        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                    }
+                    let body = data.to_string();
+                    stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let client = Client::new();
+        let messages = read_thread(&client, &endpoint, &account, "synthetic", "thread-1")
+            .await
+            .unwrap();
+        store.save_conversation(&account, messages).unwrap();
+        let (_, mail) = store.conversation_source("synthetic:msg-1").unwrap();
+        assert_eq!(mail["direction"], "sent");
+        assert_eq!(mail["archived"], true);
+        assert_eq!(mail["date"], 1_700_000_000_000_i64);
+        assert_eq!(mail["reason"], "Conversation evidence");
+        assert!(
+            read_thread(&client, &endpoint, &account, "synthetic", "thread-1")
+                .await
+                .is_err()
+        );
+        server.await.unwrap();
+    }
 
     #[tokio::test]
     async fn gmail_sync_reads_a_synthetic_inbox_and_persists_labels() {

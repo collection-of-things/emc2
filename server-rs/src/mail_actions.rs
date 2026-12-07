@@ -13,6 +13,8 @@ use crate::{
     wire_json,
 };
 
+pub mod batch;
+
 pub enum Action {
     Pin(bool),
     Handle(Option<String>),
@@ -51,10 +53,44 @@ pub enum RemoteWork {
     Update { account: Value, mail: Value },
 }
 
+pub async fn delete_rule(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.delete_rule(&id)))
+        .await
+    {
+        Ok(Some(Ok(()))) => json_body(r#"{"ok":true}"#.into()),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, crate::outbox::PAUSED),
+        _ => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The mail store could not be written.",
+        ),
+    }
+}
+
 pub async fn apply(
     store: Inject<Store>,
     dispatch: Inject<Dispatch>,
     Params(id): Params<String>,
+    request: Request,
+) -> Response {
+    apply_action(store, dispatch, id, request).await
+}
+
+pub async fn apply_batch_id(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    request: Request,
+) -> Response {
+    apply_action(store, dispatch, "batch".into(), request).await
+}
+
+async fn apply_action(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    id: String,
     request: Request,
 ) -> Response {
     let Some(action) = drafts::json_input(&request).and_then(action) else {

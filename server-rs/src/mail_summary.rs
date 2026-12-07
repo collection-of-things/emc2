@@ -90,7 +90,19 @@ fn string<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
-fn matching_rule<'a>(mail: &Value, rules: &'a [Value], address: &str) -> Option<&'a Value> {
+pub fn matches_rule(mail: &Value, rule: &Value) -> bool {
+    rule_matches_sender(mail, rule, &string(mail, "address").to_lowercase())
+}
+
+pub fn has_matching_rule(mail: &Value, rules: &[Value]) -> bool {
+    winning_rule(mail, rules).is_some()
+}
+
+pub fn winning_rule<'a>(mail: &Value, rules: &'a [Value]) -> Option<&'a Value> {
+    matching_rule(mail, rules, &string(mail, "address").to_lowercase())
+}
+
+fn rule_matches_sender(mail: &Value, rule: &Value, address: &str) -> bool {
     let body = || {
         let body = string(mail, "body");
         if body.is_empty() {
@@ -99,46 +111,50 @@ fn matching_rule<'a>(mail: &Value, rules: &'a [Value], address: &str) -> Option<
             body
         }
     };
-    let matches = |rule: &&Value| {
-        if rule["excludedMailIds"]
+    if rule["excludedMailIds"]
+        .as_array()
+        .is_some_and(|ids| string(mail, "id").is_empty() || ids.contains(&mail["id"]))
+        || (!string(rule, "accountId").is_empty() && rule["accountId"] != mail["accountId"])
+        || string(rule, "sender").to_lowercase() != address
+    {
+        return false;
+    }
+    let condition = &rule["condition"];
+    let contains = || string(condition, "contains").to_lowercase();
+    match string(condition, "field") {
+        _ if condition.is_null() => true,
+        "hasAttachment" => mail["attachments"]
             .as_array()
-            .is_some_and(|ids| string(mail, "id").is_empty() || ids.contains(&mail["id"]))
-            || (!string(rule, "accountId").is_empty() && rule["accountId"] != mail["accountId"])
-            || string(rule, "sender").to_lowercase() != address
-        {
-            return false;
-        }
-        let condition = &rule["condition"];
-        let contains = || string(condition, "contains").to_lowercase();
-        match string(condition, "field") {
-            _ if condition.is_null() => true,
-            "hasAttachment" => mail["attachments"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty()),
-            "directQuestion" => string(mail, "subject").contains('?') || body().contains('?'),
-            "subject" => string(mail, "subject").to_lowercase().contains(&contains()),
-            "body" => body().to_lowercase().contains(&contains()),
-            _ => format!("{}, {}", string(mail, "to"), string(mail, "cc"))
-                .to_lowercase()
-                .contains(&contains()),
-        }
-    };
+            .is_some_and(|items| !items.is_empty()),
+        "directQuestion" => string(mail, "subject").contains('?') || body().contains('?'),
+        "subject" => string(mail, "subject").to_lowercase().contains(&contains()),
+        "body" => body().to_lowercase().contains(&contains()),
+        _ => format!("{}, {}", string(mail, "to"), string(mail, "cc"))
+            .to_lowercase()
+            .contains(&contains()),
+    }
+}
+
+fn matching_rule<'a>(mail: &Value, rules: &'a [Value], address: &str) -> Option<&'a Value> {
     let priority = |rule: &Value| {
         4 * u8::from(string(rule, "agentId").is_empty())
             + 2 * u8::from(!string(rule, "accountId").is_empty())
             + u8::from(!rule["condition"].is_null())
     };
-    rules.iter().filter(matches).min_by(|a, b| {
-        priority(b)
-            .cmp(&priority(a))
-            .then_with(|| {
-                b["createdAt"]
-                    .as_f64()
-                    .unwrap_or(0.0)
-                    .total_cmp(&a["createdAt"].as_f64().unwrap_or(0.0))
-            })
-            .then_with(|| COLLATION.compare(string(a, "id"), string(b, "id")))
-    })
+    rules
+        .iter()
+        .filter(|rule| rule_matches_sender(mail, rule, address))
+        .min_by(|a, b| {
+            priority(b)
+                .cmp(&priority(a))
+                .then_with(|| {
+                    b["createdAt"]
+                        .as_f64()
+                        .unwrap_or(0.0)
+                        .total_cmp(&a["createdAt"].as_f64().unwrap_or(0.0))
+                })
+                .then_with(|| COLLATION.compare(string(a, "id"), string(b, "id")))
+        })
 }
 
 macro_rules! pattern {
