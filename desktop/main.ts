@@ -189,11 +189,11 @@ else {
       credential: input,
       env: process.env,
       home: app.getPath("home"),
-      confirmReplace: () => {
+      confirmReplace: async () => {
         // The visible main frame and window must still be trusted before the
         // user is asked, and the answer is read on this same frame.
         if (!window || window.isDestroyed() || !trustedWindowSender(event, window.webContents, rendererOrigin)) return false;
-        return dialog.showMessageBoxSync(window, {
+        const { response } = await dialog.showMessageBox(window, {
           type: "warning",
           buttons: ["Cancel", "Replace EMC² connection"],
           defaultId: 0,
@@ -201,7 +201,8 @@ else {
           noLink: true,
           message: "Replace the existing EMC² connection?",
           detail: "OpenCode's config already has a different emc2 connection. Only that entry is replaced; the rest of the file is preserved and a backup is kept beside it.",
-        }) === 1;
+        });
+        return response === 1;
       },
       revalidate: () => !!window && !window.isDestroyed() && trustedWindowSender(event, window.webContents, rendererOrigin),
     });

@@ -42,7 +42,7 @@ export interface OpenCodeSetupOptions {
   env: Record<string, string | undefined>;
   home: string;
   /** Asked before replacing a different existing `mcp.emc2` entry. */
-  confirmReplace: () => boolean;
+  confirmReplace: () => boolean | Promise<boolean>;
   /** Rechecked after confirmation and before the first write. */
   revalidate: () => boolean;
 }
@@ -201,7 +201,7 @@ function writeFile(dir: string, target: string, content: string, replace: boolea
  * Save one grant's credential into the user's OpenCode config, or report why it
  * could not. Never throws, never logs and never returns a path or credential.
  */
-export function setupOpenCode(options: OpenCodeSetupOptions): OpenCodeSetupResult {
+export async function setupOpenCode(options: OpenCodeSetupOptions): Promise<OpenCodeSetupResult> {
   if (!isOpenCodeCredential(options.credential)) return "failed";
   try {
     const dir = openCodeConfigDir(options.env, options.home);
@@ -217,7 +217,7 @@ export function setupOpenCode(options: OpenCodeSetupOptions): OpenCodeSetupResul
     const rootBefore = identityOf(root);
     const dirBefore = identityOf(dir);
     const fileBefore = identityOf(target);
-    if (inspection.kind === "edit" && inspection.replace && !options.confirmReplace()) return "cancelled";
+    if (inspection.kind === "edit" && inspection.replace && !(await options.confirmReplace())) return "cancelled";
     if (!options.revalidate()) return "failed";
     assertSafeRoot(root);
     assertSafeDirectory(dir);

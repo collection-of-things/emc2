@@ -63,6 +63,7 @@ await build({
         const audit = value => appendFileSync(config.audit, JSON.stringify({helper:false, value}) + '\\n');
         export async function startMailSidecar(_path, _origin, _token, _env, _events, online) {
           if (config.verifySidecarOnlineCheck) audit('sidecar:online:' + (online ? online() : 'missing'));
+          if (config.opencodeReplace) globalThis.testSidecarOnline = online;
           return {
             closed: new Promise(resolve => setImmediate(resolve)),
             isAlive: () => true,
@@ -188,6 +189,18 @@ await build({
         export const powerMonitor = { on(event, callback) { if (config.scheduledPower) callback(); } };
         export const dialog = {
           showErrorBox(_title, message) { console.error('dialog:' + message); },
+          async showMessageBox(window, options) {
+            if (!config.opencodeReplace || window !== lastWindow || options.message !== 'Replace the existing EMC² connection?')
+              throw Error('Unexpected asynchronous prompt');
+            if (!globalThis.testSidecarOnline()) throw Error('Sidecar did not start online');
+            await new Promise(resolve => setImmediate(resolve));
+            config.offline = true;
+            if (globalThis.testSidecarOnline()) throw Error('Sidecar did not see offline state during prompt');
+            if (readFileSync(path.join(config.opencodeDir, 'opencode.json'), 'utf8').includes('127.0.0.1'))
+              throw Error('OpenCode config changed before confirmation');
+            console.log('opencode:offline-during-prompt');
+            return { response: 1 };
+          },
           showMessageBoxSync(options) { if (options.message === 'Pending mail has not been sent.') { audit('outbox:prompt'); return config.outboxQuitCase === 'accept' ? 1 : 0; } prompts++; return config.chromeCase === 'accept' || config.quitShortcutCase === 'accept' || config.opencodeReplace === 'accept' ? 1 : 0; }
         }, ipcMain = { on(channel, handler) { ipcHandlers.set(channel, handler); }, handle(channel, handler) { ipcHandlers.set(channel, handler); } }, shell = {}, nativeTheme = { themeSource: "system" };
         export const nativeImage = {
@@ -345,13 +358,13 @@ await build({
               try { setup(event, input); } catch { rejected++; }
             }
             const file = path.join(config.opencodeDir, 'opencode.json');
-            if (rejected !== 8 || existsSync(file)) throw Error('Untrusted OpenCode setup accepted');
+            if (rejected !== 8 || existsSync(file) !== !!config.opencodeReplace) throw Error('Untrusted OpenCode setup accepted');
             lastWindow.url = 'http://127.0.0.1:32145/'; lastWindow.destroyed = false;
-            if (setup(trusted, valid) !== 'saved') throw Error('OpenCode setup did not save');
+            if (await setup(trusted, valid) !== 'saved') throw Error('OpenCode setup did not save');
             const entry = JSON.parse(readFileSync(file, 'utf8')).mcp?.emc2;
             if (entry?.url !== 'http://127.0.0.1:32145/mcp' || entry.headers?.Authorization !== 'Bearer ' + valid) throw Error('Unexpected OpenCode setup payload');
             const before = readFileSync(file, 'utf8');
-            if (setup(trusted, valid) !== 'saved' || readFileSync(file, 'utf8') !== before) throw Error('OpenCode setup was not idempotent');
+            if (await setup(trusted, valid) !== 'saved' || readFileSync(file, 'utf8') !== before) throw Error('OpenCode setup was not idempotent');
             console.log(JSON.stringify({ opencodeSetupGuard: true, rejected, saved: true }));
           }
           if (config.backgroundActivation && options) {
@@ -983,6 +996,21 @@ for (const platform of ["darwin", "win32", "linux"]) test(`OpenCode setup writes
   passed(result, 0);
   const receipt = JSON.parse(result.stdout.match(/\{"opencodeSetupGuard"[^\n]+/)?.[0] ?? "{}");
   assert.deepEqual(receipt, { opencodeSetupGuard: true, rejected: 8, saved: true });
+  preserved(saved.profile, saved);
+});
+
+test("OpenCode replacement confirmation keeps the sidecar online check responsive", () => {
+  const saved = fixture("Emc²");
+  const opencodeDir = path.join(saved.appData, "opencode-config", "opencode");
+  mkdirSync(opencodeDir, { recursive: true });
+  writeFileSync(path.join(opencodeDir, "opencode.json"), '{"mcp":{"emc2":{"type":"remote","url":"https://example.test/mcp"}}}');
+  const result = launch(saved.appData, {
+    opencodeSetupCase: true, opencodeReplace: "accept", opencodeDir, packaged: false,
+    env: { EMC2_MAIL_SERVICE: "rust", XDG_CONFIG_HOME: path.dirname(opencodeDir), OPENCODE_CONFIG: "", OPENCODE_CONFIG_CONTENT: "" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"startup":"passed".*"mailService":"rust"/);
+  assert.match(result.stdout, /opencode:offline-during-prompt/);
   preserved(saved.profile, saved);
 });
 
