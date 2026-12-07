@@ -65,6 +65,8 @@ if (mode === "seed" || mode === "change") {
         put("mailSummary", "c-stale", { version: 1, sourceDigest: "wrong", rulesDigest: "wrong", summary: { id: "c-stale", inboxTab: "promotions" } });
       });
     }
+  } else if (variant === "body") {
+    put("mail", "synthetic/☀", mail("synthetic/☀", "Local message", { body: "Synthetic body \ud83d" }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);

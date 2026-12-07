@@ -328,6 +328,68 @@ fn unavailable_or_wrong_keys_do_not_create_storage() {
 }
 
 #[test]
+fn local_body_and_csrf_match_node() {
+    let fixture = Fixture::new("body");
+    let headers = [
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let rust = Service::start(&mut fixture.command(RUST));
+    let node = Service::start(&mut fixture.node("serve"));
+    for service in [&node, &rust] {
+        let (status, response_headers, body) = service.request_path("GET", "/api/csrf", &headers);
+        assert_eq!(status, 200);
+        assert!(response_headers.contains("cache-control: no-store"));
+        let bootstrap = service.request("GET", &headers).2;
+        let bootstrap: Value = serde_json::from_str(&bootstrap).unwrap();
+        let csrf: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(csrf, serde_json::json!({ "csrf": bootstrap["csrf"] }));
+    }
+    let state: Value =
+        serde_json::from_str(&node.request_path("GET", "/api/state", &headers).2).unwrap();
+    let version = state["messages"][0]["contentVersion"].as_str().unwrap();
+    let body_path = "/api/messages/synthetic%2F%E2%98%80/body";
+    for (path, status) in [
+        (
+            format!("{body_path}?accountId=imap&contentVersion={version}"),
+            200,
+        ),
+        (
+            format!("{body_path}?accountId=other&contentVersion={version}"),
+            404,
+        ),
+        (
+            format!("{body_path}?accountId=imap&contentVersion=stale"),
+            409,
+        ),
+        (
+            format!("/api/messages/missing/body?accountId=imap&contentVersion={version}"),
+            404,
+        ),
+        (
+            format!("{body_path}?accountId=imap&accountId=other&contentVersion={version}"),
+            400,
+        ),
+        (format!("{body_path}?accountId=&contentVersion="), 400),
+        (body_path.to_owned(), 400),
+    ] {
+        let (node_status, _, expected) = node.request_path("GET", &path, &headers);
+        let (rust_status, response_headers, actual) = rust.request_path("GET", &path, &headers);
+        assert_eq!(node_status, status, "{expected}");
+        assert_eq!(rust_status, status, "{actual}");
+        assert_eq!(actual, expected);
+        assert!(response_headers.contains("cache-control: no-store"));
+        if status == 200 {
+            assert!(actual.contains(r"Synthetic body \ud83d"));
+            assert_eq!(
+                rust.request_path("GET", &path, &[("Host", "localhost")]).0,
+                403
+            );
+        }
+    }
+}
+
+#[test]
 fn state_matches_node_and_refreshes_after_external_commits() {
     let fixture = Fixture::new("state");
     let db = fixture.profile.join("mail.sqlite");

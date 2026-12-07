@@ -2593,6 +2593,11 @@ not open protected OS keys itself, create a profile or key, migrate plaintext
 configuration, or sync mail. SQLite opens read-only;
 SQLite may still use WAL shared-memory sidecars.
 
+The service also provides `GET /api/csrf` and
+`GET /api/messages/:id/body?accountId=…&contentVersion=…`. The body endpoint
+uses the version in `/api/state` and reads only the matching local encrypted
+record. See [ADR 0216](adr/0216-rust-local-mail-content.md).
+
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
 [bounded runner](../CONTRIBUTING.md#bounded-local-verification):

@@ -1,8 +1,55 @@
 use laravel::container::Inject;
 use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
+use laravel::prelude::Params;
 use serde_json::{Value, json};
 
-use crate::{app::Settings, store::Store, wire_json};
+use crate::{
+    app::Settings,
+    store::{MailBody, Store},
+    wire_json,
+};
+
+pub async fn csrf(settings: Inject<Settings>) -> Json<Value> {
+    Json(json!({"csrf": settings.csrf}))
+}
+
+pub async fn mail_body(
+    store: Inject<Store>,
+    Params(id): Params<String>,
+    request: Request,
+) -> Response {
+    let pairs: Vec<_> =
+        url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes()).collect();
+    let parse = |key: &str| {
+        let mut values = pairs.iter().filter(|(name, _)| name == key);
+        match (values.next(), values.next()) {
+            (None, _) => Err("Invalid input: expected string, received undefined"),
+            (_, Some(_)) => Err("Invalid input: expected string, received array"),
+            (Some((_, value)), None) if value.is_empty() => {
+                Err("Too small: expected string to have >=1 characters")
+            }
+            (Some((_, value)), None) => Ok(value.to_string()),
+        }
+    };
+    let (account, version) = match (parse("accountId"), parse("contentVersion")) {
+        (Ok(account), Ok(version)) => (account, version),
+        (Err(first), Err(second)) => {
+            return error(StatusCode::BAD_REQUEST, &format!("{first}; {second}"));
+        }
+        (Err(message), _) | (_, Err(message)) => return error(StatusCode::BAD_REQUEST, message),
+    };
+    match tokio::task::spawn_blocking(move || store.mail_body(&id, &account, &version)).await {
+        Ok(Ok(MailBody::Found { mail, version })) => json_body(wire_json::encode(
+            &json!({"mail": mail, "contentVersion": version}),
+        )),
+        Ok(Ok(MailBody::Missing)) => error(StatusCode::NOT_FOUND, "Message not found."),
+        Ok(Ok(MailBody::Changed)) => error(
+            StatusCode::CONFLICT,
+            "Email changed. Reload before opening its content.",
+        ),
+        _ => unreadable_store(),
+    }
+}
 
 pub async fn bootstrap(settings: Inject<Settings>, store: Inject<Store>) -> Response {
     match tokio::task::spawn_blocking(move || settings.bootstrap(store.bootstrap()?)).await {

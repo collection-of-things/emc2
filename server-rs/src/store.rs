@@ -36,6 +36,12 @@ pub struct MailState {
     pub messages: Option<Arc<str>>,
 }
 
+pub enum MailBody {
+    Found { mail: Value, version: String },
+    Missing,
+    Changed,
+}
+
 pub struct Bootstrap {
     pub accounts: Vec<Value>,
     pub labels: Vec<Value>,
@@ -118,6 +124,31 @@ impl Store {
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
         Ok(self.read(None, None)?.status)
+    }
+
+    pub fn mail_body(&self, id: &str, account: &str, version: &str) -> Result<MailBody> {
+        let reader = self.reader()?;
+        let raw = reader
+            .db
+            .prepare_cached("SELECT value FROM records WHERE kind = 'mail' AND id = ?")?
+            .query_row([id], |row| row.get::<_, String>(0))
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(MailBody::Missing);
+        };
+        let plaintext = authenticate(&self.cipher, &raw)?;
+        let mail = wire_json::decode(&plaintext)?;
+        if mail["accountId"] != wire_json::literal(account) {
+            return Ok(MailBody::Missing);
+        }
+        let current = digest(&plaintext);
+        if current != version {
+            return Ok(MailBody::Changed);
+        }
+        Ok(MailBody::Found {
+            mail,
+            version: current,
+        })
     }
 
     pub fn mail_state(&self, cursor: Option<&str>) -> Result<MailState> {
