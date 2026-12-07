@@ -403,12 +403,17 @@ impl Store {
             body.push_str(&format!("Cc: {cc}\n"));
         }
         body.push('\n');
-        body.push_str(
-            mail["body"]
-                .as_str()
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| text("preview")),
-        );
+        if let Some(plain) = mail["body"].as_str().filter(|text| !text.is_empty()) {
+            body.push_str(plain);
+        } else {
+            let formatted =
+                crate::native_reader::formatted_text(mail["html"].as_str().unwrap_or_default());
+            body.push_str(if formatted.is_empty() {
+                text("preview")
+            } else {
+                &formatted
+            });
+        }
         if !omitted.is_empty() {
             body.push_str("\n\nAttachments not included:\n");
             body.push_str(&omitted.join("\n"));
