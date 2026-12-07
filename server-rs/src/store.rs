@@ -9,6 +9,8 @@ use std::{env, fs, path::Path, sync::Mutex};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::wire_json;
+
 pub struct Store {
     cipher: Aes256Gcm,
     state: Mutex<Reader>,
@@ -73,7 +75,7 @@ impl Store {
             })
             .optional()?;
         if let Some(first) = first {
-            decrypt(&cipher, &first).map_err(|_| {
+            authenticate(&cipher, &first).map_err(|_| {
                 anyhow!("The existing mail store key could not authenticate the database")
             })?;
         }
@@ -170,6 +172,10 @@ fn get(cipher: &Aes256Gcm, db: &Connection, kind: &str, id: &str) -> Result<Opti
 }
 
 fn decrypt(cipher: &Aes256Gcm, raw: &str) -> Result<Value> {
+    Ok(wire_json::decode(&authenticate(cipher, raw)?)?)
+}
+
+fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
     let bytes = STANDARD.decode(raw)?;
     ensure!(bytes.len() >= 28, "Invalid encrypted mail record");
     let mut plaintext = Zeroizing::new(bytes[28..].to_vec());
@@ -181,5 +187,5 @@ fn decrypt(cipher: &Aes256Gcm, raw: &str) -> Result<Value> {
             Tag::from_slice(&bytes[12..28]),
         )
         .map_err(|_| anyhow!("Invalid encrypted mail record"))?;
-    Ok(serde_json::from_slice(&plaintext)?)
+    Ok(plaintext)
 }

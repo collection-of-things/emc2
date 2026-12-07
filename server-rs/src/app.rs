@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::env;
 use url::Url;
 
-use crate::{http::middleware::desktop_session, routes, store::Store};
+use crate::{http::middleware::desktop_session, routes, store::Store, wire_json};
 
 pub struct Settings {
     pub desktop_token: String,
@@ -45,7 +45,9 @@ impl Settings {
             desktop_token,
             origins,
             csrf: hex::encode(csrf),
-            google_client_id: env::var("GOOGLE_CLIENT_ID").ok(),
+            google_client_id: env::var("GOOGLE_CLIENT_ID")
+                .ok()
+                .map(|id| wire_json::literal(&id)),
             google_client_secret: env::var("GOOGLE_CLIENT_SECRET").ok(),
             jev_api_key: env::var("TYPESAFE_API_KEY").ok(),
             jev_provider: env::var("TYPESAFE_PROVIDER").ok(),

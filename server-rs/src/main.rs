@@ -2,6 +2,7 @@ mod app;
 mod http;
 mod routes;
 mod store;
+mod wire_json;
 
 use anyhow::{Context, Result};
 

@@ -151,11 +151,12 @@ impl Drop for Service {
 }
 
 fn stable_bytes(body: &str) -> String {
-    let payload: Value = serde_json::from_str(body).unwrap();
-    let csrf = payload["csrf"].as_str().unwrap();
+    let payload: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_str(body).unwrap();
+    let csrf: &str = serde_json::from_str(payload["csrf"].get()).unwrap();
     assert_eq!(csrf.len(), 64);
     assert!(csrf.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    let draft_token = payload["draftToken"].as_str().unwrap();
+    let draft_token: &str = serde_json::from_str(payload["draftToken"].get()).unwrap();
     assert!(uuid::Uuid::parse_str(draft_token).is_ok());
     body.replacen(csrf, "<csrf>", 1)
         .replacen(draft_token, "<draftToken>", 1)
@@ -163,7 +164,7 @@ fn stable_bytes(body: &str) -> String {
 
 #[test]
 fn bootstrap_matches_node_bytes_with_independent_process_tokens() {
-    for variant in ["empty", "full"] {
+    for variant in ["empty", "full", "split-surrogate"] {
         let fixture = Fixture::new(variant);
         let db = fixture.profile.join("mail.sqlite");
         let bytes = std::fs::read(&db).unwrap();

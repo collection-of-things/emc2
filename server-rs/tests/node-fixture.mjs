@@ -14,7 +14,12 @@ async function run() {
 if (mode === "seed") {
   mkdirSync(profile, { mode: 0o700 });
   const { closeStore, put, transaction } = await import("../../server/store.ts");
-  if (process.argv[4] !== "empty") {
+  if (process.argv[4] === "split-surrogate") {
+    const preview = ("a".repeat(219) + "😀").slice(0, 220);
+    assert.equal(preview.charCodeAt(219), 0xd83d);
+    put("mail", "split", { id: "split", preview });
+    put("label", "split", { id: "split", name: preview });
+  } else if (process.argv[4] !== "empty") {
     transaction(() => {
       put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: { password: "synthetic-only" } });
       put("account", "gmail", { id: "gmail", email: "gmail@example.test", provider: "gmail", credentials: { refreshToken: "synthetic-only" } });
