@@ -209,8 +209,31 @@ async fn sync_one(
     let failed = crate::sorting::sort_fresh(store.clone(), settings, &account, fresh.clone())
         .await
         .is_err();
-    crate::agent_provider::on_new_mail(store, dispatch, &fresh).await;
+    automate_arrivals(store, dispatch, &account, fresh).await;
     Ok(failed)
+}
+
+async fn automate_arrivals(
+    store: Arc<Store>,
+    dispatch: &Dispatch,
+    account: &Value,
+    fresh: Vec<String>,
+) {
+    if fresh.is_empty() {
+        return;
+    }
+    let read = store.clone();
+    let account = account.clone();
+    let Ok(Ok(arrivals)) =
+        tokio::task::spawn_blocking(move || read.unread_arrivals(&account, &fresh)).await
+    else {
+        return;
+    };
+    let ids = arrivals
+        .iter()
+        .filter_map(|mail| mail["id"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>();
+    crate::agent_provider::on_new_mail(store, dispatch, &ids).await;
 }
 
 pub async fn sync(
@@ -316,10 +339,11 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                                             fresh.clone(),
                                         )
                                         .await;
-                                        crate::agent_provider::on_new_mail(
+                                        automate_arrivals(
                                             store.clone(),
                                             &dispatch,
-                                            &fresh,
+                                            &watched,
+                                            fresh,
                                         )
                                         .await;
                                         let store = store.clone();

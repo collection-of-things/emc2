@@ -150,6 +150,28 @@ impl Store {
         all(&self.cipher, &self.reader()?.db, "account")
     }
 
+    pub fn unread_arrivals(&self, account: &Value, fresh: &[String]) -> Result<Vec<Value>> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let id = crate::providers::string(&account["id"])?;
+        if !get(&self.cipher, &db, "account", &id)?
+            .is_some_and(|current| crate::providers::same_account(&current, account))
+        {
+            return Ok(Vec::new());
+        }
+        let mut result = Vec::new();
+        for id in fresh {
+            if let Some(mail) = get(&self.cipher, &db, "mail", id)?
+                && mail["accountId"] == account["id"]
+                && mail["unread"] == true
+                && mail["handled"].is_null()
+            {
+                result.push(mail);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn logo_directory(&self) -> &Path {
         self.path.parent().expect("store directory")
     }
@@ -3202,6 +3224,48 @@ mod tests {
         assert_eq!(saved["reason"], "Teach rule");
         assert_eq!(saved["unread"], true);
         assert!(store.decision_mail(&account, id).unwrap().is_none());
+        assert_eq!(
+            store.unread_arrivals(&account, &fresh).unwrap()[0]["id"],
+            id
+        );
+
+        use crate::agent_provider::Step;
+        for (kind, record) in [
+            ("agent", json!({"accountIds":["synthetic"]})),
+            ("agentProvider", json!({"revision":"synthetic"})),
+            (
+                "agentAutomation",
+                json!({"enabled":true,"instruction":"","scope":"important"}),
+            ),
+        ] {
+            store.put_record(&db, kind, "assistant", &record).unwrap();
+        }
+        assert!(matches!(
+            store
+                .automation_step("assistant", id, false, "2026-01-01")
+                .unwrap(),
+            Step::Prepare(..)
+        ));
+        let handled_id = "synthetic:handled";
+        store
+            .put_record(
+                &db,
+                "workspaceMailState",
+                handled_id,
+                &json!({"accountId":"synthetic","handled":{"by":"you","at":1700000000000_u64}}),
+            )
+            .unwrap();
+        let fresh = store.save_provider_batch(&account, vec![("handled".into(), true, Some(Incoming {
+            mail: json!({"id":handled_id,"accountId":"synthetic","remoteId":"handled","address":"sender@example.test","subject":"Synthetic"}),
+            attachments: vec![],
+        }))], &Default::default()).unwrap();
+        assert_eq!(fresh, [handled_id]);
+        let saved = get(&store.cipher, &db, "mail", handled_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved["reason"], "Teach rule");
+        assert_eq!(saved["handled"]["by"], "you");
+        assert!(store.unread_arrivals(&account, &fresh).unwrap().is_empty());
     }
 
     #[test]
