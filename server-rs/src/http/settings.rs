@@ -2,7 +2,12 @@ use laravel::container::Inject;
 use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::{http::handlers::error, store::Store, wire_json};
+use crate::{
+    http::handlers::error,
+    outbox::{Dispatch, PAUSED},
+    store::Store,
+    wire_json,
+};
 
 const AUTOPILOT_TABS: [&str; 5] = [
     "social",
@@ -22,7 +27,11 @@ pub async fn get_inbox_autopilot(store: Inject<Store>) -> Response {
     }
 }
 
-pub async fn put_inbox_autopilot(store: Inject<Store>, request: Request) -> Response {
+pub async fn put_inbox_autopilot(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    request: Request,
+) -> Response {
     let is_json = request.header("content-type").is_some_and(|mime| {
         mime.split(';')
             .next()
@@ -43,12 +52,15 @@ pub async fn put_inbox_autopilot(store: Inject<Store>, request: Request) -> Resp
         Err(message) => return error(StatusCode::BAD_REQUEST, &message),
     };
     match tokio::task::spawn_blocking(move || {
-        store.save_inbox_autopilot(&input)?;
-        Ok::<_, anyhow::Error>(input)
+        dispatch.while_running(|| {
+            store.save_inbox_autopilot(&input)?;
+            Ok::<_, anyhow::Error>(input)
+        })
     })
     .await
     {
-        Ok(Ok(input)) => Json(input).into_response(),
+        Ok(Some(Ok(input))) => Json(input).into_response(),
+        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, PAUSED),
         _ => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "The mail store could not be written.",

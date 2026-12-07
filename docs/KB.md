@@ -2590,8 +2590,8 @@ an ephemeral port). Supply an existing synthetic `MAIL_DATA_DIR` and a
 per-launch `MAIL_DESKTOP_TOKEN`. Pass the original base64 `MAIL_DATA_KEY` from
 the launcher, or use the original raw `key` only if `key.protected` is absent. It does
 not open protected OS keys itself, create a profile or key, migrate plaintext
-configuration, or sync mail. Unless the caller uses a supported settings
-mutation, the service does not change records. SQLite may use WAL
+configuration, or sync mail. At startup it holds pending outbox entries for
+review and recovers interrupted submissions as unknown. SQLite may use WAL
 shared-memory sidecars while reading.
 
 The service also provides `GET /api/csrf` and
@@ -2609,6 +2609,13 @@ The Rust draft list and detail routes are read-only. Get the list at
 `/api/accounts/:accountId/drafts` and a full draft at
 `/api/accounts/:accountId/drafts/:id`. See
 [ADR 0218](adr/0218-rust-local-draft-reads.md).
+
+The opt-in service also saves and deletes drafts with revision checks, applies
+local pin, handle and snooze actions with undo, and persists the encrypted outbox.
+`POST /api/lifecycle/drain` pauses writes, holds pending mail and waits for
+active mail work; resuming does not restart held countdowns. Provider delivery
+and remote mail actions still require the provider layers. See
+[ADR 0219](adr/0219-rust-local-mutations-and-outbox.md).
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the

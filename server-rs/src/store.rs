@@ -10,14 +10,16 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{drafts, mail_summary, wire_json};
+use crate::{drafts, mail_actions, mail_summary, outbox, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
+    undo_cipher: Aes256Gcm,
     path: PathBuf,
     state: Mutex<Reader>,
     mailbox: Mutex<Connection>,
@@ -110,8 +112,11 @@ impl Store {
                 anyhow!("The existing mail store key could not authenticate the database")
             })?;
         }
+        let mut undo_key = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *undo_key).map_err(|_| anyhow!("Cannot generate a local undo key"))?;
         Ok(Self {
             cipher,
+            undo_cipher: Aes256Gcm::new_from_slice(&*undo_key).expect("fixed key size"),
             mailbox: Mutex::new(open()?),
             path,
             state: Mutex::new(Reader {
@@ -169,12 +174,715 @@ impl Store {
         )?))
     }
 
+    pub fn delete_draft(
+        &self,
+        account: &str,
+        id: &str,
+        revision: u64,
+        confirm_unknown: bool,
+    ) -> Result<drafts::Delete> {
+        use drafts::Delete;
+
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if self.draft_is_locked(&db, id)? {
+            return Ok(Delete::Locked);
+        }
+        if !drafts::account_id(account) {
+            return Ok(Delete::InvalidId);
+        }
+        if get(&self.cipher, &db, "account", account)?.is_none() {
+            return Ok(Delete::AccountMissing);
+        }
+        if !drafts::draft_id(id) {
+            return Ok(Delete::InvalidId);
+        }
+        let Some(draft) = get(&self.cipher, &db, "draft", id)?
+            .filter(|draft| draft["accountId"] == wire_json::literal(account))
+        else {
+            return Ok(Delete::Missing);
+        };
+        if drafts::revision(&draft["revision"]) != Some(revision) {
+            return Ok(Delete::Stale);
+        }
+        if draft["sendUnknown"] == true && !confirm_unknown {
+            return Ok(Delete::ConfirmUnknown);
+        }
+        db.execute("DELETE FROM records WHERE kind = 'draft' AND id = ?", [id])?;
+        db.commit()?;
+        Ok(Delete::Deleted)
+    }
+
+    pub fn write_draft(
+        &self,
+        account: &str,
+        id: Option<&str>,
+        revision: u64,
+        mut content: serde_json::Map<String, Value>,
+    ) -> Result<drafts::Write> {
+        use drafts::Write;
+
+        if id.is_none() && content.contains_key("invitation") {
+            return Ok(Write::CalendarPrepare);
+        }
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(id) = id
+            && self.draft_is_locked(&db, id)?
+        {
+            return Ok(Write::Locked);
+        }
+        if !drafts::account_id(account) {
+            return Ok(Write::InvalidId);
+        }
+        if get(&self.cipher, &db, "account", account)?.is_none() {
+            return Ok(Write::AccountMissing);
+        }
+        let account = wire_json::literal(account);
+        let current = if let Some(id) = id {
+            if !drafts::draft_id(id) {
+                return Ok(Write::InvalidId);
+            }
+            let Some(draft) =
+                get(&self.cipher, &db, "draft", id)?.filter(|draft| draft["accountId"] == account)
+            else {
+                return Ok(Write::Missing);
+            };
+            Some(drafts::normalize_to(draft))
+        } else {
+            None
+        };
+        if let Some(attachments) = content.get("attachments").and_then(Value::as_array) {
+            for file in attachments {
+                let Some(id) = file["id"].as_str() else {
+                    continue;
+                };
+                let Some(saved) = get(&self.cipher, &db, "upload", id)? else {
+                    return Ok(Write::AttachmentChanged);
+                };
+                if saved["complete"] != true
+                    || saved["accountId"] != account
+                    || saved["size"].as_f64() != file["size"].as_f64()
+                    || saved["filename"] != file["filename"]
+                    || saved["contentType"] != file["contentType"]
+                {
+                    return Ok(Write::AttachmentChanged);
+                }
+            }
+        }
+        let mut unknown = content.get("sendUnknown").and_then(Value::as_bool) == Some(true);
+        let id = if let Some(current) = current.as_ref() {
+            if drafts::revision(&current["revision"]) != Some(revision) {
+                return Ok(Write::Stale);
+            }
+            if current.get("invitation") != content.get("invitation") {
+                return Ok(Write::CalendarChanged);
+            }
+            if current.get("invitation").is_some()
+                && ["to", "cc", "bcc"]
+                    .into_iter()
+                    .any(|field| current.get(field) != content.get(field))
+            {
+                return Ok(Write::CalendarRecipients);
+            }
+            if current["sendUnknown"] == true {
+                if content.get("sendUnknown").and_then(Value::as_bool) == Some(false) {
+                    return Ok(Write::UnknownCleared);
+                }
+                unknown = true;
+            }
+            if let Some(context) = current.get("calendarContext") {
+                content.insert("calendarContext".into(), context.clone());
+            }
+            id.expect("existing draft ID").to_owned()
+        } else {
+            if all(&self.cipher, &db, "draft")?
+                .iter()
+                .filter(|draft| draft["accountId"] == account)
+                .count()
+                >= drafts::MAX_DRAFTS_PER_ACCOUNT
+            {
+                return Ok(Write::Limit);
+            }
+            Uuid::new_v4().to_string()
+        };
+        let updated = now_millis()?;
+        content.insert("id".into(), id.clone().into());
+        content.insert("accountId".into(), account.into());
+        content.insert("revision".into(), (revision + 1).into());
+        content.insert("updatedAt".into(), updated.into());
+        content.insert("sendUnknown".into(), unknown.into());
+        let draft = Value::Object(content);
+        let ciphertext = encrypt(&self.cipher, &draft)?;
+        db.execute(
+            "INSERT OR REPLACE INTO records (kind, id, value) VALUES ('draft', ?, ?)",
+            params![id, ciphertext],
+        )?;
+        db.commit()?;
+        Ok(Write::Saved(draft))
+    }
+
+    fn draft_is_locked(&self, db: &Connection, id: &str) -> Result<bool> {
+        let id = wire_json::literal(id);
+        Ok(all(&self.cipher, db, "outbox")?
+            .iter()
+            .any(|entry| entry["sourceDraftId"] == id))
+    }
+
+    fn open_writer(&self) -> Result<Connection> {
+        let writer = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        writer.pragma_update(None, "synchronous", "FULL")?;
+        Ok(writer)
+    }
+
+    pub fn prepare_remote_action(
+        &self,
+        id: &str,
+        action: &str,
+    ) -> Result<mail_actions::RemoteWork> {
+        use mail_actions::{Outcome, RemoteWork};
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let Some(mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(RemoteWork::Already(Outcome::Missing));
+        };
+        if (action == "read" && mail["unread"] != true)
+            || (action == "unread" && mail["unread"] == true)
+            || (action == "inbox" && mail["archived"] != true)
+        {
+            return Ok(RemoteWork::Already(Outcome::Saved(None)));
+        }
+        let account = mail["accountId"].as_str().context("Invalid account ID")?;
+        let account = String::from_utf16(&wire_json::units(account).collect::<Vec<_>>())?;
+        let Some(account) = get(&self.cipher, &db, "account", &account)? else {
+            return Ok(RemoteWork::Already(Outcome::Invalid("Account not found.")));
+        };
+        db.commit()?;
+        Ok(RemoteWork::Update { account, mail })
+    }
+
+    pub fn save_remote_action(
+        &self,
+        id: &str,
+        action: &str,
+        original: &Value,
+        identity: mail_actions::RemoteIdentity,
+    ) -> Result<mail_actions::Outcome> {
+        use mail_actions::Outcome;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(Outcome::Missing);
+        };
+        if ["accountId", "remoteId", "messageId", "mailbox"]
+            .into_iter()
+            .any(|field| original.get(field) != mail.get(field))
+        {
+            return Ok(Outcome::RemoteChanged);
+        }
+        if action == "trash" {
+            remove_record(&db, "mail", id)?;
+        } else {
+            let fields = mail.as_object_mut().context("Invalid mail record")?;
+            let (incoming, label) = match action {
+                "read" => {
+                    fields.insert("unread".into(), false.into());
+                    (false, "UNREAD")
+                }
+                "unread" => {
+                    fields.insert("unread".into(), true.into());
+                    (true, "UNREAD")
+                }
+                "archive" => {
+                    fields.insert("archived".into(), true.into());
+                    (false, "INBOX")
+                }
+                "inbox" => {
+                    fields.insert("archived".into(), false.into());
+                    fields.shift_remove("mailbox");
+                    (true, "INBOX")
+                }
+                _ => return Ok(Outcome::Invalid("Invalid mail action.")),
+            };
+            if incoming {
+                let ids = fields
+                    .entry("labelIds")
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .context("Invalid labels")?;
+                if !ids.iter().any(|id| id == label) {
+                    ids.push(label.into());
+                }
+            } else if let Some(ids) = fields.get_mut("labelIds").and_then(Value::as_array_mut) {
+                ids.retain(|id| id != label);
+            }
+            if let Some(mailbox) = identity.mailbox {
+                fields.insert("mailbox".into(), mailbox);
+            }
+            if let Some(remote_id) = identity.remote_id {
+                fields.insert("remoteId".into(), remote_id);
+            }
+            self.put_record(&db, "mail", id, &mail)?;
+        }
+        db.commit()?;
+        Ok(Outcome::Saved(None))
+    }
+
+    pub fn apply_mail_action(
+        &self,
+        id: &str,
+        action: mail_actions::Action,
+    ) -> Result<mail_actions::Outcome> {
+        use mail_actions::{Action, Outcome};
+
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(Outcome::Missing);
+        };
+        let (field, value) = match action {
+            Action::Pin(pinned) => ("pinned", pinned.then_some(true.into())),
+            Action::Snooze(at) => {
+                if let Some(at) = at {
+                    let now = now_millis()?;
+                    if at < now || at > now + 366 * 86_400_000 {
+                        return Ok(Outcome::Invalid(
+                            "Choose a snooze time within the next year.",
+                        ));
+                    }
+                }
+                (
+                    "snoozedUntil",
+                    Some(at.map(Value::from).unwrap_or(Value::Null)),
+                )
+            }
+            Action::Handle(reason) => {
+                if mail["direction"] == "sent" {
+                    return Ok(Outcome::Invalid("Sent mail cannot be marked handled."));
+                }
+                if mail["archived"] == true {
+                    return Ok(Outcome::Invalid(
+                        "Archived mail cannot be marked handled. Move it to Inbox first.",
+                    ));
+                }
+                let mut handled = json!({"by":"you"});
+                if let Some(reason) = reason {
+                    handled["reason"] = reason.into();
+                }
+                handled["at"] = now_millis()?.into();
+                ("handled", Some(handled))
+            }
+            Action::Unhandle => ("handled", None),
+            Action::Remote(_) => unreachable!(),
+        };
+        let fields = mail.as_object_mut().context("Invalid mail record")?;
+        if field != "handled" || value.is_none() {
+            if fields.get(field) == value.as_ref() {
+                return Ok(Outcome::Saved(None));
+            }
+        }
+        let mut receipt = json!({"field":field});
+        if let Some(old) = fields.get(field) {
+            receipt["old"] = old.clone();
+        }
+        if let Some(value) = value {
+            fields.insert(field.to_owned(), value);
+        } else {
+            fields.shift_remove(field);
+        }
+        let version = digest(wire_json::encode(&mail).as_bytes());
+        receipt["version"] = version.into();
+        receipt["id"] = wire_json::literal(id).into();
+        receipt["accountId"] = mail["accountId"].clone();
+        let token = encrypt(&self.undo_cipher, &receipt)?;
+        self.put_record(&db, "mail", id, &mail)?;
+        db.commit()?;
+        Ok(Outcome::Saved(Some(
+            json!({"id":wire_json::literal(id),"accountId":mail["accountId"],"token":token}),
+        )))
+    }
+
+    pub fn undo_mail_action(
+        &self,
+        id: &str,
+        account: &str,
+        token: &str,
+    ) -> Result<mail_actions::Outcome> {
+        use mail_actions::Outcome;
+        let Ok(receipt) = decrypt(&self.undo_cipher, token) else {
+            return Ok(Outcome::Conflict);
+        };
+        if receipt["id"] != wire_json::literal(id) || receipt["accountId"] != account {
+            return Ok(Outcome::Conflict);
+        }
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let raw = db
+            .query_row(
+                "SELECT value FROM records WHERE kind = 'mail' AND id = ?",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(raw) = raw else {
+            return Ok(Outcome::Conflict);
+        };
+        let plaintext = authenticate(&self.cipher, &raw)?;
+        if receipt["version"] != digest(&plaintext) {
+            return Ok(Outcome::Conflict);
+        }
+        let mut mail = wire_json::decode(&plaintext)?;
+        if mail["accountId"] != account {
+            return Ok(Outcome::Conflict);
+        }
+        let field = receipt["field"].as_str().context("Invalid undo field")?;
+        let fields = mail.as_object_mut().context("Invalid mail record")?;
+        if let Some(old) = receipt.get("old") {
+            fields.insert(field.to_owned(), old.clone());
+        } else {
+            fields.shift_remove(field);
+        }
+        self.put_record(&db, "mail", id, &mail)?;
+        db.commit()?;
+        Ok(Outcome::Saved(None))
+    }
+
+    pub fn outbox_status(&self) -> Result<Value> {
+        let reader = self.reader()?;
+        let mut records = all(&self.cipher, &reader.db, "outbox")?;
+        records.sort_by(|a, b| {
+            a["createdAt"]
+                .as_u64()
+                .cmp(&b["createdAt"].as_u64())
+                .then_with(|| {
+                    mail_summary::COLLATION.compare(
+                        a["id"].as_str().unwrap_or_default(),
+                        b["id"].as_str().unwrap_or_default(),
+                    )
+                })
+        });
+        Ok(Value::Array(
+            records.into_iter().map(outbox::status).collect(),
+        ))
+    }
+
+    pub fn mutate_outbox(&self, mutation: outbox::Mutation) -> Result<outbox::Outcome> {
+        use outbox::Mutation;
+
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_millis()?;
+        let result = match mutation {
+            Mutation::Enqueue {
+                payload,
+                source_id,
+                revision,
+                at,
+            } => {
+                let account = &payload["accountId"];
+                let account_id = String::from_utf16(
+                    &wire_json::units(account.as_str().context("Invalid account ID")?)
+                        .collect::<Vec<_>>(),
+                )?;
+                if get(&self.cipher, &db, "account", &account_id)?.is_none() {
+                    return Ok(Err("Account not found."));
+                }
+                let records = all(&self.cipher, &db, "outbox")?;
+                if let Some(existing) = records.iter().find(|entry| {
+                    entry["sourceDraftId"] == source_id
+                        && drafts::revision(&entry["sourceRevision"]) == Some(revision)
+                }) {
+                    if existing["payload"] != payload
+                        || drafts::revision(&existing["scheduledFor"]) != at
+                    {
+                        return Ok(Err(
+                            "This draft revision already has a different send attempt.",
+                        ));
+                    }
+                    return Ok(Ok(outbox::queued(existing.clone())));
+                }
+                if records
+                    .iter()
+                    .filter(|entry| entry["accountId"] == *account)
+                    .count()
+                    >= 100
+                {
+                    return Ok(Err(
+                        "Outbox limit reached. Review and dismiss old entries before sending.",
+                    ));
+                }
+                let Some(draft) = get(&self.cipher, &db, "draft", &source_id)?
+                    .filter(|draft| draft["accountId"] == *account)
+                else {
+                    return Ok(Err("Draft not found."));
+                };
+                let draft = drafts::normalize_to(draft);
+                if drafts::revision(&draft["revision"]) != Some(revision) {
+                    return Ok(Err(
+                        "Draft changed. Recover the saved draft before sending.",
+                    ));
+                }
+                let mut expected = draft.clone();
+                if expected.get("invitation").is_some() {
+                    expected["calendarDraft"] = json!({"id":source_id,"revision":revision});
+                }
+                if outbox::send_payload(&expected).as_ref() != Some(&payload) {
+                    return Ok(Err("Send must match the saved draft."));
+                }
+                if records
+                    .iter()
+                    .any(|entry| entry["sourceDraftId"] == source_id)
+                {
+                    return Ok(Err("Review this draft's existing outbox entry first."));
+                }
+                if at.is_some_and(|at| !outbox::future(at, now)) {
+                    return Ok(Err("Choose a future time within one year."));
+                }
+                let delay = get(&self.cipher, &db, "compose", "preferences")?
+                    .and_then(|preferences| preferences["undoSendSeconds"].as_u64())
+                    .unwrap_or(10);
+                let id = Uuid::new_v4().to_string();
+                let mut record = json!({"id":id,"accountId":account,"sourceDraftId":source_id,"sourceRevision":revision,
+                    "payload":payload,"draft":draft,"state":"pending","review":false,"createdAt":now,"updatedAt":now,
+                    "dueAt":at.unwrap_or_else(|| now.saturating_add(delay.saturating_mul(1000)))});
+                if let Some(at) = at {
+                    record["scheduledFor"] = at.into();
+                }
+                self.put_record(&db, "outbox", &id, &record)?;
+                outbox::queued(record)
+            }
+            Mutation::Reschedule(id, at) => {
+                if !outbox::future(at, now) {
+                    return Ok(Err("Choose a future time within one year."));
+                }
+                let Some(mut record) = get(&self.cipher, &db, "outbox", &id)? else {
+                    return Ok(Err("Outbox entry not found. Refresh before continuing."));
+                };
+                if record["state"] != "pending" {
+                    return Ok(Err(
+                        "Only pending mail can be rescheduled. Check uncertain outcomes with your provider.",
+                    ));
+                }
+                if record.get("scheduledFor").is_none() {
+                    return Ok(Err("Only scheduled mail can be rescheduled."));
+                }
+                record["scheduledFor"] = at.into();
+                record["dueAt"] = at.into();
+                record["updatedAt"] = now.into();
+                record["review"] = false.into();
+                self.put_record(&db, "outbox", &id, &record)?;
+                json!({"ok":true})
+            }
+            Mutation::Edit(id) => {
+                let Some(record) = get(&self.cipher, &db, "outbox", &id)? else {
+                    return Ok(Err("Outbox entry not found. Refresh before continuing."));
+                };
+                if matches!(record["state"].as_str(), Some("submitting" | "sent")) {
+                    return Ok(Err("This send cannot be undone."));
+                }
+                let source_id = record["sourceDraftId"]
+                    .as_str()
+                    .context("Invalid source draft ID")?;
+                let revision = drafts::revision(&record["sourceRevision"])
+                    .context("Invalid source draft revision")?;
+                if get(&self.cipher, &db, "draft", source_id)?
+                    .and_then(|draft| drafts::revision(&draft["revision"]))
+                    != Some(revision)
+                {
+                    return Ok(Err("Source draft changed. Recover it separately."));
+                }
+                let mut draft = record["draft"].clone();
+                ensure!(draft.is_object(), "Invalid outbox draft");
+                draft["revision"] = (revision + 1).into();
+                draft["updatedAt"] = now.into();
+                if record["state"] == "unknown" {
+                    draft["sendUnknown"] = true.into();
+                }
+                self.put_record(&db, "draft", source_id, &draft)?;
+                remove_record(&db, "outbox", &id)?;
+                draft
+            }
+            Mutation::Discard(id, confirm) => {
+                let Some(record) = get(&self.cipher, &db, "outbox", &id)? else {
+                    return Ok(Err("Outbox entry not found. Refresh before continuing."));
+                };
+                if record["state"] == "submitting" {
+                    return Ok(Err("Wait for the current send to finish."));
+                }
+                if record["state"] == "unknown" && !confirm {
+                    return Ok(Err(
+                        "Confirm discarding mail that may already have been sent.",
+                    ));
+                }
+                if record["state"] != "sent" {
+                    self.remove_source_draft(&db, &record)?;
+                }
+                remove_record(&db, "outbox", &id)?;
+                json!({"ok":true})
+            }
+        };
+        db.commit()?;
+        Ok(Ok(result))
+    }
+
+    pub fn due_outbox(&self, now: u64) -> Result<Vec<String>> {
+        let reader = self.reader()?;
+        Ok(all(&self.cipher, &reader.db, "outbox")?
+            .into_iter()
+            .filter_map(|entry| {
+                (entry["state"] == "pending"
+                    && entry["review"] == false
+                    && entry["dueAt"].as_u64().is_some_and(|at| at <= now))
+                .then(|| entry["id"].as_str().map(str::to_owned))
+                .flatten()
+            })
+            .collect())
+    }
+
+    pub fn begin_submission(&self, id: &str, scheduled: Option<bool>) -> Result<outbox::Outcome> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut entry) = get(&self.cipher, &db, "outbox", id)? else {
+            return Ok(Err("Outbox entry not found. Refresh before continuing."));
+        };
+        if entry["state"] != "pending" {
+            return Ok(Err(
+                "Only pending mail can be sent. Check your provider for unknown outcomes.",
+            ));
+        }
+        let now = now_millis()?;
+        if let Some(online) = scheduled {
+            if entry["review"] != false || entry["dueAt"].as_u64().is_none_or(|at| at > now) {
+                return Ok(Err("The outbox entry is not due for automatic submission."));
+            }
+            if !online && entry.get("scheduledFor").is_some() {
+                entry["review"] = true.into();
+                entry["updatedAt"] = now.into();
+                self.put_record(&db, "outbox", id, &entry)?;
+                db.commit()?;
+                return Ok(Err("Scheduled mail is held for review while offline."));
+            }
+        }
+        let payload = entry["payload"].clone();
+        ensure!(
+            outbox::send_payload(&payload).as_ref() == Some(&payload),
+            "Invalid durable send payload"
+        );
+        let draft_id = entry["sourceDraftId"]
+            .as_str()
+            .context("Invalid source draft ID")?
+            .to_owned();
+        let revision =
+            drafts::revision(&entry["sourceRevision"]).context("Invalid source draft revision")?;
+        entry["state"] = "submitting".into();
+        entry["updatedAt"] = now.into();
+        self.put_record(&db, "outbox", id, &entry)?;
+        if let Some(mut draft) = get(&self.cipher, &db, "draft", &draft_id)?.filter(|draft| {
+            drafts::revision(&draft["revision"]) == Some(revision)
+                && draft["accountId"] == entry["accountId"]
+        }) {
+            draft["sendUnknown"] = true.into();
+            self.put_record(&db, "draft", &draft_id, &draft)?;
+        }
+        db.commit()?;
+        Ok(Ok(payload))
+    }
+
+    pub fn finish_submission(&self, id: &str, delivery: outbox::Delivery) -> Result<()> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut entry =
+            get(&self.cipher, &db, "outbox", id)?.context("Missing submitting entry")?;
+        ensure!(
+            entry["state"] == "submitting",
+            "Outbox submission is not current"
+        );
+        let (state, warning) = match delivery {
+            outbox::Delivery::Sent(warning) => ("sent", warning),
+            outbox::Delivery::Rejected => ("failed", None),
+            outbox::Delivery::Unknown => ("unknown", None),
+        };
+        entry["state"] = state.into();
+        entry["updatedAt"] = now_millis()?.into();
+        entry["review"] = true.into();
+        if let Some(warning) = warning {
+            entry["warning"] = wire_json::literal(&warning).into();
+        } else {
+            entry
+                .as_object_mut()
+                .context("Invalid submitting entry")?
+                .shift_remove("warning");
+        }
+        if state == "sent" {
+            self.remove_source_draft(&db, &entry)?;
+        }
+        self.put_record(&db, "outbox", id, &entry)?;
+        db.commit()?;
+        Ok(())
+    }
+
+    pub fn hold_outbox(&self, recover: bool) -> Result<()> {
+        {
+            let reader = self.reader()?;
+            if !all(&self.cipher, &reader.db, "outbox")?
+                .iter()
+                .any(|entry| {
+                    entry["state"] == "pending" || (recover && entry["state"] == "submitting")
+                })
+            {
+                return Ok(());
+            }
+        }
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_millis()?;
+        for mut entry in all(&self.cipher, &db, "outbox")? {
+            match entry["state"].as_str() {
+                Some("pending") => {}
+                Some("submitting") if recover => entry["state"] = "unknown".into(),
+                _ => continue,
+            }
+            entry["review"] = true.into();
+            entry["updatedAt"] = now.into();
+            self.put_record(
+                &db,
+                "outbox",
+                entry["id"].as_str().context("Invalid outbox ID")?,
+                &entry,
+            )?;
+        }
+        db.commit()?;
+        Ok(())
+    }
+
+    fn put_record(&self, db: &Connection, kind: &str, id: &str, value: &Value) -> Result<()> {
+        let ciphertext = encrypt(&self.cipher, value)?;
+        db.execute(
+            "INSERT OR REPLACE INTO records (kind, id, value) VALUES (?, ?, ?)",
+            params![kind, id, ciphertext],
+        )?;
+        Ok(())
+    }
+
+    fn remove_source_draft(&self, db: &Connection, record: &Value) -> Result<()> {
+        let source_id = record["sourceDraftId"]
+            .as_str()
+            .context("Invalid source draft ID")?;
+        let revision =
+            drafts::revision(&record["sourceRevision"]).context("Invalid source draft revision")?;
+        if get(&self.cipher, db, "draft", source_id)?.is_some_and(|draft| {
+            drafts::revision(&draft["revision"]) == Some(revision)
+                && draft["accountId"] == record["accountId"]
+        }) {
+            remove_record(db, "draft", source_id)?;
+        }
+        Ok(())
+    }
+
     pub fn save_inbox_autopilot(&self, value: &Value) -> Result<()> {
         let ciphertext = encrypt(&self.cipher, value)?;
         let mut reader = self.reader()?;
-        let mut writer =
-            Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        writer.pragma_update(None, "synchronous", "FULL")?;
+        let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let reader_before = data_version(&reader.db)?;
         let writer_before = data_version(&db)?;
@@ -448,6 +1156,20 @@ fn data_version(db: &Connection) -> Result<i64> {
     Ok(db.query_row("PRAGMA data_version", [], |row| row.get(0))?)
 }
 
+pub fn now_millis() -> Result<u64> {
+    Ok(u64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+    )?)
+}
+
+fn remove_record(db: &Connection, kind: &str, id: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM records WHERE kind = ? AND id = ?",
+        params![kind, id],
+    )?;
+    Ok(())
+}
+
 fn all(cipher: &Aes256Gcm, db: &Connection, kind: &str) -> Result<Vec<Value>> {
     let mut statement = db.prepare_cached("SELECT value FROM records WHERE kind = ?")?;
     let mut rows = statement.query([kind])?;
@@ -540,6 +1262,75 @@ mod tests {
             ));
         }
         0
+    }
+
+    #[test]
+    fn outbox_claim_and_receipt_survive_restart_without_retrying() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                   PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let key = [7; 32];
+        let store = Store::open(profile.path(), &key).unwrap();
+        for (entry, draft) in [
+            ("warned", "a"),
+            ("interrupted", "b"),
+            ("rejected", "c"),
+            ("ambiguous", "d"),
+        ] {
+            let payload = json!({"accountId":"synthetic","to":["synthetic@example.test"],"subject":"Test","body":"Synthetic fixture"});
+            let record = json!({"id":entry,"sourceDraftId":draft,"sourceRevision":1,"accountId":"synthetic","state":"pending","payload":payload});
+            store.put_record(&db, "outbox", entry, &record).unwrap();
+            store
+                .put_record(
+                    &db,
+                    "draft",
+                    draft,
+                    &json!({"id":draft,"accountId":"synthetic","revision":1,"sendUnknown":false}),
+                )
+                .unwrap();
+            assert_eq!(
+                store.begin_submission(entry, None).unwrap().unwrap(),
+                payload
+            );
+            assert!(store.begin_submission(entry, None).unwrap().is_err());
+            assert_eq!(
+                get(&store.cipher, &db, "draft", draft).unwrap().unwrap()["sendUnknown"],
+                true
+            );
+        }
+        store
+            .finish_submission(
+                "warned",
+                outbox::Delivery::Sent(Some("Sent copy failed; do not resend.".into())),
+            )
+            .unwrap();
+        store
+            .finish_submission("rejected", outbox::Delivery::Rejected)
+            .unwrap();
+        store
+            .finish_submission("ambiguous", outbox::Delivery::Unknown)
+            .unwrap();
+        drop(store);
+        let store = Store::open(profile.path(), &key).unwrap();
+        store.hold_outbox(true).unwrap();
+        for (entry, state) in [
+            ("warned", "sent"),
+            ("interrupted", "unknown"),
+            ("rejected", "failed"),
+            ("ambiguous", "unknown"),
+        ] {
+            let saved = get(&store.cipher, &db, "outbox", entry).unwrap().unwrap();
+            assert_eq!(saved["state"], state);
+            assert_eq!(saved["review"], true);
+            assert!(store.begin_submission(entry, None).unwrap().is_err());
+        }
+        assert!(get(&store.cipher, &db, "draft", "a").unwrap().is_none());
+        assert!(get(&store.cipher, &db, "draft", "b").unwrap().is_some());
     }
 
     #[test]

@@ -1,7 +1,10 @@
 mod app;
+mod compose_markup;
 mod drafts;
 mod http;
+mod mail_actions;
 mod mail_summary;
+mod outbox;
 mod routes;
 mod store;
 mod wire_json;
@@ -16,6 +19,7 @@ async fn main() -> Result<()> {
         .context("Invalid SERVER_PORT")?;
     let settings = app::Settings::from_env()?;
     let store = store::Store::from_env()?;
+    store.hold_outbox(true)?;
     app::configure(settings, store)
         .serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
         .await?;
