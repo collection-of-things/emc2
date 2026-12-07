@@ -5,9 +5,14 @@ use regex::{Regex, RegexBuilder};
 use crate::wire_json;
 
 pub const MASK: &str = "••••••••";
+const JS_WHITESPACE: &str = concat!(
+    "\u{0009}\u{000a}\u{000b}\u{000c}\u{000d} \u{00a0}\u{1680}\u{2000}\u{2001}\u{2002}",
+    "\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}",
+    "\u{202f}\u{205f}\u{3000}\u{feff}",
+);
 
 pub fn js_whitespace(c: char) -> bool {
-    matches!(c, '\u{0009}'..='\u{000d}' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    JS_WHITESPACE.contains(c)
 }
 
 pub fn unquote(value: &str) -> String {
@@ -122,7 +127,8 @@ fn decoded(input: &str) -> (String, Vec<(usize, usize)>) {
 }
 
 fn private_ranges(input: &str, names: &[String]) -> Vec<(usize, usize)> {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s<>()"',;:]+"#).unwrap());
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r#"[^{}<>()"',;:]+"#, JS_WHITESPACE)).unwrap());
     static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u)\.[a-z]{2,}").unwrap());
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{M}\p{N}_]").unwrap());
     static STREET: LazyLock<Regex> = LazyLock::new(|| {
@@ -195,7 +201,7 @@ fn private_ranges(input: &str, names: &[String]) -> Vec<(usize, usize)> {
             .filter(|p| !p.is_empty())
             .map(regex::escape)
             .collect::<Vec<_>>()
-            .join(r"[\s+]+");
+            .join(&format!("[{JS_WHITESPACE}+]+"));
         if pattern.is_empty() {
             continue;
         }
