@@ -930,6 +930,13 @@ fn mcp_scoped_tool_inventory_results_and_workflow_match_node() {
             assert!(!failed, "{tool}: {result}");
             output.push(result);
         }
+        let (second, failed) = call("list_emails", json!({"offset":1,"limit":1}));
+        assert!(!failed);
+        assert_eq!(second["emails"][0]["id"], "source");
+        assert_eq!(
+            call("list_emails", json!({"offset":1.0,"limit":1.0})),
+            (second, false)
+        );
         let denied = call("read_email", json!({"id":"private"}));
         assert!(denied.1);
         assert_eq!(denied.0["code"], "MCP_PERMISSION_REQUIRED");

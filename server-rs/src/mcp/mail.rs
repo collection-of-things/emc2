@@ -129,8 +129,8 @@ pub fn page(input: &Value, mail: &[Value], accounts: &[Value], now: u64) -> Opti
             .cmp(&a["date"].as_i64())
             .then_with(|| COLLATION.compare(text(a, "id"), text(b, "id")))
     });
-    let offset = input["offset"].as_u64().unwrap_or(0) as usize;
-    let limit = input["limit"].as_u64().unwrap_or(25) as usize;
+    let offset = input["offset"].as_f64().unwrap_or(0.0) as usize;
+    let limit = input["limit"].as_f64().unwrap_or(25.0) as usize;
     let end = offset.saturating_add(limit);
     let redact = input["redact"] == true;
     let envelopes = redact.then(|| crate::workspace::Conversations::new(mail));
