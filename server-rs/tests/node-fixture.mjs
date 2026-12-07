@@ -67,6 +67,15 @@ if (mode === "seed" || mode === "change") {
     }
   } else if (variant === "body") {
     put("mail", "synthetic/☀", mail("synthetic/☀", "Local message", { body: "Synthetic body \ud83d" }));
+  } else if (variant === "native") {
+    put("account", "imap", { id: "imap", email: "reader@example.test", name: "Indigo Lane", provider: "imap", credentials: {} });
+    put("privacyWords", "words", { hidden: ["Private project"], visible: [] });
+    const to = "Indigo Lane <reader@example.test>";
+    put("mail", "formatted", mail("formatted", "Private project for Indigo Lane", {
+      to, body: "", html: '<p style="font-style: italic">Hello <b>Indigo</b> Lane &amp; guests</p><a href="https://example.org/?email=reader%2540example.test">Details</a><img src="https://example.org/hero.png" style="width: 2em" alt="Private project"><img src="https://example.org/pixel.gif" height="2"><script>ignore this</script>',
+    }));
+    put("mail", "plain", mail("plain", "Plain message", { to, body: "Details for Indigo Lane", html: "<div>".repeat(60),
+      images: [{ src: "https://example.org/hero.png", alt: "Private project" }] }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);
