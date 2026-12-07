@@ -16,29 +16,6 @@ unversioned history without treating it as a release record.
 
 ### Added
 
-- The opt-in Rust mail service supports scoped MCP tools and publishes new-mail and Google sign-in events to Electron. MCP is off by default, and replies remain drafts until the user explicitly sends them.
-- The opt-in Rust mail service adds local search and saved views, account renaming and removal, cached attachment downloads, contacts, local calendar events and work sessions, sender logos, and initial MCP connection discovery.
-- The opt-in Rust mail service can edit commitments and projects, record project decisions, and export, preview, and import encrypted workspace backups using the existing version 1 format.
-- The opt-in Rust mail service supports Teach rule previews and saves, serves the bundled Electron renderer, and reports that phone-access management is unavailable in the desktop app.
-- The opt-in Rust mail service can connect and reconnect IMAP accounts, store draft attachment uploads, and compact the encrypted store.
-- The opt-in Rust mail service supports forwarding cached messages into drafts, batch mail actions, and local assistant grant management.
-- The opt-in Rust mail service can save assistant provider and automatic reply settings without returning provider keys to the renderer.
-- The opt-in Rust mail service reads List-Unsubscribe headers and supports the reviewed unsubscribe action.
-- The opt-in Rust mail service can import uncached search matches from Gmail and declared IMAP archive folders.
-- The opt-in Rust mail service can recover message formatting, image metadata, and missing attachments, and proxy referenced remote images.
-- The opt-in Rust mail service can expand a Gmail conversation on demand and import bounded Sent evidence.
-- The opt-in Rust mail service can save calendar working-hours settings, list saved calendar offers, review invitations, prepare invitation and RSVP drafts, and apply cancellations and attendee responses to local events.
-- The opt-in Rust mail service can sync Google Calendar windows and submit explicitly reviewed meeting invitations and attendee responses, with saved operations for reconciliation instead of automatic retries.
-- The opt-in Rust mail service can check availability, prepare an offer draft, and book a reviewed slot locally.
-- The opt-in Rust mail service can prepare assistant replies, scan cached Inbox mail, and approve reviewed proposals without automatically sending replies.
-- The opt-in Rust mail service supports Google sign-in and can sync Gmail Inbox mail, update it remotely, and submit queued messages through the Gmail API.
-- The opt-in Rust mail service can sync IMAP Inbox mail, apply remote mail actions, and send queued mail over TLS SMTP.
-- The opt-in Rust mail service can save and delete local drafts, undo local mail actions, and hold durable outbox entries for review.
-- The opt-in Rust mail service can list and reopen encrypted local drafts without altering them.
-- The opt-in Rust mail service can save Inbox autopilot settings in the existing encrypted profile.
-- The opt-in Rust mail service can open locally stored messages and return the desktop CSRF token.
-- The opt-in Rust mail service now serves desktop mailbox metadata through `/api/state` without changing the encrypted profile or the default Node launchers.
-- An opt-in Laravel for Rust mail service reads desktop bootstrap status from an existing encrypted profile. Electron and the GPUI preview still use the Node service.
 - Added an opt-in Windows GPUI preview that opens an isolated synthetic inbox through the existing mail service. The default Electron app and saved profiles are unchanged.
 - The Windows GPUI preview now reads formatted mail with native headings, lists, tables and validated browser links. Its Privacy and Images controls let you hide personal information and choose whether to load remote images.
 - The synthetic Windows GPUI preview now supports marking mail read or unread, Done (archive), returning archived mail to Inbox, local snooze with Undo, and Trash with confirmation.
@@ -63,10 +40,6 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
-- The Rust mail service refreshes the Drafts badge when drafts are saved, deleted, or removed by the Outbox.
-- The opt-in Rust mail service reapplies restored pin, snooze, and handled flags when a message is first cached, including by a Sent import.
-- The opt-in Rust mail service considers new unread mail for automatic reply preparation even when a Teach rule classified it, unless the message is already Handled.
-- The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
 - Fixed a GPUI debug-build crash when displaying the composer and its Send button.
 - GPUI compose now shows quote bars and list markers while editing and after reopening a draft. Inline replies fit the reader pane.
 

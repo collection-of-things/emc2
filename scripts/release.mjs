@@ -49,8 +49,10 @@ const version = !level
     }[level];
 const tag = `v${version}`;
 const repo = githubRepo();
-// Fail before building when CHANGELOG.md has no notes to publish.
-const notes = publish ? releaseNotes(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), version, { allowUnreleased: true }) : "";
+// Fail before building when there are no notes to publish.
+const notes = publish
+  ? releaseNotes(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), version, { allowUnreleased: true, fragmentDirectory: path.join(root, "changes") })
+  : "";
 
 console.log(`Emc² ${current.version} -> ${version}`);
 console.log(`Release lane: ${repo ? `GitHub ${repo}` : "none found"}`);
