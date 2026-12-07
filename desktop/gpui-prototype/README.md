@@ -46,9 +46,12 @@ content can be shown.
 The preview uses the dark Graphite shell with a branded rail and a shared
 Privacy/Images toolbar. The Inbox fills the workspace until a reader
 or account form opens beside it. Full-width mail shows sender, subject and
-snippet in one line; the split inbox stacks them beside the reader. The list
-toolbar combines Select all and mail actions. The reader pairs a Reply to
-sender… prompt, which opens the existing inline composer, with a Forward button.
+snippet in one 40px row; the split inbox uses 54px two-line cards. Categories
+and selected mail use neutral fills, and unread dots badge the sender avatar.
+The list toolbar combines Select all and mail actions. Reader icons are quiet
+at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
+and Forward buttons sit below the measured message body; Reply opens the
+existing inline composer. The subject is 20px, and body text is 15px/1.6.
 On Windows, the app header contains the window controls in place of a separate
 title bar.
 The sidebar and header share the Graphite frame around an inset, rounded mail
