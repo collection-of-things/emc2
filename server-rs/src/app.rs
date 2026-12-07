@@ -116,7 +116,16 @@ pub fn configure(settings: Settings, store: Store) -> Application {
         .replace_env(Env::default())
         .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
         .with_services(move |services| {
+            services.instance(crate::outbox::Dispatch::default());
             services.instance(settings).instance(store);
+        })
+        .booted(|app| async move {
+            let dispatch = app.resolve::<crate::outbox::Dispatch>().await?;
+            if dispatch.deliver.is_some() {
+                let store = app.resolve::<Store>().await?;
+                laravel::task::spawn(crate::outbox::Dispatch::run(store, dispatch));
+            }
+            Ok(())
         })
         .with_middleware(|middleware, _| {
             middleware

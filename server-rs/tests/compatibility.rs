@@ -403,6 +403,372 @@ fn draft_reads_match_node_without_returning_other_accounts() {
 }
 
 #[test]
+fn outbox_drain_holds_pending_and_blocks_new_writes_until_resumed() {
+    let fixture = Fixture::new("draft-mutations");
+    let service = Service::start(&mut fixture.command(RUST));
+    let mut headers = vec![
+        ("Host", "localhost"),
+        ("X-Desktop-Token", fixture.token.as_str()),
+    ];
+    let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+    let csrf: Value = serde_json::from_str(&csrf).unwrap();
+    headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+    let write = |method, path, input: &Value| {
+        let (status, _, body) =
+            service.request_body(method, path, &headers, Some(&input.to_string()));
+        (status, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let content = serde_json::json!({"to":["synthetic@example.test"],"subject":"Subject","body":"Synthetic body"});
+    let (status, draft) = write("POST", "/api/accounts/first/drafts", &content);
+    assert_eq!(status, 201);
+    let mut payload = content.clone();
+    payload["accountId"] = draft["accountId"].clone();
+    let request =
+        serde_json::json!({"payload":payload,"sourceDraftId":draft["id"],"sourceRevision":1});
+    let (status, queued) = write("POST", "/api/send", &request);
+    assert_eq!(status, 202);
+    assert_eq!(queued["entry"]["review"], false);
+    assert_eq!(
+        service
+            .request_path("POST", "/api/lifecycle/drain", &headers[..2])
+            .0,
+        403
+    );
+    assert_eq!(
+        service
+            .request_path("POST", "/api/lifecycle/drain", &headers)
+            .0,
+        200
+    );
+    assert_eq!(write("POST", "/api/send", &request).0, 503);
+    assert_eq!(write("POST", "/api/accounts/first/drafts", &content).0, 503);
+    let (status, _, body) = service.request_path("GET", "/api/outbox", &headers);
+    assert_eq!(status, 200);
+    let records: Value = serde_json::from_str(&body).unwrap();
+    let entry = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == queued["entry"]["id"])
+        .unwrap();
+    assert_eq!(entry["review"], true);
+    assert_eq!(entry["state"], "pending");
+    assert_eq!(
+        service
+            .request_path("POST", "/api/lifecycle/resume", &headers)
+            .0,
+        200
+    );
+    assert_eq!(write("POST", "/api/accounts/first/drafts", &content).0, 201);
+}
+
+#[test]
+fn local_mail_snooze_and_undo_match_node() {
+    let run = |fixture: &Fixture, mut command: Command, until| {
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let path = "/api/messages/synthetic%2F%E2%98%80";
+        let undo_path = format!("{path}/undo");
+        let write = |method, path, input: &Value| {
+            let (status, _, body) =
+                service.request_body(method, path, &headers, Some(&input.to_string()));
+            (status, serde_json::from_str::<Value>(&body).unwrap())
+        };
+        let (status, result) = write(
+            "PATCH",
+            path,
+            &serde_json::json!({"action":"snooze","until":until}),
+        );
+        assert_eq!(status, 200, "{result}");
+        let mut receipt = result["undo"].clone();
+        assert_eq!(receipt["id"], "synthetic/☀");
+        assert_eq!(receipt["accountId"], "imap");
+        let token = receipt["token"].clone();
+        receipt.as_object_mut().unwrap().shift_remove("id");
+        receipt["token"] = "invalid".into();
+        let rejected = write("POST", &undo_path, &receipt);
+        assert_eq!(rejected.0, 409);
+        receipt["token"] = token;
+        assert_eq!(
+            write("POST", &undo_path, &receipt),
+            (200, serde_json::json!({"ok":true}))
+        );
+        assert_eq!(write("POST", &undo_path, &receipt), rejected);
+        rejected
+    };
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 3_600_000;
+    let rust_fixture = Fixture::new("body");
+    let node_fixture = Fixture::new("body");
+    assert_eq!(
+        run(&rust_fixture, rust_fixture.command(RUST), until),
+        run(&node_fixture, node_fixture.node("serve"), until)
+    );
+}
+
+#[test]
+fn stale_pin_undo_cannot_reverse_a_newer_pin() {
+    for node in [true, false] {
+        let fixture = Fixture::new("body");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let path = "/api/messages/synthetic%2F%E2%98%80";
+        let undo_path = format!("{path}/undo");
+        let action = |action| {
+            let input = serde_json::json!({"action":action}).to_string();
+            let (status, _, body) = service.request_body("PATCH", path, &headers, Some(&input));
+            assert_eq!(status, 200, "{body}");
+            let result: Value = serde_json::from_str(&body).unwrap();
+            let receipt = &result["undo"];
+            assert!(receipt["token"].is_string());
+            serde_json::json!({"accountId":receipt["accountId"],"token":receipt["token"]})
+                .to_string()
+        };
+        action("unpin");
+        let first = action("pin");
+        action("unpin");
+        let latest = action("pin");
+        assert_eq!(
+            service
+                .request_body("POST", &undo_path, &headers, Some(&first))
+                .0,
+            409,
+            "Node: {node}"
+        );
+        assert_eq!(
+            service
+                .request_body("POST", &undo_path, &headers, Some(&latest))
+                .0,
+            200,
+            "Node: {node}"
+        );
+    }
+}
+
+#[test]
+fn pending_outbox_matches_node_and_is_held_after_restart() {
+    let run = |fixture: &Fixture, mut command: Command| {
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let write = |method, path, input: &Value| {
+            let (status, _, body) =
+                service.request_body(method, path, &headers, Some(&input.to_string()));
+            (status, serde_json::from_str::<Value>(&body).unwrap())
+        };
+        let mut payload = serde_json::json!({"to":["synthetic@example.test"],"subject":"Subject","body":"Synthetic body"});
+        let (status, draft) = write("POST", "/api/accounts/first/drafts", &payload);
+        assert_eq!(status, 201, "{draft}");
+        payload["accountId"] = draft["accountId"].clone();
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 3_600_000;
+        let request = serde_json::json!({"payload":payload,"sourceDraftId":draft["id"],"sourceRevision":1,"scheduleAt":at});
+        let (status, queued) = write("POST", "/api/send", &request);
+        assert_eq!(status, 202, "{queued}");
+        assert_eq!(write("POST", "/api/send", &request), (202, queued.clone()));
+        assert!(queued["entry"].get("draft").is_none() && queued["entry"].get("payload").is_none());
+        assert_eq!(queued["entry"]["state"], "pending");
+        assert_eq!(queued["entry"]["review"], false);
+        assert_eq!(queued["entry"]["dueAt"], at);
+        let mut different = request.clone();
+        different["payload"]["body"] = "Different".into();
+        let rejected = write("POST", "/api/send", &different);
+        assert_eq!(rejected.0, 400);
+        drop(service);
+        let service = Service::start(&mut command);
+        let (status, _, body) = service.request_path("GET", "/api/outbox", &headers[..2]);
+        assert_eq!(status, 200);
+        let items: Value = serde_json::from_str(&body).unwrap();
+        let entry = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == queued["entry"]["id"])
+            .unwrap();
+        assert_eq!(entry["state"], "pending");
+        assert_eq!(entry["review"], true);
+        assert_eq!(entry["dueAt"], at);
+        let mut entry = entry.clone();
+        for field in [
+            "id",
+            "dueAt",
+            "scheduledFor",
+            "sourceDraftId",
+            "createdAt",
+            "updatedAt",
+        ] {
+            entry.as_object_mut().unwrap().shift_remove(field);
+        }
+        (rejected, entry)
+    };
+    let rust_fixture = Fixture::new("draft-mutations");
+    let node_fixture = Fixture::new("draft-mutations");
+    assert_eq!(
+        run(&rust_fixture, rust_fixture.command(RUST)),
+        run(&node_fixture, node_fixture.node("serve"))
+    );
+}
+
+#[test]
+fn draft_creation_and_saves_match_node_and_persist() {
+    let run = |fixture: &Fixture, mut command: Command| {
+        let service = Service::start(&mut command);
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let base = "/api/accounts/first/drafts";
+        let write = |method, path, content: &Value| {
+            let (status, _, body) =
+                service.request_body(method, path, &headers, Some(&content.to_string()));
+            (status, serde_json::from_str::<Value>(&body).unwrap())
+        };
+        let mut content = serde_json::json!({
+            "to": ["synthetic@example.test"], "bcc": ["private@example.test"], "subject": "Draft",
+            "body": "Hello\n- World\n> Done", "html": "<div>Hello</div><ul><li><strong>World</strong></li></ul><blockquote>Done</blockquote>",
+            "attachments": [{"filename":"synthetic.txt","contentType":"text/plain","content":"dGVzdA=="}],
+        });
+        let mut results = Vec::new();
+        for (field, bad) in [
+            ("body", serde_json::json!("Wrong alternative")),
+            ("html", serde_json::json!("<div onload=\"x\">Hello</div>")),
+            ("id", serde_json::json!("caller-given-id")),
+            (
+                "attachments",
+                serde_json::json!([{"filename":"synthetic.txt","contentType":"text/plain","content":"dGVzdB=="}]),
+            ),
+        ] {
+            let mut invalid = content.clone();
+            invalid[field] = bad;
+            let response = write("POST", base, &invalid);
+            assert_eq!(response.0, 400, "{}", response.1);
+            results.push(response);
+        }
+        let (status, created) = write("POST", base, &content);
+        assert_eq!(status, 201, "{created}");
+        assert_eq!(created["revision"], 1);
+        assert_eq!(created["sendUnknown"], false);
+        let id = created["id"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        let path = format!("{base}/{id}");
+        content["revision"] = 1.into();
+        content["sendUnknown"] = true.into();
+        let (status, saved) = write("PUT", &path, &content);
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(saved["revision"], 2);
+        assert_eq!(saved["sendUnknown"], true);
+        let stale = write("PUT", &path, &content);
+        assert_eq!(stale.0, 409);
+        results.push(stale);
+        content["revision"] = 2.into();
+        content["sendUnknown"] = false.into();
+        let clear = write("PUT", &path, &content);
+        assert_eq!(clear.0, 409);
+        results.push(clear);
+        drop(service);
+        let service = Service::start(&mut command);
+        let (status, _, body) = service.request_path("GET", &path, &headers[..2]);
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), saved);
+        for mut state in [created, saved] {
+            let fields = state.as_object_mut().unwrap();
+            fields.shift_remove("id");
+            fields.shift_remove("updatedAt");
+            results.push((200, state));
+        }
+        results
+    };
+    let rust_fixture = Fixture::new("draft-mutations");
+    let node_fixture = Fixture::new("draft-mutations");
+    assert_eq!(
+        run(&rust_fixture, rust_fixture.command(RUST)),
+        run(&node_fixture, node_fixture.node("serve")),
+    );
+}
+
+#[test]
+fn draft_deletion_preserves_revision_uncertainty_and_outbox_guards() {
+    let rust_fixture = Fixture::new("draft-mutations");
+    let node_fixture = Fixture::new("draft-mutations");
+    let rust = Service::start(&mut rust_fixture.command(RUST));
+    let node = Service::start(&mut node_fixture.node("serve"));
+    let delete = |service: &Service, fixture: &Fixture, suffix, body: &str, with_csrf| {
+        let mut headers = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (_, _, csrf) = service.request_path("GET", "/api/csrf", &headers);
+        let csrf: Value = serde_json::from_str(&csrf).unwrap();
+        if with_csrf {
+            headers.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        }
+        let path =
+            format!("/api/accounts/first/drafts/01000000-0000-4000-8000-00000000000{suffix}");
+        let (status, _, body) = service.request_body("DELETE", &path, &headers, Some(body));
+        (status, body)
+    };
+    for (id, body, csrf, status) in [
+        (1, r#"{"revision":1}"#, false, 403),
+        (1, r#"{"revision":1,"confirmUnknown":false}"#, true, 400),
+        (1, r#"{"revision":2}"#, true, 409),
+        (2, r#"{"revision":1}"#, true, 409),
+        (3, r#"{"revision":1,"confirmUnknown":true}"#, true, 409),
+        (4, r#"{"revision":1,"confirmUnknown":true}"#, true, 404),
+        (1, r#"{"revision":1}"#, true, 200),
+        (2, r#"{"revision":1,"confirmUnknown":true}"#, true, 200),
+        (2, r#"{"revision":1,"confirmUnknown":true}"#, true, 404),
+    ] {
+        let expected = delete(&node, &node_fixture, id, body, csrf);
+        assert_eq!(expected.0, status, "{}", expected.1);
+        assert_eq!(delete(&rust, &rust_fixture, id, body, csrf), expected);
+    }
+    drop(rust);
+    let rust = Service::start(&mut rust_fixture.command(RUST));
+    let path = "/api/accounts/first/drafts";
+    let list = |service: &Service, fixture: &Fixture| {
+        let headers = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let (status, _, body) = service.request_path("GET", path, &headers);
+        assert_eq!(status, 200);
+        body
+    };
+    assert_eq!(list(&rust, &rust_fixture), list(&node, &node_fixture));
+}
+
+#[test]
 fn inbox_autopilot_writes_match_node_and_survive_restart() {
     let fixture = Fixture::new("empty");
     let headers = [
