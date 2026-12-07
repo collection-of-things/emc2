@@ -329,6 +329,9 @@ impl Store {
                 .cloned()
                 .unwrap_or_else(|| format!("{account_id}:{remote}"));
             let previous = get(&self.cipher, &db, "mail", &id)?;
+            if previous.is_none() && cached.contains_key(&remote) {
+                continue;
+            }
             ensure!(
                 previous
                     .as_ref()
@@ -349,6 +352,12 @@ impl Store {
                     mail
                 }
                 (None, Some(incoming)) => {
+                    ensure!(
+                        incoming.mail["id"] == wire_json::literal(&id)
+                            && incoming.mail["accountId"] == account["id"]
+                            && incoming.mail["remoteId"] == wire_json::literal(&remote),
+                        "Invalid incoming mail identity"
+                    );
                     for (id, attachment) in incoming.attachments {
                         self.put_record(&db, "attachment", &id, &attachment)?;
                     }
@@ -1569,6 +1578,34 @@ mod tests {
         ffi::{CStr, c_int, c_uint, c_void},
         ptr,
     };
+
+    #[test]
+    fn provider_refresh_does_not_recreate_deleted_cached_gmail() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let cached = [("remote".into(), "synthetic:remote".into())].into();
+        store
+            .save_provider_batch(
+                &account,
+                vec![(
+                    "remote".into(),
+                    false,
+                    Some(crate::providers::Incoming {
+                        mail: json!({"labelIds":["INBOX"]}),
+                        attachments: vec![],
+                    }),
+                )],
+                &cached,
+            )
+            .unwrap();
+        let db = store.open_writer().unwrap();
+        assert!(
+            get(&store.cipher, &db, "mail", "synthetic:remote")
+                .unwrap()
+                .is_none()
+        );
+    }
 
     struct DraftWriter {
         db: Connection,
