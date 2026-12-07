@@ -296,7 +296,9 @@ impl Store {
         let mut remotes = std::collections::HashMap::new();
         while let Some(row) = rows.next()? {
             let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
-            if mail["accountId"] == account["id"] && mail["direction"] != "sent" {
+            if mail["accountId"] == account["id"]
+                && (mail["direction"] != "sent" || account["provider"] == "gmail")
+            {
                 ensure!(
                     remotes
                         .insert(crate::providers::string(&mail["remoteId"])?, row.get(0)?)
@@ -380,6 +382,9 @@ impl Store {
             };
             mail["unread"] = unread.into();
             mail["archived"] = false.into();
+            if account["provider"] == "gmail" && mail["direction"] == "sent" {
+                mail["direction"] = "received".into();
+            }
             mail.as_object_mut()
                 .context("Invalid mail record")?
                 .shift_remove("mailbox");
@@ -1605,6 +1610,27 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn gmail_inbox_sync_restores_received_direction_for_cached_sent_mail() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        let id = "synthetic:remote";
+        store.put_record(&db, "mail", id, &json!({
+            "id":id,"accountId":"synthetic","remoteId":"remote","direction":"sent","labelIds":["SENT"]
+        })).unwrap();
+        let cached = store.cached_provider_mail(&account).unwrap();
+        assert_eq!(cached["remote"], id);
+        store.save_provider_batch(&account, vec![("remote".into(), false, Some(crate::providers::Incoming {
+            mail: json!({"id":id,"accountId":"synthetic","remoteId":"remote","direction":"received","labelIds":["SENT","INBOX"]}),
+            attachments: vec![],
+        }))], &cached).unwrap();
+        let mail = get(&store.cipher, &db, "mail", id).unwrap().unwrap();
+        assert_eq!(mail["direction"], "received");
+        assert_eq!(mail["labelIds"], json!(["SENT", "INBOX"]));
     }
 
     struct DraftWriter {
