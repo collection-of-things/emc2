@@ -307,14 +307,12 @@ The architecture is recorded in [ADR 0079](adr/0079-standalone-android-client.md
 
 ## Source release version
 
-The source package and both lockfile version fields are 0.3.0. The changelog
-section covers changes since v0.2.45 and links to the
-[workspace backup guide](storage-and-backups.md#encrypted-workspace-backups).
-The automatic main-push lane chooses the next unused patch above both the
-source version and stable tags. Use the existing manual-tag release path in
-[CONTRIBUTING.md](../CONTRIBUTING.md#ci-and-releases) to publish the exact minor
-version after approval. Source version metadata does not establish installer
-acceptance.
+The source package and both lockfile version fields are 0.4.0. The changelog
+section covers the Electron switch to Rust and other changes since v0.3.0.
+An eligible main push uses this exact minor version if it is newer than the
+stable tags. See [CI and releases](../CONTRIBUTING.md#ci-and-releases) for
+release authorization and the manual-tag option. Source version metadata does
+not establish installer acceptance.
 
 ## Responsiveness and composition
 
@@ -1833,7 +1831,8 @@ lookup fails (`unknown`), the gate skips CI jobs after 150 executed runs in a
 calendar month; draft-PR runs that skip every job are not counted. Only a
 repository known to be private also disables the workflow until a maintainer
 re-enables it ([ADR 0105](adr/0105-automatic-public-pr-ci.md)). [Build installers and release](../.github/workflows/release.yml) runs on pushes
-to `main` (next patch version, tagged and published after all four installer
+to `main` (new source major or minor version, otherwise the next patch, tagged
+and published after all four installer
 jobs pass) and on manual dispatch of an existing stable tag. Docs-only pushes,
 `[skip release]` and `Release ` commits are skipped. Checks, Linux and
 publishing use `ubuntu-latest`; Windows and macOS also use GitHub-hosted
@@ -1849,7 +1848,7 @@ A manual dispatch requires an existing stable `v<major>.<minor>.<patch>` tag
 resolving to the run commit. The build-version script also requires the tag to
 match the committed package version. An ordinary branch selection cannot pass
 this release gate. Only an explicitly authorized release should dispatch it.
-No workflow creates a version commit; only the push lane creates a patch tag.
+No workflow creates a version commit; only the push lane creates a release tag.
 
 - **Checks** verifies the selected tag and runs checksum-pinned actionlint
   1.7.12 before the platform jobs.
@@ -1863,7 +1862,8 @@ No workflow creates a version commit; only the push lane creates a patch tag.
   four expected nonempty regular installer files and both updater manifests,
   rejects symlinks and unexpected files, and generates deterministic SHA-256
   checksums. Per-platform Windows/Linux version, filename, size and SHA512
-  validation remains before upload. Publication verifies the existing tag.
+  validation remains before upload. Publication verifies that an existing tag,
+  lightweight or annotated, resolves to the build commit.
 
 | Platform | Architecture | Installer | Runner |
 | --- | --- | --- | --- |
@@ -1891,8 +1891,9 @@ version validation and platform bundle build metadata. Push releases select a
 version with [release-version.mjs](../scripts/release-version.mjs), then pass it
 to each build as `EMC2_RELEASE_VERSION`. Both scripts use the same selection:
 reuse the highest stable tag above the committed package version that resolves
-to `HEAD`, including annotated tags. Otherwise, choose the next patch above
-both the source version and all stable tags. Tags at other commits never
+to `HEAD`, or reuse a matching `X.Y.0` tag at `HEAD`. Otherwise, select the
+committed `X.Y.0` if it is newer than all stable tags, or choose the next patch
+above both the source version and all stable tags. Tags at other commits never
 authorize reuse. Stamping also requires `EMC2_BUILD_REF` to match `HEAD` before
 writing package or lockfile versions.
 
@@ -2804,14 +2805,16 @@ prepared as a draft, and booked after a fresh conflict check.
 
 Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
 before launching to use the bundled Node rollback with the same profile.
-The one-time 0.3.0 backup reminder appears only with the Node service.
+The one-time backup reminder is limited to 0.3.0 builds using the Node service.
 Electron waits for the child's bind announcement before authenticated
 bootstrap. Electron forwards its online state over the parent pipe, and the
 sidecar blocks new sends while quit holds pending mail for review. The sidecar
 is drained before quit and update; an exited sidecar does not block quit.
 A failed Rust startup is not retried in Node.
 Rust desktop builds require Cargo and a toolchain that supports the crate's
-minimum Rust version. Build each installer on its target OS and architecture.
+minimum Rust version. The release and nightly workflows install Rust 1.99.0
+and the installer architecture's target before building. Build each installer
+on its target OS and architecture.
 The Node browser host and GPUI are unchanged. See
 [ADR 0224](adr/0224-rust-mcp-and-desktop-events.md) for Rust MCP and desktop events.
 

@@ -1,1 +1,0 @@
-Contributors add separate changelog notes per pull request, so merging one stack no longer conflicts with another stack's release notes. The release owner collects those notes into the versioned changelog.

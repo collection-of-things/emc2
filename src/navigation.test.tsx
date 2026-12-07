@@ -55,6 +55,14 @@ test("the desktop Rust backup reminder opens the backup panel and stays dismisse
   assert.doesNotMatch(browser.container.textContent!, /The next update moves to Rust/);
 });
 
+test("the pre-switch Rust backup reminder is hidden outside version 0.3.0", { skip: version === "0.3.0" }, async () => {
+  for (const mailService of ["node", "rust"] as const) {
+    const app = await mount(true, undefined, { mailService, workspaceBackup: { save: async () => true, open: async () => null } });
+    assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
+    await app.close();
+  }
+});
+
 test("window opacity applies immediately, persists and disables with transparency off", async () => {
   const app = await mount(true, undefined, { platform: "darwin", materials: true });
   let saved = "";

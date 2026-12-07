@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { releaseNotes } from "./release-notes.mjs";
+import { releaseVersion } from "./release-version.mjs";
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
 test("only the budgeted CI, nightly and release workflows remain", () => {
@@ -101,6 +105,33 @@ test("every platform tests and packages with its existing architecture and runne
   assert.match(job("macos-x64"), /NODE_ARCH: x64/);
 });
 
+test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {
+  const manifest = readFileSync(new URL("../server-rs/Cargo.toml", import.meta.url), "utf8");
+  const [, minimum] = manifest.match(/^rust-version = "([\d.]+)"$/m);
+  const releaseSteps = job("linux");
+  const nightlySteps = nightly.split("\n  package:\n")[1].split("\n  publish:\n")[0];
+  for (const [config, steps] of [[workflow, releaseSteps], [nightly, nightlySteps]]) {
+    assert.ok(config.includes(`RUSTUP_TOOLCHAIN: "${minimum}.0"`));
+    const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
+    assert.ok(steps.includes(install));
+    assert.ok(steps.indexOf(install) < steps.indexOf("run: npm run build"));
+    assert.match(steps, /key: cargo-registry-\$\{\{ runner\.os \}\}-\$\{\{ env\.RUST_TARGET \}\}-\$\{\{ env\.RUSTUP_TOOLCHAIN \}\}-\$\{\{ hashFiles\('server-rs\/Cargo\.lock'\) \}\}/);
+  }
+  for (const [name, platform, target] of [
+    ["linux", "linux-x64", "x86_64-unknown-linux-gnu"],
+    ["windows", "windows-x64", "x86_64-pc-windows-msvc"],
+    ["macos-arm64", "macos-arm64", "aarch64-apple-darwin"],
+    ["macos-x64", null, "x86_64-apple-darwin"],
+  ]) {
+    assert.ok(job(name).includes(`RUST_TARGET: ${target}\n`), name);
+    if (platform) {
+      const row = nightlySteps.split(`- platform: ${platform}\n`)[1].split(/\n          - |\n    defaults:/)[0];
+      assert.ok(row.includes(`rust-target: ${target}\n`), platform);
+    }
+  }
+  assert.match(nightlySteps, /RUST_TARGET: \$\{\{ matrix\.rust-target \}\}/);
+});
+
 test("failed workflow or tag checks fail the required Linux job before checkout", () => {
   const linux = job("linux");
   assert.match(linux, /needs: checks\n    if: always\(\) && needs\.checks\.result != 'skipped'/);
@@ -174,6 +205,58 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.match(workflow, /cancel-in-progress: false/);
 });
 
+test("publishing validates existing lightweight and annotated tags by their commit", { skip: process.platform === "win32" }, () => {
+  const command = job("publish").match(/- name: Create the release tag\n[\s\S]*?        run: \|\n([\s\S]*?)(?=      - )/)[1].replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(path.join(tmpdir(), "emc2-publish-tag-"));
+  try {
+    const env = { ...process.env, GIT_AUTHOR_NAME: "Example", GIT_AUTHOR_EMAIL: "example@example.test", GIT_COMMITTER_NAME: "Example", GIT_COMMITTER_EMAIL: "example@example.test", GITHUB_REPOSITORY: "example/emc2" };
+    const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", stdio: "pipe" }).trim();
+    git("init", "--quiet");
+    git("commit", "--quiet", "--allow-empty", "-m", "Synthetic release source");
+    const sha = git("rev-parse", "HEAD");
+    git("tag", "v0.3.1");
+    git("tag", "-a", "v0.4.0", "-m", "Synthetic annotated release");
+    git("tag", "-a", "v0.4.2", "-m", "Synthetic nested annotated release", "v0.4.0");
+    assert.notEqual(git("rev-parse", "v0.4.0"), sha);
+    git("commit", "--quiet", "--allow-empty", "-m", "Synthetic later source");
+
+    const mock = `
+      gh() {
+        test "$1" = api || return 1
+        case "$2" in
+          repos/example/emc2/git/ref/tags/*)
+            local oid
+            oid=$(git rev-parse --verify "refs/tags/\${2##*/}") || return 1
+            if [[ "$4" == .object.sha ]]; then
+              printf '%s\\n' "$oid"
+            else
+              printf '%s\\t%s\\n' "$(git cat-file -t "$oid")" "$oid"
+            fi
+            ;;
+          repos/example/emc2/git/tags/*)
+            local target
+            target=$(git cat-file tag "\${2##*/}" | sed -n '1s/^object //p') || return 1
+            printf '%s\\t%s\\n' "$(git cat-file -t "$target")" "$target"
+            ;;
+          repos/example/emc2/git/refs)
+            [[ "$4" == "ref=refs/tags/$TAG" && "$6" == "sha=$GITHUB_SHA" ]] || return 1
+            ! git show-ref --verify --quiet "refs/tags/$TAG"
+            ;;
+          *) return 1 ;;
+        esac
+      }
+    `;
+    const run = (TAG, GITHUB_SHA = sha) => execFileSync("bash", ["-e", "-o", "pipefail", "-c", mock + command], { cwd: dir, env: { ...env, TAG, GITHUB_SHA }, stdio: "pipe" });
+    run("v0.3.1");
+    run("v0.4.0");
+    run("v0.4.2");
+    assert.throws(() => run("v0.4.0", git("rev-parse", "HEAD")));
+    run("v0.4.1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("release notes come from CHANGELOG.md before tagging or publishing", () => {
   const publish = job("publish");
   assert.equal(existsSync(new URL("../.github/release.yml", import.meta.url)), false);
@@ -191,8 +274,32 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.ok(notes < publish.indexOf("gh release create"));
 });
 
+test("an eligible minor-version push uses its exact release notes without Unreleased entries", () => {
+  const changelog = "## Unreleased\n\n## 0.4.0 - 2026-12-07\n\n### Changed\n\n- Electron uses Rust by default.\n";
+  const selected = releaseVersion("0.4.0", ["v0.3.0"]);
+  assert.equal(selected, "0.4.0");
+  assert.equal(releaseNotes(changelog, selected, { allowUnreleased: true }), "### Changed\n\n- Electron uses Rust by default.\n");
+});
+
+test("a prepared minor release publishes the collected fragments and legacy notes", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "emc2-minor-notes-"));
+  try {
+    const script = fileURLToPath(new URL("./release-notes.mjs", import.meta.url));
+    const notes = (...args) => execFileSync(process.execPath, [script, ...args], { cwd, encoding: "utf8" });
+    const version = releaseVersion("0.4.0", ["v0.3.0"]);
+    assert.equal(version, "0.4.0");
+    writeFileSync(path.join(cwd, "CHANGELOG.md"), "## Unreleased\n\n### Fixed\n\n- Legacy fix.\n");
+    mkdirSync(path.join(cwd, "changes"));
+    writeFileSync(path.join(cwd, "changes", "mail-service.changed.md"), "Electron uses Rust by default.\n");
+    notes("--collect", version);
+    assert.deepEqual(readdirSync(path.join(cwd, "changes")), []);
+    assert.equal(notes(version, "--allow-unreleased"), "### Changed\n\n- Electron uses Rust by default.\n\n### Fixed\n\n- Legacy fix.\n");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test("nightly builds only a moved nightly branch and publishes a rolling prerelease that cannot update stable installs", () => {
-  const nightly = readFileSync(new URL("../.github/workflows/nightly.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(nightly, /\non:\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/);
   assert.doesNotMatch(nightly, /\n  (push|pull_request|pull_request_target|workflow_call):/);
   assert.match(nightly, /\npermissions:\n  contents: read\n/);
