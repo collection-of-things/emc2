@@ -63,7 +63,7 @@ export async function markMailRead(mail: Mail, pending: Set<string>, update: () 
 
 // Search spans every Inbox tab; otherwise Inbox shows the chosen tab only.
 export function filterMail<T extends Mail>(messages: T[], location: Pick<MailLocation,
-  "view" | "tab" | "accountFilter" | "query" | "readFilter" | "relevanceFilter" | "sort">,
+  "view" | "tab" | "accountFilter" | "query" | "readFilter" | "relevanceFilter" | "sort"> & Partial<Pick<MailLocation, "folder">>,
   label?: MailLabel, now = Date.now(), readerId?: string, tabOf: (mail: Mail) => InboxTab = (mail) => "inboxTab" in mail ? mail.inboxTab : inboxTab(mail),
   matchesSearch?: (mail: Mail) => boolean) {
   const query = location.query.trim();
@@ -77,7 +77,9 @@ export function filterMail<T extends Mail>(messages: T[], location: Pick<MailLoc
     if (location.readFilter === "unread" && !mail.unread) return false;
     if (location.relevanceFilter !== "all" && mail.relevance !== Number(location.relevanceFilter)) return false;
     const snoozed = mail.snoozedUntil !== null && mail.snoozedUntil > now;
-    if (location.view === "sent") { if (mail.direction !== "sent") return false; }
+    // A folder lists the cached mail bound to that folder path of the filtered account.
+    if (location.folder) { if (mail.direction === "sent" || mail.mailbox?.path !== location.folder) return false; }
+    else if (location.view === "sent") { if (mail.direction !== "sent") return false; }
     else if (location.view !== "all") {
       if (mail.direction === "sent") return false;
       if (location.view === "archive" ? !mail.archived : location.view === "handled" ? mail.archived || snoozed || !mail.handled : location.view === "snoozed"

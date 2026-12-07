@@ -60,7 +60,7 @@ export function syncError(error: unknown, provider: Provider, phase: SyncFailure
   if (code === "UNKNOWN") code = auth ? "AUTH_REJECTED" : rateLimit ? "RATE_LIMIT" : status === 403 ? "ACCESS_DENIED" : status ? "HTTP_ERROR" : phase === "parse" ? "PARSE_FAILED" : phase === "read" ? "READ_FAILED" : "UNKNOWN";
   return new SyncError({ kind, phase: code === "invalid_grant" || code === "invalid_token" ? "auth" : phase, code, ...(status ? { status } : {}) }, provider);
 }
-async function syncOperation<T>(provider: Provider, phase: SyncFailure["phase"], work: () => Promise<T>): Promise<T> {
+export async function syncOperation<T>(provider: Provider, phase: SyncFailure["phase"], work: () => Promise<T>): Promise<T> {
   try { return await work(); }
   catch (error) { throw syncError(error, provider, phase); }
 }
@@ -72,7 +72,7 @@ export async function imapOperation<T>(client: ImapFlow, work: () => Promise<T>)
   if (state.error) throw state.error;
   return result;
 }
-async function* imapFetch(client: ImapFlow, ...args: Parameters<ImapFlow["fetch"]>) {
+export async function* imapFetch(client: ImapFlow, ...args: Parameters<ImapFlow["fetch"]>) {
   const iterator = client.fetch(...args);
   try {
     while (true) {

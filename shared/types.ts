@@ -220,6 +220,40 @@ export type ProviderSearchResult = {
   narrowed: ("account:" | "is:pinned" | "body:" | "has:attachment" | "filename:")[];
   dates?: { oldest: number; newest: number };
 };
+// One IMAP account's folders as the server lists them. `path` is the
+// folder's identity; `role` comes only from SPECIAL-USE flags the server
+// declares, never from a localized name.
+export type ImapFolderRole = "inbox" | "archive" | "all" | "sent" | "drafts" | "trash" | "junk" | "flagged" | "important";
+export type ImapFolder = {
+  path: string;
+  name: string;
+  parent?: string;
+  role?: ImapFolderRole;
+  // False for \Noselect containers.
+  selectable: boolean;
+  // Opening imports its newest mail; Inbox, Sent, Drafts, Trash and Junk have their own views.
+  browsable: boolean;
+  // Mail can be moved here.
+  destination: boolean;
+};
+export const imapFolderLimit = 500;
+export type ImapFolderList = { accountId: string; folders: ImapFolder[]; limit: number; complete: boolean };
+// Opening a folder imports at most this many of its newest emails.
+export const imapFolderBrowseLimit = 50;
+// `elsewhere` counts emails already cached under another identity (for
+// example the same Message-ID in Inbox); `removed` counts cached copies the
+// folder no longer holds.
+export type ImapFolderBrowse = {
+  accountId: string;
+  path: string;
+  limit: number;
+  total: number;
+  examined: number;
+  imported: number;
+  elsewhere: number;
+  removed: number;
+  complete: boolean;
+};
 export type Rule = {
   createdAt?: number;
   excludedMailIds?: string[];

@@ -19,7 +19,7 @@ import {
 import { createPortal } from "react-dom";
 import { correspondents, inboxDecision, inboxTabs, isCorrespondent, protectCorrespondent, type InboxDecision, type InboxTab } from "../shared/inbox-tabs";
 import type { Commitment, SentCoverage } from "../shared/workspace";
-import type { Draft, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
+import type { Draft, ImapFolder, OutboxStatus, RendererMail as Mail, RendererState as State, StateResponse, BootstrapResponse } from "../shared/types";
 import { emptyComposePreferences, type ComposePreferences } from "../shared/mail-features";
 import { initialCompose } from "./compose/ComposePreferences";
 import { replyRecipients } from "./compose/recipients";
@@ -31,6 +31,9 @@ import { DraftList } from "./compose/DraftList";
 import { DraftSession, type DraftProgress } from "./compose/draft-session";
 import { ConnectDialog, ProviderChoices, type ImapProvider } from "./dialogs/ConnectDialog";
 import { LabelForm } from "./dialogs/LabelForm";
+import { FolderPicker } from "./dialogs/FolderPicker";
+import { FolderStatus } from "./mail/FolderStatus";
+import { useFolderFavorites } from "./folders";
 import { ShortcutsDialog } from "./dialogs/ShortcutsDialog";
 import { SnoozeMenu } from "./dialogs/SnoozeMenu";
 import { TeachDialog } from "./dialogs/TeachDialog";
@@ -104,7 +107,7 @@ export function App() {
   const [composeSaving, setComposeSaving] = useState(false);
   const composeSaveLock = useRef(false);
   const navigation = useMailNavigation();
-  const { page, settingsSection, view, tab, accountFilter, labelFilter, selectedId, query, opened, readFilter, relevanceFilter, sort } = navigation.location;
+  const { page, settingsSection, view, tab, accountFilter, labelFilter, folder, selectedId, query, opened, readFilter, relevanceFilter, sort } = navigation.location;
   const setSelectedId = (selectedId: string | null) =>
     navigation.update((current) => ({ ...current, selectedId }));
   const setOpened = (opened: boolean) =>
@@ -133,6 +136,8 @@ export function App() {
   const setSettingsSection = (settingsSection: MailLocation["settingsSection"]) => navigate({ settingsSection });
   const setLabelFilter = (labelFilter: string) => navigation.update(current => ({ ...current, labelFilter }));
   const [labelMail, setLabelMail] = useState<Mail | null>(null);
+  const [folderDialog, setFolderDialog] = useState<{ mode: "browse"; accountId: string } | { mode: "move"; mail: Mail } | null>(null);
+  const folderFavorites = useFolderFavorites();
   const [contextMenu, setContextMenu] = useState<ReturnType<typeof mailMenuRequest> | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const [connecting, setConnecting] = useState<ImapProvider | "choose" | null>(null);
@@ -202,7 +207,7 @@ export function App() {
   const [reviewingUnsubscribe, setReviewingUnsubscribe] = useState(false);
   const [railSelect, setRailSelect] = useState<HTMLElement | null>(null);
   const [railActions, setRailActions] = useState<HTMLElement | null>(null);
-  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail);
+  const toolbarBlocked = !!(savedViewEdit || reviewingUnsubscribe || bulkBlocking || scheduledOpen || teach || moveTabMail || snooze || trashMail || shortcuts || labelMail || folderDialog || connecting || updateInstalling || settingsModal || workModal || quickSource || meetingMail);
   const navigationBlocked = settings || !!compose || toolbarBlocked;
   const navigate = (patch: Partial<MailLocation>, search = false) => {
     if (toolbarBlocked) return false;
@@ -673,7 +678,7 @@ export function App() {
       setMotion(
         viewOrder.indexOf(next) > viewOrder.indexOf(view) ? "forward" : "back",
       );
-    navigate({ page: "mail", view: next, opened: false, selectedId: null });
+    navigate({ page: "mail", view: next, folder: "", opened: false, selectedId: null });
   };
   const switchTab = (next: InboxTab) => {
     const order = inboxTabs.map(({ id }) => id);
@@ -750,7 +755,7 @@ export function App() {
   // changes. Expired snoozes still invalidate on the next render.
   const expiredSnooze = state.messages.reduce((latest, mail) => mail.snoozedUntil !== null && mail.snoozedUntil <= now ? Math.max(latest, mail.snoozedUntil) : latest, 0);
   const filtered = useMemo(() => filterMail(state.messages, navigation.location, activeLabel, Date.now(), undefined, tabOf, search.matches),
-    [state.messages, view, tab, accountFilter, labelFilter, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
+    [state.messages, view, tab, accountFilter, labelFilter, folder, readFilter, relevanceFilter, sort, query, activeLabel, decisions, search.matches, expiredSnooze]);
   const emptyBeforeListControls = !filtered.length && !filterMail(state.messages, {
     view, tab, accountFilter, query: "", readFilter: "all", relevanceFilter: "all", sort: "newest",
   }, undefined, now, undefined, tabOf).length;
@@ -857,6 +862,29 @@ export function App() {
   const trashUnavailable = (mail: Mail) => mail.archived && accountOf(mail)?.provider !== "gmail" && !mail.messageId
     ? "Move to Trash is unavailable for this archived email because its Message-ID is missing. Move it in your provider."
     : undefined;
+  const moveUnavailable = (mail: Mail) => mail.direction === "sent" ? "Not available for sent mail"
+    : accountOf(mail)?.provider === "gmail" ? "Gmail accounts use labels"
+    : mail.archived && !mail.mailbox ? "Open this email's folder, then move it" : undefined;
+  // A confirmed move changes the open folder, so its coverage line is checked again.
+  const [folderMoves, setFolderMoves] = useState(0);
+  const moveToFolder = async (mail: Mail, target: ImapFolder) => {
+    if (mailBusy(mail) || syncing || moveUnavailable(mail)) return;
+    setFolderDialog(null);
+    await performMail(mail, async () => {
+      try { await api(`/messages/${encodeURIComponent(mail.id)}/move`, "POST", { path: target.path }); setFolderMoves((count) => count + 1); }
+      finally { void reload().catch(() => {}); }
+    }, "Email moved.");
+  };
+  const openFolder = (accountId: string, target: ImapFolder) => {
+    setFolderDialog(null);
+    const patch: Partial<MailLocation> = target.role === "inbox"
+      ? { page: "mail", view: "inbox", accountFilter: accountId, labelFilter: "all", folder: "", selectedId: null, opened: false }
+      : { page: "mail", view: "all", accountFilter: accountId, labelFilter: "all", folder: target.path, selectedId: null, opened: false };
+    if (compose) leaveCompose({ type: "visit", patch, search: false });
+    else navigation.visit(patch);
+  };
+  const folderAccount = searchAccount && searchAccount.provider !== "gmail" ? searchAccount : undefined;
+  const folderTitle = folder && (folderAccount ? folderFavorites.of(folderAccount.id).find((item) => item.path === folder)?.name : undefined) || folder;
   const moveToTrash = async (mail: Mail) => {
     if (mailBusy(mail) || syncing || trashUnavailable(mail)) return;
     // Confirmation is complete. Provider work must not hold its modal open.
@@ -979,7 +1007,7 @@ export function App() {
   const neighbourIndex = neighbours.findIndex((mail) => mail.id === selected?.id);
   const previousMail = neighbours[neighbourIndex - 1];
   const nextMail = neighbours[neighbourIndex + 1];
-  type MailMenuId = "open" | "read" | "unread" | "inbox" | "pin" | "handle" | "unhandle" | "reply" | "reply-all" | "forward-mail" | "archive" | "snooze" | "unsnooze" | "trash" | "track" | "meeting" | "teach" | "move-tab";
+  type MailMenuId = "open" | "read" | "unread" | "inbox" | "pin" | "handle" | "unhandle" | "reply" | "reply-all" | "forward-mail" | "archive" | "move" | "snooze" | "unsnooze" | "trash" | "track" | "meeting" | "teach" | "move-tab";
   const busyReason = composeBusy ? "Another action is in progress" : syncing ? "Mail is syncing" : undefined;
   // Why a mailbox-state action is unavailable; undefined while it can run.
   const mailActionReason = (mail: Mail) =>
@@ -998,6 +1026,7 @@ export function App() {
     { id: "reply-all", key: shortcut("replyAll"), label: "Reply all", disabled: composeBusy, description: composeBusy ? "Another action is in progress" : undefined, run: () => startCompose(mail, true) },
     { id: "forward-mail", label: "Forward message", key: shortcut("forwardMail"), disabled: mailBusy(mail) || !!forwardRequest.current, run: () => void forwardMail(mail) },
     { id: "archive", label: "Archive", key: shortcut("done"), disabled: mailBusy(mail) || syncing || mail.archived || mail.direction === "sent", description: mailActionReason(mail), separator: true, run: () => archive(mail) },
+    { id: "move", label: "Move to folder…", disabled: mailBusy(mail) || syncing || !!moveUnavailable(mail), description: moveUnavailable(mail) ?? (mailBusy(mail) ? "An action is pending for this email" : busyReason), run: () => setFolderDialog({ mode: "move", mail }) },
     mail.handled
       ? { id: "unhandle" as const, label: "Return to inbox (undo Handled)", disabled: mailBusy(mail), description: mailBusy(mail) ? "An action is pending for this email" : undefined, run: () => void changeMessage(mail, "unhandle") }
       : { id: "handle" as const, label: "Mark handled", disabled: mailBusy(mail) || mail.archived || mail.direction === "sent", description: mailActionReason(mail) ?? "Leaves the Inbox in this app only", run: () => void changeMessage(mail, "handle") },
@@ -1486,6 +1515,7 @@ export function App() {
     { id: "reply-all", key: shortcut("replyAll"), label: "Reply all" },
     { id: "forward-mail", label: "Forward message", key: shortcut("forwardMail") },
     { id: "archive", label: "Archive", key: shortcut("done") },
+    { id: "move", label: "Move to folder…" },
     { id: "snooze", label: "Snooze", key: shortcut("snooze") },
     { id: "trash", label: "Move to Trash" },
     { id: "track", label: "Track work" },
@@ -1592,6 +1622,13 @@ export function App() {
               syncing,
               lastSync: state.lastSync,
               onSync: () => void sync(),
+              folders: folderAccount ? {
+                accountId: folderAccount.id,
+                favorites: folderFavorites.of(folderAccount.id),
+                active: folder,
+                onOpen: (path) => fromSidebar(() => navigate({ page: "mail", view: "all", labelFilter: "all", folder: path, selectedId: null, opened: false })),
+                onBrowse: () => fromSidebar(() => setFolderDialog({ mode: "browse", accountId: folderAccount.id })),
+              } : undefined,
             }}
             sections={{
               onClose: () => setSettings(false),
@@ -1600,7 +1637,7 @@ export function App() {
           <div className="app-main" ref={swipeNavigation} inert={!roomy && mobileSidebarOpen}>
             <PaneHeader className="app-toolbar" corner={corner("main")} maximized={maximized} lead={sidebarToggle}>
               <div className="app-context" aria-label="Current view">
-                <strong>{settings ? "Settings" : viewNames[view]}</strong>
+                <strong>{settings ? "Settings" : folder ? <Redact text={folderTitle} /> : viewNames[view]}</strong>
               </div>
               <SearchToolbar inputRef={searchRef} scopeKey={JSON.stringify([page, view, accountFilter, labelFilter, readFilter, relevanceFilter, opened])} query={settings || nonMailView ? "" : query}
                 onSaveView={!settings && !nonMailView && !compose && savedViews.canSave ? savedViews.startSave : undefined}
@@ -1636,6 +1673,7 @@ export function App() {
             </PaneHeader>
             <div className="app-viewport">
             {(mailWorkPending || backgroundActions.pending) && <div className="bulk-progress" role="status">{bulkBatch.pending ? "Applying message actions…" : mailMutations.pending ? "Updating email…" : "Finishing action…"} You can keep using the app.</div>}
+            {folder && folderAccount && !settings && <FolderStatus api={api} accountId={folderAccount.id} path={folder} revision={folderMoves} blocked={toolbarBlocked || syncing} reload={reload} />}
             <div hidden={!searching || settings || nonMailView}>
               <Notice text={!settings && !nonMailView ? search.error || "" : ""} />
               <span id="mail-search-help" className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{search.error || (search.pending ? "Searching cached mail and saved drafts…" : `${filtered.length} mail results${search.typos ? " with close spellings, no exact match" : ""}${showSearchDrafts ? `, ${search.drafts.filter(draft => accountFilter === "all" || draft.accountId === accountFilter).length} saved drafts` : ""}. ${mailSearchScope(navigation.location, state.accounts, activeLabel, privacy, showSearchDrafts, ambientPrivateNames)}`)}</span>
@@ -1662,12 +1700,12 @@ export function App() {
           </main>
         ) : (
           <div className={`mail-view${fullReader ? " full-reading" : ""}`} data-reader-toolbar={appearance.readerToolbar} inert={!!compose && !inlineReply}>
-              <h1 className="pane-title visually-hidden">{viewNames[view]}</h1>
+              <h1 className="pane-title visually-hidden">{folder ? privacy ? redactPrivateText(folderTitle, ambientPrivateNames) : folderTitle : viewNames[view]}</h1>
               {(view === "sent" || view === "all") && <PaneHeader className="main-head mail-view-head" corner={null} maximized={maximized}>
                 {fullReader ? null : <div className="rail-select" ref={setRailSelect} />}
                 <span className="view-summary">{loaded ? `${filtered.length} cached ${filtered.length === 1 ? "message" : "messages"}${query.trim() && search.typos ? " · No exact match, showing close spellings" : ""}` : "Loading cached mail"}</span>
                 {!fullReader && <div className="rail-actions" ref={setRailActions} />}
-                {(view === "sent" || view === "all") && <div className="head-note"><button type="button" title={accountFilter === "all" ? "Fetch up to 50 Sent messages per account" : "Fetch up to 50 Sent messages"} disabled={composeBusy || !state.accounts.length || scopeBusy(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter })} onClick={() => {
+                {(view === "sent" || view === "all") && !folder && <div className="head-note"><button type="button" title={accountFilter === "all" ? "Fetch up to 50 Sent messages per account" : "Fetch up to 50 Sent messages"} disabled={composeBusy || !state.accounts.length || scopeBusy(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter })} onClick={() => {
                   const ids = accountFilter === "all" ? state.accounts.map(account => account.id) : [accountFilter];
                   void perform(accountFilter === "all" ? { kind: "accounts" } : { kind: "account", accountId: accountFilter }, async () => {
                     let failed = false;
@@ -2074,6 +2112,17 @@ export function App() {
             onClose={() => setTrashMail(null)}
           />
         )}
+        {folderDialog && (() => {
+          const accountId = folderDialog.mode === "move" ? folderDialog.mail.accountId : folderDialog.accountId;
+          const picker = <FolderPicker api={api} accountId={accountId} mode={folderDialog.mode}
+            current={folderDialog.mode === "move" ? folderDialog.mail.mailbox?.path ?? "INBOX" : folder || undefined}
+            favorites={folderFavorites.of(accountId)} busy={folderDialog.mode === "move" && (mailBusy(folderDialog.mail) || syncing)}
+            onPick={(target) => folderDialog.mode === "move" ? void moveToFolder(folderDialog.mail, target) : openFolder(accountId, target)}
+            onFavorite={folderDialog.mode === "browse" ? (target) => folderFavorites.toggle(accountId, target) : undefined} />;
+          return <Dialog title={folderDialog.mode === "move" ? "Move to folder" : "Folders"} onClose={() => setFolderDialog(null)}>
+            {folderDialog.mode === "move" ? <MailPrivacy mail={folderDialog.mail}>{picker}</MailPrivacy> : picker}
+          </Dialog>;
+        })()}
         {shortcuts && <ShortcutsDialog shortcut={shortcut} onClose={() => setShortcuts(false)} />}
       </div>
     </PrivacyContext.Provider></RemoteImagesContext.Provider></MailSearchApiContext.Provider></NotificationProvider>

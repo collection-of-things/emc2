@@ -1910,7 +1910,7 @@ test("desktop mail rows use a native context menu and run the chosen action", as
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(app.container.querySelector('[role="menu"]'), null, "no drawn menu on the desktop");
     assert.deepEqual(menus[0].items.map((item) => item.label),
-      ["Open", "Mark as read", "Mark as unread", "Move to Inbox", "Pin email", "Reply", "Reply all", "Forward message", "Archive", "Mark handled", "Snooze", "Move to Trash", "Track work", "Schedule meeting", "Move to tab", "Teach sorting"]);
+      ["Open", "Mark as read", "Mark as unread", "Move to Inbox", "Pin email", "Reply", "Reply all", "Forward message", "Archive", "Move to folder…", "Mark handled", "Snooze", "Move to Trash", "Track work", "Schedule meeting", "Move to tab", "Teach sorting"]);
     assert.deepEqual(menus[0].items.filter((item) => item.separator).map((item) => item.id), ["reply", "archive", "move-tab"]);
     assert.ok(app.mutations.some((url) => url.endsWith(encodeURIComponent("a:1"))), "the chosen action ran");
   } finally { await app.close(); }
@@ -4411,6 +4411,29 @@ for (const fails of [false, true]) test(`background rename ${fails ? "failure" :
     assert.equal(app.container.querySelector('.account-name-form [role="alert"]'), null, "late errors belong to the original account");
   } finally {
     await act(async () => { finish(); await wait; });
+    await app.close();
+  }
+});
+
+test("an open pinned folder is the selected sidebar row, not All cached", async () => {
+  const app = await mount(false, (_state, storage) => storage.setItem("emc2.folder-favorites", JSON.stringify({ a: [{ path: "Personal/Projects", name: "Projects" }] })));
+  const folderRow = () => [...app.container.querySelectorAll<HTMLButtonElement>('[aria-label="Folders"] button')]
+    .find((item) => item.textContent === "Projects")!;
+  const currentViews = () => [...app.container.querySelectorAll('[aria-label="Mail views"] button[aria-current="page"], [aria-label="Mail views"] button.active')];
+  try {
+    await app.click(app.account("first@example.com"));
+    await app.click(folderRow());
+    assert.equal(app.container.querySelector(".pane-title")?.textContent, "Projects");
+    assert.equal(folderRow().getAttribute("aria-current"), "page");
+    assert.deepEqual(currentViews(), [], "no mail view is selected beside the open folder");
+    await app.click(app.button("All cached"));
+    assert.equal(app.container.querySelector(".pane-title")?.textContent, "All cached", "All cached leaves the folder");
+    assert.equal(folderRow().getAttribute("aria-current"), null);
+    await app.click(folderRow());
+    await app.click(app.button("Inbox"));
+    assert.equal(folderRow().getAttribute("aria-current"), null);
+    assert.equal(currentViews()[0]?.textContent?.startsWith("Inbox"), true);
+  } finally {
     await app.close();
   }
 });

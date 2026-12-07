@@ -5,7 +5,9 @@ import { accountLabel } from "../mail-ui";
 import { ProviderIcon } from "../mail/Avatar";
 import { relative, sidebarViews, viewNames, type View } from "../mail/format";
 import { SlidingNav } from "../ui/SlidingNav";
-import { ChevronDown, Compose, Mail as MailIcon, MailStack, Plus, Settings } from "../ui/icons";
+import { ChevronDown, Compose, Folder, Mail as MailIcon, MailStack, Plus, Settings } from "../ui/icons";
+import { Redact } from "../ui/Privacy";
+import type { FolderFavorite } from "../folders";
 import { captionDoubleClick, type Corner } from "./PaneHeader";
 import { TrafficLights } from "../ui/TrafficLights";
 
@@ -70,12 +72,16 @@ export function Sidebar({
     syncing: boolean;
     lastSync: number | null;
     onSync: () => void;
+    // Pinned folders of the filtered IMAP account.
+    folders?: { accountId: string; favorites: FolderFavorite[]; active: string; onOpen: (path: string) => void; onBrowse: () => void };
   };
   sections: {
     onClose: () => void;
   };
 }) {
   const [folded, setFolded] = useState(readFolded);
+  // An open folder is the selected mailbox, so no mail view is highlighted with it.
+  const openFolder = settings ? "" : mail.folders?.active || "";
   const fold = (id: string) => setFolded((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -107,7 +113,7 @@ export function Sidebar({
               New message
             </button>
           </div>
-          {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings ? null : mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
+          {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings || openFolder ? null : mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
             <Heading id={group} folded={folded.has(group)} onFold={fold}>{group === "workspace" ? "Workspace" : "Mail"}</Heading>
             {!folded.has(group) && sidebarViews.filter(({ view }) => ["actions", "calendar", "projects", "agents", "contacts"].includes(view) === (group === "workspace")).map(({ view, Icon }) => {
               const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : view === "attention" ? mail.attentionCount : null;
@@ -115,8 +121,8 @@ export function Sidebar({
               return (
                 <Fragment key={view}><button
                   aria-label={view === "actions" ? mail.dueCount === undefined ? "Today, due follow-ups unavailable" : `Today, ${mail.dueCount} due follow-ups` : undefined}
-                  className={!settings && mail.view === view ? "active" : undefined}
-                  aria-current={!settings && mail.view === view ? "page" : undefined}
+                  className={!settings && !openFolder && mail.view === view ? "active" : undefined}
+                  aria-current={!settings && !openFolder && mail.view === view ? "page" : undefined}
                   onClick={() => mail.onView(view)}
                 >
                   <Icon color="currentColor" size={16} />
@@ -166,6 +172,22 @@ export function Sidebar({
                 onClick={() => mail.onAccountSettings?.(account.id)}>
                 <i className="error-dot" aria-hidden="true" />
               </button>}
+              {mail.folders?.accountId === account.id && <div className="sidebar-folders" role="group" aria-label="Folders">
+                {mail.folders.favorites.map((folder) => (
+                  <button key={folder.path} type="button" disabled={mail.blocked}
+                    className={openFolder === folder.path ? "active" : undefined} aria-current={openFolder === folder.path ? "page" : undefined}
+                    onClick={() => mail.folders!.onOpen(folder.path)}>
+                    <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={mail.folders!.favorites.some((other) => other !== folder && other.name === folder.name) ? folder.path : folder.name} /></span>
+                  </button>
+                ))}
+                {openFolder && !mail.folders.favorites.some((folder) => folder.path === openFolder) && <button type="button" className="active" aria-current="page" disabled={mail.blocked}
+                  onClick={() => mail.folders!.onOpen(openFolder)}>
+                  <Folder color="currentColor" size={14} /><span className="sidebar-name"><Redact text={openFolder} /></span>
+                </button>}
+                <button type="button" className="sidebar-folders-browse" disabled={mail.blocked} onClick={mail.folders.onBrowse}>
+                  <Folder color="currentColor" size={14} /><span className="sidebar-name">Folders…</span>
+                </button>
+              </div>}
               </Fragment>
             ))}
             {!folded.has("accounts") && (

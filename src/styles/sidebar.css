@@ -332,3 +332,27 @@
 }
 .account-warning .error-dot { flex-shrink: 0; }
 .account-warning[data-state="busy"] .error-dot { background: var(--text-4); }
+/* Pinned folders sit indented under the filtered IMAP account. */
+.sidebar-folders {
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 18px;
+}
+.sidebar-folders button {
+  min-height: 28px;
+  font-size: calc(12.5px * var(--text-scale, 1));
+}
+.sidebar-folders button > svg {
+  width: calc(14px * var(--text-scale, 1));
+  height: calc(14px * var(--text-scale, 1));
+}
+.sidebar-folders .sidebar-folders-browse { color: var(--text-3); }
+/* The open folder is the mailbox, so it takes the mailbox fill, not the
+   account scope's tick. */
+.sidebar-accounts .sidebar-folders button.active {
+  color: var(--accent-soft-ink);
+  background: var(--accent-soft);
+  box-shadow: none;
+  border-radius: var(--radius-control);
+}
+.sidebar-accounts .sidebar-folders button.active > svg { color: var(--accent-soft-ink); }

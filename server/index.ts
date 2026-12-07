@@ -28,6 +28,7 @@ import { mountWorkspace, ruleSchema, saveRule } from "./workspace.js";
 import { autoLabelMatcher, mountAutoLabels, orderedAutoLabels } from "./auto-labels.js";
 import { mountAgentProvider, runAgentAutomations } from "./agent-provider.js";
 import { mountProviderSearch } from "./provider-search.js";
+import { mountImapFolders } from "./imap-folders.js";
 import { mountDrafts } from "./drafts.js";
 import { mountContacts, removeAccountContacts } from "./contacts.js";
 import { mountSavedViews } from "./saved-views.js";
@@ -247,6 +248,7 @@ mountAutoLabels(app, () => desktopEvents.emit("mail-changed"));
 mountUnsubscribe(app);
 mountRemoteImage(app);
 mountProviderSearch(app, () => desktopEvents.emit("mail-changed"));
+mountImapFolders(app, () => desktopEvents.emit("mail-changed"), assertNotSyncing);
 function stateStatus(includeArrivals = true): BootstrapResponse & Partial<Pick<StateResponse, "unreadArrivals" | "mailArrivals">> {
   return {
     draftCount: count("draft"),

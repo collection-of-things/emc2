@@ -185,6 +185,28 @@ than 160 characters or 16 words, in rendered text as well as redacted strings.
 That fallback has no reveal control; turn privacy mode off to read the text.
 Name matching treats both Greek sigma forms as the same letter.
 
+## IMAP folders
+
+`server/imap-folders.ts` serves `GET /api/accounts/:id/folders`,
+`POST /api/accounts/:id/folders/browse` and `POST /api/messages/:id/move` for
+IMAP accounts (Gmail API accounts use labels). Folders keep the exact `LIST`
+path as their identity; roles come only from declared special-use flags, and a
+role declared by two folders is treated as undeclared. `\Noselect` folders are
+containers; `\NonExistent` ones are dropped unless they are parents of listed
+folders, which stay as containers. Listing stops at 500 folders and
+browsing examines the newest 50 messages read-only, importing them archived with
+their `mailbox` identity and skipping Message-IDs cached in another view. A
+browse removes cached copies of that folder that the server no longer has in
+the examined range or that carry an older UIDVALIDITY. Moves need `MOVE` or
+IMAP4rev2, verify the source UIDVALIDITY and Message-ID, and go only to a
+selectable, non-special folder of the same account. A UIDPLUS answer rebinds
+the cached email; without one the cached copy is removed and the next browse
+imports it. A move to Inbox reads the email under its new Inbox UID, so mail and
+attachment IDs match Inbox sync, and keeps its category, pin, snooze and Handled
+state; if that read fails, Inbox sync imports it without them. A move the server does not confirm leaves the cached email as it
+was. Pinned folders are stored per account in renderer `localStorage`
+(`emc2.folder-favorites`). [ADR 0206](adr/0206-imap-folder-browsing-and-moves.md)
+
 ## Reviewed unsubscribe
 
 Provider MIME parsing stores bounded `List-Unsubscribe` metadata on full
