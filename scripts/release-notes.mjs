@@ -43,7 +43,7 @@ function readFragments(directory) {
       assert.ok(entry.isFile() && category, `Invalid changelog fragment file: ${name}`);
       const path = join(directory, name);
       const body = readFileSync(path, "utf8").trim();
-      assert.ok(/^[^\r\n]+$/.test(body) && !/^(?:#|[-*+] |\d+\. )/.test(body) && hasEntry(`- ${body}`),
+      assert.ok(/^[^\r\n]+$/.test(body) && !/^(?:#{1,6}(?:\s|$)|[-*+] |\d+\. )/.test(body) && hasEntry(`- ${body}`),
         `Changelog fragment must be one line of entry text: ${name}`);
       return { path, category, body };
     });

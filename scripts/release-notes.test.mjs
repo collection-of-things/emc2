@@ -131,6 +131,21 @@ test("fragments alone can release and collect without a legacy Unreleased sectio
   assert.match(readFileSync(changelogPath, "utf8"), /## Unreleased\n\n## 0\.1\.2 - /);
 });
 
+test("issue-number prefixes are accepted but Markdown headings are rejected", (t) => {
+  const { add, run } = fixture(t);
+  add("issue.fixed.md", "#123 no longer occurs.");
+  const issue = run("0.1.13");
+  assert.equal(issue.status, 0, issue.stderr);
+  assert.match(issue.stdout, /^- #123 no longer occurs\.$/m);
+
+  for (const heading of ["#", "### Fixed"]) {
+    add("issue.fixed.md", heading);
+    const invalid = run("0.1.13");
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /must be one line of entry text/);
+  }
+});
+
 test("missing, invalid or duplicate notes fail before collection changes any files", (t) => {
   const source = "# Changelog\n\n## Unreleased\n\n## 0.1.1 - 2026-01-01\n\n### Added\n\n- One.\n";
   const { add, changes, changelogPath, run } = fixture(t, source);
