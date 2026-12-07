@@ -5,10 +5,10 @@
   gap: 8px 12px;
   margin-bottom: 14px;
 }
-.compose-template-picker { position: relative; flex: 1; min-width: 0; }
-.compose-template-picker label { display: block; }
-.compose-template-picker input { width: 100%; }
-.compose-template-menu {
+.search-picker { position: relative; flex: 1; min-width: 0; }
+.search-picker label { display: block; }
+.search-picker input { width: 100%; }
+.search-picker-menu {
   position: absolute;
   z-index: 20;
   top: calc(100% + 4px);
@@ -20,14 +20,14 @@
   background: var(--raised);
   box-shadow: var(--edge), var(--shadow);
 }
-.compose-template-menu ul {
+.search-picker-menu ul {
   margin: 0;
   padding: 0;
   list-style: none;
   max-height: 240px;
   overflow-y: auto;
 }
-.compose-template-menu li {
+.search-picker-menu li {
   padding: 7px 10px;
   border-radius: var(--radius-control);
   color: var(--text-2);
@@ -36,8 +36,8 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.compose-template-menu li[aria-selected="true"] { background: var(--selected); color: var(--text); }
-.compose-template-menu [role="status"] { padding: 7px 10px; color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
+.search-picker-menu li[aria-selected="true"] { background: var(--selected); color: var(--text); }
+.search-picker-menu [role="status"] { padding: 7px 10px; color: var(--text-3); font-size: calc(12px * var(--text-scale, 1)); }
 .compose-preference-controls .note { flex-basis: 100%; font-size: calc(12px * var(--text-scale, 1)); }
 .private .compose-form :is(input, textarea):not(:focus) { filter: blur(5px); }
 .compose-settings :is(input, textarea, select) { min-width: 0; max-width: 100%; }

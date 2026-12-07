@@ -5,12 +5,14 @@ import { act } from "react";
 import { JSDOM } from "jsdom";
 import { version } from "../package.json";
 import { defaults } from "./interaction";
+import { readerDate } from "./mail/format";
 import { compileMailSearch } from "./mail-search";
 import { savedViewSchema, type SavedView } from "../shared/saved-views";
 import type { Draft, Mail, State } from "../shared/types";
 import { generatePalette, parseThemeFile, serializeThemeFile, type CustomTheme } from "./themes";
 import { inboxTabs } from "../shared/inbox-tabs";
 import { mailSummary } from "../server/store";
+import { defaultNotificationPolicy, type AccountNotificationPolicy } from "../shared/notification-policy";
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
@@ -152,6 +154,9 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   const mailActions: { id: string; action: string }[] = [];
   const requests: string[] = [];
   let savedViews: SavedView[] = [];
+  const notificationPolicies = new Map<string, AccountNotificationPolicy>();
+  let policySaveWait: Promise<void> | undefined;
+  let releasePolicySave: (() => void) | undefined;
   const renames: unknown[] = [];
   let renameFails = false;
   let composePreferencesFail = false;
@@ -168,6 +173,16 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
   globalThis.fetch = async (input, options) => {
     const url = String(input);
     requests.push(url);
+    const notificationAccount = /^\/api\/accounts\/([^/]+)\/notification-policy$/.exec(url)?.[1];
+    if (notificationAccount) {
+      if (options?.method === "PATCH") {
+        await policySaveWait;
+        notificationPolicies.set(notificationAccount, {
+          ...(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy), ...JSON.parse(String(options.body)),
+        });
+      }
+      return Response.json(notificationPolicies.get(notificationAccount) ?? defaultNotificationPolicy);
+    }
     if (url === "/api/messages/batch") {
       batches++;
       const input = JSON.parse(String(options?.body));
@@ -340,6 +355,9 @@ async function mount(native = false, setup?: (state: State, storage: Storage) =>
     if (field.closest(".search")) await act(async () => { await new Promise(resolve => setTimeout(resolve, 135)); });
   };
   return { state, storage: dom.window.localStorage, window: dom.window, container, button, click, choose, openFilters, account, activeAccount, accountButtons, back, forward, open, mouse, key, input, mutations, requests, mailActions,
+    notificationPolicies,
+    holdPolicySave: () => { policySaveWait = new Promise<void>(resolve => { releasePolicySave = resolve; }); },
+    finishPolicySave: async () => { await act(async () => { releasePolicySave?.(); await policySaveWait; policySaveWait = undefined; }); },
     renames, failRename: (value: boolean) => { renameFails = value; },
     failComposePreferences: (value: boolean) => { composePreferencesFail = value; },
     composeSaveRequests: () => composeSaveRequests,
@@ -1614,6 +1632,177 @@ test("compact phone mail uses measured cards instead of a squeezed desktop row",
   try {
     assert.equal(app.container.querySelector("[id='mail-a:1']")?.classList.contains("card"), true);
     assert.equal(!!app.container.querySelector(".mail-list-columns"), false);
+  } finally { await app.close(); }
+});
+
+test("Escape closes conversation results before it closes Settings", async () => {
+  const app = await mount(false, state => {
+    state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>" };
+  });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const dialog = app.container.querySelector<HTMLElement>('[role="dialog"][aria-label="Settings"]')!;
+    const section = dialog.querySelector<HTMLDetailsElement>(".account-notification-policy details.settings-help")!;
+    const picker = section.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    await act(async () => { section.open = true; picker.focus(); });
+    await app.input(picker, "Alpha");
+    assert.ok(section.querySelector('[role="option"]'));
+    const escape = () => act(async () => picker.dispatchEvent(new app.window.KeyboardEvent("keydown", {
+      key: "Escape", bubbles: true, cancelable: true,
+    })));
+    await escape();
+    assert.ok(dialog.isConnected, "Settings stays open after dismissing the picker");
+    assert.equal(picker.getAttribute("aria-expanded"), "false");
+    assert.equal(app.window.document.activeElement, picker);
+    await escape();
+    assert.equal(dialog.isConnected, false);
+  } finally { await app.close(); }
+});
+
+test("quiet-hour changes keep Tab navigation available and persist after Escape", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    await app.click(app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!);
+    const [start, end] = app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]');
+    const zone = end.closest(".settings-row")!.nextElementSibling!.querySelector("select")!;
+    const requests = () => app.requests.filter(url => url.endsWith("/notification-policy")).length;
+    const before = requests();
+    app.holdPolicySave();
+    await act(async () => { start.focus(); });
+    await app.input(start, "");
+    assert.equal(requests(), before, "an incomplete time must not save");
+    await app.input(start, "21:00");
+    assert.equal(requests(), before + 1);
+    assert.equal(app.window.document.activeElement, start);
+    await app.input(start, "21:30");
+    await act(async () => { end.focus(); });
+    assert.equal(app.window.document.activeElement, end);
+    await app.input(end, "07:30");
+    await act(async () => {
+      const tab = new app.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      assert.equal(end.dispatchEvent(tab), true);
+      // jsdom does not implement the browser's default Tab focus movement.
+      assert.equal(zone.disabled, false);
+      zone.focus();
+    });
+    assert.equal(app.window.document.activeElement, zone);
+    await act(async () => { end.focus(); });
+    await app.input(end, "07:45");
+    assert.equal(requests(), before + 1);
+    await act(async () => end.dispatchEvent(new app.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    assert.equal(app.container.querySelector('[role="dialog"][aria-label="Settings"]'), null);
+    await app.finishPolicySave();
+    assert.equal(requests(), before + 2);
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const times = [...app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]')];
+    assert.deepEqual(times.map(input => input.value), ["21:30", "07:45"]);
+  } finally { await app.finishPolicySave(); await app.close(); }
+});
+
+test("editing quiet hours does not undo Off saved from another window", async () => {
+  const app = await mount();
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const mode = app.container.querySelector<HTMLSelectElement>('select[aria-label="New-mail policy"]')!;
+    const hours = app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!;
+    assert.equal(mode.value, "all");
+    app.notificationPolicies.set("a", { ...defaultNotificationPolicy, mode: "off" });
+    await app.click(hours);
+    assert.equal(app.notificationPolicies.get("a")?.mode, "off");
+    assert.ok(app.notificationPolicies.get("a")?.quietHours);
+    assert.equal(mode.value, "off");
+  } finally { await app.close(); }
+});
+
+test("notification settings save independent policies and hide private exceptions", async () => {
+  const app = await mount(false, state => {
+    state.messages[0] = { ...state.messages[0], messageId: "<alpha@example.test>", sender: "Synthetic One" };
+    state.messages[1] = { ...state.messages[1], messageId: "<second-alpha@example.test>", subject: "Alpha", sender: "Synthetic Two", date: 2000 };
+  });
+  try {
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    const account = () => app.container.querySelector<HTMLSelectElement>(".settings-column select")!;
+    const mode = () => app.container.querySelector<HTMLSelectElement>('select[aria-label="New-mail policy"]')!;
+    const hours = () => app.container.querySelector<HTMLInputElement>('input[aria-label="Quiet hours"]')!;
+    const policyRequests = () => app.requests.filter(url => url.endsWith("/notification-policy")).length;
+    const picker = () => app.container.querySelector<HTMLInputElement>(".account-policy-picker input")!;
+    const section = () => app.container.querySelector<HTMLDetailsElement>(".account-notification-policy details.settings-help")!;
+    const styles = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
+    assert.match(styles, /\[data-scheme="dark"\] \.account-notification-policy option \{ background-color: var\(--surface\); color: var\(--text\);/);
+    const choose = async (select: HTMLSelectElement, value: string) => act(async () => {
+      select.value = value;
+      select.dispatchEvent(new app.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(mode().value, "all");
+    const initialRequests = policyRequests();
+    await choose(mode(), "attention");
+    assert.equal(policyRequests(), initialRequests + 1);
+    await app.click(hours());
+    assert.equal(policyRequests(), initialRequests + 2);
+    assert.equal(app.container.querySelectorAll(".account-notification-policy select").length, 3);
+    assert.match(app.container.textContent!, /Policy saved\./);
+    const [start, end] = [...app.container.querySelectorAll<HTMLInputElement>('.account-notification-policy input[type="time"]')];
+    await act(async () => { start.focus(); });
+    await app.input(start, end.value);
+    assert.match(app.container.textContent!, /Choose different start and end times/);
+    assert.equal(policyRequests(), initialRequests + 2);
+    await act(async () => { start.blur(); });
+    assert.equal(policyRequests(), initialRequests + 2);
+    await act(async () => { start.focus(); });
+    await app.input(start, "21:00");
+    await act(async () => { start.blur(); });
+    assert.equal(policyRequests(), initialRequests + 3);
+    assert.doesNotMatch(app.container.textContent!, /Choose different start and end times/);
+    await choose(account(), "1");
+    assert.equal(mode().value, "all");
+    assert.equal(hours().checked, false);
+    await choose(mode(), "off");
+    await choose(account(), "0");
+    assert.equal(mode().value, "attention");
+    assert.equal(hours().checked, true);
+    assert.equal(app.container.querySelector<HTMLInputElement>('.account-notification-policy input[type="time"]')!.value, "21:00");
+    assert.equal(app.container.querySelectorAll(".account-notification-policy details.settings-help").length, 1);
+    await act(async () => { section().open = true; });
+    const sender = section().querySelector<HTMLInputElement>(".account-policy-sender input")!;
+    assert.ok(app.button("Add sender").classList.contains("button"));
+    const beforeExceptions = policyRequests();
+    await app.input(sender, "not-an-email");
+    await app.click(app.button("Add sender"));
+    assert.match(section().textContent!, /Enter one complete sender email address/);
+    assert.equal(policyRequests(), beforeExceptions);
+    await app.input(sender, "PRIORITY@example.test");
+    await app.click(app.button("Add sender"));
+    assert.ok(app.button("Remove sender priority@example.test"));
+    assert.equal(policyRequests(), beforeExceptions + 1);
+    await app.input(picker(), "Alpha");
+    const options = [...section().querySelectorAll<HTMLElement>('[role="option"]')];
+    assert.equal(options.length, 2);
+    assert.ok(options.some(option => option.textContent!.includes("Synthetic One")));
+    assert.ok(options.some(option => option.textContent!.includes("Synthetic Two")));
+    assert.ok(options.every(option => option.textContent!.includes(readerDate(1000))));
+    await act(async () => picker().dispatchEvent(new app.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    assert.equal(policyRequests(), beforeExceptions + 2);
+    assert.ok(app.button("Remove conversation exception 1"));
+    assert.equal(picker().value, "");
+    assert.doesNotMatch(section().textContent!, /Add conversation|Save policy/);
+    await choose(account(), "1");
+    assert.equal(mode().value, "off");
+    await choose(account(), "0");
+    assert.ok(app.button("Remove sender priority@example.test"));
+    assert.ok(app.button("Remove conversation exception 1"));
+    await app.click(app.button("Close settings"));
+    await app.click(app.button("Hide personal information"));
+    await app.click(app.button("Settings"));
+    await app.click(app.button("Notifications"));
+    assert.match(app.container.textContent!, /Turn off Privacy to view or edit exceptions/);
+    assert.doesNotMatch(app.container.querySelector(".settings-column")!.innerHTML, /alpha@example\.test|first@example\.com/);
+    assert.doesNotMatch(app.container.querySelector(".settings-column")!.innerHTML, /Synthetic (One|Two)/);
   } finally { await app.close(); }
 });
 

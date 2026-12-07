@@ -13,7 +13,7 @@ import { specialUse as imapSpecialUse } from "imapflow/lib/special-use.js";
 import type { gmail_v1 } from "./google-api.js";
 import { simpleParser } from "mailparser";
 import { workLimit } from "./resource-limits.js";
-import { canonicalBase64Size, checkMimeSource, decodeGmailSource, gmailResponseLimit, imapSourceQuery, parseMailSource, rawMailLimit } from "./mime-limits.js";
+import { canonicalBase64Size, checkMimeSource, decodeGmailSource, gmailResponseLimit, imapSourceQuery, mimeParserOptions, parseMailSource, rawMailLimit } from "./mime-limits.js";
 import { imageSource } from "../shared/types.js";
 import { boundedMailHtml, likelyTrackingImage, previewText, visitMailImages } from "../shared/mail-content.js";
 import nodemailer from "nodemailer";
@@ -811,7 +811,9 @@ function imapProvider() {
           complete();
           phase = "read";
           for (const uid of oversized) {
-            const metadata = await imapOperation(client, () => client.fetchOne(String(uid), { uid: true, envelope: true, bodyStructure: true, flags: true }, { uid: true }));
+            const metadata = await imapOperation(client, () => client.fetchOne(String(uid), {
+              uid: true, envelope: true, bodyStructure: true, flags: true, headers: ["references"],
+            }, { uid: true }));
             if (!metadata || metadata.uid !== uid) incomplete();
             const incoming = await recoverImapMetadata(a, `${validity}:${uid}`, metadata as FetchMessageObject);
             if (retain || !onBatch) result.push(incoming);
@@ -1328,7 +1330,10 @@ export async function recoverImapMetadata(a: StoredAccount, remoteId: string, me
   };
   if (message.bodyStructure) walk(message.bodyStructure, 0);
   const env = message.envelope;
+  const references = message.headers && message.headers.length <= mimeParserOptions.maxHeadSize
+    ? (await parseMailSource(message.headers).catch(() => undefined))?.references : undefined;
   const addresses = (list: NonNullable<FetchMessageObject["envelope"]>["from"]) => (list || []).map(x => `${x.name || ""} <${x.address || ""}>`).join(", ");
   return metadataIncoming(a, remoteId, [{ name: "From", value: addresses(env?.from) }, { name: "To", value: addresses(env?.to) }, { name: "Cc", value: addresses(env?.cc) },
+    { name: "In-Reply-To", value: env?.inReplyTo }, { name: "References", value: Array.isArray(references) ? references.join(" ") : references },
     { name: "Subject", value: env?.subject }, { name: "Message-ID", value: env?.messageId }, { name: "Date", value: env?.date instanceof Date ? env.date.toUTCString() : env?.date }], files, !message.flags?.has("\\Seen"));
 }

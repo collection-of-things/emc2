@@ -513,6 +513,13 @@
 .settings .settings-group + .settings-group { margin-top: 20px; }
 .settings .settings-row { padding: 12px 0; }
 .settings .settings-row.stacked { padding: 12px 0; gap: 6px; }
+:root[data-scheme="dark"] .account-notification-policy select { color-scheme: dark; }
+:root[data-scheme="dark"] .account-notification-policy option { background-color: var(--surface); color: var(--text); }
+.settings .account-notification-policy:has(.search-picker-menu) { overflow: visible; }
+.account-policy-picker, .account-policy-sender { width: min(100%, 22rem); min-width: 0; }
+.account-policy-sender { display: flex; align-items: center; gap: 8px; }
+.account-policy-sender input { flex: 1; min-width: 0; }
+.account-policy-sender button { flex-shrink: 0; }
 /* An expandable row is itself the card: the summary is the row and opens the
    body beneath it, with a chevron that rotates. */
 .settings details.settings-group > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; cursor: pointer; list-style: none; font-weight: 500; color: var(--text); }

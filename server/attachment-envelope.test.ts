@@ -11,6 +11,7 @@ import nodemailer from "nodemailer";
 import { ImapFlow } from "imapflow";
 import type { Mail, DraftAttachment } from "../shared/types.js";
 import { ATTACHMENT_BYTES } from "../shared/attachments.js";
+import { defaultNotificationPolicy, notificationEligibility } from "../shared/notification-policy.js";
 import { quietImapWatch } from "./imap-watch-fixture.js";
 
 test("practical encrypted attachment envelope", { timeout: 110000 }, async t => {
@@ -290,9 +291,11 @@ test("practical encrypted attachment envelope", { timeout: 110000 }, async t => 
         if (query.source) rawFetches++;
         yield { uid: 7, flags: new Set(), size: 20 * 1024 * 1024 };
       });
-      t.mock.method(ImapFlow.prototype, "fetchOne", async (_uid: unknown, query: { source?: unknown }) => {
+      t.mock.method(ImapFlow.prototype, "fetchOne", async (_uid: unknown, query: { source?: unknown; headers?: string[] }) => {
         assert.equal(query.source, undefined);
-        return { uid: 7, flags: new Set(), envelope: { messageId: "<synthetic@example.test>", from: [{ address: "sender@example.test" }] },
+        return { uid: 7, flags: new Set(),
+          envelope: { messageId: "<synthetic@example.test>", inReplyTo: "<parent@example.test>", from: [{ address: "sender@example.test" }] },
+          headers: query.headers?.includes("references") ? Buffer.from("References: <root@example.test>\r\n <parent@example.test>\r\n\r\n") : undefined,
           bodyStructure: { type: "application/octet-stream", part: "2", size: 19 * 1024 * 1024, encoding: "base64", dispositionParameters: { filename: "large.bin" } } };
       });
       t.mock.method(ImapFlow.prototype, "logout", async () => {});
@@ -301,6 +304,14 @@ test("practical encrypted attachment envelope", { timeout: 110000 }, async t => 
       assert.equal(messages.length, 1); assert.equal(rawFetches, 0);
       assert.equal(messages[0].bodyUnavailable, true); assert.equal(messages[0].attachments![0].remotePart, "2");
       assert.equal(messages[0].attachments![0].unavailable, true); assert.equal(messages[0].attachments![0].sizeIsEstimate, true);
+      const eligible = notificationEligibility({
+        ...defaultNotificationPolicy,
+        quietHours: { start: "22:00", end: "07:00", timeZone: "UTC" },
+        threads: [{ kind: "message", id: "<root@example.test>" }],
+      }, Date.parse("2026-01-04T03:00:00Z"));
+      assert.equal(eligible(messages[0], () => false), true, "oversized IMAP reply bypasses quiet hours via its References root");
+      assert.equal(messages[0].inReplyTo, "<parent@example.test>");
+      assert.deepEqual(messages[0].references, ["<root@example.test>", "<parent@example.test>"]);
     });
     await t.test("raw upload endpoint inherits desktop, origin and CSRF checks; other JSON stays tight", async t => {
       const { startServer } = await import("./index.js");

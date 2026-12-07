@@ -4,6 +4,7 @@ import { accountStatus } from "../account-status";
 import { WorkspaceBackup } from "./WorkspaceBackup";
 import { notificationDefaults, type NotificationPreferences } from "../notifications";
 import { NotificationSettings } from "./NotificationSettings";
+import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import { Fragment, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { jevProviders, type Account, type RendererState as State } from "../../shared/types";
 import { inboxAutopilotDefaults } from "../../shared/inbox-autopilot";
@@ -177,6 +178,7 @@ export function SettingsPage({
           <InteractionSettings value={interaction} onChange={onInteraction} />
         </section>}
         {section === "notifications" && <section>
+          <AccountNotificationSettings accounts={state.accounts} messages={state.messages} api={api} />
           <NotificationSettings value={notifications} onChange={(value) => onNotifications?.(value)} onPreview={() => onNotificationPreview?.()} />
         </section>}
         {section === "accounts" && <section>

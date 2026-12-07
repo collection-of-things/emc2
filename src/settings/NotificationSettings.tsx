@@ -35,7 +35,8 @@ export function NotificationSettings({ value, onChange, onPreview }: {
     finally { setAudioBusy(false); }
   };
   return <section aria-label="Notification settings">
-
+    <h2>Delivery and appearance</h2>
+    <p className="note">In-app notices appear inside Emc². Desktop new mail uses your operating system’s notifications and requires the desktop app. Each switch controls its own channel after the account policy is applied.</p>
     <div className="settings-group">
       <label className="settings-row"><span>In-app new mail</span><input type="checkbox" role="switch" checked={value.newMail}
         onChange={(event) => onChange({ ...value, newMail: event.target.checked })} /></label>
