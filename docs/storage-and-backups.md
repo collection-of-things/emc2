@@ -62,13 +62,25 @@ the update icon; browser hosting uses the separate profile described in the
 
 ## Encrypted workspace backups
 
-In the desktop app, open **Settings → About and storage → Encrypted workspace
-backup**. Enter and confirm a passphrase of at least 12 characters, then choose
-**Export encrypted backup** and a destination. Keep the passphrase separately; it
-cannot be recovered.
-
 The file works independently of the original computer's protected storage key.
 Files are limited to 128 MiB.
+
+### Before the Rust update
+
+The next Emc² update is planned to move to Rust. Make a workspace backup
+before installing it.
+
+1. On **Windows**, **macOS**, or **Linux**, open the Emc² desktop app. If you
+   see the backup reminder, choose **Open backup settings**. Otherwise, go to
+   **Settings → About and storage → Encrypted workspace backup**.
+2. Enter and confirm a passphrase of at least 12 characters.
+3. Choose **Export encrypted backup** and save the `.emc2-backup` file somewhere
+   safe. Keep its passphrase separately; it cannot be recovered.
+
+**Browser-hosted Emc²:** The browser interface cannot export a workspace backup,
+and a desktop install can have a different profile. If you use hosted Emc², ask
+the host operator to back up its profile and retain its original encryption key
+before upgrading. See the [web update guide](web-updates.md).
 
 ### What a backup contains
 
