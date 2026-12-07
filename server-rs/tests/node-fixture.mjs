@@ -90,6 +90,10 @@ if (mode === "seed" || mode === "change") {
       html: '<img src="https://example.org/pixel.gif" width="1PX">',
       images: [{ src: "https://example.org/pixel.gif", alt: "Synthetic pixel" }],
     }));
+  } else if (variant === "native-content-policy") {
+    put("mail", "policy", mail("policy", "HTML policy", {
+      html: '<article><strong>Kept</strong><object><p>Discarded object</p></object><svg><text>Discarded SVG</text></svg><a href="https://example.org/" data-extra="Discarded attribute">Link</a></article>',
+    }));
   } else if (variant === "split-surrogate") {
     const preview = ("a".repeat(219) + "😀").slice(0, 220);
     assert.equal(preview.charCodeAt(219), 0xd83d);

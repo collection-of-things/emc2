@@ -58,8 +58,9 @@ fn implicitly_closes(open: &str, next: &str) -> bool {
 }
 
 fn parse(html: &str) -> Option<Vec<Node>> {
-    const ALLOWED: &str = "div span p br hr h1 h2 h3 h4 h5 h6 strong b em i u s del center blockquote pre code ul ol li table thead tbody tfoot tr td th caption colgroup col a img font";
-    const DROPPED: &str = "head script style title iframe frame frameset object embed svg math form input button select option textarea template noscript audio video source link meta base";
+    static POLICY: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../shared/mail-content-policy.json")).unwrap()
+    });
     const VOID: &str = "area base basefont br col command embed frame hr img input isindex keygen link meta param source track wbr";
     static PADDING: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?:[\u034F\u200B\u200C\u2060\uFEFF\u00AD]+[\s\uFEFF]*){3,}").unwrap()
@@ -67,6 +68,11 @@ fn parse(html: &str) -> Option<Vec<Node>> {
     if crate::wire_json::units(html).take(256_001).count() > 256_000 {
         return None;
     }
+    let policy = |key| POLICY[key].as_array().unwrap();
+    let allowed = policy("allowedTags");
+    let dropped = policy("droppedTags");
+    let attributes = policy("allowedAttributes");
+    let contains = |entries: &[Value], value: &str| entries.iter().any(|item| item == value);
     let mut emitter = DefaultEmitter::default();
     emitter.naively_switch_states(true);
     let mut roots = Vec::new();
@@ -115,10 +121,10 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                 if stack.len() >= 96 {
                     return None;
                 }
-                let element = (!includes(DROPPED, &raw)
+                let element = (!contains(dropped, &raw)
                     && stack.last().is_none_or(|(_, parent)| parent.is_some()))
                 .then(|| Element {
-                    tag: if includes(ALLOWED, &raw) {
+                    tag: if contains(allowed, &raw) {
                         raw.clone()
                     } else {
                         "span".into()
@@ -128,7 +134,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                         .iter()
                         .filter_map(|(name, value)| {
                             let name = std::str::from_utf8(name).ok()?;
-                            includes("style href src alt width height", name).then(|| {
+                            contains(attributes, name).then(|| {
                                 (
                                     name.to_owned(),
                                     String::from_utf8_lossy(&value.value).into_owned(),

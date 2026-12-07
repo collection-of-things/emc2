@@ -469,6 +469,19 @@ fn native_reader_matches_node_for_uppercase_tracking_image_dimensions() {
 }
 
 #[test]
+fn native_reader_matches_node_for_allowed_and_dropped_html() {
+    let (actual, expected) = native_variant_bodies("native-content-policy", "policy", "");
+    assert_eq!(
+        expected["nodes"],
+        serde_json::json!([{"kind":"element","tag":"span","children":[
+            {"kind":"element","tag":"strong","children":[{"kind":"text","text":"Kept"}]},
+            {"kind":"element","tag":"a","href":"https://example.org/","children":[{"kind":"text","text":"Link"}]}
+        ]}])
+    );
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn state_matches_node_and_refreshes_after_external_commits() {
     let fixture = Fixture::new("state");
     let db = fixture.profile.join("mail.sqlite");
