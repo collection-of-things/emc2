@@ -299,10 +299,14 @@ async fn submit_inner(
         Ok(payload) => payload,
         Err(message) => return Ok(error(StatusCode::BAD_REQUEST, message)),
     };
+    dispatch.events.changed();
     let delivery = deliver(payload).await;
     Ok(
         match tokio::task::spawn_blocking(move || store.finish_submission(&id, delivery)).await {
-            Ok(Ok(())) => json_body(r#"{"ok":true}"#.into()),
+            Ok(Ok(())) => {
+                dispatch.events.changed();
+                json_body(r#"{"ok":true}"#.into())
+            }
             _ => error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "The send outcome could not be saved. Do not resend.",
@@ -462,7 +466,13 @@ async fn mutate(
         return error(StatusCode::BAD_REQUEST, "Invalid outbox request.");
     };
     match tokio::task::spawn_blocking(move || {
-        dispatch.while_running(|| store.mutate_outbox(mutation))
+        dispatch.while_running(|| {
+            let result = store.mutate_outbox(mutation);
+            if matches!(result, Ok(Ok(_))) {
+                dispatch.events.changed();
+            }
+            result
+        })
     })
     .await
     {

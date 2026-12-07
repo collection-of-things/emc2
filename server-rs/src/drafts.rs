@@ -83,7 +83,13 @@ async fn write(
         return error(StatusCode::BAD_REQUEST, "Invalid draft request.");
     };
     let result = match tokio::task::spawn_blocking(move || {
-        dispatch.while_running(|| store.write_draft(&account, id.as_deref(), revision, content))
+        dispatch.while_running(|| {
+            let result = store.write_draft(&account, id.as_deref(), revision, content);
+            if matches!(result, Ok(Write::Saved(_))) {
+                dispatch.events.changed();
+            }
+            result
+        })
     })
     .await
     {
@@ -176,7 +182,13 @@ pub async fn delete_draft(
         return error(StatusCode::BAD_REQUEST, "Invalid draft request.");
     };
     let result = match tokio::task::spawn_blocking(move || {
-        dispatch.while_running(|| store.delete_draft(&account, &id, revision, confirm_unknown))
+        dispatch.while_running(|| {
+            let result = store.delete_draft(&account, &id, revision, confirm_unknown);
+            if matches!(result, Ok(Delete::Deleted)) {
+                dispatch.events.changed();
+            }
+            result
+        })
     })
     .await
     {

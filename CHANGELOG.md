@@ -42,6 +42,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- The Rust mail service refreshes the Drafts badge when drafts are saved, deleted, or removed by the Outbox.
 - The opt-in Rust mail service reapplies restored pin, snooze, and handled flags when a message is first cached, including by a Sent import.
 - The opt-in Rust mail service considers new unread mail for automatic reply preparation even when a Teach rule classified it, unless the message is already Handled.
 - The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
