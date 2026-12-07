@@ -180,7 +180,7 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   assert.doesNotMatch(workflow, /--generate-notes/);
   const local = readFileSync(new URL("./release.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.doesNotMatch(local, /--generate-notes/);
-  assert.match(local, /releaseNotes\(.*, \{ allowUnreleased: true \}\)/);
+  assert.match(local, /releaseNotes\(.*, \{ allowUnreleased: true, fragmentDirectory: path\.join\(root, "changes"\) \}\)/);
   assert.match(local, /"--notes-file",\n\s+notesPath,/);
   assert.match(publish, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then args\+=\(--allow-unreleased\); fi/);
   assert.match(publish, /node scripts\/release-notes\.mjs "\$\{RELEASE_VERSION:-\$\{GITHUB_REF_NAME#v\}\}" "\$\{args\[@\]\}" > "\$RUNNER_TEMP\/release-notes\.md"/);
