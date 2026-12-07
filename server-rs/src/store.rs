@@ -103,13 +103,23 @@ impl Store {
             .state
             .lock()
             .map_err(|_| anyhow!("The mail store reader is unavailable"))?;
-        let current = data_version(&reader.db)?;
-        if current != reader.data_version {
-            reader.data_version = current;
-            reader.draft_token = Uuid::new_v4();
-        }
-        let draft_token = reader.draft_token;
-        let db = reader.db.transaction()?;
+        let Reader {
+            db,
+            data_version: previous,
+            draft_token,
+        } = &mut *reader;
+        let db = db.transaction()?;
+        let draft_count = db.query_row(
+            "SELECT count(*) FROM records WHERE kind = 'draft'",
+            [],
+            |row| row.get(0),
+        )?;
+        let current = data_version(&db)?;
+        let token = if current == *previous {
+            *draft_token
+        } else {
+            Uuid::new_v4()
+        };
         let mut accounts = all(&self.cipher, &db, "account")?;
         for account in &mut accounts {
             let account = account.as_object_mut().context("Invalid account record")?;
@@ -125,11 +135,6 @@ impl Store {
                 _ => true,
             })
             .unwrap_or(Value::Null);
-        let draft_count = db.query_row(
-            "SELECT count(*) FROM records WHERE kind = 'draft'",
-            [],
-            |row| row.get(0),
-        )?;
         let result = Bootstrap {
             accounts,
             labels: all(&self.cipher, &db, "label")?,
@@ -139,10 +144,12 @@ impl Store {
             autopilot: first(&self.cipher, &db, "inboxAutopilot")?,
             config: get(&self.cipher, &db, "config", "connection")?.unwrap_or_else(|| json!({})),
             draft_count,
-            draft_token,
+            draft_token: token,
             last_sync,
         };
         db.commit()?;
+        *previous = current;
+        *draft_token = token;
         Ok(result)
     }
 }
@@ -197,4 +204,78 @@ fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
         )
         .map_err(|_| anyhow!("Invalid encrypted mail record"))?;
     Ok(plaintext)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+    use std::{
+        ffi::{CStr, c_int, c_uint, c_void},
+        ptr,
+    };
+
+    struct DraftWriter {
+        db: Connection,
+        inserted: Option<rusqlite::Result<usize>>,
+    }
+
+    unsafe extern "C" fn insert_draft_before_accounts(
+        _: c_uint,
+        context: *mut c_void,
+        _: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        let writer = unsafe { &mut *context.cast::<DraftWriter>() };
+        if writer.inserted.is_none()
+            && unsafe { CStr::from_ptr(sql.cast()) } == c"SELECT value FROM records WHERE kind = ?"
+        {
+            writer.inserted = Some(writer.db.execute(
+                "INSERT INTO records VALUES ('draft', 'synthetic', 'unused by bootstrap')",
+                [],
+            ));
+        }
+        0
+    }
+
+    #[test]
+    fn bootstrap_draft_token_and_count_share_a_snapshot() {
+        let profile = tempfile::tempdir().unwrap();
+        let db = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                   PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        let store = Store::open(profile.path(), &[7; 32]).unwrap();
+        let before = store.bootstrap().unwrap();
+        assert_eq!(before.draft_count, 0);
+        let mut writer = DraftWriter { db, inserted: None };
+        let reader_db = unsafe { store.state.lock().unwrap().db.handle() };
+        // The reader stays alive and the callback is removed before its context goes out of scope.
+        let result = unsafe {
+            assert_eq!(
+                ffi::sqlite3_trace_v2(
+                    reader_db,
+                    ffi::SQLITE_TRACE_STMT as c_uint,
+                    Some(insert_draft_before_accounts),
+                    ptr::from_mut(&mut writer).cast(),
+                ),
+                ffi::SQLITE_OK
+            );
+            let result = store.bootstrap();
+            ffi::sqlite3_trace_v2(reader_db, 0, None, ptr::null_mut());
+            result
+        };
+        assert_eq!(writer.inserted.unwrap().unwrap(), 1);
+        let concurrent = result.unwrap();
+        assert_eq!(concurrent.draft_count, 0, "the read snapshot moved");
+        assert_eq!(concurrent.draft_token, before.draft_token);
+
+        let after = store.bootstrap().unwrap();
+        assert_eq!(after.draft_count, 1);
+        assert_ne!(after.draft_token, before.draft_token);
+        assert_eq!(store.bootstrap().unwrap().draft_token, after.draft_token);
+    }
 }

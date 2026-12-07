@@ -26,6 +26,7 @@ unversioned history without treating it as a release record.
 
 ### Fixed
 
+- The opt-in Rust mail service returns a draft count and change token from the same database snapshot.
 - Body search results no longer vanish while opening or refreshing mail revalidates their changed content version.
 - With Subtle or Glass reduced to an opaque material on Windows, the Workspace, Mail and Accounts heading covers match the window frame instead of showing white strips.
 - Opened mail now has a Back control at the leading edge of its toolbar. The select-all control and Today status counts align with their rows, and Today's empty reading pane no longer appears as a mismatched side strip.
