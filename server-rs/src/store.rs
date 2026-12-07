@@ -1511,6 +1511,10 @@ impl Store {
         let db = reader.db.transaction()?;
         let account = get(&self.cipher, &db, "account", &id)?.context("Missing mail account")?;
         let mut result = payload.clone();
+        if payload.get("calendarDraft").is_some() {
+            result["calendarInvitation"] =
+                self.calendar_delivery_invitation(&db, &account, payload)?;
+        }
         if let Some(files) = result.get_mut("attachments").and_then(Value::as_array_mut) {
             for file in files {
                 let Some(id) = file["id"].as_str() else {

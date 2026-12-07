@@ -2650,9 +2650,26 @@ Gmail conversation expansion imports up to 100 messages from the selected
 thread without changing provider flags. Sent import preserves cached Inbox
 flags and records unknown coverage on provider failure.
 Assistant grants and proposal rejection use the existing encrypted records.
+Assistant provider and automatic reply settings use revision checks; provider
+keys stay in encrypted storage and are not returned by the settings API.
+Preparing proposals and running automatic scans still require Node.
+Rust parses List-Unsubscribe metadata during MIME import. The confirmation
+route checks it against the stored message before acting; mailto creates an
+ordinary draft, and the HTTPS paths reject private destinations and redirects.
+Provider search examines up to 100 Gmail results or messages in declared IMAP
+archive/Sent folders (All Mail for Gmail IMAP). It leaves mailbox flags
+unchanged and does not overwrite messages already cached locally.
+Rust recovers missing message content from Gmail or the confirmed IMAP INBOX
+UID. Its remote image route only fetches a stored reference and checks every
+resolved address before tunneling the bounded HTTPS response back to the reader.
+Attachment recovery checks provider part identity and size before caching the
+bytes as an encrypted upload. IMAP recovery uses BODY.PEEK.
 The service saves working-hours settings using the existing encrypted
 availability record and lists saved offers for the source conversation. It can review invitations and apply cancellations and
-attendee responses against a reviewed local event. It can read calendar
+attendee responses against a reviewed local event. Invitation and RSVP drafts
+are saved atomically with their local event and replay receipt. Delivery
+rechecks the reviewed draft and calendar context before generating calendar
+MIME. The service can read calendar
 operations and change selected Google calendar
 IDs, but does not yet refresh Google calendars or write remote events. MCP
 exposes connection status and account listing only. The Node

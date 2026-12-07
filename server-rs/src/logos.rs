@@ -144,7 +144,7 @@ fn base(host: &str) -> &str {
     &host[second + 1..]
 }
 
-fn public(ip: IpAddr) -> bool {
+pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let [a, b, c, _] = ip.octets();

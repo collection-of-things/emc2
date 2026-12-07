@@ -16,6 +16,20 @@ use crate::{
 };
 
 pub fn routes(router: &mut Router) {
+    router.post(
+        "/api/messages/{id}/content",
+        crate::message_content::content,
+    );
+    router.post("/api/messages/{id}/images", crate::message_content::images);
+    router.get(
+        "/api/messages/{id}/remote-image",
+        crate::message_content::remote_image,
+    );
+    router.post("/api/accounts/{id}/search", crate::provider_search::search);
+    router.post(
+        "/api/messages/{id}/unsubscribe",
+        crate::unsubscribe::confirm,
+    );
     router.post("/api/accounts/{id}/sent/sync", sync_sent);
     router.post("/api/messages/{id}/forward", forward);
     router.post(

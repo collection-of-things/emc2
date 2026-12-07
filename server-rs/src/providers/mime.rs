@@ -108,6 +108,12 @@ pub fn parse(account: &Value, remote: &str, raw: &[u8], unread: bool) -> Result<
         .or((!address.is_empty()).then_some(address))
         .unwrap_or("Unknown sender");
     let body = parsed.body_text(0).unwrap_or_default();
+    let images = parsed
+        .html_body()
+        .find_map(|part| part.html_utf8())
+        .as_deref()
+        .map(crate::message_content::extract_images)
+        .unwrap_or_default();
     let html = parsed.body_html(0).filter(|html| {
         !html.trim().is_empty() && html.encode_utf16().take(256001).count() <= 256000
     });
@@ -173,10 +179,33 @@ pub fn parse(account: &Value, remote: &str, raw: &[u8], unread: bool) -> Result<
         "to":parsed.to().map(addresses).filter(|to| !to.is_empty()).map(|to| wire_json::literal(&to)).map(Value::from).unwrap_or_else(|| account["email"].clone()),
         "subject":wire_json::literal(parsed.subject().filter(|subject| !subject.is_empty()).unwrap_or("(No subject)")),
         "preview":wire_json::from_units(preview.encode_utf16().take(220)),"body":wire_json::literal(&body),
-        "images":[],"html":html.map(|html| wire_json::literal(&html)),"date":date,"unread":unread,"attachments":metadata,
+        "images":images,"html":html.map(|html| wire_json::literal(&html)),"date":date,"unread":unread,"attachments":metadata,
     });
+    let mut calendars = parsed.parts().filter(|part| {
+        part.content_type().is_some_and(|kind| {
+            kind.ctype().eq_ignore_ascii_case("text")
+                && kind
+                    .subtype()
+                    .is_some_and(|subtype| subtype.eq_ignore_ascii_case("calendar"))
+        })
+    });
+    if let Some(calendar) = calendars.next() {
+        mail["invitation"] = if calendars.next().is_some() {
+            json!({"status":"unsupported","reason":"multiple-calendars"})
+        } else {
+            crate::ical::parse(&calendar.decoded())
+        };
+    }
     if let Some(id) = parsed.message_id() {
         mail["messageId"] = wire_json::literal(&message_id(id)).into();
+    }
+    if let Some(action) = crate::unsubscribe::parse_headers(
+        parsed
+            .headers()
+            .into_iter()
+            .map(|header| (header.raw_name(), header.raw_value())),
+    ) {
+        mail["unsubscribe"] = action;
     }
     if let Some(id) = parsed.in_reply_to().and_then(|values| values.first()) {
         mail["inReplyTo"] = wire_json::literal(&message_id(id)).into();
@@ -202,9 +231,21 @@ pub fn parse(account: &Value, remote: &str, raw: &[u8], unread: bool) -> Result<
 }
 
 pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Vec<Address>)> {
+    let calendar = payload
+        .get("calendarInvitation")
+        .map(|value| {
+            let method = string(&value["method"])?;
+            let content_type =
+                ContentType::parse(&format!("text/calendar; charset=utf-8; method={method}"))?;
+            let content = crate::ical::generate(value)?;
+            Ok::<_, anyhow::Error>(
+                Attachment::new("invitation.ics".into()).body(content.into_bytes(), content_type),
+            )
+        })
+        .transpose()?;
     ensure!(
-        payload.get("calendarDraft").is_none(),
-        "Calendar MIME is unavailable"
+        payload.get("calendarDraft").is_none() || calendar.is_some(),
+        "Missing reviewed calendar invitation"
     );
     let from: Address = string(&account["email"])?.parse()?;
     let mut builder = Message::builder()
@@ -257,7 +298,7 @@ pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Ve
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let message = match (html, files.is_empty()) {
+    let message = match (html, files.is_empty() && calendar.is_none()) {
         (Some(html), true) => builder.multipart(
             MultiPart::alternative()
                 .singlepart(plain)
@@ -284,6 +325,9 @@ pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Ve
                         .body(data, ContentType::parse(&string(&file["contentType"])?)?),
                 );
             }
+            if let Some(calendar) = calendar {
+                body = body.singlepart(calendar);
+            }
             builder.multipart(body)?
         }
     };
@@ -293,4 +337,33 @@ pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Ve
         "MIME message exceeds its limit"
     );
     Ok((raw, from, recipients))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_mime_round_trips_as_a_single_part_and_as_an_attachment() {
+        let account = json!({"id":"synthetic","email":"sender@example.test","provider":"gmail"});
+        let invite = json!({"uid":"synthetic","method":"REQUEST","sequence":0,"organizer":"sender@example.test",
+            "title":"Planning","start":"2025-07-04","end":"2025-07-05","allDay":true,
+            "attendees":[{"email":"reader@example.test","response":"NEEDS-ACTION"}]});
+        let calendar = crate::ical::generate(&invite).unwrap();
+        let raw = format!(
+            "From: sender@example.test\r\nTo: reader@example.test\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\r\n{calendar}"
+        );
+        assert_eq!(
+            parse(&account, "one", raw.as_bytes(), false).unwrap().mail["invitation"]["invitation"],
+            invite
+        );
+        let mut payload = json!({"to":["reader@example.test"],"subject":"Meeting","body":"Planning",
+            "calendarDraft":{"id":"00000000-0000-4000-8000-000000000000","revision":1}});
+        assert!(compose(&account, &payload).is_err());
+        payload["calendarInvitation"] = invite.clone();
+        let (raw, _, _) = compose(&account, &payload).unwrap();
+        let parsed = parse(&account, "two", &raw, false).unwrap().mail;
+        assert_eq!(parsed["invitation"]["invitation"], invite);
+        assert_eq!(parsed["attachments"][0]["filename"], "invitation.ics");
+    }
 }

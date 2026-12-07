@@ -131,6 +131,11 @@ if (mode === "seed" || mode === "change") {
       start: event.start, end: event.end, allDay: true };
     put("mail", "notice", mail("notice", "Cancellation", { invitation: { status: "ok", invitation } }));
     put("mail", "mismatch", mail("mismatch", "Wrong sender", { address: "other@example.test", invitation: { status: "ok", invitation } }));
+    put("mail", "request", mail("request", "Meeting", { messageId: "<meeting@example.test>", invitation: {
+      status: "ok", invitation: { ...invitation, uid: "new-invitation", method: "REQUEST" },
+    } }));
+    put("calendarEvent", "own-event", { ...event, id: "own-event", uid: "own-invitation",
+      organizer: "reader@example.test", attendees: [{ email: "guest@example.test" }] });
   } else if (variant === "calendar-selection") {
     const { createHash } = await import("node:crypto");
     const from = "2025-07-01T00:00:00.000Z", to = "2025-08-02T00:00:00.000Z";
@@ -151,6 +156,17 @@ if (mode === "seed" || mode === "change") {
     put("mail", "invoice", mail("invoice", "Synthetic invoice"));
     put("mail", "sale", mail("sale", "Synthetic sale"));
     put("mail", "unrelated", mail("unrelated", "Synthetic invoice", { address: "other@example.test" }));
+  } else if (variant === "unsubscribe") {
+    put("account", "imap", { id: "imap", email: "fixture@example.test", provider: "imap", credentials: {} });
+    put("mail", "subscription", mail("subscription", "Synthetic list", { unsubscribe: {
+      kind: "mailto", address: "list@example.test", subject: "Unsubscribe", body: "Please remove me.",
+    } }));
+  } else if (variant === "message-content") {
+    put("account", "imap", { id: "imap", email: "fixture@example.test", provider: "imap", credentials: {} });
+    put("mail", "cached", mail("cached", "Cached content", {
+      html: "<p>Cached content</p>", images: [], attachments: [],
+    }));
+    put("mail", "archived", mail("archived", "Archived content", { archived: true }));
   } else if (["attachment-download", "account-removal", "storage-maintenance"].includes(variant)) {
     put("account", "imap", { id: "imap", email: "fixture@example.test", provider: "imap", credentials: {} });
     const filename = "café notes.txt";

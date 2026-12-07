@@ -8,6 +8,190 @@ use crate::{
 };
 
 impl Store {
+    pub fn content_source(&self, id: &str) -> Result<Option<(Value, Option<Value>)>> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let Some(mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(None);
+        };
+        let account = get(&self.cipher, &db, "account", &string(&mail["accountId"])?)?;
+        Ok(Some((mail, account)))
+    }
+
+    pub fn save_recovered_content(
+        &self,
+        account: &Value,
+        source: &Value,
+        incoming: Incoming,
+        images_only: bool,
+    ) -> Result<Value> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = string(&source["id"])?;
+        let changed = || {
+            Rejected(
+                StatusCode::BAD_REQUEST,
+                "Email identity changed. Content was not cached.",
+            )
+        };
+        let mut mail = get(&self.cipher, &db, "mail", &id)?.ok_or_else(changed)?;
+        if !["accountId", "remoteId", "messageId", "mailbox"]
+            .iter()
+            .all(|key| mail[*key] == source[*key])
+            || !get(&self.cipher, &db, "account", &string(&account["id"])?)?
+                .is_some_and(|current| same_account(&current, account))
+        {
+            return Err(changed().into());
+        }
+        if mail.get("images").is_none() {
+            mail["images"] = incoming.mail["images"].clone();
+        }
+        if !images_only {
+            let recover = crate::message_content::needs_embedded_recovery(&mail);
+            if recover || mail.get("html").is_none() {
+                mail["html"] = incoming.mail["html"].clone();
+            }
+            if recover || mail["attachments"].is_null() {
+                mail["attachments"] = incoming.mail["attachments"].clone();
+                for (attachment_id, attachment) in incoming.attachments {
+                    let parsed = string(&incoming.mail["id"])?;
+                    let suffix = attachment_id
+                        .strip_prefix(&parsed)
+                        .context("Invalid attachment identity")?;
+                    self.put_record(&db, "attachment", &format!("{id}{suffix}"), &attachment)?;
+                }
+            }
+            if mail["invitation"].is_null()
+                && let Some(invitation) = incoming.mail.get("invitation")
+            {
+                mail["invitation"] = invitation.clone();
+            }
+        }
+        self.put_record(&db, "mail", &id, &mail)?;
+        db.commit()?;
+        Ok(mail)
+    }
+
+    pub fn provider_search_source(
+        &self,
+        id: &str,
+    ) -> Result<
+        Option<(
+            Value,
+            std::collections::HashSet<String>,
+            std::collections::HashSet<String>,
+        )>,
+    > {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let Some(account) = get(&self.cipher, &db, "account", id)? else {
+            return Ok(None);
+        };
+        let mut statement =
+            db.prepare_cached("SELECT id, value FROM records WHERE kind = 'mail'")?;
+        let mut rows = statement.query([])?;
+        let mut ids = std::collections::HashSet::new();
+        let mut message_ids = std::collections::HashSet::new();
+        while let Some(row) = rows.next()? {
+            let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+            if mail["accountId"] == account["id"] {
+                ids.insert(row.get(0)?);
+                if let Ok(message_id) = string(&mail["messageId"])
+                    && !message_id.is_empty()
+                {
+                    message_ids.insert(message_id);
+                }
+            }
+        }
+        Ok(Some((account, ids, message_ids)))
+    }
+
+    pub fn import_provider_search(
+        &self,
+        account: &Value,
+        messages: Vec<Incoming>,
+    ) -> Result<usize> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let account_id = string(&account["id"])?;
+        if !get(&self.cipher, &db, "account", &account_id)?
+            .is_some_and(|current| same_account(&current, account))
+        {
+            return Err(Rejected(
+                StatusCode::BAD_REQUEST,
+                "Account changed during search. Nothing was imported.",
+            )
+            .into());
+        }
+        let rules = all(&self.cipher, &db, "rule")?;
+        let mut imported = 0;
+        for Incoming {
+            mut mail,
+            attachments,
+        } in messages
+        {
+            let id = string(&mail["id"])?;
+            ensure!(mail["accountId"] == account["id"], "Invalid mail account");
+            if get(&self.cipher, &db, "mail", &id)?.is_some() {
+                continue;
+            }
+            mail_summary::sort_incoming(&mut mail, &rules);
+            mail["archived"] = (!mail["labelIds"]
+                .as_array()
+                .is_some_and(|labels| labels.iter().any(|label| label == "INBOX")))
+            .into();
+            mail["snoozedUntil"] = Value::Null;
+            for (attachment_id, attachment) in attachments {
+                self.put_record(&db, "attachment", &attachment_id, &attachment)?;
+            }
+            self.put_record(&db, "mail", &id, &mail)?;
+            imported += 1;
+        }
+        db.commit()?;
+        Ok(imported)
+    }
+
+    pub fn unsubscribe_source(&self, id: &str) -> Result<Option<Value>> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let Some(mail) = get(&self.cipher, &db, "mail", id)? else {
+            return Ok(None);
+        };
+        let Some(account) = mail["accountId"].as_str() else {
+            return Ok(None);
+        };
+        Ok(get(&self.cipher, &db, "account", account)?.map(|_| mail))
+    }
+
+    pub fn unsubscribe_draft(&self, id: &str, source: &Value) -> Result<Option<Value>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let account = source["accountId"].as_str().context("Missing account")?;
+        if get(&self.cipher, &db, "account", account)?.is_none()
+            || !get(&self.cipher, &db, "mail", id)?.is_some_and(|mail| {
+                mail["accountId"] == source["accountId"]
+                    && mail["unsubscribe"] == source["unsubscribe"]
+            })
+        {
+            return Ok(None);
+        }
+        if all(&self.cipher, &db, "draft")?
+            .iter()
+            .filter(|draft| draft["accountId"] == account)
+            .count()
+            >= drafts::MAX_DRAFTS_PER_ACCOUNT
+        {
+            return Err(Rejected(StatusCode::BAD_REQUEST, "Unsubscribe could not be completed. Reopen the email and review before trying again.").into());
+        }
+        let action = &source["unsubscribe"];
+        let id = Uuid::new_v4().to_string();
+        let draft = json!({"id":id,"accountId":account,"revision":1,"updatedAt":now_millis()?,"sendUnknown":false,
+            "to":[action["address"]],"subject":action["subject"],"body":action["body"]});
+        self.put_record(&db, "draft", &id, &draft)?;
+        db.commit()?;
+        Ok(Some(draft))
+    }
+
     pub fn save_sent_evidence(
         &self,
         account: &Value,

@@ -1128,7 +1128,38 @@ fn calendar_invitation_review_and_apply_match_node() {
         let current = get("notice")["review"]["current"].clone();
         assert_eq!(current["revision"], 2);
         assert_eq!(current["cancelled"], true);
-        responses.push((review, mismatch, applied));
+        let prepare = |path: &str, input: Value| {
+            let request = || service.request_body("POST", path, &auth, Some(&input.to_string()));
+            let (status, _, body) = request();
+            assert_eq!(status, 200, "{path}: {body}");
+            let draft: Value = serde_json::from_str(&body).unwrap();
+            let (status, _, replay) = request();
+            assert_eq!(status, 200, "{path}: {replay}");
+            assert_eq!(serde_json::from_str::<Value>(&replay).unwrap(), draft);
+            let mut draft = draft.as_object().unwrap().clone();
+            draft.shift_remove("id");
+            draft.shift_remove("updatedAt");
+            Value::Object(draft)
+        };
+        let outgoing = prepare(
+            "/api/calendar/events/own-event/invitation",
+            serde_json::json!({"revision":1,"method":"REQUEST"}),
+        );
+        assert_eq!(
+            outgoing["invitation"]["attendees"][0]["email"],
+            "guest@example.test"
+        );
+        let request = get("request");
+        let reply = prepare(
+            "/api/calendar/invitations/request/reply",
+            serde_json::json!({"fingerprint":request["fingerprint"],"response":"ACCEPTED"}),
+        );
+        assert_eq!(reply["invitation"]["attendees"][0]["response"], "ACCEPTED");
+        assert_eq!(
+            get("request")["review"]["current"]["myResponse"],
+            "accepted"
+        );
+        responses.push((review, mismatch, applied, outgoing, reply));
     }
     assert_eq!(responses[0], responses[1]);
 }
@@ -1772,6 +1803,173 @@ fn account_connection_guards_match_node_without_contacting_providers() {
 }
 
 #[test]
+fn cached_content_and_recovery_guards_match_node() {
+    for node in [true, false] {
+        let fixture = Fixture::new("message-content");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        for (method, path, status, expected) in [
+            (
+                "POST",
+                "/api/messages/cached/content",
+                200,
+                serde_json::json!({"html":"<p>Cached content</p>","images":[],"attachments":[]}),
+            ),
+            (
+                "POST",
+                "/api/messages/cached/attachments/missing/download",
+                400,
+                serde_json::json!({"error":"Attachment metadata unavailable. The message may not have been parsed."}),
+            ),
+            (
+                "POST",
+                "/api/messages/cached/images",
+                200,
+                serde_json::json!({"images":[]}),
+            ),
+            (
+                "POST",
+                "/api/messages/archived/content",
+                400,
+                serde_json::json!({"error":"Content is unavailable for this older archived IMAP email."}),
+            ),
+            (
+                "GET",
+                "/api/messages/cached/remote-image?src=https%3A%2F%2Fimages.example.com%2Fmissing",
+                404,
+                serde_json::json!({"error":"This email does not contain that image."}),
+            ),
+        ] {
+            let (actual, _, body) = service.request_path(method, path, &auth);
+            assert_eq!(actual, status, "{path}: {body}");
+            assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn provider_search_rejects_device_only_terms_and_missing_accounts() {
+    for node in [true, false] {
+        let fixture = Fixture::new("unsubscribe");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        for (query, expected) in [
+            (
+                "account:work is:pinned",
+                "Add a search term the provider can match.",
+            ),
+            ("subject:invoice", "Account not found."),
+        ] {
+            let input = serde_json::json!({"query":query}).to_string();
+            let (status, _, body) =
+                service.request_body("POST", "/api/accounts/missing/search", &auth, Some(&input));
+            assert_eq!(status, 400, "{body}");
+            let body: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["error"], expected);
+        }
+    }
+}
+
+#[test]
+fn unsubscribe_requires_current_confirmation_and_creates_only_a_draft() {
+    for node in [true, false] {
+        let fixture = Fixture::new("unsubscribe");
+        let service = Service::start(&mut if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        });
+        let auth = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &auth).2).unwrap();
+        let auth = [
+            auth[0],
+            auth[1],
+            ("X-CSRF-Token", csrf["csrf"].as_str().unwrap()),
+        ];
+        let request = |path, input: Value, expected| {
+            let (status, _, body) =
+                service.request_body("POST", path, &auth, Some(&input.to_string()));
+            assert_eq!(status, expected, "{path}: {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
+        };
+        let action = serde_json::json!({"kind":"mailto","address":"list@example.test","subject":"Unsubscribe","body":"Please remove me."});
+        let path = "/api/messages/subscription/unsubscribe";
+        request(
+            path,
+            serde_json::json!({"confirmed":false,"expected":action}),
+            400,
+        );
+        let mut stale = action.clone();
+        stale["address"] = "other@example.test".into();
+        request(
+            path,
+            serde_json::json!({"confirmed":true,"expected":stale}),
+            409,
+        );
+        request(
+            "/api/messages/missing/unsubscribe",
+            serde_json::json!({"confirmed":true,"expected":action}),
+            404,
+        );
+        let result = request(
+            path,
+            serde_json::json!({"confirmed":true,"expected":action}),
+            200,
+        );
+        assert_eq!(result["kind"], "draft");
+        assert_eq!(result["draft"]["accountId"], "imap");
+        assert_eq!(
+            result["draft"]["to"],
+            serde_json::json!(["list@example.test"])
+        );
+        assert_eq!(result["draft"]["subject"], action["subject"]);
+        assert_eq!(result["draft"]["body"], action["body"]);
+        let (status, _, drafts) = service.request_path("GET", "/api/accounts/imap/drafts", &auth);
+        assert_eq!(status, 200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&drafts)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
 fn forward_batch_and_assistant_grants_match_node() {
     for node in [true, false] {
         let fixture = Fixture::new("attachment-download");
@@ -1843,6 +2041,46 @@ fn forward_batch_and_assistant_grants_match_node() {
             serde_json::json!([grant])
         );
         let path = format!("/api/agent/grants/{}", grant["id"].as_str().unwrap());
+        let provider = format!("{path}/provider");
+        let automation = format!("{path}/automation");
+        assert_eq!(request("GET", &provider, None, 200), Value::Null);
+        assert_eq!(request("GET", &automation, None, 200), Value::Null);
+        let saved = request(
+            "PUT",
+            &provider,
+            Some(
+                r#"{"provider":"custom","baseURL":"https://provider.example.test/v1/","model":" fixture ","apiKey":"synthetic-key","revision":null}"#,
+            ),
+            200,
+        );
+        assert_eq!(saved["baseURL"], "https://provider.example.test/v1");
+        assert_eq!(saved["model"], "fixture");
+        assert_eq!(saved["hasKey"], true);
+        assert!(saved.get("apiKey").is_none());
+        assert_eq!(request("GET", &provider, None, 200), saved);
+        let changed =
+            serde_json::json!({"provider":"openai","model":"fixture","revision":saved["revision"]})
+                .to_string();
+        request("PUT", &provider, Some(&changed), 400);
+        assert_eq!(request("GET", &provider, None, 200), saved);
+        let settings = r#"{"enabled":true,"scope":"important","instruction":"","dailyLimit":20,"revision":null}"#;
+        request("PUT", &automation, Some(settings), 403);
+        request(
+            "PATCH",
+            &path,
+            Some(r#"{"tools":["read_email","propose_draft"]}"#),
+            200,
+        );
+        let options = request("PUT", &automation, Some(settings), 200);
+        assert_eq!(options["enabled"], true);
+        assert_eq!(request("GET", &automation, None, 200), options);
+        request("PUT", &automation, Some(settings), 409);
+        let revision = serde_json::json!({"revision":saved["revision"]}).to_string();
+        assert_eq!(
+            request("DELETE", &provider, Some(&revision), 200),
+            serde_json::json!({"ok":true})
+        );
+        assert_eq!(request("GET", &provider, None, 200), Value::Null);
         assert_eq!(
             request(
                 "PATCH",
@@ -1852,6 +2090,7 @@ fn forward_batch_and_assistant_grants_match_node() {
             )["tools"],
             serde_json::json!(["read_email"])
         );
+        assert_eq!(request("GET", &automation, None, 200)["enabled"], false);
         assert_eq!(
             request("DELETE", &path, None, 200),
             serde_json::json!({"ok":true})

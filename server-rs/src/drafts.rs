@@ -236,7 +236,7 @@ pub fn json_input(request: &Request) -> Option<Value> {
         .flatten()
 }
 
-fn draft_content(mut value: Value, saving: bool) -> Option<(Map<String, Value>, u64)> {
+pub(crate) fn draft_content(mut value: Value, saving: bool) -> Option<(Map<String, Value>, u64)> {
     let fields = value.as_object_mut()?;
     let revision = if saving {
         revision(&fields.shift_remove("revision")?).filter(|revision| *revision < MAX_REVISION)?
@@ -374,7 +374,7 @@ pub fn attachments(value: &Value) -> Option<()> {
     (total <= MAX_TOTAL && inline <= 1_048_576).then_some(())
 }
 
-fn invitation(value: &Value) -> Option<()> {
+pub(crate) fn invitation(value: &Value) -> Option<()> {
     let invite = value.as_object()?;
     if invite.keys().any(|key| {
         !matches!(

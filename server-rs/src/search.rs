@@ -188,7 +188,7 @@ fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn tokenize(query: &str) -> Option<Vec<(String, bool)>> {
+pub(crate) fn tokenize(query: &str) -> Option<Vec<(String, bool)>> {
     let mut tokens = Vec::new();
     let mut token = String::new();
     let (mut quoted, mut phrase) = (false, false);
