@@ -793,7 +793,7 @@ pub async fn watch(
                 let _ =
                     crate::sorting::sort_fresh(store.clone(), &settings, &account, fresh.clone())
                         .await;
-                crate::agent_provider::on_new_mail(store.clone(), &dispatch, &fresh).await;
+                super::automate_arrivals(store.clone(), &dispatch, &account, fresh).await;
                 let store = store.clone();
                 tokio::task::spawn_blocking(move || store.record_sync_time()).await??;
                 history = Some(revision);
