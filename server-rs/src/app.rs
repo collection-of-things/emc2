@@ -1,0 +1,127 @@
+use anyhow::{Context, Result, ensure};
+use laravel::Application;
+use laravel::config::Env;
+use laravel::http::middleware::{HandleCors, PreventRequestForgery, SpoofMethods, TrustHosts};
+use serde_json::{Value, json};
+use std::env;
+use url::Url;
+
+use crate::{http::middleware::desktop_session, routes, store::Store};
+
+pub struct Settings {
+    pub desktop_token: String,
+    pub origins: Vec<String>,
+    pub csrf: String,
+    google_client_id: Option<String>,
+    google_client_secret: Option<String>,
+    jev_api_key: Option<String>,
+    jev_provider: Option<String>,
+}
+
+impl Settings {
+    pub fn from_env() -> Result<Self> {
+        let desktop_token = env::var("MAIL_DESKTOP_TOKEN").unwrap_or_default();
+        ensure!(
+            !desktop_token.is_empty(),
+            "A desktop session token is required"
+        );
+        let app_url = env::var("APP_URL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "http://127.0.0.1:5173".into());
+        let origin = Url::parse(&app_url)
+            .context("Invalid APP_URL")?
+            .origin()
+            .ascii_serialization();
+        let mut origins = vec![origin, "http://127.0.0.1:3001".into()];
+        if let Ok(origin) = env::var("MAIL_RENDERER_ORIGIN")
+            && !origin.is_empty()
+        {
+            origins.push(origin);
+        }
+        let mut csrf = [0; 32];
+        getrandom::fill(&mut csrf).map_err(|_| anyhow::anyhow!("Cannot generate a CSRF token"))?;
+        Ok(Self {
+            desktop_token,
+            origins,
+            csrf: hex::encode(csrf),
+            google_client_id: env::var("GOOGLE_CLIENT_ID").ok(),
+            google_client_secret: env::var("GOOGLE_CLIENT_SECRET").ok(),
+            jev_api_key: env::var("TYPESAFE_API_KEY").ok(),
+            jev_provider: env::var("TYPESAFE_PROVIDER").ok(),
+        })
+    }
+
+    pub fn bootstrap(&self, store: &Store) -> Result<Value> {
+        let rows = store.bootstrap()?;
+        let saved = &rows.config;
+        let google_id =
+            setting(&self.google_client_id, saved, "GOOGLE_CLIENT_ID").filter(|s| !s.is_empty());
+        let google_secret = setting(&self.google_client_secret, saved, "GOOGLE_CLIENT_SECRET");
+        let jev_key = setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY");
+        let provider = jev_provider(setting(&self.jev_provider, saved, "TYPESAFE_PROVIDER"));
+        let inherited_provider = jev_provider(self.jev_provider.as_deref());
+        let stored_provider = jev_provider(saved["TYPESAFE_PROVIDER"].as_str());
+        ensure!(
+            !self.jev_api_key.as_deref().is_some_and(|s| !s.is_empty())
+                || inherited_provider == provider,
+            "Change the inherited provider and credential together"
+        );
+        ensure!(
+            self.jev_api_key.is_some()
+                || !jev_key.is_some_and(|s| !s.is_empty())
+                || provider == stored_provider,
+            "The saved decision-model key belongs to another provider"
+        );
+        Ok(json!({
+            "draftCount": rows.draft_count,
+            "draftToken": rows.draft_token.to_string(),
+            "composePreferences": rows.compose.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"templates": [], "signatures": {}})),
+            "privacyWords": rows.privacy.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"hidden": [], "visible": []})),
+            "csrf": self.csrf,
+            "accounts": rows.accounts,
+            "labels": rows.labels,
+            "rules": rows.rules,
+            "googleConfigured": google_id.is_some() && google_secret.is_some_and(|s| !s.is_empty()),
+            "googleClientId": google_id,
+            "jevConfigured": jev_key.is_some_and(|s| !s.is_empty()),
+            "jevProvider": provider,
+            "inboxAutopilot": rows.autopilot.filter(|value| !value.is_null()).unwrap_or_else(|| json!({"enabled": false, "tabs": ["newsletters", "promotions"]})),
+            "lastSync": rows.last_sync,
+            "syncing": false,
+        }))
+    }
+}
+
+fn jev_provider(value: Option<&str>) -> &str {
+    match value {
+        Some("vercel") => "vercel",
+        Some("openrouter") => "openrouter",
+        _ => "typesafe",
+    }
+}
+
+fn setting<'a>(explicit: &'a Option<String>, saved: &'a Value, name: &str) -> Option<&'a str> {
+    explicit.as_deref().or_else(|| saved[name].as_str())
+}
+
+pub fn configure(settings: Settings, store: Store) -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
+        .with_services(move |services| {
+            services.instance(settings).instance(store);
+        })
+        .with_middleware(|middleware, _| {
+            middleware
+                .remove::<HandleCors>()
+                .remove::<PreventRequestForgery>()
+                .remove::<SpoofMethods>()
+                .remove::<TrustHosts>()
+                .append(desktop_session);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(routes::api);
+        })
+        .create()
+}

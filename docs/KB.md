@@ -2581,6 +2581,38 @@ physical input, real consent, provider access or delivery.
 
 ## Status-first startup
 
+### Opt-in Laravel for Rust status service
+
+`server-rs/` is a separate Laravel for Rust 0.2.0 beta binary; Electron and the
+GPUI preview still use Node. It serves only authenticated desktop
+`GET /api/bootstrap`, on `127.0.0.1` (`SERVER_PORT` defaults to 32145; use 0 for
+an ephemeral port). Supply an existing synthetic `MAIL_DATA_DIR` and a
+per-launch `MAIL_DESKTOP_TOKEN`. Pass the original base64 `MAIL_DATA_KEY` from
+the launcher, or use the original raw `key` file in that directory. It does
+not open protected OS keys itself, create a profile or key, migrate plaintext
+configuration, sync mail, or serve `/api/state`. SQLite opens read-only;
+SQLite may still use WAL shared-memory sidecars.
+
+From the repository root with the project's Node dependencies and Rust 1.99+
+installed, run the integration tests and benchmark **serially** through the
+[bounded runner](../CONTRIBUTING.md#bounded-local-verification):
+
+```sh
+"$FLEET_BIN" verification bounded --memory-mib 8192 --timeout 1500 -- cargo test --manifest-path server-rs/Cargo.toml --release --locked -j 1 -- --test-threads=1
+"$FLEET_BIN" verification bounded --memory-mib 8192 --timeout 1500 -- sh -c 'cargo build --manifest-path server-rs/Cargo.toml --release --locked -j 1 && node server-rs/benchmark.mjs'
+```
+
+The benchmark uses seven alternating trials per backend, one temporary
+Node-seeded synthetic profile, and a fresh process per trial. It measures
+spawn to fully received authenticated bootstrap 200, then samples process
+RSS and private resident memory after 500 ms on Linux. The Node comparison
+uses a prebuilt CJS service bundle with external dependencies, no `tsx` loader.
+Compilation and fixture preparation are excluded; filesystem caches are
+not flushed. Do not use this test to compare full mailbox or renderer startup.
+See [ADR 0214](adr/0214-opt-in-laravel-rust-mail-service.md).
+
+### Status and full state
+
 Authenticated `/api/bootstrap` returns status without initializing the mail index
 or reading mail/draft bodies. It shares account/configuration status fields with
 `/api/state`, excluding mail and cursor/arrival fields. The client starts both

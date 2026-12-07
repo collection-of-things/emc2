@@ -1,0 +1,272 @@
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use tempfile::TempDir;
+
+const RUST: &str = env!("CARGO_BIN_EXE_emc2-mail-service");
+
+struct Fixture {
+    temp: TempDir,
+    profile: PathBuf,
+    key: [u8; 32],
+    token: String,
+}
+
+impl Fixture {
+    fn new(variant: &str) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("mail");
+        let mut key = [0; 32];
+        let mut token = [0; 32];
+        getrandom::fill(&mut key).unwrap();
+        getrandom::fill(&mut token).unwrap();
+        let fixture = Self {
+            temp,
+            profile,
+            key,
+            token: hex::encode(token),
+        };
+        assert!(
+            fixture
+                .node("seed")
+                .arg(variant)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fixture
+    }
+
+    fn command(&self, program: &str) -> Command {
+        use base64::Engine;
+        let mut command = Command::new(program);
+        command.env_clear();
+        for name in ["PATH", "SystemRoot", "WINDIR"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command
+            .env("HOME", self.temp.path())
+            .env("MAIL_DATA_DIR", &self.profile)
+            .env(
+                "MAIL_DATA_KEY",
+                base64::engine::general_purpose::STANDARD.encode(self.key),
+            )
+            .env("MAIL_DESKTOP_TOKEN", &self.token)
+            .env("SERVER_HOST", "0.0.0.0")
+            .env("SERVER_PORT", "0")
+            .env("APP_URL", "http://localhost:5173/ignored")
+            .env("MAIL_RENDERER_ORIGIN", "http://localhost:5174");
+        command
+    }
+
+    fn node(&self, mode: &str) -> Command {
+        let mut command = self.command("node");
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        command
+            .current_dir(manifest.parent().unwrap())
+            .args(["--import", "tsx"])
+            .arg(manifest.join("tests/node-fixture.mjs"))
+            .arg(mode)
+            .arg(&self.profile);
+        command
+    }
+}
+
+struct Service {
+    child: Child,
+    port: u16,
+}
+
+impl Service {
+    fn start(command: &mut Command) -> Self {
+        let rust = command.get_program() == RUST;
+        let mut child = if rust {
+            command.stderr(Stdio::piped()).spawn().unwrap()
+        } else {
+            command.stdout(Stdio::piped()).spawn().unwrap()
+        };
+        let output: Box<dyn BufRead + Send> = if rust {
+            Box::new(BufReader::new(child.stderr.take().unwrap()))
+        } else {
+            Box::new(BufReader::new(child.stdout.take().unwrap()))
+        };
+        let mut service = Self { child, port: 0 };
+        let mut lines = output.lines();
+        service.port = lines
+            .by_ref()
+            .find_map(|line| {
+                let line = line.ok()?;
+                if rust {
+                    eprintln!("{line}");
+                }
+                let (_, suffix) = line.split_once("Server running at")?;
+                let (_, port) = suffix.split_once("127.0.0.1:")?;
+                port.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            })
+            .expect("service did not report a loopback port");
+        std::thread::spawn(move || {
+            for line in lines.map_while(Result::ok) {
+                eprintln!("{line}");
+            }
+        });
+        service
+    }
+
+    fn request(&self, method: &str, headers: &[(&str, &str)]) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        write!(
+            stream,
+            "{method} /api/bootstrap HTTP/1.1\r\nConnection: close\r\n"
+        )
+        .unwrap();
+        for (name, value) in headers {
+            write!(stream, "{name}: {value}\r\n").unwrap();
+        }
+        write!(stream, "\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, headers.to_ascii_lowercase(), body.into())
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn stable_bytes(body: &str) -> String {
+    let payload: Value = serde_json::from_str(body).unwrap();
+    let csrf = payload["csrf"].as_str().unwrap();
+    assert_eq!(csrf.len(), 64);
+    assert!(csrf.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let draft_token = payload["draftToken"].as_str().unwrap();
+    assert!(uuid::Uuid::parse_str(draft_token).is_ok());
+    body.replacen(csrf, "<csrf>", 1)
+        .replacen(draft_token, "<draftToken>", 1)
+}
+
+#[test]
+fn bootstrap_matches_node_bytes_with_independent_process_tokens() {
+    for variant in ["empty", "full"] {
+        let fixture = Fixture::new(variant);
+        let db = fixture.profile.join("mail.sqlite");
+        let bytes = std::fs::read(&db).unwrap();
+        let headers = [
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let expected = {
+            let node = Service::start(&mut fixture.node("serve"));
+            let (status, _, body) = node.request("GET", &headers);
+            assert_eq!(status, 200);
+            stable_bytes(&body)
+        };
+        let mut rust = fixture.command(RUST);
+        if variant == "full" {
+            std::fs::write(fixture.profile.join("key"), fixture.key).unwrap();
+            rust.env_remove("MAIL_DATA_KEY");
+        }
+        let service = Service::start(&mut rust);
+        let (status, response_headers, body) = service.request("GET", &headers);
+        assert_eq!(status, 200);
+        assert!(response_headers.contains("cache-control: no-store"));
+        assert!(!response_headers.contains("set-cookie:"));
+        assert_eq!(stable_bytes(&body), expected);
+        assert!(!body.contains("synthetic-only") && !body.contains("Synthetic draft"));
+        assert_eq!(service.request("GET", &headers).2, body);
+        drop(service);
+        assert_eq!(std::fs::read(&db).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn desktop_guards_match_node_errors_and_do_not_grant_cors() {
+    let fixture = Fixture::new("full");
+    let node = Service::start(&mut fixture.node("serve"));
+    let rust = Service::start(&mut fixture.command(RUST));
+    let local = ("Host", "127.0.0.1:32145");
+    let token = ("X-Desktop-Token", fixture.token.as_str());
+    let allowed = ("Origin", "http://localhost:5174");
+    for (method, headers) in [
+        ("GET", vec![local]),
+        ("GET", vec![local, ("X-Desktop-Token", "wrong")]),
+        ("GET", vec![("Host", "example.test"), token]),
+        (
+            "GET",
+            vec![local, token, ("Origin", "https://example.test")],
+        ),
+        (
+            "POST",
+            vec![local, token, allowed, ("Sec-Fetch-Site", "same-origin")],
+        ),
+        ("POST", vec![local, token, ("X-CSRF-Token", "wrong")]),
+        (
+            "OPTIONS",
+            vec![
+                local,
+                token,
+                allowed,
+                ("Access-Control-Request-Method", "POST"),
+            ],
+        ),
+    ] {
+        let (expected, _, expected_body) = node.request(method, &headers);
+        let (actual, response_headers, actual_body) = rust.request(method, &headers);
+        assert_eq!(expected, 403);
+        assert_eq!(actual, expected);
+        assert_eq!(actual_body, expected_body);
+        assert!(response_headers.contains("cache-control: no-store"));
+        assert!(!response_headers.contains("access-control-allow-origin:"));
+    }
+    let (status, response_headers, body) = rust.request("GET", &[local, token, allowed]);
+    assert_eq!(status, 200);
+    assert!(!response_headers.contains("access-control-allow-origin:"));
+    let payload: Value = serde_json::from_str(&body).unwrap();
+    let csrf = ("X-CSRF-Token", payload["csrf"].as_str().unwrap());
+    assert_ne!(rust.request("POST", &[local, token, csrf]).0, 403);
+}
+
+#[test]
+fn unavailable_or_wrong_keys_do_not_create_storage() {
+    let fixture = Fixture::new("full");
+    let missing_key = fixture
+        .command(RUST)
+        .env_remove("MAIL_DATA_KEY")
+        .output()
+        .unwrap();
+    assert!(!missing_key.status.success());
+    assert!(!fixture.profile.join("key").exists());
+    let wrong_key = fixture
+        .command(RUST)
+        .env(
+            "MAIL_DATA_KEY",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        )
+        .output()
+        .unwrap();
+    assert!(!wrong_key.status.success());
+    let missing = fixture.temp.path().join("absent");
+    let missing_store = fixture
+        .command(RUST)
+        .env("MAIL_DATA_DIR", &missing)
+        .output()
+        .unwrap();
+    assert!(!missing_store.status.success());
+    assert!(!missing.exists());
+}
