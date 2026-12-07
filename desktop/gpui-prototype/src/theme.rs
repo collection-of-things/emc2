@@ -1,91 +1,197 @@
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-use gpui::{AssetSource, Div, Hsla, ParentElement, SharedString, Styled, px, rgb, rgba, svg};
+use gpui::{
+    AssetSource, BoxShadow, Div, Hsla, ParentElement, SharedString, Styled, point, px, rgb, rgba,
+    svg,
+};
 
-pub const FRAME: u32 = 0x0b0b0c;
-pub const PANE: u32 = 0x161618;
-pub const VIEWPORT_EDGE: u32 = 0x2d2d2f;
-pub const RAISED: u32 = 0x222226;
-pub const INK: u32 = 0xf5f5f7;
-pub const BODY_INK: u32 = 0xe6e6e9;
-pub const NAV_INK: u32 = 0xd6d6d8;
-pub const READ_INK: u32 = 0xc8c8ce;
-pub const MUTED: u32 = 0xa1a1aa;
-pub const RULE: u32 = 0x2d2d2f;
-pub const SELECTED: u32 = 0x29292a;
-pub const ACCENT: u32 = 0x7aa2ff;
-pub const ACCENT_WASH: u32 = 0x27334e;
-pub const TEXT_SELECTION: u32 = 0x30456d;
-pub const PRIMARY: u32 = 0x2459c2;
-pub const PRIMARY_HOVER: u32 = 0x2e62ce;
-pub const PRIMARY_INK: u32 = 0xffffff;
-pub const CONTROL_BORDER: u32 = 0x858590;
-// Decorative outlines are quieter than input boundaries and focus indicators.
-pub const QUIET_BORDER: u32 = 0x39393e;
-pub const CONTROL_DISABLED: u32 = 0x8c8c96;
-pub const CONTROL_HOVER: u32 = 0x29292e;
-pub const CATEGORY_INK: [u32; 6] = [ACCENT, 0x6cb6ff, 0xf0a45d, 0xb79cff, 0x5fd08f, 0xf08fb0];
+/// Semantic Lumen roles. Both appearances share geometry and interaction styles.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub frame: u32,
+    pub pane: u32,
+    pub viewport_edge: u32,
+    pub raised: u32,
+    pub soft: u32,
+    pub ink: u32,
+    pub body_ink: u32,
+    pub nav_ink: u32,
+    pub read_ink: u32,
+    pub muted: u32,
+    pub rule: u32,
+    pub selected: u32,
+    pub nav_selected: u32,
+    pub accent: u32,
+    pub accent_wash: u32,
+    pub text_selection: u32,
+    pub primary: u32,
+    pub primary_hover: u32,
+    pub primary_ink: u32,
+    pub control_border: u32,
+    pub quiet_border: u32,
+    pub control_disabled: u32,
+    pub control_hover: u32,
+    pub category_ink: [u32; 6],
+    pub danger: u32,
+    pub success: u32,
+    pub warning: u32,
+}
 
-pub const SIDEBAR_WIDTH: f32 = 216.;
+pub const LIGHT: Palette = Palette {
+    frame: 0xfff3f2,
+    pane: 0xfffefd,
+    viewport_edge: 0xe9e0dd,
+    raised: 0xffffff,
+    soft: 0xf7f3f1,
+    ink: 0x2d2027,
+    body_ink: 0x493a40,
+    nav_ink: 0x493a40,
+    read_ink: 0x493a40,
+    // Slightly deeper than the mockup to keep small metadata AA on active fills.
+    muted: 0x716067,
+    rule: 0xe9e0dd,
+    selected: 0xf7e9e7,
+    nav_selected: 0xf2dedf,
+    accent: 0xa50685,
+    accent_wash: 0xf7e9e7,
+    text_selection: 0xf2dedf,
+    primary: 0xa50685,
+    primary_hover: 0x85056c,
+    primary_ink: 0xfff3f2,
+    control_border: 0x948088,
+    quiet_border: 0xe9e0dd,
+    control_disabled: 0x7a696f,
+    control_hover: 0xf0eae7,
+    category_ink: [0xa50685, 0x63537e, 0x825a20, 0x526443, 0x2e6952, 0xa92b4a],
+    danger: 0xa92b4a,
+    success: 0x2e6952,
+    warning: 0x825a20,
+};
+
+pub const DARK: Palette = Palette {
+    frame: 0x21191c,
+    pane: 0x282326,
+    viewport_edge: 0x44383d,
+    raised: 0x322c30,
+    soft: 0x302a2d,
+    ink: 0xfff3f2,
+    body_ink: 0xe8dcde,
+    nav_ink: 0xe8dcde,
+    read_ink: 0xe8dcde,
+    muted: 0xc0acb3,
+    rule: 0x44383d,
+    selected: 0x463039,
+    nav_selected: 0x432b35,
+    accent: 0xfcaec2,
+    accent_wash: 0x463039,
+    text_selection: 0x634150,
+    primary: 0xfcaec2,
+    primary_hover: 0xffc4d0,
+    primary_ink: 0x150510,
+    control_border: 0x968088,
+    quiet_border: 0x44383d,
+    control_disabled: 0xc0acb3,
+    control_hover: 0x3b3237,
+    category_ink: [0xfcaec2, 0xc6b4e6, 0xe6c493, 0xc5d8b4, 0xa7d8bc, 0xffafbb],
+    danger: 0xffafbb,
+    success: 0xa7d8bc,
+    warning: 0xe6c493,
+};
+
+// The prototype has one native window; resolving at render time also updates
+// independently rendered text inputs, icons, tooltips and hover callbacks.
+static DARK_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_dark() -> bool {
+    DARK_MODE.load(Ordering::Relaxed)
+}
+pub fn set_dark(dark: bool) {
+    DARK_MODE.store(dark, Ordering::Relaxed);
+}
+pub fn palette() -> &'static Palette {
+    if is_dark() { &DARK } else { &LIGHT }
+}
+
+pub const UI_FONT: &str = "Host Grotesk";
+pub const META_FONT: &str = "Geist Mono";
+
+pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
+    cx.text_system().add_fonts(vec![
+        Cow::Borrowed(include_bytes!("../fonts/HostGrotesk.ttf")),
+        Cow::Borrowed(include_bytes!("../fonts/GeistMono.ttf")),
+    ])
+}
+
+pub const SIDEBAR_WIDTH: f32 = 228.;
 pub const HEADER_HEIGHT: f32 = 52.;
 pub const FRAME_GAP: f32 = 8.;
 pub const VIEWPORT_BORDER: f32 = 1.;
-pub const VIEWPORT_RADIUS: f32 = 8.;
+pub const VIEWPORT_RADIUS: f32 = 12.;
+// Only the mail pane's category rail nests against its rounded outer edge.
+// Include the border when measuring the first tab's equal top/left inset.
+// Buttons, search fields and dialogs keep their independent Lumen geometry.
+pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
+pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
+pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
 pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
-pub const NAV_HEIGHT: f32 = 30.;
+pub const NAV_HEIGHT: f32 = 34.;
 pub const NAV_HEADING_HEIGHT: f32 = 28.;
-pub const CONTROL_HEIGHT: f32 = 28.;
-pub const TAB_HEIGHT: f32 = 30.;
+pub const CONTROL_HEIGHT: f32 = 30.;
+pub const TAB_HEIGHT: f32 = 34.;
 pub const CAPTION_WIDTH: f32 = 46.;
 #[cfg(windows)]
 pub const CAPTION_RESIZE_INSET: f32 = 8.;
 #[cfg(any(windows, test))]
-pub const CAPTION_INK: u32 = 0xffffff;
-#[cfg(any(windows, test))]
 pub const CAPTION_CLOSE_HOVER: u32 = 0xc42b1c;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
 pub const ROW_MARK_WIDTH: f32 = 2.;
-pub const CONTROL_RADIUS: f32 = 8.;
-pub const BODY_SIZE: f32 = 14.;
+pub const CONTROL_RADIUS: f32 = 10.;
+pub const PRIMARY_RADIUS: f32 = 12.;
+pub const BODY_SIZE: f32 = 13.;
 pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
-pub const META_SIZE: f32 = 11.;
-pub const SUBJECT_SIZE: f32 = 20.;
-pub const ROW_HEIGHT: f32 = 54.;
-pub const COMPACT_ROW_HEIGHT: f32 = 40.;
-pub const COMPACT_AVATAR_SIZE: f32 = 24.;
+pub const META_SIZE: f32 = 10.;
+pub const SUBJECT_SIZE: f32 = 28.;
+pub const ROW_HEIGHT: f32 = 66.;
+pub const COMPACT_ROW_HEIGHT: f32 = 66.;
 pub const COMPACT_SENDER_WIDTH: f32 = 208.;
-pub const AVATAR_SIZE: f32 = 30.;
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
-pub const READER_INSET: f32 = 24.;
+pub const READER_INSET: f32 = 28.;
 pub const READER_TEXT_INDENT: f32 = READER_AVATAR_SIZE + 12.;
 pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
 pub const SPLITTER_WIDTH: f32 = 5.;
-pub const ROW_INSET: f32 = 16.;
+pub const ROW_INSET: f32 = 20.;
 pub const COMPOSE_BODY_MIN: f32 = 180.;
 pub const COMPOSE_QUOTE_BAR: f32 = 2.;
 pub const COMPOSE_QUOTE_PADDING: f32 = 12.;
 pub const COMPOSE_LIST_GAP: f32 = 6.;
 pub const COMPOSE_LIST_MARKER_MIN: f32 = 18.;
 pub const COMPOSE_LABEL_WIDTH: f32 = 74.;
+pub const COMPOSE_FIELD_GAP: f32 = 8.;
 pub const COMPOSE_WIDTH: f32 = 720.;
 pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
 pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;
 pub const COMPOSE_HEIGHT: f32 = 700.;
 pub const COMPOSE_MARGIN: f32 = 20.;
-pub const DIALOG_RADIUS: f32 = 14.;
+pub const DIALOG_RADIUS: f32 = 20.;
 pub const TRASH_DIALOG_WIDTH: f32 = 520.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_CELL: f32 = 32.;
-pub const DANGER: u32 = 0xffa9b4;
 pub const BACKDROP: u32 = 0x000000a6;
+
+const fn inner_radius(outer: f32, inset: f32) -> f32 {
+    if outer > inset { outer - inset } else { 0. }
+}
 
 pub fn relative_date(date: u64, now: u64) -> String {
     let minutes = now.saturating_sub(date) / 60_000;
@@ -98,9 +204,14 @@ pub fn relative_date(date: u64, now: u64) -> String {
 }
 
 const BRAND: &str = "brand/lockup-lumen.svg";
+const BRAND_LIGHT: &str = "brand/lockup-mass.svg";
 
 fn icon_markup(name: &str) -> Option<&'static str> {
     Some(match name {
+        "sun" => {
+            "<circle cx='12' cy='12' r='4'/><path d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'/>"
+        }
+        "moon" => "<path d='M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z'/>",
         "search" => "<circle cx='10' cy='10' r='6'/><path d='m14.5 14.5 5 5'/>",
         "social" => {
             "<path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'/><circle cx='9' cy='7' r='4'/>"
@@ -184,7 +295,7 @@ pub fn icon(name: &'static str) -> gpui::Svg {
         .path(SharedString::from(format!("icon/{name}")))
         .size(px(ICON_SIZE))
         .flex_none()
-        .text_color(rgb(MUTED))
+        .text_color(rgb(palette().muted))
 }
 
 pub struct Assets;
@@ -195,6 +306,10 @@ impl AssetSource for Assets {
             Some(Cow::Borrowed(
                 include_bytes!("../../../public/brand/lockup-lumen.svg").as_slice(),
             ))
+        } else if path == BRAND_LIGHT {
+            Some(Cow::Borrowed(
+                include_bytes!("../../../public/brand/lockup-mass.svg").as_slice(),
+            ))
         } else {
             path.strip_prefix("icon/").and_then(icon_markup).map(|markup| Cow::Owned(
                 format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>{markup}</svg>").into_bytes()
@@ -204,7 +319,7 @@ impl AssetSource for Assets {
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         Ok(if path == "brand" {
-            vec![BRAND.into()]
+            vec![BRAND.into(), BRAND_LIGHT.into()]
         } else {
             vec![]
         })
@@ -213,11 +328,11 @@ impl AssetSource for Assets {
 
 pub fn brand() -> gpui::Svg {
     svg()
-        .path(BRAND)
+        .path(if is_dark() { BRAND } else { BRAND_LIGHT })
         .w(px(BRAND_WIDTH))
         .h(px(BRAND_HEIGHT))
         .flex_none()
-        .text_color(rgb(INK))
+        .text_color(rgb(palette().ink))
 }
 
 pub fn toolbar_group() -> Div {
@@ -241,52 +356,58 @@ mod tests {
     }
 
     #[test]
-    fn graphite_controls_meet_aa_contrast() {
+    fn lumen_controls_meet_aa_in_both_appearances() {
         let contrast = |fg, bg| {
             let (fg, bg) = (luminance(fg), luminance(bg));
             (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
         };
-        for (fg, bg) in [
-            (PRIMARY_INK, PRIMARY),
-            (PRIMARY_INK, PRIMARY_HOVER),
-            (INK, RAISED),
-            (INK, PANE),
-            (INK, CONTROL_HOVER),
-            (INK, ACCENT_WASH),
-            (CONTROL_DISABLED, RAISED),
-            (CONTROL_DISABLED, PANE),
-            (MUTED, RAISED),
-            (MUTED, CONTROL_HOVER),
-            (MUTED, PANE),
-            (MUTED, SELECTED),
-            (MUTED, ACCENT_WASH),
-            (READ_INK, PANE),
-            (READ_INK, SELECTED),
-            (READ_INK, ACCENT_WASH),
-            (INK, SELECTED),
-            (INK, ACCENT_WASH),
-            (ACCENT, ACCENT_WASH),
-            (CAPTION_INK, CAPTION_CLOSE_HOVER),
-            (CAPTION_INK, FRAME),
-            (NAV_INK, FRAME),
-            (MUTED, FRAME),
-            (INK, FRAME),
-            (CAPTION_INK, CONTROL_HOVER),
-        ] {
-            assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
-        }
-        for (fg, bg) in [
-            (CONTROL_BORDER, PANE),
-            (CONTROL_BORDER, RAISED),
-            (CONTROL_BORDER, CONTROL_HOVER),
-            (CONTROL_BORDER, ACCENT_WASH),
-            (ACCENT, PANE),
-            (ACCENT, CONTROL_HOVER),
-            (ACCENT, RAISED),
-            (ACCENT, PANE),
-            (ACCENT, SELECTED),
-        ] {
-            assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
+        for p in [LIGHT, DARK] {
+            for (fg, bg) in [
+                (p.primary_ink, p.primary),
+                (p.primary_ink, p.primary_hover),
+                (p.ink, p.raised),
+                (p.ink, p.pane),
+                (p.ink, p.control_hover),
+                (p.ink, p.accent_wash),
+                (p.control_disabled, p.raised),
+                (p.control_disabled, p.pane),
+                (p.muted, p.raised),
+                (p.muted, p.control_hover),
+                (p.muted, p.pane),
+                (p.muted, p.selected),
+                (p.muted, p.accent_wash),
+                (p.read_ink, p.pane),
+                (p.read_ink, p.selected),
+                (p.read_ink, p.accent_wash),
+                (p.ink, p.selected),
+                (p.ink, p.accent_wash),
+                (p.accent, p.accent_wash),
+                (0xffffff, CAPTION_CLOSE_HOVER),
+                (p.ink, p.frame),
+                (p.nav_ink, p.frame),
+                (p.muted, p.frame),
+                (p.muted, p.nav_selected),
+                (p.ink, p.control_hover),
+                (p.body_ink, p.pane),
+                (p.danger, p.pane),
+                (p.success, p.pane),
+                (p.warning, p.pane),
+            ] {
+                assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}");
+            }
+            for (fg, bg) in [
+                (p.control_border, p.pane),
+                (p.control_border, p.raised),
+                (p.control_border, p.control_hover),
+                (p.control_border, p.accent_wash),
+                (p.accent, p.pane),
+                (p.accent, p.control_hover),
+                (p.accent, p.raised),
+                (p.accent, p.pane),
+                (p.accent, p.selected),
+            ] {
+                assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
+            }
         }
     }
 }
@@ -300,20 +421,45 @@ pub fn mark_corners<T: Styled>(element: T, small: f32, large: f32) -> T {
 }
 
 pub fn mark<T: Styled>(element: T) -> T {
-    mark_corners(element, 3., 10.)
+    element.rounded(px(PRIMARY_RADIUS))
 }
 
 pub fn hover() -> Hsla {
-    rgba(0xffffff0f).into()
+    rgb(palette().control_hover).into()
+}
+
+/// A two-pixel focus ring separated from a control by a two-pixel surface gap.
+/// Shadows do not change layout or the virtual list's measured row height.
+pub fn focus_ring<T: Styled>(element: T) -> T {
+    // GPUI 0.2.2's shadow shader divides by the blur radius. A zero-radius
+    // shadow produces no pixels on native renderers, so keep a subpixel blur.
+    element.shadow(vec![
+        BoxShadow {
+            color: rgb(palette().accent).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.25),
+            spread_radius: px(4.),
+        },
+        BoxShadow {
+            color: rgb(palette().pane).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.25),
+            spread_radius: px(2.),
+        },
+    ])
+}
+
+pub fn menu_shadow<T: Styled>(element: T) -> T {
+    element.shadow(vec![BoxShadow {
+        color: rgba(0x15051024).into(),
+        offset: point(px(0.), px(8.)),
+        blur_radius: px(28.),
+        spread_radius: px(0.),
+    }])
 }
 
 pub fn avatar(label: String, index: usize, size: f32) -> Div {
-    let (fill, ink) = [
-        (0x1d2f4f, 0x9cc0ff),
-        (0x33264f, 0xc9b5ff),
-        (0x4a3216, 0xf3c184),
-        (0x17392f, 0x8fdcbd),
-    ][index % 4];
+    let (fill, ink) = (palette().soft, palette().category_ink[index % 6]);
     mark_corners(gpui::div(), size * 0.18, size * 0.46)
         .size(px(size))
         .flex_none()

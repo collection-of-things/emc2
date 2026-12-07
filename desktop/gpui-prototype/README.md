@@ -43,19 +43,55 @@ off in each Privacy session; turning them on there does not change the saved
 preference. Unsupported formatting falls back to plain text when no supported
 content can be shown.
 
-The preview uses the dark Graphite shell with a branded rail and a shared
-Privacy/Images toolbar. The Inbox fills the workspace until a reader
+The preview uses the warm Lumen shell with a branded rail and a shared
+Privacy/Images toolbar. It starts in the system appearance; the header sun/moon
+control switches modes for this preview session. For reproducible captures,
+set `EMC2_GPUI_APPEARANCE` to `light` or `dark` before launch. Host Grotesk and
+Geist Mono are embedded with their SIL Open Font Licenses; no font download or
+installation is required. The Inbox fills the workspace until a reader
 or account form opens beside it. Full-width mail shows sender, subject and
-snippet in one 40px row; the split inbox uses 54px two-line cards. Categories
-and selected mail use neutral fills, and unread dots badge the sender avatar.
+snippet in one 66px row; the split inbox uses 66px two-line cards. Categories
+and selected mail use rounded tinted fills; list avatars are omitted, with
+stronger unread sender/subject weights retained.
 The list toolbar combines Select all and mail actions. Reader icons are quiet
 at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
 and Forward buttons sit below the measured message body; Reply opens the
-existing inline composer. The subject is 20px, and body text is 15px/1.6.
+existing inline composer. The subject is 28px medium, body text is 15px/1.65,
+and metadata is 10px mono. Secondary controls are flat at rest, while primary
+actions remain filled. Inputs retain a functional boundary. The message editor
+shows typing focus with its existing 1px border in a muted neutral color and
+the caret, without an outer halo. Other inputs and controls retain their 2px
+accent focus ring with a 2px gap. Validation borders remain visible; field
+minimums and editing behavior are unchanged. See
+[ADR 0167](../../docs/adr/0167-gpui-quiet-message-focus.md).
+Only the Message editor matches the reader's Host Grotesk, 15px/1.65 and
+body-ink color. Its neutral caret requests 500ms blink intervals while focused
+and resets to visible on typing, navigation or click. Presentation can lag the
+timer on a busy renderer. Windows' no-blink preference keeps the caret steady.
+Other fields keep their existing
+typography and caret. Padding, corners and minimum height are unchanged;
+text wraps according to its new metrics. See
+[ADR 0168](../../docs/adr/0168-gpui-message-writing-typography.md).
+The expanded From menu aligns with the input column and leaves clearance for
+the trigger's focus outline. Inline Reply reveals its final card after the
+initial draft/Outbox load, so its bottom corners and gutter are visible when
+the card fits the reader. Longer replies remain scrollable. These local fixes
+do not change the approved pane or control radii; see
+[ADR 0166](../../docs/adr/0166-gpui-local-layout-consistency.md).
 On Windows, the app header contains the window controls in place of a separate
 title bar.
-The sidebar and header share the Graphite frame around an inset, rounded mail
-viewport.
+The sidebar and header share the Lumen frame around an inset, rounded mail
+viewport with an 8px frame gap and 12px radius. Only its category rail uses
+inset-derived corners: the first tab sits 8px from both the top and left
+outer edges (1px border plus 7px padding), with a 4px radius derived as
+`max(0, 12px − 8px)`. Its top-left corner is concentric with the mail pane.
+Buttons and search fields retain their original 10px corners; primary
+actions retain 12px corners. Dialogs and the composer retain their original
+20px corners and 16px padding. These controls do not inherit mail-pane geometry.
+The rail is 228px wide with 34px navigation rows. See
+[ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md) and the geometry
+scope correction in [ADR 0165](../../docs/adr/0165-gpui-mail-pane-corners-only.md),
+which supersedes the broader geometry changes in ADR 0164.
 Tab through the Inbox categories,
 mail actions and account controls; Enter or Space activates the focused
 control. **New message** opens the floating plain-text composer;
