@@ -2691,6 +2691,7 @@ prepared as a draft, and booked after a fresh conflict check.
 
 Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
 before launching to use the bundled Node rollback with the same profile.
+The one-time 0.3.0 backup reminder appears only with the Node service.
 Electron waits for the child's bind announcement before authenticated
 bootstrap. Electron forwards its online state over the parent pipe, and the
 sidecar blocks new sends while quit holds pending mail for review. The sidecar

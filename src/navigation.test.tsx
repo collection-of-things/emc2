@@ -15,7 +15,7 @@ let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
 
 test("the desktop Rust backup reminder opens the backup panel and stays dismissed across launches", { skip: version !== "0.3.0" }, async () => {
-  const bridge = { workspaceBackup: { save: async () => true, open: async () => null } };
+  const bridge = { mailService: "node" as const, workspaceBackup: { save: async () => true, open: async () => null } };
   const app = await mount(true, undefined, bridge);
   assert.match(app.container.textContent!, /The next update moves to Rust/);
   const opener = app.button("Open backup settings");
@@ -45,6 +45,10 @@ test("the desktop Rust backup reminder opens the backup panel and stays dismisse
   }, bridge);
   assert.doesNotMatch(restarted.container.textContent!, /The next update moves to Rust/);
   await restarted.close();
+
+  const rust = await mount(true, undefined, { ...bridge, mailService: "rust" });
+  assert.doesNotMatch(rust.container.textContent!, /The next update moves to Rust/);
+  await rust.close();
 
   const browser = await mount(false, undefined, {}, [], 1280);
   assert.doesNotMatch(browser.container.textContent!, /The next update moves to Rust/);

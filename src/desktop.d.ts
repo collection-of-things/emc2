@@ -4,6 +4,7 @@ declare global {
   interface Window {
     desktop?: {
       platform: string;
+      mailService?: "node" | "rust";
       windowRadius?: number;
       workspaceBackup?: import("../shared/workspace-backup").WorkspaceBackupBridge;
       notifications?: import("../shared/notifications").NotificationBridge;

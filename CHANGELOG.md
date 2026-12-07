@@ -17,6 +17,7 @@ unversioned history without treating it as a release record.
 - Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile.
 - Electron waits for the Rust service to bind before authenticating, passes it the desktop online state, and holds pending mail during quit. If the service stops, Electron can still quit.
 - The OpenCode replacement prompt no longer blocks Electron from forwarding connectivity changes to the mail service.
+- The 0.3.0 pre-switch backup reminder no longer appears when Electron is already running Rust. It remains available with the Node rollback.
 
 ### Added
 
