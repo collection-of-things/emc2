@@ -21,10 +21,10 @@
 .browser-update-notice > span { flex: 1 1 180px; }
 .browser-update-notice button { min-height: 32px; padding: 4px 10px; }
 
-/* Each pane carries its own 52px header; together they form the window's caption. */
+/* Each pane carries its own slim chrome strip; together they form the window's caption. */
 .pane-head,
 .sidebar-head {
-  height: 52px;
+  height: var(--app-header-height, 38px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -106,7 +106,7 @@
    flow between the pane tools and the window controls. */
 .app-update-control {
   position: absolute;
-  top: 10px;
+  top: 3px;
   z-index: 50;
   -webkit-app-region: no-drag;
 }

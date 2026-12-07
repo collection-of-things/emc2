@@ -1374,13 +1374,13 @@ test("the rebuild account footer follows the filter, preserves privacy and opens
   const app = await mount();
   try {
     const footer = () => app.container.querySelector<HTMLElement>(".sidebar-account-card")!;
-    assert.match(footer().textContent!, /All accounts.*2 connected accounts/);
+    assert.match(footer().textContent!, /^Accounts2 connected accounts/);
     await app.click(footer());
     assert.equal(app.button("Accounts").getAttribute("aria-current"), "page");
     await app.click(app.button("Appearance"));
     await app.click(app.button("Close settings"));
     await app.click(footer());
-    assert.equal(app.button("Accounts").getAttribute("aria-current"), "page", "All accounts ignores the last Settings section");
+    assert.equal(app.button("Accounts").getAttribute("aria-current"), "page", "the unscoped account footer ignores the last Settings section");
     await app.click(app.button("Close settings"));
     await app.click(app.button("first@example.com"));
     assert.match(footer().textContent!, /first@example.com/);

@@ -45,7 +45,7 @@ crop it, recreate its lettering with a font or add effects to its paths.
 ## Application layout
 
 The app uses a 200px source rail, one view name in the persistent toolbar and
-separate working columns. Mail views share a rail with a 44px minimum height
+separate working columns. Mail views share a rail with a 40px minimum height
 above the list: a select-all checkbox aligned with the row checkboxes, Inbox
 category tabs, and,
 while messages are selected, the bulk count and triage actions. Sent and All
@@ -94,23 +94,26 @@ The application uses the layout from `feat/frontend-rebuild` on the current
 renderer: a 216px source rail with Workspace above Mail, a connected-account
 footer, a compact view-and-search toolbar, single 1px hairline separators and
 flush document-preview lists. In dark themes the sidebar takes the darkest
-background, below the working panes. Sidebar icons use muted ink and take the
-accent only on the selected item. See
+background, below the working panes. Sidebar icons use muted monochrome ink
+in both resting and selected items. See
 [ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md).
-The 52px toolbar starts with the sidebar toggle and current view. Search is
-centered in the available workspace and carries the direct-search and
-Commands shortcuts in its empty trailing edge. Commands is a compact
-icon-only control beside search. History stays at the right.
+The 38px toolbar starts with the sidebar toggle and current view. Search is
+centered in the available workspace as a quiet pill and carries the
+direct-search and Commands shortcuts in its empty trailing edge. Commands is
+a compact icon-only control beside search. History and utility controls stay
+compact at the right.
 See [ADR 0111](docs/adr/0111-compact-toolbar-placement.md) for the revised placement.
 The sidebar and toolbar sit directly on the window frame with no hairline
 between them. Everything below the toolbar is one viewport using the host
 platform's window-corner language within an application-panel cap — 10px on
 macOS before macOS 26, 14px on newer macOS, 8px on Windows 11, square on older
 Windows and a neutral 8px fallback on Linux and the browser — with
-a 1px edge and an 8px gap to the right and bottom window edges; it keeps the
-same gap on its left while the sidebar is collapsed. Panes inside the viewport
-keep their hairlines. Under an OS material the viewport adds one surface layer
-over the window tint. Windows below 760px stay flush. See
+a crisp 1px edge, subtle ambient depth and an 8px gap to the right and bottom
+window edges; it keeps the same gap on its left while the sidebar is collapsed.
+The light-mode frame is dark enough for the viewport to read as an embedded
+surface rather than flat gray-on-white. Panes inside the viewport keep their
+hairlines. Under an OS material the viewport adds one surface layer over the
+window tint. Windows below 760px stay flush. See
 [ADR 0141](docs/adr/0141-inset-working-viewport.md).
 The sidebar shows the app name and uses theme chrome in light mode and the
 raised surface in dark mode. Its 42px footer
@@ -129,8 +132,9 @@ As in Gmail, full-width mail is one line per message at both densities: a
 its snippet after a dash in quieter ink, the date, then the checkbox at the
 far right. Comfortable rows are 40px and compact rows
 32px. Unread messages sit on a slightly lighter bed with bold sender, subject
-and date; read messages are regular weight on the canvas. The checkbox shows on every
-row. Rows do not print the account address; a multi-account list keeps only
+and date; read messages are regular weight on the canvas. The checkbox rests hidden on
+pointer devices and appears on row hover, keyboard focus or throughout bulk
+selection; touch keeps it visible. Rows do not print the account address; a multi-account list keeps only
 the account's colour dot, and the account name stays in the row's accessible
 label. Tags lead the subject in every layout.
 Side by side and below 1200px, comfortable mail uses two-line 54px cards
@@ -143,9 +147,11 @@ second line; they omit previews. Switching
 density keeps the subject in place, so a focused reveal control inside it keeps
 focus; at full width, where rows change layout, focus moves to the message row. List
 windowing assigns the same calculated height to the rendered
-row, including text scaling. Rows run edge to edge with square corners, so
-hover and selection fills meet both pane edges; only text keeps the 16px inset
-shared with the toolbar and category rail. The select-all checkbox centres over the row checkbox column. Rows carry no dividing hairline and no unread bed
+row, including text scaling. Row click and keyboard targets still run edge to
+edge, but hover and selection paint as 8px-rounded pills inset 8px from each
+side; only the state wash is inset, never the measured row height. Text keeps
+the 16px inset shared with the toolbar and category rail. The select-all
+checkbox centres over the row checkbox column. Rows carry no dividing hairline and no unread bed
 ([ADR 0147](docs/adr/0147-quiet-mail-rows-measured-reader-and-settings-grammar.md)):
 unread mail is sender weight 600 and subject weight 500 in primary ink, read
 mail is weight 400 in quieter ink, and dates are never bold. The
@@ -234,11 +240,11 @@ recovery, search, rich composition, attachments, browser protection and update
 status. Saved themes and glass remain available. Responsive rules load last
 and retain touch targets, safe areas, focus, reduced motion and keyboard access.
 
-Inbox tabs keep one 28px-before-text-scaling row inside the rail's normal
-single-row height: every tab shows icon, name and count whenever the bar has
-room, each category's icon keeping one fixed hue (Primary takes the accent)
-while name and count stay muted text, and the row may run past the list column
-into the space above the reader. When the six named tabs cannot fit the bar —
+Inbox tabs keep one 28px-before-text-scaling row inside the rail's 40px
+single-row height: every tab shows a monochrome icon, name and count whenever
+the bar has room; only the active tab's soft accent pill carries color, while
+inactive names, icons and counts stay muted text. The row may run past the
+list column into the space above the reader. When the six named tabs cannot fit the bar —
 a larger text scale or a narrow window — inactive categories return to icon
 and count, with full names available to assistive technology and tooltips.
 The select-all stays centred on the row either way. The narrow native picker
@@ -478,9 +484,9 @@ Transparency uses the operating system's own material behind the window. On Wind
 
 ## Layout
 
-- A persistent toolbar, 52px at desktop widths, holds mail search and Commands above the working panes, with the Filters and privacy buttons at its right while the mail list shows; only the privacy button stays for Settings, Drafts and work views. Mail and work panes use 44px title bands below the toolbar, and secondary controls such as category tabs, cached-mail notes and work-view controls share the title line. Headers drag the window apart from their controls; double-clicking maximizes it. The sidebar toggle sits first in the toolbar. Drawn window controls belong to the sidebar and toolbar, so they stay in the window corners as the reader pane changes. Windows-style controls reserve 150px at the toolbar’s right edge. macOS-style drawn controls use the configured left or right corner and existing IPC actions. The app-update control follows the pane tools in the toolbar flow, before the window controls, instead of floating over them.
+- A persistent toolbar, 38px at desktop widths, holds mail search and Commands above the working panes, with the Filters and privacy buttons at its right while the mail list shows; only the privacy button stays for Settings, Drafts and work views. Mail and work panes use 44px title bands below the toolbar, and secondary controls such as category tabs, cached-mail notes and work-view controls share the title line. Headers drag the window apart from their controls; double-clicking maximizes it. The sidebar toggle sits first in the toolbar. Drawn window controls belong to the sidebar and toolbar, so they stay in the window corners as the reader pane changes. Windows-style controls reserve 150px at the toolbar’s right edge. macOS-style drawn controls use the configured left or right corner and existing IPC actions. The app-update control follows the pane tools in the toolbar flow, before the window controls, instead of floating over them.
 - On macOS, the native traffic lights sit at (20px, 20px). The app draws no dots of its own there. The header of the leftmost pane, the sidebar or the mail or Settings header while the sidebar is closed, reserves 92px for them, which clears the larger lights on macOS 26. Native application, File, Edit and Window menus provide standard Command shortcuts.
-- The 216px sidebar runs the full window height. Its header holds the app name and platform window-control space. New message sits above the folding Workspace and Mail groups, followed by account filters and Add account. Drafts follows Inbox in Mail. Settings and sync share a fixed footer. Section headings pin beneath the sidebar head while their group scrolls; under Glass they scroll with their rows so no blur band forms, except with Reduce transparency, where the opaque cover lets them pin again. Disabled rows use `--disabled-ink` rather than compounded opacity. The current view uses an accent fill. The account scope uses accent text and an inset marker. Navigation rows are 30px with outline icons, a neutral control radius and muted counts; in dark themes the labels use `--nav-ink`, one step under the full text. Account labels may truncate within the rail. Keyboard account hints remain in the shortcuts help. Snoozed appears when it has mail or is open.
+- The 216px sidebar runs the full window height. Its header holds the app name and platform window-control space. New message sits above the folding Workspace and Mail groups, followed by account filters and Add account. Drafts follows Inbox in Mail. Settings and sync share a fixed footer. Section headings pin beneath the sidebar head while their group scrolls; under Glass they scroll with their rows so no blur band forms, except with Reduce transparency, where the opaque cover lets them pin again. Disabled rows use `--disabled-ink` rather than compounded opacity. The current view uses a subtle translucent pill with a soft accent edge in the selective brand-motif shape; icons remain monochrome. The account scope uses accent text and an inset marker. Navigation rows are 30px with outline icons, a neutral control radius and muted counts; in dark themes the labels use `--nav-ink`, one step under the full text. Account labels may truncate within the rail. Keyboard account hints remain in the shortcuts help. Snoozed appears when it has mail or is open.
 - The Show / hide sidebar shortcut (default [) the same-named Commands entry, or the toolbar button toggles the desktop sidebar. The choice is remembered between launches. The sidebar collapses and expands by width on a spring; its content keeps a fixed width so it clips instead of reflowing. Below 760px window width the sidebar is a drawer opened from the toolbar's Show sidebar button.
 - Settings floats in a compact modal above the mounted mail or work view. The
   background sidebar and toolbar are inert. Its header keeps Back, Forward and
@@ -491,9 +497,9 @@ Transparency uses the operating system's own material behind the window. On Wind
   pending-save locks survive section changes and closing. Search shortcuts leave
   Settings for cached mail; Privacy shortcuts remain available outside editors
   and shortcut-capture fields. Nested dialogs retain keyboard ownership.
-- Inbox shows six category tabs in its list rail beside the select-all checkbox: Primary, Social, Promotions, Newsletters, Transactions and Updates, each with an outline icon, readable name when the rail has room and a muted unread count. The active tab uses an accent fill and matching text color within the 44px rail. While messages are selected the tabs hide so the bulk count and triage actions keep the rail. Search spans every tab, so the strip hides while searching. See [ADR 0024](docs/adr/0024-inbox-category-tabs.md). When one row cannot fit the bar, the inactive tabs return to icon and count (below a 400px rail the non-active counts hide), and the name stays in the accessible label and tooltip.
+- Inbox shows six category tabs in its list rail beside the select-all checkbox: Primary, Social, Promotions, Newsletters, Transactions and Updates, each with an outline icon, readable name when the rail has room and a muted unread count. The active tab uses a soft accent pill and matching text color within the 40px rail. While messages are selected the tabs hide so the bulk count and triage actions keep the rail. Search spans every tab, so the strip hides while searching. See [ADR 0024](docs/adr/0024-inbox-category-tabs.md). When one row cannot fit the bar, the inactive tabs return to icon and count (below a 400px rail the non-active counts hide), and the name stays in the accessible label and tooltip.
 - Sidebar rows use a direct 120ms hover fill; only the selection marker slides. This keeps pointer feedback immediate instead of trailing behind fast mouse movement.
-- The mail list sits under its header and scrolls on its own. The Filters button, in the persistent toolbar, opens a 300px popover under it with labeled dropdowns for read status (Show), relevance, sort (Sort by) and Gmail label, plus Reset filters and sort. The popover stays open while choices change and closes on Escape (before Escape closes an email) or a click elsewhere. While any choice differs from its default, the button stays accent-colored with a small dot. Comfortable rows use content-sized document-preview cards at every width, before text scaling. Each card has 8px vertical padding and a sender avatar at 30px before text scaling, cut to the mark's corner shape, its initial scaling with it. Sender and subject stay visible; enabled metadata and nonempty previews add their own space. Unread mail uses bold sender and subject text and a small accent dot badge in the sender avatar's lower-right corner, ringed in the row's surface so it reads on hover and selected fills. The list cursor has a neutral wash and hairline. Opening mail in the split reader adds a stronger fill and an accent edge. Bulk-selected rows have their own fill, and keyboard focus adds an accent outline. Compact wide rows are 28px; narrow cards omit previews. High-relevance mail retains its importance marker and sorting reason. Bulk checkboxes keep their reserved space and outline themselves with `--control-edge`, muted text mixed toward the pane to hold a 3:1 contrast in every theme; custom palettes pick the stronger of their border or muted text and fall back to palette text. Headers and rows share one `--select-gutter` so the select-all checkbox aligns in every list header. In dark themes, read cards recede to `--row-read-ink` on sender and subject and `--row-read-preview` on the preview, each at 4.5:1 or better on the row and its selected fill; read senders use weight 500 and unread senders use full text at 650. The virtual window uses the same height tokens as the rendered rows.
+- The mail list sits under its header and scrolls on its own. The Filters button, in the persistent toolbar, opens a 300px popover under it with labeled dropdowns for read status (Show), relevance, sort (Sort by) and Gmail label, plus Reset filters and sort. The popover stays open while choices change and closes on Escape (before Escape closes an email) or a click elsewhere. While any choice differs from its default, the button stays accent-colored with a small dot. Comfortable rows use content-sized document-preview cards at every width, before text scaling. Each card has 8px vertical padding and a sender avatar at 30px before text scaling, cut to the mark's corner shape, its initial scaling with it. Sender and subject stay visible; enabled metadata and nonempty previews add their own space. Unread mail uses bold sender and subject text and a small accent dot badge in the sender avatar's lower-right corner, ringed in the row's surface so it reads on hover and selected fills. The list cursor has a neutral inset pill. Opening mail in the split reader adds a stronger inset fill and an accent edge. Bulk-selected rows have their own inset fill, and keyboard focus adds an accent ring on the pill. Compact wide rows are 32px; narrow cards omit previews. High-relevance mail retains its importance marker and sorting reason. Bulk checkboxes keep their reserved space, stay hidden at rest on fine pointers until hover, focus or bulk selection, and outline themselves with `--control-edge`, muted text mixed toward the pane to hold a 3:1 contrast in every theme; custom palettes pick the stronger of their border or muted text and fall back to palette text. Headers and rows share one `--select-gutter` so the select-all checkbox aligns in every list header. In dark themes, read cards recede to `--row-read-ink` on sender and subject and `--row-read-preview` on the preview, each at 4.5:1 or better on the row and its selected fill; read senders use weight 500 and unread senders use full text at 650. The virtual window uses the same height tokens as the rendered rows.
 - Reading pane. Side by side (the default) gives the mail list the full workspace until a message opens, then keeps the list in a column (31vw, clamped to 320–448px, widening with text scale up to 560px; the clamp re-evaluates `--text-scale` on `.app`, where the preference lives) and opens mail in a reader pane beside it. The reader's header holds the email toolbar and, at its right, an `Esc` close control. Closing the reader returns the list to full width; there is no passive empty-reader placeholder. Empty mail states center across the full workspace. Rows in the column become two-line cards: avatar, sender, account/status and time on the first line, then the subject with a trailing preview in comfortable density. Unread cards use heavier sender and subject weights. Full width, and any window narrower than 1200px, opens mail in place of the list as before. See [ADR 0146](docs/adr/0146-adaptive-mail-viewport-and-selection-rail.md).
 - The opened email shows its subject at 20px weight 600, then one sender line: a 36px avatar, the name with its address beside it and the recipient beneath, and a short date at the right (time for today, day and time this year, full date before; the full timestamp is the tooltip). Gmail labels follow as one muted line with Edit labels. Images load by default; the toolbar button beside Privacy hides them for every email and remembers the choice, so there is no strip above the body. The subject, sender line, labels, attachments and body share one centered column capped at a 620px text measure; sender-formatted mail keeps its own centered tables inside that measure. Inside formatted mail, prose blocks outside tables — paragraphs, lists, quotes, headings and pre blocks — cap at 70ch, including in sender-styled mail. Formatted mail renders in the reader itself, so the reader is its only vertical scroller; sender-styled mail sits in a shadow tree that starts from 15px/1.5 system type, as a mail document would, and the app's own element styles do not reach it; mail wider than the reader zooms down to fit (to half size, then scrolls sideways without a visible bar), and hidden-image placeholders take a neutral grey box with a hairline outline at their image's shape, keeping the sender's display, float and margins; images 2px or smaller on a side draw nothing. In dark mode the email toolbar offers a per-message Light background toggle that draws the body as a light paper card and re-evaluates readable sender ink against it. Conversation subject, summary bar and collapsed rows share the message inset; collapsed rows are 36px tall and divide with the line color at a third of its strength, while the boundaries around the open message keep the full hairline. An unread dot sits absolutely in the row's left gutter so every collapsed sender starts at the same x.
 - Sticky date headers (Today, Yesterday, This week, This month, Earlier) in 11px faint text, pinned to the top of the list on an opaque pane canvas so scrolled cards never show through, with no history-toolbar offset. Their padding is 8px above, 4px below and 12px horizontally, aligned with the inset row content.
