@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import type { NotificationMail } from "../shared/notifications.js";
 
@@ -41,31 +42,66 @@ export async function readMailSidecarEvents(body: ReadableStream<Uint8Array>, ev
 
 export async function startMailSidecar(
   executable: string, origin: string, token: string, env: NodeJS.ProcessEnv, events: DesktopEvents,
+  online: () => boolean = () => false,
 ) {
-  const child = spawn(executable, [], { env, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
-  let stopped = false;
-  const closed = new Promise<void>((resolve) => child.once("close", () => { stopped = true; resolve(); }));
-  child.on("error", () => { stopped = true; });
-  child.stdin.on("error", () => {});
+  const child = spawn(executable, [], { env, stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
   const subscription = new AbortController();
+  let stopped = false;
+  let onlineTimer: NodeJS.Timeout | undefined;
+  const stop = () => { stopped = true; subscription.abort(); clearInterval(onlineTimer); };
+  const isAlive = () => !stopped && child.exitCode === null && child.signalCode === null;
+  const closed = new Promise<void>((resolve) => child.once("close", () => { stop(); resolve(); }));
+  child.once("exit", stop);
+  child.on("error", stop);
+  child.stdin.on("error", () => {});
   const close = () => {
     subscription.abort();
+    clearInterval(onlineTimer);
     child.stdin.end();
     const timer = setTimeout(() => { child.kill("SIGKILL"); }, 3000);
     return closed.finally(() => clearTimeout(timer));
   };
   const request = async (path: string, timeout: number, csrf?: string) => {
+    if (!isAlive()) throw new Error("The Rust mail service has stopped.");
     const response = await fetch(new URL(path, origin), {
       method: csrf === undefined ? "GET" : "POST",
       headers: { "X-Desktop-Token": token, ...(csrf === undefined ? {} : { "X-CSRF-Token": csrf }) },
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.any([subscription.signal, AbortSignal.timeout(timeout)]),
       redirect: "error",
     });
     if (!response.ok) throw new Error("The Rust mail service did not accept the request.");
     return response.json();
   };
   try {
+    let previous: boolean | undefined;
+    const reportOnline = () => {
+      const current = online();
+      if (isAlive() && current !== previous) {
+        previous = current;
+        child.stdin.write(current ? "1" : "0");
+      }
+    };
+    reportOnline();
+    onlineTimer = setInterval(reportOnline, 250);
+    onlineTimer.unref();
     const deadline = Date.now() + 15000;
+    const lines = createInterface({
+      input: child.stderr,
+      signal: AbortSignal.any([subscription.signal, AbortSignal.timeout(15000)]),
+    });
+    let listening = false;
+    try {
+      for await (const line of lines) {
+        if (line.trim() === `Server running at \`${origin}\`. Press Ctrl+C to stop.`) {
+          listening = true;
+          break;
+        }
+      }
+    } finally {
+      lines.close();
+      child.stderr.resume();
+    }
+    if (!listening || !isAlive()) throw new Error("The Rust mail service could not bind to its desktop address.");
     let csrf: string | undefined;
     while (!stopped && Date.now() < deadline) {
       const result = await request("/api/bootstrap", 500).catch(() => undefined);
@@ -95,7 +131,10 @@ export async function startMailSidecar(
     const mutation = (path: string, timeout: number) => request(path, timeout, csrf);
     return {
       close,
-      holdPendingOutbox: async (): Promise<number> => (await mutation("/api/lifecycle/hold", 5000)).pending,
+      closed,
+      isAlive,
+      holdPendingOutbox: async (quit = false): Promise<number> =>
+        (await mutation(quit ? "/api/lifecycle/hold?quit=1" : "/api/lifecycle/hold", 5000)).pending,
       quiesceMail: async (timeout: number) => { await mutation("/api/lifecycle/drain", timeout + 2000); },
       resumeMail: () => { void mutation("/api/lifecycle/resume", 5000).catch(() => {
         if (!stopped) console.error("The Rust mail service could not resume.");

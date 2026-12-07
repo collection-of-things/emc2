@@ -207,6 +207,23 @@ impl Store {
         self.unread_arrivals(account, fresh, |_, mail| crate::events::notification(mail))
     }
 
+    pub fn missing_mail_ids<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<std::collections::HashSet<&'a str>> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let mut select =
+            db.prepare_cached("SELECT 1 FROM records WHERE kind = 'mail' AND id = ?")?;
+        let mut missing = std::collections::HashSet::new();
+        for id in ids {
+            if !select.exists([id])? {
+                missing.insert(id);
+            }
+        }
+        Ok(missing)
+    }
+
     pub fn had_synced(&self, account: &Value) -> Result<bool> {
         let id = crate::providers::string(&account["id"])?;
         let Some(current) = self.provider_account(&id)? else {
@@ -2575,7 +2592,12 @@ impl Store {
         Ok(())
     }
 
-    pub fn begin_submission(&self, id: &str, scheduled: Option<bool>) -> Result<outbox::Outcome> {
+    pub fn begin_submission(
+        &self,
+        id: &str,
+        scheduled: Option<bool>,
+        may_start: impl FnOnce() -> bool,
+    ) -> Result<outbox::Outcome> {
         let mut writer = self.open_writer()?;
         let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(mut entry) = get(&self.cipher, &db, "outbox", id)? else {
@@ -2610,6 +2632,9 @@ impl Store {
             .to_owned();
         let revision =
             drafts::revision(&entry["sourceRevision"]).context("Invalid source draft revision")?;
+        if !may_start() {
+            return Ok(Err(outbox::PAUSED));
+        }
         entry["state"] = "submitting".into();
         entry["updatedAt"] = now.into();
         self.put_record(&db, "outbox", id, &entry)?;
@@ -3208,6 +3233,45 @@ mod tests {
     };
 
     #[test]
+    fn removing_an_account_prunes_its_arrivals_without_reusing_sequences() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "account",
+                "other",
+                &json!({"id":"other","provider":"gmail"}),
+            )
+            .unwrap();
+        let fresh = [
+            json!({"id":"gone","accountId":"synthetic"}),
+            json!({"id":"keep","accountId":"other"}),
+        ];
+        for mail in &fresh {
+            store
+                .put_record(&db, "mail", mail["id"].as_str().unwrap(), mail)
+                .unwrap();
+        }
+        let events = crate::events::Events::default();
+        events.mail(vec![
+            crate::events::notification(&fresh[0]),
+            crate::events::notification(&fresh[1]),
+        ]);
+        let mut status = json!({});
+        events.state(&store, &mut status).unwrap();
+        assert_eq!(status["mailArrivals"].as_array().unwrap().len(), 2);
+        store.remove_account("synthetic").unwrap().unwrap();
+        events.state(&store, &mut status).unwrap();
+        assert_eq!(status["mailArrivals"].as_array().unwrap().len(), 1);
+        assert_eq!(status["mailArrivals"][0]["mail"]["id"], "keep");
+        assert_eq!(status["mailArrivals"][0]["sequence"], 2);
+        assert_eq!(status["unreadArrivals"], 2);
+    }
+
+    #[test]
     fn provider_regression_sent_import_consumes_deferred_workspace_flags() {
         use crate::providers::Incoming;
         let profile = tempfile::tempdir().unwrap();
@@ -3679,10 +3743,24 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                store.begin_submission(entry, None).unwrap().unwrap(),
+                {
+                    assert_eq!(
+                        store.begin_submission(entry, None, || false).unwrap(),
+                        Err(outbox::PAUSED)
+                    );
+                    store
+                        .begin_submission(entry, None, || true)
+                        .unwrap()
+                        .unwrap()
+                },
                 payload
             );
-            assert!(store.begin_submission(entry, None).unwrap().is_err());
+            assert!(
+                store
+                    .begin_submission(entry, None, || true)
+                    .unwrap()
+                    .is_err()
+            );
             assert_eq!(
                 get(&store.cipher, &db, "draft", draft).unwrap().unwrap()["sendUnknown"],
                 true
@@ -3715,7 +3793,12 @@ mod tests {
             let saved = get(&store.cipher, &db, "outbox", entry).unwrap().unwrap();
             assert_eq!(saved["state"], state);
             assert_eq!(saved["review"], true);
-            assert!(store.begin_submission(entry, None).unwrap().is_err());
+            assert!(
+                store
+                    .begin_submission(entry, None, || true)
+                    .unwrap()
+                    .is_err()
+            );
         }
         assert!(get(&store.cipher, &db, "draft", "a").unwrap().is_none());
         assert!(get(&store.cipher, &db, "draft", "b").unwrap().is_some());

@@ -9,7 +9,10 @@ pub use mime::Incoming;
 
 use std::{
     net::SocketAddr,
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -109,8 +112,15 @@ pub async fn remove_imap_id(store: Inject<Store>, dispatch: Inject<Dispatch>) ->
 }
 
 async fn remove_account(store: Inject<Store>, dispatch: Inject<Dispatch>, id: String) -> Response {
-    match tokio::task::spawn_blocking(move || dispatch.while_running(|| store.remove_account(&id)))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        let result = dispatch.while_running(|| store.remove_account(&id));
+        if matches!(result, Some(Ok(Ok(())))) {
+            let _ = dispatch.events.prune(&store);
+            dispatch.events.changed();
+        }
+        result
+    })
+    .await
     {
         Ok(Some(Ok(Ok(())))) => json_body(r#"{"ok":true}"#.into()),
         Ok(Some(Ok(Err(message)))) => error(StatusCode::BAD_REQUEST, message),
@@ -149,7 +159,11 @@ async fn endpoint(
     Ok((host, addresses))
 }
 
-pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
+pub fn dispatch(
+    store: Arc<Store>,
+    settings: Arc<Settings>,
+    desktop_online: Option<Arc<AtomicBool>>,
+) -> Dispatch {
     let mut dispatch = Dispatch::default();
     let delivery_store = store.clone();
     let delivery_settings = settings.clone();
@@ -186,9 +200,14 @@ pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
             .ok_or_else(|| "The IMAP action could not be confirmed. Check your provider before trying again.".into())
         })
     }));
-    dispatch.online = Some(Arc::new(|| {
-        if_addrs::get_if_addrs()
-            .is_ok_and(|addresses| addresses.iter().any(|address| !address.is_loopback()))
+    dispatch.online = Some(Arc::new(move || {
+        desktop_online.as_ref().map_or_else(
+            || {
+                if_addrs::get_if_addrs()
+                    .is_ok_and(|addresses| addresses.iter().any(|address| !address.is_loopback()))
+            },
+            |online| online.load(Ordering::SeqCst),
+        )
     }));
     dispatch
 }

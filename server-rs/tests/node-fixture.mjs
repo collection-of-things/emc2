@@ -120,7 +120,7 @@ if (mode === "seed" || mode === "change") {
     put("proposal", "fresh", { id: "fresh", agentId: "legacy", action: "draft", createdAt: 1, sourceMailId: "source", sourceFingerprint: fingerprint("source") });
     put("proposal", "stale", { id: "stale", action: "read", sourceMailId: "reply", sourceFingerprint: "old" });
     put("proposal", "unavailable", { id: "unavailable", action: "archive", sourceMailId: "absent" });
-  } else if (variant === "mcp") {
+  } else if (variant === "mcp" || variant === "mcp-list-only") {
     put("account", "imap", { id: "imap", name: "Reader Example", email: "reader@example.test", provider: "imap", credentials: {} });
     put("account", "other", { id: "other", email: "other@example.test", provider: "imap", credentials: {} });
     put("mail", "source", mail("source", "Synthetic vineyard", {
@@ -132,7 +132,7 @@ if (mode === "seed" || mode === "change") {
     put("mail", "private", mail("private", "Other vineyard", { accountId: "other", threadId: "thread" }));
     put("rule", "teach", { id: "teach", accountId: "imap", sender: "teach@example.test", tab: "primary", category: "important", relevance: 2, instruction: "User rule", createdAt: 1 });
     put("agent", "assistant", { id: "assistant", name: "Synthetic assistant", token: process.env.MAIL_DESKTOP_TOKEN, accountIds: ["imap"],
-      tools: ["list_accounts", "list_emails", "search_emails", "read_email", "get_thread", "reply_to_email",
+      tools: variant === "mcp-list-only" ? ["list_emails"] : ["list_accounts", "list_emails", "search_emails", "read_email", "get_thread", "reply_to_email",
         "archive_email", "mark_read", "mark_handled", "manage_inbox_rules", "propose_draft",
         "list_projects", "list_commitments", "create_project", "track_commitment"] });
   } else if (variant === "agent-reviews") {
