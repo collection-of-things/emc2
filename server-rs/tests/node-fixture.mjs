@@ -251,7 +251,10 @@ if (mode === "seed" || mode === "change") {
   const { closeStore } = await import("../../server/store.ts");
   setOutboxOnlineCheck(() => false);
   const oauth = process.env.SYNTHETIC_OAUTH_EVENTS;
-  const server = await startServer(0, oauth ? (error) => writeFileSync(oauth, JSON.stringify(error), { flag: "ax" }) : undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
+  const changes = process.env.SYNTHETIC_MAIL_CHANGED_EVENTS;
+  const server = await startServer(0, oauth ? (error) => writeFileSync(oauth, JSON.stringify(error), { flag: "ax" }) : undefined,
+    changes ? (...args) => writeFileSync(changes, JSON.stringify(args) + "\n", { flag: "a" }) : undefined,
+    undefined, quietImapWatch, quietGmailRevision);
   console.log(`Server running at http://127.0.0.1:${server.address().port}`);
   process.once("SIGTERM", () => {
     server.closeAllConnections();

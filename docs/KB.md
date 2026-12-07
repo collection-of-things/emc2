@@ -802,6 +802,8 @@ The Rust service uses the same scoped MCP grants and draft-only reply
 approvals. Its authenticated desktop event stream carries mail changes, new
 unread arrivals, and Google connection results. The status route retains a
 bounded arrival history for renderer polling.
+Draft saves and deletes and Outbox actions that update drafts notify Electron
+after the store write, so the Drafts count and list refresh without a restart.
 
 Local creation grants are absent from existing grants, default grants and the
 Reply assistant preset. `list_projects` and `list_commitments` require their own
