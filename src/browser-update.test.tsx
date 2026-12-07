@@ -62,11 +62,12 @@ test("browser update navigation is tab-local, validated and consumed only once",
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: dom });
   const { rememberBrowserUpdateLocation, takeBrowserUpdateLocation } = await import("./navigation");
-  const location = { page: "mail", view: "inbox", tab: "social", settingsSection: "interaction", accountFilter: "synthetic", labelFilter: "all", folder: "", query: "synthetic search", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: "synthetic-mail", opened: true } as const;
+  const location = { page: "mail", view: "inbox", tab: "social", settingsSection: "interaction", accountFilter: "synthetic", labelFilter: "all", folder: "", query: "synthetic search", readFilter: "all", relevanceFilter: "all", sort: "newest", selectedId: "synthetic-mail", opened: true, savedViewId: "00000000-0000-4000-8000-000000000001" } as const;
   try {
     rememberBrowserUpdateLocation(location);
     const restored = takeBrowserUpdateLocation();
     assert.equal(restored.tab, "social"); assert.equal(restored.selectedId, location.selectedId); assert.equal(restored.opened, true); assert.equal(restored.query, location.query);
+    assert.equal(restored.savedViewId, location.savedViewId);
     assert.deepEqual(takeBrowserUpdateLocation(), {});
     dom.sessionStorage.setItem("emc2.browser-update-location", JSON.stringify({ at: Date.now() - 130_000, location }));
     assert.deepEqual(takeBrowserUpdateLocation(), {});

@@ -4,19 +4,25 @@ import { Check, ChevronDown } from "./icons";
 // A dark dropdown: the native select popup ignores the app's theme on Windows.
 export function Dropdown<T extends string>({
   label,
+  describedBy,
   value,
+  valueLabel,
   options,
   onChange,
   disabled,
 }: {
   label: string;
+  describedBy?: string;
   value: T;
+  valueLabel?: string;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(value);
+  const selected = options.find(option => option.value === value);
+  const first = selected?.value ?? options[0]?.value ?? value;
+  const [active, setActive] = useState(first);
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -25,13 +31,13 @@ export function Dropdown<T extends string>({
   }, [open, active, id]);
   useEffect(() => {
     if (!open) return;
-    setActive(value);
+    setActive(first);
     const away = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     window.addEventListener("mousedown", away);
     return () => window.removeEventListener("mousedown", away);
-  }, [open, value]);
+  }, [open, first]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   const commit = (next: T) => {
     if (disabled) return;
@@ -51,6 +57,7 @@ export function Dropdown<T extends string>({
         className="dropdown-trigger"
         role="combobox"
         aria-label={label}
+        aria-describedby={describedBy}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -84,7 +91,7 @@ export function Dropdown<T extends string>({
           }
         }}
       >
-        <span>{options.find((option) => option.value === value)?.label}</span>
+        <span>{selected?.label ?? valueLabel}</span>
         <ChevronDown color="currentColor" size={12} className={open ? "up" : undefined} />
       </button>
       {open && (

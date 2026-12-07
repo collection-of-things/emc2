@@ -32,6 +32,7 @@ import { BrandingSection } from "./BrandingSection";
 import { PrivacySettings } from "./PrivacySettings";
 import { ConfigurationForm, MicrosoftConfigurationForm } from "./ConnectionForm";
 import { InteractionSettings } from "./InteractionSettings";
+import { InboxSettings, type InboxSettingsProps } from "./InboxSettings";
 import { InboxAutopilotSettings } from "./InboxAutopilotSettings";
 import { PhoneAccessSettings } from "./PhoneAccessSettings";
 import { McpSection } from "./McpSection";
@@ -83,10 +84,12 @@ export function SettingsPage({
   notifications = notificationDefaults,
   onNotifications,
   onNotificationPreview,
+  inbox,
 }: {
   notifications?: NotificationPreferences;
   onNotifications?: (value: NotificationPreferences) => void;
   onNotificationPreview?: () => void;
+  inbox?: InboxSettingsProps;
   state: State;
   busy: boolean;
   accountBusy?: (accountId: string) => boolean;
@@ -183,6 +186,7 @@ export function SettingsPage({
       <div className="settings-column" ref={scrollPane}>
         <header className="settings-section-heading"><h1>{current.label}</h1><p>{current.description}</p></header>
         {section === "phone-access" && <PhoneAccessSettings api={api} desktop={!!window.desktop} onCopied={onCopied} />}
+        {section === "inbox" && inbox && <InboxSettings {...inbox} accounts={state.accounts} privacy={privacy} />}
         {section === "interaction" && <section>
           <InteractionSettings value={interaction} onChange={onInteraction} />
         </section>}

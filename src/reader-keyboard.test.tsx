@@ -46,6 +46,7 @@ function reader(opened = true, accountFilter = "a", selectedId: string | null = 
     get nonMailView() { return this.workView || this.view === "contacts"; },
     opened, accountFilter, selectedId, recent: [] as string[], notice: "",
     state: { accounts: [{ id: "a" }, { id: "b" }], messages: [a, b, other] },
+    get listSource() { return this.state.messages; },
     activeLabel: undefined as Parameters<typeof matchesLabel>[1],
     now: a.date + 1,
     get navigation() { return { update: (change: (current: object) => object) => Object.assign(scope, change({})), location: { view: "inbox" as const, tab: "primary" as const, accountFilter: this.accountFilter,

@@ -1,4 +1,4 @@
-import { AtSign, Bell, Compose, Cpu, EyeOff, Image as ImageIcon, Info, Keyboard, Palette, Plug, Sort } from "../ui/icons";
+import { AtSign, Bell, Compose, Cpu, EyeOff, Image as ImageIcon, Inbox, Info, Keyboard, Palette, Plug, Sort } from "../ui/icons";
 
 // Settings shows one section at a time, chosen from its section rail.
 export const settingsSections = [
@@ -6,6 +6,7 @@ export const settingsSections = [
   { id: "mcp", label: "AI and agents", description: "Set up assistants, keys and account permissions.", Icon: Cpu },
   { id: "phone-access", label: "Phone access", description: "Open Emc² securely from your phone through private Tailscale HTTPS.", Icon: Plug },
   { id: "connection", label: "Google and connections", description: "Set up Google sign-in, Microsoft sign-in and optional sorting providers on this computer.", Icon: Plug },
+  { id: "inbox", label: "Inbox", description: "Choose your opening view, pinned views and unified inbox accounts.", Icon: Inbox },
   { id: "sorting", label: "Sorting and Teach", description: "Review the rules you taught Emc² to organize your mail.", Icon: Sort },
   { id: "compose", label: "Templates and signatures", description: "Reuse message text and add a sign-off to your emails.", Icon: Compose },
   { id: "reply-reminders", label: "Follow-up reminders", description: "Set the default time and days for no-reply reminders.", Icon: Bell },
@@ -20,7 +21,7 @@ export type SettingsSection = (typeof settingsSections)[number]["id"];
 
 export const settingsGroupNames = ["Connections", "Mail", "Assistants", "Preferences", "System"] as const;
 export function settingsGroup(id: SettingsSection) {
-  if (["sorting", "compose", "branding", "reply-reminders"].includes(id)) return "Mail";
+  if (["inbox", "sorting", "compose", "branding", "reply-reminders"].includes(id)) return "Mail";
   if (["appearance", "notifications", "interaction", "privacy"].includes(id)) return "Preferences";
   if (id === "mcp") return "Assistants";
   if (id === "about") return "System";

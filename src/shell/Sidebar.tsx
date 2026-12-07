@@ -1,11 +1,12 @@
 import { accountStatus, accountsNeedingAttention } from "../account-status";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Account } from "../../shared/types";
 import { accountLabel } from "../mail-ui";
 import { ProviderIcon } from "../mail/Avatar";
 import { relative, sidebarViews, viewNames, type View } from "../mail/format";
 import { SlidingNav } from "../ui/SlidingNav";
-import { ChevronDown, Compose, Folder, Mail as MailIcon, MailStack, Plus, Settings } from "../ui/icons";
+import { Check, ChevronDown, ChevronUp, Close, Compose, Folder, Mail as MailIcon, MailStack, Pin, Plus, Settings } from "../ui/icons";
+import type { SavedViewChoice } from "../saved-views";
 import { Redact } from "../ui/Privacy";
 import type { FolderFavorite } from "../folders";
 import { captionDoubleClick, type Corner } from "./PaneHeader";
@@ -51,6 +52,11 @@ export function Sidebar({
   mail: {
     view: View;
     onView: (view: View) => void;
+    pinned?: SavedViewChoice[];
+    activePin?: string;
+    onPinned?: (id: string) => void;
+    onMovePinned?: (id: string, direction: -1 | 1) => void;
+    onUnpin?: (id: string) => void;
     inboxCount?: number;
     attentionCount?: number;
     snoozedCount?: number;
@@ -83,6 +89,15 @@ export function Sidebar({
   const [folded, setFolded] = useState(readFolded);
   // An open folder is the selected mailbox, so no mail view is highlighted with it.
   const openFolder = settings ? "" : mail.folders?.active || "";
+  const [editingPins, setEditingPins] = useState(false);
+  const editPins = useRef<HTMLButtonElement>(null);
+  const inboxButton = useRef<HTMLButtonElement>(null);
+  const movedPinControl = useRef<HTMLButtonElement>(null);
+  const pinned = mail.pinned ?? [];
+  useLayoutEffect(() => {
+    movedPinControl.current?.focus();
+    movedPinControl.current = null;
+  }, [pinned]);
   const fold = (id: string) => setFolded((current) => {
     const next = new Set(current);
     if (!next.delete(id)) next.add(id);
@@ -114,29 +129,65 @@ export function Sidebar({
               New message
             </button>
           </div>
-          {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings || openFolder ? null : mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
+          {(["workspace", "mail"] as const).map((group) => <SlidingNav key={group} activeKey={settings || openFolder ? null : mail.activePin ?? mail.view} label={group === "workspace" ? "Workspace views" : "Mail views"} className="sidebar-group">
             <Heading id={group} folded={folded.has(group)} onFold={fold}>{group === "workspace" ? "Workspace" : "Mail"}</Heading>
             {!folded.has(group) && sidebarViews.filter(({ view }) => ["actions", "calendar", "projects", "agents", "contacts"].includes(view) === (group === "workspace")).map(({ view, Icon }) => {
               const total = view === "actions" ? mail.dueCount ?? null : view === "snoozed" ? mail.snoozedCount : view === "waiting" ? mail.waitingDueCount : view === "handled" ? mail.handledCount : view === "inbox" ? mail.inboxCount : view === "attention" ? mail.attentionCount : null;
               if (view === "snoozed" && total === 0 && mail.view !== view) return null;
               return (
                 <Fragment key={view}><button
+                  ref={view === "inbox" ? inboxButton : undefined}
                   aria-label={view === "actions" ? mail.dueCount === undefined ? "Today, due follow-ups unavailable" : `Today, ${mail.dueCount} due follow-ups` : view === "waiting" && total ? `Waiting, ${total} due` : undefined}
-                  className={!settings && !openFolder && mail.view === view ? "active" : undefined}
-                  aria-current={!settings && !openFolder && mail.view === view ? "page" : undefined}
+                  className={!settings && !openFolder && !mail.activePin && mail.view === view ? "active" : undefined}
+                  aria-current={!settings && !openFolder && !mail.activePin && mail.view === view ? "page" : undefined}
                   onClick={() => mail.onView(view)}
                 >
                   <Icon color="currentColor" size={16} />
                   {viewNames[view]}
                   {view === "actions" && mail.dueCount === undefined ? <span className="sidebar-count" aria-hidden="true">?</span> : total != null && total > 0 && <span className="sidebar-count" data-zero={total === 0 ? "" : undefined}>{total}</span>}
                 </button>
-                {view === "inbox" && <button className={!settings && mail.view === "drafts" ? "active" : undefined} aria-current={!settings && mail.view === "drafts" ? "page" : undefined} aria-label={mail.draftCount === undefined ? "Drafts" : `Drafts, ${mail.draftCount} saved`} disabled={mail.blocked || mail.busy || !mail.accounts.length} onClick={mail.onDrafts}>
+                {view === "inbox" && <button className={!settings && mail.view === "drafts" && !mail.activePin ? "active" : undefined} aria-current={!settings && mail.view === "drafts" && !mail.activePin ? "page" : undefined} aria-label={mail.draftCount === undefined ? "Drafts" : `Drafts, ${mail.draftCount} saved`} disabled={mail.blocked || mail.busy || !mail.accounts.length} onClick={mail.onDrafts}>
                   <span className="drafts-mark" style={{ maskImage: `url(${draftsIcon})`, WebkitMaskImage: `url(${draftsIcon})` }} aria-hidden="true" />
                   Drafts
                   {mail.draftCount !== undefined && <span className="sidebar-count" data-zero={mail.draftCount === 0 ? "" : undefined}>{mail.draftCount}</span>}
                 </button>}</Fragment>
               );
             })}
+            {group === "mail" && !folded.has(group) && pinned.length > 0 && <>
+              {pinned.map((pin, index) => <Fragment key={pin.id}>
+                <button type="button" className={!settings && mail.activePin === pin.id ? "active" : undefined}
+                  aria-current={!settings && mail.activePin === pin.id ? "page" : undefined}
+                  disabled={!pin.available || mail.blocked}
+                  title={pin.available ? pin.label : `${pin.label} (unavailable)`}
+                  onClick={() => { setEditingPins(false); mail.onPinned?.(pin.id); }}>
+                  <Pin color="currentColor" size={16} /><span className="sidebar-name">{pin.label}</span>
+                </button>
+                {editingPins && <div className="sidebar-pin-controls" role="group" aria-label={`Edit ${pin.label}`}>
+                  <button type="button" aria-label={`Move ${pin.label} up`} aria-disabled={index === 0}
+                    onClick={event => {
+                      if (index === 0) return;
+                      movedPinControl.current = event.currentTarget;
+                      mail.onMovePinned?.(pin.id, -1);
+                    }}><ChevronUp size={15} /></button>
+                  <button type="button" aria-label={`Move ${pin.label} down`} aria-disabled={index === pinned.length - 1}
+                    onClick={event => {
+                      if (index === pinned.length - 1) return;
+                      movedPinControl.current = event.currentTarget;
+                      mail.onMovePinned?.(pin.id, 1);
+                    }}><ChevronDown size={15} /></button>
+                  <button type="button" aria-label={`Unpin ${pin.label}`} onClick={() => {
+                    if (pinned.length === 1) { setEditingPins(false); inboxButton.current?.focus(); }
+                    else editPins.current?.focus();
+                    mail.onUnpin?.(pin.id);
+                  }}><Close size={15} /></button>
+                </div>}
+              </Fragment>)}
+              <button type="button" ref={editPins} aria-expanded={editingPins}
+                onClick={() => setEditingPins(value => !value)}>
+                {editingPins ? <Check size={16} /> : <Settings size={16} />}
+                {editingPins ? "Done editing pins" : "Edit pinned views"}
+              </button>
+            </>}
           </SlidingNav>)}
           <SlidingNav activeKey={mail.accountFilter} label="Filter accounts" className="sidebar-group sidebar-accounts">
             <Heading id="accounts" folded={folded.has("accounts")} onFold={fold}>Accounts</Heading>

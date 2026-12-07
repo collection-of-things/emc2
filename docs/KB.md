@@ -154,6 +154,16 @@ scope is summarized in [PRODUCT.md](../PRODUCT.md#saved-views-contacts-and-unsub
 
 ## Saved search views
 
+Settings → Inbox stores the opening view, ordered sidebar pins and excluded
+unified Inbox account IDs in browser-local preferences. Needs attention remains the
+default. If a saved opening view is deleted, cannot load, or loses its account
+or label, the app opens Inbox and explains why without showing the saved name.
+The sidebar's Edit pinned views controls work with keyboard and pointer input.
+Exclusion only affects Inbox with All accounts selected, including its sidebar
+and tab counts; individual accounts and other views retain their existing scope.
+
+See [ADR 0201](adr/0201-inbox-startup-and-pinned-views.md).
+
 Save view appears in the mail search toolbar when a query or list filter is
 active. It asks only for a name. Commands offers Save current view and separate
 Open, Rename and Delete actions for each saved view, using the existing keyboard
