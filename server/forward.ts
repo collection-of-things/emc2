@@ -2,6 +2,7 @@ import { ATTACHMENT_BYTES, ATTACHMENT_COUNT, attachmentSize } from "../shared/at
 import type { DraftContent, Mail } from "../shared/types.js";
 import { get } from "./store.js";
 import { attachmentSchema, attachmentReferenceSchema } from "./providers.js";
+import { formattedMailText } from "./native-reader.js";
 
 // Cached text only. Sender HTML and threading metadata never enter a forward.
 export function forwardContent(mail: Mail): DraftContent {
@@ -25,7 +26,7 @@ export function forwardContent(mail: Mail): DraftContent {
   }
   const header = `---------- Forwarded message ----------\nFrom: ${mail.sender} <${mail.address}>\nDate: ${(Number.isFinite(new Date(mail.date).getTime()) ? new Date(mail.date).toISOString() : "Unknown")}\nSubject: ${mail.subject}\nTo: ${mail.to}\n${mail.cc ? `Cc: ${mail.cc}\n` : ""}`;
   const missing = omitted.length ? `\n\nAttachments not included:\n${omitted.map(name => `- ${name}`).join("\n")}` : "";
-  const body = `\n\n${header}\n${mail.body || mail.preview}${missing}`;
+  const body = `\n\n${header}\n${mail.body || formattedMailText(mail.html ?? "") || mail.preview}${missing}`;
   if (body.length > 1000000) throw new Error("Forward exceeds the compose text limit.");
   return { to: [], subject: (/^fwd:/i.test(mail.subject) ? mail.subject : `Fwd: ${mail.subject}`).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 998), body, attachments };
 }
