@@ -2624,6 +2624,12 @@ A failed Sent copy changes the delivery warning, not the sent state. Gmail API
 accounts are not covered by this layer. See
 [ADR 0220](adr/0220-rust-imap-smtp.md).
 
+For Gmail API accounts the opt-in binary can start Google sign-in, sync the
+Inbox and labels, poll Gmail history, apply remote actions and submit queued
+mail. It stores OAuth credentials in the encrypted profile. OAuth consent
+requires a single-use launch ticket and the callback requires matching
+single-use state and a browser cookie. See [ADR 0221](adr/0221-rust-gmail-oauth.md).
+
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
 [bounded runner](../CONTRIBUTING.md#bounded-local-verification):

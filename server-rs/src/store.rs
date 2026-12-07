@@ -137,6 +137,91 @@ impl Store {
         all(&self.cipher, &self.reader()?.db, "account")
     }
 
+    pub fn provider_config(&self) -> Result<Value> {
+        Ok(get(&self.cipher, &self.reader()?.db, "config", "connection")?.unwrap_or_default())
+    }
+
+    pub fn provider_account(&self, id: &str) -> Result<Option<Value>> {
+        get(&self.cipher, &self.reader()?.db, "account", id)
+    }
+
+    pub fn connect_gmail(
+        &self,
+        target: Option<&str>,
+        email: &str,
+        refresh: Option<&str>,
+        scope: &str,
+        calendar: bool,
+    ) -> Result<Result<(), &'static str>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let accounts = all(&self.cipher, &db, "account")?;
+        let matches: Vec<_> = accounts
+            .into_iter()
+            .filter(|account| {
+                account["email"]
+                    .as_str()
+                    .is_some_and(|old| old.eq_ignore_ascii_case(email))
+            })
+            .collect();
+        if let Some(target) = target
+            && !matches
+                .iter()
+                .any(|a| a["id"] == target && a["provider"] == "gmail")
+        {
+            return Ok(Err("Sign in with the Gmail account you chose in Emc²."));
+        }
+        if matches.iter().any(|a| a["provider"] != "gmail") {
+            return Ok(Err(
+                "This email is already connected using another connection method. Keep that connection, or disconnect it before switching. Disconnecting removes its local mail cache.",
+            ));
+        }
+        let mut account = matches.into_iter().next().unwrap_or_else(|| json!({}));
+        let id = account["id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let refresh = refresh
+            .filter(|value| !value.is_empty())
+            .map(wire_json::literal)
+            .or_else(|| {
+                account["credentials"]["refreshToken"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+            });
+        let Some(refresh) = refresh else {
+            return Ok(Err(
+                "Google did not return offline access. Reconnect and grant consent.",
+            ));
+        };
+        account["id"] = id.clone().into();
+        account["email"] = wire_json::literal(email).into();
+        account["provider"] = "gmail".into();
+        account["credentials"] = json!({"refreshToken":refresh});
+        self.put_record(&db, "account", &id, &account)?;
+        let old = get(&self.cipher, &db, "googleCalendar", &id)?;
+        let (access, free_busy) = crate::providers::oauth::calendar_access(scope);
+        if old.is_some() || calendar || access {
+            let mut value = old.unwrap_or_else(|| json!({"calendars":[]}));
+            value["accountId"] = id.clone().into();
+            value["access"] = access.into();
+            value["freeBusyAccess"] = free_busy.into();
+            value["generation"] = Uuid::new_v4().to_string().into();
+            if access {
+                value
+                    .as_object_mut()
+                    .context("Invalid calendar record")?
+                    .shift_remove("error");
+            } else {
+                value["error"] = "needs-consent".into();
+            }
+            self.put_record(&db, "googleCalendar", &id, &value)?;
+        }
+        db.commit()?;
+        Ok(Ok(()))
+    }
+
     #[cfg(test)]
     pub fn synthetic_provider_store(directory: &Path, account: &Value) -> Self {
         let db = Connection::open(directory.join("mail.sqlite")).unwrap();
@@ -199,7 +284,7 @@ impl Store {
         Ok((account, result))
     }
 
-    pub fn cached_imap(
+    pub fn cached_provider_mail(
         &self,
         account: &Value,
     ) -> Result<std::collections::HashMap<String, String>> {
@@ -216,14 +301,14 @@ impl Store {
                     remotes
                         .insert(crate::providers::string(&mail["remoteId"])?, row.get(0)?)
                         .is_none(),
-                    "Duplicate cached IMAP identity"
+                    "Duplicate cached provider identity"
                 );
             }
         }
         Ok(remotes)
     }
 
-    pub fn save_imap_batch(
+    pub fn save_provider_batch(
         &self,
         account: &Value,
         batch: Vec<(String, bool, Option<crate::providers::Incoming>)>,
@@ -252,11 +337,16 @@ impl Store {
                 "Cached mail changed"
             );
             let mut mail = match (previous.as_ref(), incoming) {
-                (Some(mail), _) => {
-                    if mail["unread"] == unread && mail["archived"] == false {
-                        continue;
+                (Some(mail), metadata) => {
+                    let mut mail = mail.clone();
+                    if let Some(metadata) = metadata {
+                        for field in ["labelIds", "threadId"] {
+                            if let Some(value) = metadata.mail.get(field) {
+                                mail[field] = value.clone();
+                            }
+                        }
                     }
-                    mail.clone()
+                    mail
                 }
                 (None, Some(incoming)) => {
                     for (id, attachment) in incoming.attachments {
@@ -284,18 +374,20 @@ impl Store {
             mail.as_object_mut()
                 .context("Invalid mail record")?
                 .shift_remove("mailbox");
-            self.put_record(&db, "mail", &id, &mail)?;
+            if previous.as_ref() != Some(&mail) {
+                self.put_record(&db, "mail", &id, &mail)?;
+            }
         }
         db.commit()?;
         Ok(())
     }
 
-    pub fn finish_imap_sync(
+    pub fn finish_provider_sync(
         &self,
         account: &Value,
-        validity: u32,
-        received: &std::collections::HashSet<u32>,
         cached: &std::collections::HashMap<String, String>,
+        received: impl Fn(&str) -> bool,
+        labels: Option<&[Value]>,
     ) -> Result<()> {
         let account_id = crate::providers::string(&account["id"])?;
         let mut writer = self.open_writer()?;
@@ -305,13 +397,8 @@ impl Store {
         else {
             anyhow::bail!("Account changed");
         };
-        let validity = format!("{validity}:");
         for (remote, id) in cached {
-            if remote
-                .strip_prefix(&validity)
-                .and_then(|uid| uid.parse::<u32>().ok())
-                .is_some_and(|uid| received.contains(&uid))
-            {
+            if received(remote) {
                 continue;
             }
             let Some(mut mail) = get(&self.cipher, &db, "mail", id)?.filter(|mail| {
@@ -327,6 +414,24 @@ impl Store {
                 labels.retain(|label| label != "INBOX");
             }
             self.put_record(&db, "mail", id, &mail)?;
+        }
+        if let Some(labels) = labels {
+            let ids: std::collections::HashSet<_> = labels
+                .iter()
+                .filter_map(|label| label["id"].as_str())
+                .collect();
+            for label in all(&self.cipher, &db, "label")? {
+                if label["accountId"] == account["id"]
+                    && let Some(id) = label["id"].as_str()
+                    && !ids.contains(id)
+                {
+                    remove_record(&db, "label", &format!("{account_id}:{id}"))?;
+                }
+            }
+            for label in labels {
+                let id = crate::providers::string(&label["id"])?;
+                self.put_record(&db, "label", &format!("{account_id}:{id}"), label)?;
+            }
         }
         current["hasSynced"] = true.into();
         if let Some(fields) = current.as_object_mut() {
@@ -1527,12 +1632,12 @@ mod tests {
         store
             .put_record(&db, "mail", "synthetic:1:1", &restored)
             .unwrap();
-        let cached = store.cached_imap(&account).unwrap();
+        let cached = store.cached_provider_mail(&account).unwrap();
         store
-            .save_imap_batch(&account, vec![("2:7".into(), false, None)], &cached)
+            .save_provider_batch(&account, vec![("2:7".into(), false, None)], &cached)
             .unwrap();
         store
-            .finish_imap_sync(&account, 2, &[7].into_iter().collect(), &cached)
+            .finish_provider_sync(&account, &cached, |id| id == "2:7", None)
             .unwrap();
         let mail = |id| get(&store.cipher, &db, "mail", id).unwrap().unwrap();
         assert_eq!(mail("synthetic:1:1")["unread"], false);

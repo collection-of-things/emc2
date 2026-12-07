@@ -17,6 +17,7 @@ pub struct Settings {
     pub desktop_token: String,
     pub origins: Vec<String>,
     pub csrf: String,
+    pub app_url: String,
     google_client_id: Option<String>,
     google_client_secret: Option<String>,
     jev_api_key: Option<String>,
@@ -50,13 +51,27 @@ impl Settings {
             desktop_token,
             origins,
             csrf: hex::encode(csrf),
+            app_url,
             google_client_id: env::var("GOOGLE_CLIENT_ID")
                 .ok()
                 .map(|id| wire_json::literal(&id)),
-            google_client_secret: env::var("GOOGLE_CLIENT_SECRET").ok(),
+            google_client_secret: env::var("GOOGLE_CLIENT_SECRET")
+                .ok()
+                .map(|value| wire_json::literal(&value)),
             jev_api_key: env::var("TYPESAFE_API_KEY").ok(),
             jev_provider: env::var("TYPESAFE_PROVIDER").ok(),
         })
+    }
+
+    pub fn google_credentials(&self, saved: &Value) -> Option<(String, String)> {
+        let read = |explicit, key| {
+            let value = setting(explicit, saved, key).filter(|value| !value.is_empty())?;
+            crate::providers::string(&Value::from(value)).ok()
+        };
+        Some((
+            read(&self.google_client_id, "GOOGLE_CLIENT_ID")?,
+            read(&self.google_client_secret, "GOOGLE_CLIENT_SECRET")?,
+        ))
     }
 
     pub fn bootstrap(&self, rows: Bootstrap) -> Result<Value> {
@@ -113,12 +128,16 @@ fn setting<'a>(explicit: &'a Option<String>, saved: &'a Value, name: &str) -> Op
 
 pub fn configure(settings: Settings, store: Store) -> Application {
     let store = Arc::new(store);
+    let settings = Arc::new(settings);
     Application::configure()
         .replace_env(Env::default())
         .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
         .with_services(move |services| {
-            services.instance(crate::providers::dispatch(store.clone()));
-            services.instance(settings).instance_as::<Store>(store);
+            services.instance(crate::providers::dispatch(store.clone(), settings.clone()));
+            services.instance(crate::providers::oauth::Pending::default());
+            services
+                .instance_as::<Settings>(settings)
+                .instance_as::<Store>(store);
         })
         .booted(|app| async move {
             let dispatch = app.resolve::<crate::outbox::Dispatch>().await?;
@@ -128,7 +147,8 @@ pub fn configure(settings: Settings, store: Store) -> Application {
                     store.clone(),
                     dispatch.clone(),
                 ));
-                laravel::task::spawn(crate::providers::watch(store, dispatch));
+                let settings = app.resolve::<Settings>().await?;
+                laravel::task::spawn(crate::providers::watch(store, dispatch, settings));
             }
             Ok(())
         })

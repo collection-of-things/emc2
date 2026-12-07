@@ -403,6 +403,91 @@ fn draft_reads_match_node_without_returning_other_accounts() {
 }
 
 #[test]
+fn google_oauth_requires_authenticated_start_and_single_use_browser_state() {
+    for node in [true, false] {
+        let fixture = Fixture::new("empty");
+        let mut command = if node {
+            fixture.node("serve")
+        } else {
+            fixture.command(RUST)
+        };
+        command
+            .env("GOOGLE_CLIENT_ID", "synthetic-client")
+            .env("GOOGLE_CLIENT_SECRET", "synthetic-only");
+        let service = Service::start(&mut command);
+        let public = [("Host", "localhost")];
+        let mut desktop = vec![
+            ("Host", "localhost"),
+            ("X-Desktop-Token", fixture.token.as_str()),
+        ];
+        let start = "/api/oauth/google/start";
+        assert_eq!(
+            service.request_body("POST", start, &public, Some("{}")).0,
+            403
+        );
+        assert_eq!(
+            service.request_body("POST", start, &desktop, Some("{}")).0,
+            403
+        );
+        let csrf: Value =
+            serde_json::from_str(&service.request_path("GET", "/api/csrf", &desktop).2).unwrap();
+        desktop.push(("X-CSRF-Token", csrf["csrf"].as_str().unwrap()));
+        let begin = || {
+            let (status, _, body) =
+                service.request_body("POST", start, &desktop, Some(r#"{"calendar":true}"#));
+            assert_eq!(status, 200, "{body}");
+            let result: Value = serde_json::from_str(&body).unwrap();
+            result["url"].as_str().unwrap().to_owned()
+        };
+        let path = begin();
+        assert_eq!(
+            service
+                .request_path("GET", &path, &[("Host", "example.test")])
+                .0,
+            403
+        );
+        assert_eq!(
+            service
+                .request_path(
+                    "GET",
+                    &path,
+                    &[("Host", "localhost"), ("Origin", "https://example.test")]
+                )
+                .0,
+            403
+        );
+        let (status, headers, _) = service.request_path("GET", &path, &public);
+        assert_eq!(status, 302);
+        assert!(headers.contains("https://accounts.google.com/"));
+        assert!(headers.contains("calendar.freebusy"));
+        assert!(headers.contains("httponly") && headers.contains("samesite=lax"));
+        assert_eq!(service.request_path("GET", &path, &public).0, 400);
+        let cookie = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("set-cookie: "))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        let state = cookie.strip_prefix("oauth_state=").unwrap();
+        let callback = format!("/api/oauth/google/callback?state={state}&error=access_denied");
+        let headers = [("Host", "localhost"), ("Cookie", cookie)];
+        let (status, _, body) = service.request_path("GET", &callback, &headers);
+        assert_eq!(status, 400);
+        assert_eq!(
+            body,
+            "Google sign-in was cancelled. Return to Emc² to try again."
+        );
+        let (status, _, body) = service.request_path("GET", &callback, &headers);
+        assert_eq!(status, 400);
+        assert_eq!(
+            body,
+            "Invalid or expired sign-in. Return to the app and try again."
+        );
+    }
+}
+
+#[test]
 fn empty_sync_matches_node_and_persists_the_sync_time() {
     for node in [true, false] {
         let fixture = Fixture::new("empty");

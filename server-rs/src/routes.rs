@@ -12,6 +12,9 @@ pub fn api(route: &mut Router) {
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
     route.post("/api/sync", providers::sync);
+    route.post("/api/oauth/google/start", providers::oauth::start);
+    route.get("/api/oauth/google", providers::oauth::consent);
+    route.get("/api/oauth/google/callback", providers::oauth::callback);
     route.get("/api/messages/{id}/body", mail_body);
     route.patch("/api/messages/{id}", mail_actions::apply);
     route.post("/api/messages/{id}/undo", mail_actions::undo);

@@ -1,5 +1,7 @@
+mod gmail;
 mod imap;
 mod mime;
+pub mod oauth;
 mod smtp;
 
 pub use mime::Incoming;
@@ -14,6 +16,7 @@ use laravel::{
 use serde_json::{Value, json};
 
 use crate::{
+    app::Settings,
     http::handlers::{error, json_body, unreadable_store},
     outbox::{Delivery, Dispatch},
     store::Store,
@@ -66,22 +69,35 @@ async fn endpoint(
     Ok((host, addresses))
 }
 
-pub fn dispatch(store: Arc<Store>) -> Dispatch {
+pub fn dispatch(store: Arc<Store>, settings: Arc<Settings>) -> Dispatch {
     let mut dispatch = Dispatch::default();
+    let delivery_store = store.clone();
+    let delivery_settings = settings.clone();
     dispatch.deliver = Some(Arc::new(move |payload| {
-        let store = store.clone();
+        let store = delivery_store.clone();
+        let settings = delivery_settings.clone();
         Box::pin(async move {
             let lookup = payload.clone();
-            match tokio::task::spawn_blocking(move || store.delivery_input(&lookup)).await {
+            let read = store.clone();
+            match tokio::task::spawn_blocking(move || read.delivery_input(&lookup)).await {
                 Ok(Ok((account, payload))) if is_imap(&account) => {
                     smtp::deliver(&account, &payload).await
+                }
+                Ok(Ok((account, payload))) if account["provider"] == "gmail" => {
+                    gmail::deliver(&store, &settings, &account, &payload).await
                 }
                 _ => Delivery::Rejected,
             }
         })
     }));
-    dispatch.remote_provider = Some(Arc::new(|account, mail, action| {
+    dispatch.remote_provider = Some(Arc::new(move |account, mail, action| {
+        let store = store.clone();
+        let settings = settings.clone();
         Box::pin(async move {
+            if account["provider"] == "gmail" {
+                return gmail::update(&store, &settings, &account, &mail, action).await
+                    .map_err(|_| "The Gmail action could not be confirmed. Check your provider before trying again.".into());
+            }
             if !is_imap(&account) {
                 return Err("Mail provider mutations are not available in this service.".into());
             }
@@ -97,11 +113,21 @@ pub fn dispatch(store: Arc<Store>) -> Dispatch {
     dispatch
 }
 
-async fn sync_one(store: Arc<Store>, account: Value) -> Result<()> {
-    imap::sync(store, &account).await
+async fn sync_one(store: Arc<Store>, settings: &Settings, account: Value) -> Result<()> {
+    if account["provider"] == "gmail" {
+        gmail::sync(store, settings, &account).await
+    } else if is_imap(&account) {
+        imap::sync(store, &account).await
+    } else {
+        anyhow::bail!("Unsupported mail provider")
+    }
 }
 
-pub async fn sync(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
+pub async fn sync(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    settings: Inject<Settings>,
+) -> Response {
     let store: Arc<Store> = store.into();
     match tokio::spawn(async move {
         let _work = match dispatch.admit() {
@@ -116,7 +142,7 @@ pub async fn sync(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response 
         let mut errors = Vec::new();
         for account in accounts {
             let email = string(&account["email"]).unwrap_or_default();
-            if !is_imap(&account) || sync_one(store.clone(), account).await.is_err() {
+            if sync_one(store.clone(), &settings, account).await.is_err() {
                 errors.push(wire_json::literal(&format!(
                     "{email}: Mail synchronization could not be completed."
                 )));
@@ -137,7 +163,7 @@ pub async fn sync(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response 
     }
 }
 
-pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>) {
+pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Settings>) {
     use std::collections::HashMap;
     let mut watches = HashMap::<String, (Value, tokio::task::JoinHandle<()>)>::new();
     loop {
@@ -155,11 +181,18 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>) {
                 }
                 keep
             });
-            for account in accounts.into_iter().filter(is_imap) {
+            for account in accounts {
                 let Some(id) = account["id"].as_str().map(str::to_owned) else {
                     continue;
                 };
-                if ["imapHost", "password"].into_iter().any(|key| {
+                let keys: &[&str] = if is_imap(&account) {
+                    &["imapHost", "password"]
+                } else if account["provider"] == "gmail" {
+                    &["refreshToken"]
+                } else {
+                    continue;
+                };
+                if keys.iter().any(|&key| {
                     account["credentials"][key]
                         .as_str()
                         .is_none_or(str::is_empty)
@@ -169,15 +202,20 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>) {
                 watches.entry(id).or_insert_with(|| {
                     let store = store.clone();
                     let dispatch = dispatch.clone();
+                    let settings = settings.clone();
                     let watched = account.clone();
                     (
                         account,
                         laravel::task::spawn(async move {
+                            if watched["provider"] == "gmail" {
+                                gmail::watch(store, dispatch, settings, watched).await;
+                                return;
+                            }
                             let mut failures = 0u32;
                             loop {
                                 let result = imap::watch_once(&watched, || async {
                                     let Ok(_work) = dispatch.admit() else { return };
-                                    if sync_one(store.clone(), watched.clone()).await.is_ok() {
+                                    if imap::sync(store.clone(), &watched).await.is_ok() {
                                         let store = store.clone();
                                         let _ = tokio::task::spawn_blocking(move || {
                                             store.record_sync_time()

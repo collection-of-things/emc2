@@ -29,7 +29,13 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
         )
     } else if !origin_allowed {
         error(StatusCode::FORBIDDEN, "Origin not allowed.")
-    } else if !token_allowed {
+    } else if !token_allowed
+        && !(request.method() == Method::GET
+            && matches!(
+                request.path(),
+                "/api/oauth/google" | "/api/oauth/google/callback"
+            ))
+    {
         error(StatusCode::FORBIDDEN, "Open this inbox in Emc².")
     } else if !matches!(*request.method(), Method::GET | Method::HEAD) && !csrf_allowed {
         error(StatusCode::FORBIDDEN, "Reload the app and try again.")
