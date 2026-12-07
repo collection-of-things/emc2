@@ -88,6 +88,13 @@ outer edges (1px border plus 7px padding), with a 4px radius derived as
 Buttons and search fields retain their original 10px corners; primary
 actions retain 12px corners. Dialogs and the composer retain their original
 20px corners and 16px padding. These controls do not inherit mail-pane geometry.
+Search is centred on the window, 180px to 480px wide. Rail headings are
+uppercase brand labels, accounts use small category dots, zero counts are
+hidden and the footer shows one sync line
+([ADR 0169](../../docs/adr/0169-gpui-centred-search-brand-rail.md)).
+The header is 44px. On Windows the frame is 80% opaque over an acrylic
+blur unless Transparency effects is off; panes stay opaque
+([ADR 0170](../../docs/adr/0170-gpui-slim-header-translucent-frame.md)).
 The rail is 228px wide with 34px navigation rows. See
 [ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md) and the geometry
 scope correction in [ADR 0165](../../docs/adr/0165-gpui-mail-pane-corners-only.md),
