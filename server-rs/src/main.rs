@@ -17,6 +17,8 @@ mod mail_summary;
 mod mcp;
 mod message_content;
 mod messages;
+mod native_privacy;
+mod native_reader;
 mod offers;
 mod outbox;
 mod provider_search;

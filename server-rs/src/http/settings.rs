@@ -217,6 +217,12 @@ pub async fn save_config(
         }
         updates.insert("TYPESAFE_PROVIDER".into(), provider.clone());
     }
+    if settings.preview_read_only_config {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Change connection settings in the Electron app.",
+        );
+    }
     match tokio::task::spawn_blocking(move || {
         dispatch.while_running(|| {
             store.update_provider_config(|saved| settings.update_provider_config(saved, &updates))
