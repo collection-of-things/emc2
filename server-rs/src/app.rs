@@ -19,6 +19,7 @@ pub struct Settings {
     pub csrf: String,
     pub app_url: String,
     pub oauth_origin_known: bool,
+    pub preview_read_only_config: bool,
     google_client_id: Option<String>,
     google_client_secret: Option<String>,
     jev_api_key: Option<String>,
@@ -55,6 +56,8 @@ impl Settings {
             csrf: hex::encode(csrf),
             app_url,
             oauth_origin_known,
+            preview_read_only_config: env::var("EMC2_PREVIEW_READ_ONLY_CONFIG").as_deref()
+                == Ok("1"),
             google_client_id: env::var("GOOGLE_CLIENT_ID")
                 .ok()
                 .map(|id| wire_json::literal(&id)),
