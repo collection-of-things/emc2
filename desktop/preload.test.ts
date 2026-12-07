@@ -130,6 +130,22 @@ test("preload exposes credential fallback mode only for the exact main-process f
   }
 });
 
+test("preload exposes only the selected Node or Rust mail service", () => {
+  const code = transformSync(readFileSync(new URL("./preload.ts", import.meta.url), "utf8"), { loader: "ts", format: "cjs" }).code;
+  for (const [argv, expected] of [
+    [["--emc2-mail-service=node"], "node"],
+    [["--emc2-mail-service=rust"], "rust"],
+    [["--emc2-mail-service=other"], undefined],
+    [[], undefined],
+  ] as const) {
+    let bridge!: NonNullable<Window["desktop"]>;
+    runInNewContext(code, { exports: {}, module: { exports: {} }, process: { platform: "linux", argv },
+      require: () => ({ ipcRenderer: new EventEmitter(), contextBridge: { exposeInMainWorld: (_name: string, value: typeof bridge) => { bridge = value; } } }),
+    });
+    assert.equal(bridge.mailService, expected);
+  }
+});
+
 test("notification preload correlates ready clicks and cleans replacement, stopped and ended custom audio", async () => {
   const ipcRenderer = new EventEmitter() as EventEmitter & { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> };
   const calls: unknown[][] = [];

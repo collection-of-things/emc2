@@ -205,14 +205,23 @@ fn setting<'a>(explicit: &'a Option<String>, saved: &'a Value, name: &str) -> Op
     explicit.as_deref().or_else(|| saved[name].as_str())
 }
 
-pub fn configure(settings: Settings, store: Store, port: u16) -> Application {
+pub fn configure(
+    settings: Settings,
+    store: Store,
+    port: u16,
+    desktop_online: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> Application {
     let store = Arc::new(store);
     let settings = Arc::new(settings);
     Application::configure()
         .replace_env(Env::default())
         .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
         .with_services(move |services| {
-            services.instance(crate::providers::dispatch(store.clone(), settings.clone()));
+            services.instance(crate::providers::dispatch(
+                store.clone(),
+                settings.clone(),
+                desktop_online.clone(),
+            ));
             services.instance(crate::providers::oauth::Pending::default());
             services.instance(crate::providers::accounts::AccountSync::default());
             services.instance(crate::mcp::Port(port));

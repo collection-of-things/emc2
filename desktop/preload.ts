@@ -7,6 +7,8 @@ const windowsBuild = process.platform === "win32" ? systemVersion[2] || 0 : 0;
 
 contextBridge.exposeInMainWorld("desktop", {
   platform: process.platform,
+  mailService: process.argv?.includes("--emc2-mail-service=rust") ? "rust"
+    : process.argv?.includes("--emc2-mail-service=node") ? "node" : undefined,
   // Electron does not expose the compositor's exact corner radius. These values
   // follow the operating system's radius, but cap the larger Liquid Glass
   // values so the inset viewport keeps a quieter application-panel curve. The

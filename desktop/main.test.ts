@@ -25,6 +25,7 @@ await build({
   plugins: [{ name: "startup-adapters", setup(builder) {
     builder.onResolve({ filter: /^node:child_process$/ }, args => args.namespace === "fixture" ? ({ path: args.path, external: true }) : ({ path: "child-process", namespace: "fixture" }));
     builder.onResolve({ filter: /^\.\/updates\.js$/ }, () => ({ path: "updates", namespace: "fixture" }));
+    builder.onResolve({ filter: /^\.\/mail-sidecar\.js$/ }, () => ({ path: "sidecar", namespace: "fixture" }));
     builder.onResolve({ filter: /^electron$/ }, () => ({ path: "electron", namespace: "fixture" }));
     // The one runtime dependency main.ts loads is resolved from this repository.
     builder.onResolve({ filter: /^jsonc-parser$/ }, () => ({ path: require.resolve("jsonc-parser"), external: true }));
@@ -56,6 +57,22 @@ await build({
           }
         }
         export function registerUpdateIpc() {}
+      ` : module === "sidecar" ? `
+        import { appendFileSync } from "node:fs";
+        const config = JSON.parse(process.env.TEST_STARTUP);
+        const audit = value => appendFileSync(config.audit, JSON.stringify({helper:false, value}) + '\\n');
+        export async function startMailSidecar(_path, _origin, _token, _env, _events, online) {
+          if (config.verifySidecarOnlineCheck) audit('sidecar:online:' + (online ? online() : 'missing'));
+          if (config.opencodeReplace) globalThis.testSidecarOnline = online;
+          return {
+            closed: new Promise(resolve => setImmediate(resolve)),
+            isAlive: () => true,
+            holdPendingOutbox() { audit('sidecar:hold-dead'); throw Error('Sidecar stopped'); },
+            resumeMail() {},
+            async quiesceMail() {},
+            async close() {},
+          };
+        }
       ` : module === "child-process" ? `
         import { spawn as realSpawn } from "node:child_process";
         export function spawn(executable, args, options) {
@@ -168,10 +185,22 @@ await build({
             return Buffer.concat([iv, cipher.getAuthTag(), bytes]);
           }
         };
-        export const net = { isOnline: () => true };
+        export const net = { isOnline: () => !config.offline };
         export const powerMonitor = { on(event, callback) { if (config.scheduledPower) callback(); } };
         export const dialog = {
           showErrorBox(_title, message) { console.error('dialog:' + message); },
+          async showMessageBox(window, options) {
+            if (!config.opencodeReplace || window !== lastWindow || options.message !== 'Replace the existing EMC² connection?')
+              throw Error('Unexpected asynchronous prompt');
+            if (!globalThis.testSidecarOnline()) throw Error('Sidecar did not start online');
+            await new Promise(resolve => setImmediate(resolve));
+            config.offline = true;
+            if (globalThis.testSidecarOnline()) throw Error('Sidecar did not see offline state during prompt');
+            if (readFileSync(path.join(config.opencodeDir, 'opencode.json'), 'utf8').includes('127.0.0.1'))
+              throw Error('OpenCode config changed before confirmation');
+            console.log('opencode:offline-during-prompt');
+            return { response: 1 };
+          },
           showMessageBoxSync(options) { if (options.message === 'Pending mail has not been sent.') { audit('outbox:prompt'); return config.outboxQuitCase === 'accept' ? 1 : 0; } prompts++; return config.chromeCase === 'accept' || config.quitShortcutCase === 'accept' || config.opencodeReplace === 'accept' ? 1 : 0; }
         }, ipcMain = { on(channel, handler) { ipcHandlers.set(channel, handler); }, handle(channel, handler) { ipcHandlers.set(channel, handler); } }, shell = {}, nativeTheme = { themeSource: "system" };
         export const nativeImage = {
@@ -211,7 +240,10 @@ await build({
         }
         export class BrowserWindow {
           destroyed = false; visible = false; handlers = new Map(); contentHandlers = new Map();
-          constructor(options) { lastWindow = this; windows++; this.options = options; }
+          constructor(options) {
+            lastWindow = this; windows++; this.options = options;
+            if (config.inspectMailService) console.log(JSON.stringify({ rendererArguments: options.webPreferences.additionalArguments }));
+          }
           webContents = { mainFrame: {}, getURL: () => this.url,
             setWindowOpenHandler() {}, on: (event, handler) => this.contentHandlers.set(event, handler), once() {},
             send: () => { if (this.destroyed) throw Error('Object has been destroyed'); } };
@@ -329,13 +361,13 @@ await build({
               try { setup(event, input); } catch { rejected++; }
             }
             const file = path.join(config.opencodeDir, 'opencode.json');
-            if (rejected !== 8 || existsSync(file)) throw Error('Untrusted OpenCode setup accepted');
+            if (rejected !== 8 || existsSync(file) !== !!config.opencodeReplace) throw Error('Untrusted OpenCode setup accepted');
             lastWindow.url = 'http://127.0.0.1:32145/'; lastWindow.destroyed = false;
-            if (setup(trusted, valid) !== 'saved') throw Error('OpenCode setup did not save');
+            if (await setup(trusted, valid) !== 'saved') throw Error('OpenCode setup did not save');
             const entry = JSON.parse(readFileSync(file, 'utf8')).mcp?.emc2;
             if (entry?.url !== 'http://127.0.0.1:32145/mcp' || entry.headers?.Authorization !== 'Bearer ' + valid) throw Error('Unexpected OpenCode setup payload');
             const before = readFileSync(file, 'utf8');
-            if (setup(trusted, valid) !== 'saved' || readFileSync(file, 'utf8') !== before) throw Error('OpenCode setup was not idempotent');
+            if (await setup(trusted, valid) !== 'saved' || readFileSync(file, 'utf8') !== before) throw Error('OpenCode setup was not idempotent');
             console.log(JSON.stringify({ opencodeSetupGuard: true, rejected, saved: true }));
           }
           if (config.backgroundActivation && options) {
@@ -448,7 +480,7 @@ function fixture(identity: string, location = "Emc²", plaintext?: string) {
 
 function launch(appData: string, options: Record<string, unknown> = {}, args: string[] = [], checking = true) {
   return spawnSync(process.execPath, [bundle, ...(checking ? ["--check-startup"] : []), ...args], {
-    env: { ...process.env, TEST_STARTUP: JSON.stringify({ appData, ...options }), ...((options.env as Record<string, string>) || {}) },
+    env: { ...process.env, EMC2_MAIL_SERVICE: "node", TEST_STARTUP: JSON.stringify({ appData, ...options }), ...((options.env as Record<string, string>) || {}) },
     encoding: "utf8", timeout: 10000,
   });
 }
@@ -551,7 +583,7 @@ test("fresh explicit profile never imports default legacy or development data", 
   writeFileSync(path.join(development, ".data/mail.sqlite"), "must not be opened");
   const result = spawnSync(process.execPath, [bundle, "--check-startup", `--user-data-dir=${temporary}`], {
     cwd: development,
-    env: { ...process.env, TEST_STARTUP: JSON.stringify({ appData: old.appData, packaged: false }) },
+    env: { ...process.env, EMC2_MAIL_SERVICE: "node", TEST_STARTUP: JSON.stringify({ appData: old.appData, packaged: false }) },
     encoding: "utf8", timeout: 10000,
   });
   passed(result, 0);
@@ -970,6 +1002,34 @@ for (const platform of ["darwin", "win32", "linux"]) test(`OpenCode setup writes
   preserved(saved.profile, saved);
 });
 
+test("OpenCode replacement confirmation keeps the sidecar online check responsive", () => {
+  const saved = fixture("Emc²");
+  const opencodeDir = path.join(saved.appData, "opencode-config", "opencode");
+  mkdirSync(opencodeDir, { recursive: true });
+  writeFileSync(path.join(opencodeDir, "opencode.json"), '{"mcp":{"emc2":{"type":"remote","url":"https://example.test/mcp"}}}');
+  const result = launch(saved.appData, {
+    opencodeSetupCase: true, opencodeReplace: "accept", opencodeDir, packaged: false,
+    env: { EMC2_MAIL_SERVICE: "rust", XDG_CONFIG_HOME: path.dirname(opencodeDir), OPENCODE_CONFIG: "", OPENCODE_CONFIG_CONTENT: "" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /"startup":"passed".*"mailService":"rust"/);
+  assert.match(result.stdout, /opencode:offline-during-prompt/);
+  preserved(saved.profile, saved);
+});
+
+test("the launcher passes the active mail service to the renderer", () => {
+  for (const mailService of ["rust", "node"]) {
+    const saved = fixture("Emc²");
+    const result = launch(saved.appData, { inspectMailService: true, packaged: false, env: { EMC2_MAIL_SERVICE: mailService === "node" ? "node" : "" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /"startup":"passed"/);
+    const receipt = JSON.parse(result.stdout.match(/\{"rendererArguments"[^\n]+/)?.[0] ?? "{}");
+    assert.deepEqual(receipt.rendererArguments.filter((arg: string) => arg.startsWith("--emc2-mail-service=")),
+      [`--emc2-mail-service=${mailService}`]);
+    preserved(saved.profile, saved);
+  }
+});
+
 for (const chromeCase of ["cancel", "accept"]) test(`caption-control recreation honors draft ${chromeCase} and rejects untrusted IPC`, () => {
   const saved = fixture("Emc²");
   const result = launch(saved.appData, { platform: "win32", chromeCase });
@@ -1035,6 +1095,22 @@ for (const outboxQuitCase of ["cancel", "accept"]) test(`ordinary quit holds pen
     assert.ok(events.includes("outbox:drained"));
   } else assert.equal(events.includes("outbox:draining"), false);
   preserved(current.profile, current);
+});
+
+test("Rust sidecar is given Electron's online state", () => {
+  const current = fixture("Emc²"), audit = path.join(current.appData, "sidecar-online-audit");
+  const result = launch(current.appData, { offline: true, verifySidecarOnlineCheck: true, audit, packaged: false, env: { EMC2_MAIL_SERVICE: "rust" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(readFileSync(audit, "utf8"), /sidecar:online:false/);
+});
+
+test("quit succeeds after the Rust sidecar stops", () => {
+  const current = fixture("Emc²"), audit = path.join(current.appData, "sidecar-quit-audit");
+  const result = launch(current.appData, { quitDisposal: "idle", audit, packaged: false, env: { EMC2_MAIL_SERVICE: "rust" } }, [], false);
+  assert.equal(result.status, 0, result.stderr);
+  const events = readFileSync(audit, "utf8").trim().split("\n").map(line => JSON.parse(line).value);
+  assert.equal(events.includes("sidecar:hold-dead"), false);
+  assert.equal(events.at(-1), "quit:final");
 });
 
 test("native suspend and resume hold scheduled mail before dispatch", () => {

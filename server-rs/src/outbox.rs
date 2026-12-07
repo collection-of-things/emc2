@@ -1,7 +1,10 @@
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -46,6 +49,7 @@ pub enum Delivery {
 #[derive(Default)]
 pub struct Dispatch {
     state: Mutex<DispatchState>,
+    quit_hold: AtomicBool,
     finished: tokio::sync::Notify,
     pub events: crate::events::Events,
     pub deliver: Option<Deliver>,
@@ -98,9 +102,13 @@ impl Drop for Drain {
 }
 
 impl Dispatch {
+    fn quit_holding(&self) -> bool {
+        self.quit_hold.load(Ordering::SeqCst)
+    }
+
     pub fn track_mcp(&self) -> Option<McpWork<'_>> {
         let mut state = self.state.lock().unwrap();
-        if state.paused || state.maintenance {
+        if state.paused || state.maintenance || self.quit_holding() {
             return None;
         }
         state.mcp += 1;
@@ -109,11 +117,11 @@ impl Dispatch {
 
     pub fn while_running<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
         let state = self.state.lock().unwrap();
-        (!state.paused && !state.maintenance).then(work)
+        (!state.paused && !state.maintenance && !self.quit_holding()).then(work)
     }
     pub fn admit(&self) -> Result<Attempt<'_>, &'static str> {
         let mut state = self.state.lock().unwrap();
-        if state.paused || state.maintenance {
+        if state.paused || state.maintenance || self.quit_holding() {
             return Err(PAUSED);
         }
         if state.active {
@@ -129,7 +137,7 @@ impl Dispatch {
 
     pub fn start_maintenance(&self) -> Option<Maintenance<'_>> {
         let mut state = self.state.lock().unwrap();
-        if state.paused || state.maintenance {
+        if state.paused || state.maintenance || self.quit_holding() {
             return None;
         }
         state.maintenance = true;
@@ -142,6 +150,7 @@ impl Dispatch {
             return false;
         }
         state.paused = false;
+        self.quit_hold.store(false, Ordering::SeqCst);
         true
     }
 
@@ -243,7 +252,7 @@ impl Dispatch {
                 let hold = store.clone();
                 if !matches!(
                     tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await,
-                    Ok(Ok(()))
+                    Ok(Ok(_))
                 ) {
                     dispatch.pause();
                 }
@@ -286,9 +295,11 @@ async fn submit_inner(
     let _attempt = dispatch.admit()?;
     let begin_store = store.clone();
     let begin_id = id.clone();
-    let Ok(Ok(begun)) =
-        tokio::task::spawn_blocking(move || begin_store.begin_submission(&begin_id, scheduled))
-            .await
+    let begin_dispatch = dispatch.clone();
+    let Ok(Ok(begun)) = tokio::task::spawn_blocking(move || {
+        begin_store.begin_submission(&begin_id, scheduled, || !begin_dispatch.quit_holding())
+    })
+    .await
     else {
         return Ok(error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -323,6 +334,16 @@ pub async fn drain(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response
             StatusCode::INTERNAL_SERVER_ERROR,
             "Mail work could not be drained.",
         ),
+    }
+}
+
+pub async fn hold(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {
+    if request.uri().query() == Some("quit=1") {
+        dispatch.quit_hold.store(true, Ordering::SeqCst);
+    }
+    match tokio::task::spawn_blocking(move || store.hold_outbox(false)).await {
+        Ok(Ok(pending)) => json_body(json!({"pending":pending}).to_string()),
+        _ => unreadable_store(),
     }
 }
 

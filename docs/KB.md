@@ -657,8 +657,10 @@ derives the OpenCode user directory in the main process and edits only
 `mcp.emc2` through `desktop/opencode.ts` with `jsonc-parser`: it stages private
 files, keeps a private backup and never guesses between two config files. It
 refuses an ambiguous or unsafe location and reports codes only, never a path or
-credential. The renderer enables MCP on the same click through the existing
-settings API. The `copy-opencode-config` clipboard action and the fixed-endpoint
+credential. The replacement prompt is asynchronous so Electron still forwards
+connectivity changes while it is open. The renderer enables MCP on the same
+click through the existing settings API. The `copy-opencode-config` clipboard
+action and the fixed-endpoint
 fragment stay for the Advanced: manual setup fallback: it composes the same
 `emc2` entry for the loopback endpoint the running app verifies, validates the
 credential before writing and keeps the on-screen preview and notices free of
@@ -2798,9 +2800,20 @@ rechecks the reviewed draft and calendar context before generating calendar
 MIME. The service refreshes selected Google calendars and records reviewed
 meeting and attendee writes before submitting them. An uncertain write can be
 reconciled explicitly without resubmission. Availability offers can be checked,
-prepared as a draft, and booked after a fresh conflict check. The Node
-launcher remains the default. See [ADR 0224](adr/0224-rust-mcp-and-desktop-events.md)
-for Rust MCP and desktop events.
+prepared as a draft, and booked after a fresh conflict check.
+
+Electron defaults to the packaged Rust sidecar. Set `EMC2_MAIL_SERVICE=node`
+before launching to use the bundled Node rollback with the same profile.
+The one-time 0.3.0 backup reminder appears only with the Node service.
+Electron waits for the child's bind announcement before authenticated
+bootstrap. Electron forwards its online state over the parent pipe, and the
+sidecar blocks new sends while quit holds pending mail for review. The sidecar
+is drained before quit and update; an exited sidecar does not block quit.
+A failed Rust startup is not retried in Node.
+Rust desktop builds require Cargo and a toolchain that supports the crate's
+minimum Rust version. Build each installer on its target OS and architecture.
+The Node browser host and GPUI are unchanged. See
+[ADR 0224](adr/0224-rust-mcp-and-desktop-events.md) for Rust MCP and desktop events.
 
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
