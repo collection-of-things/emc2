@@ -27,7 +27,8 @@ const baseEnv = Object.fromEntries(Object.entries(process.env)
 // Build release GPUI and the production React assets used by the harness.
 function build() {
   const native = spawnSync("cargo", ["build", "--release", "--locked", "-j", "4"], {
-    cwd: home, env: baseEnv, stdio: "inherit", windowsHide: true, timeout: 900_000,
+    cwd: home, env: { ...baseEnv, CARGO_TARGET_DIR: path.join(home, "target") },
+    stdio: "inherit", windowsHide: true, timeout: 900_000,
   });
   if (native.status !== 0) throw native.error ?? new Error("GPUI build failed.");
   if (mode === "demo") return;
