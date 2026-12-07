@@ -14,6 +14,7 @@ pub async fn csrf(settings: Inject<Settings>) -> Json<Value> {
 }
 
 pub async fn mail_body(
+    settings: Inject<Settings>,
     store: Inject<Store>,
     Params(id): Params<String>,
     request: Request,
@@ -38,15 +39,60 @@ pub async fn mail_body(
         }
         (Err(message), _) | (_, Err(message)) => return error(StatusCode::BAD_REQUEST, message),
     };
-    match tokio::task::spawn_blocking(move || store.mail_body(&id, &account, &version)).await {
-        Ok(Ok(MailBody::Found { mail, version })) => json_body(wire_json::encode(
-            &json!({"mail": mail, "contentVersion": version}),
-        )),
-        Ok(Ok(MailBody::Missing)) => error(StatusCode::NOT_FOUND, "Message not found."),
-        Ok(Ok(MailBody::Changed)) => error(
-            StatusCode::CONFLICT,
-            "Email changed. Reload before opening its content.",
-        ),
+    let option = |key: &str| {
+        let mut values = pairs.iter().filter(|(name, _)| name == key);
+        match (values.next(), values.next()) {
+            (None, _) => Ok(None),
+            (Some((_, value)), None) if value == "1" => Ok(Some(true)),
+            (Some((_, value)), None) if value == "0" => Ok(Some(false)),
+            _ => Err("Invalid option: expected one of \"0\"|\"1\""),
+        }
+    };
+    let mut views = pairs.iter().filter(|(key, _)| key == "view");
+    let native =
+        matches!((views.next(), views.next()), (Some((_, view)), None) if view == "native");
+    let (privacy, images) = (option("privacy"), option("images"));
+    match tokio::task::spawn_blocking(move || {
+        let result = match store.mail_body(&id, &account, &version)? {
+            MailBody::Found { mail, version } if !native => json_body(wire_json::encode(
+                &json!({"mail": mail, "contentVersion": version}),
+            )),
+            MailBody::Found { .. } if settings.desktop_token.is_empty() => {
+                (StatusCode::NOT_FOUND, "Not Found").into_response()
+            }
+            MailBody::Found { mail, .. } => {
+                let (privacy, images) = match (privacy, images) {
+                    (Ok(privacy), Ok(images)) => (privacy.unwrap_or(false), images),
+                    (Err(first), Err(second)) => {
+                        return Ok(error(
+                            StatusCode::BAD_REQUEST,
+                            &format!("{first}; {second}"),
+                        ));
+                    }
+                    (Err(message), _) | (_, Err(message)) => {
+                        return Ok(error(StatusCode::BAD_REQUEST, message));
+                    }
+                };
+                let names = privacy
+                    .then(|| store.native_privacy_names(&mail))
+                    .transpose()?;
+                json_body(wire_json::encode(&crate::native_reader::render(
+                    &mail,
+                    names.as_deref(),
+                    images.unwrap_or(!privacy),
+                )))
+            }
+            MailBody::Missing => error(StatusCode::NOT_FOUND, "Message not found."),
+            MailBody::Changed => error(
+                StatusCode::CONFLICT,
+                "Email changed. Reload before opening its content.",
+            ),
+        };
+        Ok::<_, anyhow::Error>(result)
+    })
+    .await
+    {
+        Ok(Ok(result)) => result,
         _ => unreadable_store(),
     }
 }

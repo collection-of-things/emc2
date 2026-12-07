@@ -2,6 +2,8 @@ mod app;
 mod drafts;
 mod http;
 mod mail_summary;
+mod native_privacy;
+mod native_reader;
 mod routes;
 mod store;
 mod wire_json;
