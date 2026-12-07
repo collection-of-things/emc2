@@ -160,7 +160,15 @@ impl Dispatch {
 
     async fn dispatch_due(store: Arc<Store>, dispatch: Arc<Self>, now: u64) {
         let scan = store.clone();
-        let Ok(Ok(due)) = tokio::task::spawn_blocking(move || scan.due_outbox(now)).await else {
+        let online = dispatch.online.as_ref().is_some_and(|online| online());
+        let Ok(Ok(due)) = tokio::task::spawn_blocking(move || {
+            if !online {
+                scan.hold_due_scheduled_outbox(now)?;
+            }
+            scan.due_outbox(now)
+        })
+        .await
+        else {
             dispatch.pause();
             return;
         };
