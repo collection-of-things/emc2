@@ -1,4 +1,5 @@
 mod app;
+mod drafts;
 mod http;
 mod mail_summary;
 mod routes;

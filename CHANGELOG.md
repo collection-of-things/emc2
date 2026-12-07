@@ -16,6 +16,7 @@ unversioned history without treating it as a release record.
 
 ### Added
 
+- The opt-in Rust mail service can list and reopen encrypted local drafts without altering them.
 - The opt-in Rust mail service can save Inbox autopilot settings in the existing encrypted profile.
 - The opt-in Rust mail service can open locally stored messages and return the desktop CSRF token.
 - The opt-in Rust mail service now serves desktop mailbox metadata through `/api/state` without changing the encrypted profile or the default Node launchers.

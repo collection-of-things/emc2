@@ -14,7 +14,7 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{mail_summary, wire_json};
+use crate::{drafts, mail_summary, wire_json};
 
 pub struct Store {
     cipher: Aes256Gcm,
@@ -125,6 +125,38 @@ impl Store {
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
         Ok(self.read(None, None)?.status)
+    }
+
+    pub fn drafts(&self, account: &str, id: Option<&str>) -> Result<drafts::Read> {
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let result = if get(&self.cipher, &db, "account", account)?.is_none() {
+            drafts::Read::AccountMissing
+        } else if let Some(id) = id {
+            if !drafts::draft_id(id) {
+                drafts::Read::InvalidId
+            } else {
+                match get(&self.cipher, &db, "draft", id)? {
+                    Some(draft) if draft["accountId"] == wire_json::literal(account) => {
+                        drafts::Read::Found(drafts::normalize_to(draft))
+                    }
+                    _ => drafts::Read::Missing,
+                }
+            }
+        } else {
+            let account = wire_json::literal(account);
+            let mut drafts = all(&self.cipher, &db, "draft")?;
+            drafts.retain(|draft| draft["accountId"] == account);
+            drafts.sort_by(drafts::compare);
+            drafts::Read::Found(Value::Array(
+                drafts
+                    .into_iter()
+                    .map(drafts::summary)
+                    .collect::<Result<_>>()?,
+            ))
+        };
+        db.commit()?;
+        Ok(result)
     }
 
     pub fn inbox_autopilot(&self) -> Result<Value> {

@@ -96,12 +96,12 @@ pub async fn mail_state(
     }
 }
 
-fn json_body(body: String) -> Response {
+pub fn json_body(body: String) -> Response {
     body.into_response()
         .with_header("content-type", "application/json")
 }
 
-fn unreadable_store() -> Response {
+pub fn unreadable_store() -> Response {
     error(
         StatusCode::INTERNAL_SERVER_ERROR,
         "The mail store could not be read.",

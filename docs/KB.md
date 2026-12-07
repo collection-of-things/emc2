@@ -2604,6 +2604,11 @@ record. See [ADR 0216](adr/0216-rust-local-mail-content.md).
 that encrypted setting. It does not run autopilot or sync mail.
 See [ADR 0217](adr/0217-rust-encrypted-inbox-settings.md).
 
+The Rust draft list and detail routes are read-only. Get the list at
+`/api/accounts/:accountId/drafts` and a full draft at
+`/api/accounts/:accountId/drafts/:id`. See
+[ADR 0218](adr/0218-rust-local-draft-reads.md).
+
 From the repository root with the project's Node dependencies and Rust 1.99+
 installed, run the integration tests and benchmark **serially** through the
 [bounded runner](../CONTRIBUTING.md#bounded-local-verification):
