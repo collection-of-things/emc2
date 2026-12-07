@@ -1881,10 +1881,10 @@ release, publication recovery or downloaded installer behavior.
 There is no automatic PR or merge-queue commit-email job. Keep the local
 `scripts/check-commit-emails.mjs origin/main..HEAD` gate for authors, committers
 and co-author trailers, and mask any rejected address. Review dependency
-advisories, licenses and upgrades manually. Release bodies come from the
-CHANGELOG.md version section through `scripts/release-notes.mjs`; push
-releases may use Unreleased, and missing notes fail before tagging
-([ADR 0106](adr/0106-changelog-release-notes.md)).
+advisories, licenses and upgrades manually. Release bodies come from
+`scripts/release-notes.mjs`, which prefers the CHANGELOG.md version section
+and can fall back to [fragments](../changes/README.md). See
+[release preparation](../CONTRIBUTING.md#changelog-and-release-notes).
 
 Actions enablement, required checks, merge queues and tag protections are
 repository settings, outside these files. This source deletion changes none of
@@ -3389,7 +3389,7 @@ Below 760px, Settings uses a native section picker while desktop retains the sec
 Phone Contacts uses content-sized navigation rows so the section picker cannot consume the empty viewport. Labeled Settings switches keep their horizontal track inside the touch-sized row. Phone accent choices keep 32px circular targets and wrap when needed. Work header controls wrap separately from Agent review tabs. Review guidance is collapsed under About review and permissions; Google connection and sorting disclosures appear inside their setup section before its fields.
 
 
-Changelog and release notes follow [CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-release-notes). Versioned entries identify release changes; [legacy development notes](changelog-legacy.md) preserve the earlier unversioned history. The release owner verifies the published body matches the version section before declaring publication complete.
+Changelog and release notes follow [CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-release-notes). [Legacy development notes](changelog-legacy.md) preserve the earlier unversioned history.
 
 ## Forward and send recipient contract
 

@@ -4,7 +4,7 @@
 
 **Result:** <!-- What changes for the user? Add a tree, diagram, pseudocode or diff sketch when helpful. -->
 
-**Changelog:** <!-- Link the CHANGELOG.md entry and explain its user-visible effect, or state why none is needed. Release preparation must include versioned notes since the last published tag. -->
+**Changelog:** <!-- Link your file in changes/ and explain its user-visible effect, or state why none is needed. For release preparation, link the collected CHANGELOG.md section. -->
 
 ## Stack
 
