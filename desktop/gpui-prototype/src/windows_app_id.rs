@@ -11,10 +11,11 @@ use windows::{
             Variant::VT_LPWSTR,
         },
         UI::Shell::{
-            PropertiesSystem::IPropertyStore, SetCurrentProcessExplicitAppUserModelID, ShellLink,
+                PropertiesSystem::IPropertyStore, SHStrDupW, SetCurrentProcessExplicitAppUserModelID,
+                ShellLink,
         },
     },
-    core::{Interface, PCWSTR, PWSTR, w},
+    core::{Interface, PCWSTR, w},
 };
 
 const APP_ID: PCWSTR = w!("dev.screen.aggregate-mail");
@@ -32,16 +33,57 @@ pub fn set_shortcut(path: &Path) -> windows::core::Result<()> {
             let link: IPersistFile = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
             link.Load(name, STGM_READWRITE)?;
             let properties: IPropertyStore = link.cast()?;
-            let mut app_id = APP_ID.as_wide().to_vec();
-            app_id.push(0);
+            let app_id = SHStrDupW(APP_ID)?;
             let mut value = PROPVARIANT::default();
             let inner = &mut *value.Anonymous.Anonymous;
             inner.vt = VT_LPWSTR;
-            inner.Anonymous.pwszVal = PWSTR(app_id.as_mut_ptr());
+            inner.Anonymous.pwszVal = app_id;
             properties.SetValue(&PKEY_AppUserModel_ID, &value)?;
             link.Save(name, true)
         })();
         CoUninitialize();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Shell::IShellLinkW;
+
+    #[test]
+    fn persists_app_id_on_a_shell_shortcut() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Emc².lnk");
+        let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let name = PCWSTR(name.as_ptr());
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            {
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                let target: Vec<_> = std::env::current_exe()
+                    .unwrap()
+                    .as_os_str()
+                    .encode_wide()
+                    .chain([0])
+                    .collect();
+                link.SetPath(PCWSTR(target.as_ptr())).unwrap();
+                let file: IPersistFile = link.cast().unwrap();
+                file.Save(name, true).unwrap();
+                set_shortcut(&path).unwrap();
+                let file: IPersistFile =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                file.Load(name, STGM_READWRITE).unwrap();
+                let store: IPropertyStore = file.cast().unwrap();
+                let value = store.GetValue(&PKEY_AppUserModel_ID).unwrap();
+                assert_eq!(value.vt(), VT_LPWSTR);
+                assert_eq!(
+                    value.Anonymous.Anonymous.Anonymous.pwszVal.as_wide(),
+                    APP_ID.as_wide()
+                );
+            }
+            CoUninitialize();
+        }
     }
 }
