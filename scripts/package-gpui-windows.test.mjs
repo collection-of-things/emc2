@@ -149,3 +149,12 @@ test("NSIS checks both machine registry views and requires elevation for an all-
   assert.match(nsi, /needsAdmin:\s+MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*administrator[^\r\n]*\/SD IDOK\s+SetErrorLevel 1\s+Abort/);
   assert.match(nsi, /ExecWait[^\r\n]*\/\$\{MODE\} \/S --updated/);
 });
+
+test("NSIS aborts on install file errors before removing Electron", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  const install = nsi.split('Section "Install"')[1].split("SectionEnd")[0];
+  const writes = install.match(/^\s*(?:SetOutPath|File|WriteUninstaller)\b[^\r\n]*/gm).slice(0, 6);
+  assert.equal(writes.length, 6);
+  for (const write of writes) assert.ok(install.includes(`${write}\n  IfErrors installFilesFailed`) || install.includes(`${write}\r\n  IfErrors installFilesFailed`));
+  assert.match(install, /installFilesFailed:\s+MessageBox[^\r\n]*The previous app has not been removed[^\r\n]*\s+SetErrorLevel 1\s+Abort\s+installFilesReady:\s+Call RemoveElectron/);
+});

@@ -141,15 +141,29 @@ FunctionEnd
 !macroend
 
 Section "Install"
-  Call RemoveElectron
+  ClearErrors
   SetOutPath "$INSTDIR"
+  IfErrors installFilesFailed
 
   File "${STAGE_DIR}\Emc2.exe"
+  IfErrors installFilesFailed
   File "${STAGE_DIR}\emc2-gpui-prototype.exe"
+  IfErrors installFilesFailed
   File "${STAGE_DIR}\emc2-mail-service.exe"
+  IfErrors installFilesFailed
   File "${STAGE_DIR}\icon.ico"
+  IfErrors installFilesFailed
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors installFilesFailed
+  Goto installFilesReady
+installFilesFailed:
+  MessageBox MB_OK|MB_ICONSTOP "Could not write the ${APP_NAME} installation files. The previous app has not been removed." /SD IDOK
+  SetErrorLevel 1
+  Abort
+installFilesReady:
+  Call RemoveElectron
+  SetOutPath "$INSTDIR"
 
   !insertmacro RemoveShortcuts
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
