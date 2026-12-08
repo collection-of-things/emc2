@@ -285,6 +285,46 @@ pub struct CalendarEvent {
 #[serde(default)]
 pub struct CalendarFeed {
     pub events: Vec<CalendarEvent>,
+    pub google: Vec<GoogleWindow>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GoogleWindow {
+    pub account_id: String,
+    pub synced_at: u64,
+}
+
+impl CalendarFeed {
+    fn synced_at(&self, account: Option<&str>) -> u64 {
+        self.google
+            .iter()
+            .find(|window| Some(window.account_id.as_str()) == account)
+            .map_or(0, |window| window.synced_at)
+    }
+}
+
+/// Joins feeds for overlapping ranges, keeping each event from the most recently synced window.
+pub fn merge_feeds(feeds: Vec<CalendarFeed>) -> Vec<CalendarEvent> {
+    let mut events: Vec<(u64, CalendarEvent)> = Vec::new();
+    for feed in feeds {
+        let synced: Vec<u64> = feed
+            .events
+            .iter()
+            .map(|event| feed.synced_at(event.account_id.as_deref()))
+            .collect();
+        for (event, synced) in feed.events.into_iter().zip(synced) {
+            let seen = events
+                .iter_mut()
+                .find(|(_, seen)| seen.id == event.id && seen.account_id == event.account_id);
+            match seen {
+                Some(seen) if seen.0 < synced => *seen = (synced, event),
+                Some(_) => {}
+                None => events.push((synced, event)),
+            }
+        }
+    }
+    events.into_iter().map(|(_, event)| event).collect()
 }
 
 impl CalendarEvent {
@@ -533,6 +573,25 @@ fn utc_day(milliseconds: u64) -> Date {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_feeds_keep_the_most_recently_synced_copy() {
+        let feed = |synced: u64, title: &str| -> CalendarFeed {
+            serde_json::from_value(serde_json::json!({
+                "events": [{"id": "e", "title": title, "start": "2026-12-31", "end": "2027-01-02", "allDay": true, "accountId": "g"}],
+                "google": [{"accountId": "g", "syncedAt": synced}],
+            }))
+            .unwrap()
+        };
+        let titles = |feeds| -> Vec<String> {
+            merge_feeds(feeds)
+                .into_iter()
+                .map(|event| event.title)
+                .collect()
+        };
+        assert_eq!(titles(vec![feed(1, "Old"), feed(2, "New")]), ["New"]);
+        assert_eq!(titles(vec![feed(2, "New"), feed(1, "Old")]), ["New"]);
+    }
 
     fn date(year: i32, month: u8, day: u8) -> Date {
         Date::from_calendar_date(year, Month::try_from(month).unwrap(), day).unwrap()

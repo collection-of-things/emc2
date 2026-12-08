@@ -431,18 +431,11 @@ impl Inbox {
         self.work.events.pending = true;
         let api = self.api.clone();
         let load = cx.background_executor().spawn(async move {
-            let mut events: Vec<CalendarEvent> = Vec::new();
-            for (from, to) in &ranges {
-                for event in api.calendar(from, to)?.events {
-                    if !events
-                        .iter()
-                        .any(|seen| seen.id == event.id && seen.account_id == event.account_id)
-                    {
-                        events.push(event);
-                    }
-                }
-            }
-            emc2_gpui_prototype::mail::Result::Ok(events)
+            let feeds = ranges
+                .iter()
+                .map(|(from, to)| api.calendar(from, to))
+                .collect::<emc2_gpui_prototype::mail::Result<Vec<_>>>()?;
+            emc2_gpui_prototype::mail::Result::Ok(workspace::merge_feeds(feeds))
         });
         cx.spawn(async move |this, cx| {
             let result = load.await;
