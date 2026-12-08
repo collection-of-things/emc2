@@ -93,6 +93,18 @@ export function writeWindowsManifest(outDir, {
   return { manifestPath, sha512, size };
 }
 
+export function nsisInstallerArgs({ version, stageDir, outFile, iconPath, installerScript }) {
+  return [
+    "/NOCD",
+    "/INPUTCHARSET", "UTF8",
+    `/DVERSION=${version}`,
+    `/DSTAGE_DIR=${stageDir}`,
+    `/DOUTFILE=${outFile}`,
+    `/DICON_PATH=${iconPath}`,
+    installerScript,
+  ];
+}
+
 export function packageGpuiWindows({
   repoRoot = root,
   outDir = path.join(root, "release"),
@@ -128,14 +140,8 @@ export function packageGpuiWindows({
       service: serviceBinary,
       icon: iconPath,
     });
-    execFileSync(makensis, [
-      "/NOCD",
-      `/DVERSION=${version}`,
-      `/DSTAGE_DIR=${stageDir}`,
-      `/DOUTFILE=${outFile}`,
-      `/DICON_PATH=${iconPath}`,
-      installerScript,
-    ], { cwd: repoRoot, stdio: "inherit" });
+    execFileSync(makensis, nsisInstallerArgs({ version, stageDir, outFile, iconPath, installerScript }),
+      { cwd: repoRoot, stdio: "inherit" });
   } finally {
     rmSync(stageDir, { recursive: true, force: true, maxRetries: 3 });
   }

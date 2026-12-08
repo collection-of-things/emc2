@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { validateCandidate, verifyInstaller } from "../desktop/updates.ts";
-import { findMakensis, gpuiInstallerName, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
+import { findMakensis, gpuiInstallerName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
   const name = gpuiInstallerName("0.4.1");
@@ -110,4 +112,24 @@ test("NSIS script installs Emc2 per-user with GPUI and Rust mail service binarie
   assert.match(nsi, /File "\$\{STAGE_DIR\}\\emc2-mail-service\.exe"/);
   assert.match(nsi, /File "\$\{STAGE_DIR\}\\icon\.ico"/);
   assert.match(nsi, /--force-run/);
+});
+
+test("NSIS receives UTF-8 and expands branded shortcut names", (t) => {
+  const args = nsisInstallerArgs({
+    version: "0.4.1", stageDir: "stage", outFile: "setup.exe", iconPath: "build/icon.ico",
+    installerScript: fileURLToPath(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url)),
+  });
+  assert.deepEqual(args.slice(1, 3), ["/INPUTCHARSET", "UTF8"]);
+  if (process.platform !== "win32") return;
+  let makensis;
+  try {
+    makensis = findMakensis();
+  } catch {
+    t.diagnostic("NSIS unavailable; checked compiler arguments only.");
+    return;
+  }
+  const nsi = execFileSync(makensis, ["/OUTPUTCHARSET", "UTF8", "/PPO", ...args], { encoding: "utf8" });
+  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc²\\Emc².lnk" "$INSTDIR\\Emc2.exe" "" "$INSTDIR\\icon.ico"'));
+  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc²\\Uninstall Emc².lnk"'));
+  assert.doesNotMatch(nsi, /CreateShortcut[^\r\n]*EmcÂ²/);
 });

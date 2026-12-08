@@ -17,7 +17,12 @@ Unicode True
 !endif
 
 !define APP_NAME "Emc²"
+!define OLD_GPUI_NAME "EmcÂ²"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Emc2-GPUI"
+; electron-builder's UUIDv5 for the v0.4.0 appId dev.screen.aggregate-mail.
+!define ELECTRON_GUID "46153ccc-ec75-599c-959c-fab2a1719a2a"
+!define ELECTRON_INSTALL_KEY "Software\${ELECTRON_GUID}"
+!define ELECTRON_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ELECTRON_GUID}"
 
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
@@ -51,7 +56,29 @@ Function .onInstSuccess
 done:
 FunctionEnd
 
+Function RemoveElectron
+  ReadRegStr $0 HKCU "${ELECTRON_INSTALL_KEY}" "InstallLocation"
+  StrCmp $0 "" done
+  IfFileExists "$0\Uninstall ${APP_NAME}.exe" 0 failed
+  InitPluginsDir
+  ClearErrors
+  CopyFiles /SILENT /FILESONLY "$0\Uninstall ${APP_NAME}.exe" "$PLUGINSDIR"
+  IfErrors failed
+  ExecWait '"$PLUGINSDIR\Uninstall ${APP_NAME}.exe" /currentuser /S --updated _?=$0' $1
+  IfErrors failed
+  StrCmp $1 0 0 failed
+  IfFileExists "$0\Emc².exe" failed
+  ReadRegStr $1 HKCU "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
+  StrCmp $1 "" done
+failed:
+  MessageBox MB_OK|MB_ICONSTOP "Could not remove the previous ${APP_NAME} installation. Uninstall it from Windows Settings, then run this installer again." /SD IDOK
+  SetErrorLevel 1
+  Abort
+done:
+FunctionEnd
+
 Section "Install"
+  Call RemoveElectron
   SetOutPath "$INSTDIR"
 
   File "${STAGE_DIR}\Emc2.exe"
@@ -60,6 +87,11 @@ Section "Install"
   File "${STAGE_DIR}\icon.ico"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  Delete "$DESKTOP\${OLD_GPUI_NAME}.lnk"
+  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\${OLD_GPUI_NAME}.lnk"
+  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\Uninstall ${OLD_GPUI_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${OLD_GPUI_NAME}"
 
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
