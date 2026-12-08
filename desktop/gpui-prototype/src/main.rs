@@ -1630,12 +1630,21 @@ impl Inbox {
         let Some(csrf) = self.snapshot.as_ref().map(|state| state.csrf.clone()) else {
             return;
         };
-        let name = Path::new(&file.filename)
+        let filename = Path::new(&file.filename)
             .file_name()
             .and_then(|name| name.to_str())
-            .filter(|name| !self.settings.privacy && !name.trim().is_empty())
-            .unwrap_or("attachment")
-            .to_owned();
+            .filter(|name| !name.trim().is_empty());
+        // Privacy hides the name but keeps the extension so the file opens with its app.
+        let name = match filename {
+            Some(name) if !self.settings.privacy => name.to_owned(),
+            _ => match filename
+                .and_then(|name| Path::new(name).extension())
+                .and_then(|extension| extension.to_str())
+            {
+                Some(extension) => format!("attachment.{extension}"),
+                None => "attachment".to_owned(),
+            },
+        };
         let prompt = cx.prompt_for_new_path(&download_dir(), Some(&name));
         let api = self.api.clone();
         let executor = cx.background_executor().clone();
