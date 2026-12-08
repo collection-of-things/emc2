@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { validateCandidate, verifyInstaller } from "../desktop/updates.ts";
-import { findMakensis, gpuiInstallerName, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
+import { findMakensis, gpuiInstallerName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
   const name = gpuiInstallerName("0.4.1");
@@ -110,4 +112,79 @@ test("NSIS script installs Emc2 per-user with GPUI and Rust mail service binarie
   assert.match(nsi, /File "\$\{STAGE_DIR\}\\emc2-mail-service\.exe"/);
   assert.match(nsi, /File "\$\{STAGE_DIR\}\\icon\.ico"/);
   assert.match(nsi, /--force-run/);
+});
+
+test("NSIS receives UTF-8 and expands branded shortcut names", (t) => {
+  const args = nsisInstallerArgs({
+    version: "0.4.1", stageDir: "stage", outFile: "setup.exe", iconPath: "build/icon.ico",
+    installerScript: fileURLToPath(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url)),
+  });
+  assert.deepEqual(args.slice(1, 3), ["/INPUTCHARSET", "UTF8"]);
+  if (process.platform !== "win32") return;
+  let makensis;
+  try {
+    makensis = findMakensis();
+  } catch {
+    t.diagnostic("NSIS unavailable; checked compiler arguments only.");
+    return;
+  }
+  const nsi = execFileSync(makensis, ["/OUTPUTCHARSET", "UTF8", "/PPO", ...args], { encoding: "utf8" });
+  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc².lnk" "$INSTDIR\\Emc2.exe" "" "$INSTDIR\\icon.ico"'));
+  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc²\\Uninstall Emc².lnk"'));
+  assert.ok(nsi.includes(' --set-shortcut-app-id "$SMPROGRAMS\\Emc².lnk"'));
+  assert.ok(nsi.includes(' --set-shortcut-app-id "$DESKTOP\\Emc².lnk"'));
+  assert.doesNotMatch(nsi, /CreateShortcut[^\r\n]*EmcÂ²/);
+});
+
+test("NSIS waits for Electron to quit before invoking the legacy uninstaller", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /\$\$dir = \$\$env:EMC2_LEGACY_INSTALL_DIR; if \(\$\$dir\) \{ \$\$dir = \[IO\.Path\]::GetFullPath\(\$\$dir\)\.TrimEnd\(\[char\]92\) \+ \[char\]92 \}/);
+  assert.match(nsi, /if \(\$\$dir\) \{ if \(\$\$p\.ExecutablePath -and \$\$p\.ExecutablePath\.StartsWith\(\$\$dir, \[StringComparison\]::OrdinalIgnoreCase\)\) \{ exit 2 \}; continue \}/);
+  assert.match(nsi, /Function WaitForElectronExit[\s\S]*?Get-CimInstance Win32_Process[\s\S]*?IfSilent ready\s+MessageBox MB_RETRYCANCEL[^\r\n]*\/SD IDCANCEL IDRETRY check\s+Return/);
+  assert.match(nsi, /StrCpy \$4 "\$0"\s+Call WaitForElectronExit\s+StrCmp \$2 0 \+3\s+SetErrorLevel 1\s+Abort\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
+});
+
+test("NSIS guards both automatic launch paths if all-users Electron may hold the profile", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /!define MUI_FINISHPAGE_RUN_FUNCTION LaunchGpui/);
+  assert.match(nsi, /Function \.onInstSuccess[\s\S]*?--force-run[^\r\n]*\s+IfErrors done\s+Call LaunchGpui\s+done:\s+FunctionEnd/);
+  assert.match(nsi, /Function LaunchGpui\s+\$\{If\} \$MachineElectron == 1\s+StrCpy \$4 ""\s+Call WaitForElectronExit\s+\$\{If\} \$2 != 0\s+DetailPrint[^\r\n]*\s+Return\s+\$\{EndIf\}\s+\$\{EndIf\}\s+Exec "\$INSTDIR\\Emc2\.exe"/);
+  assert.match(nsi, /\$\$sid = \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.User\.Value/);
+  assert.match(nsi, /Invoke-CimMethod -InputObject \$\$p -MethodName GetOwnerSid -ErrorAction SilentlyContinue[\s\S]*?if \(\$\$owner\.ReturnValue -eq 0 -and \$\$owner\.Sid -eq \$\$sid\) \{ exit 2 \}/);
+  assert.doesNotMatch(nsi, /SessionId/);
+});
+
+test("NSIS warns about but does not uninstall all-users Electron from either registry view", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /SetRegView 64\s+!insertmacro FindMachineElectron\s+SetRegView 32\s+!insertmacro FindMachineElectron/);
+  assert.match(nsi, /DetailPrint[^\r\n]*Keeping the all-users[^\r\n]*\s+MessageBox MB_OK\|MB_ICONINFORMATION[^\r\n]*will stay installed[^\r\n]*Windows Settings[^\r\n]*\/SD IDOK/);
+  assert.match(nsi, /Call WarnAboutMachineElectron\s+ReadRegStr \$0 HKCU/);
+  assert.match(nsi, /ExecWait[^\r\n]*\/currentuser \/S --updated/);
+  assert.doesNotMatch(nsi, /ExecWait[^\r\n]*\/allusers/);
+});
+
+test("NSIS aborts on install file errors before removing Electron", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  const install = nsi.split('Section "Install"')[1].split("SectionEnd")[0];
+  const writes = install.match(/^\s*(?:SetOutPath|File|WriteUninstaller)\b[^\r\n]*/gm).slice(0, 6);
+  assert.equal(writes.length, 6);
+  for (const write of writes) assert.ok(install.includes(`${write}\n  IfErrors installFilesFailed`) || install.includes(`${write}\r\n  IfErrors installFilesFailed`));
+  assert.match(install, /installFilesFailed:\s+MessageBox[^\r\n]*The previous app has not been removed[^\r\n]*\s+SetErrorLevel 1\s+Abort\s+installFilesReady:\s+Call RemoveElectron/);
+});
+
+test("NSIS checks for overlapping legacy paths before writing the GPUI destination", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /Section "Install"\s+Call CheckDestination\s+ClearErrors\s+SetOutPath "\$INSTDIR"/);
+  assert.match(nsi, /Function CheckDestination[\s\S]*?!insertmacro CheckDestinationAgainstElectron HKCU\s+SetRegView 64\s+!insertmacro CheckDestinationAgainstElectron HKLM\s+SetRegView 32\s+!insertmacro CheckDestinationAgainstElectron HKLM/);
+  assert.match(nsi, /ExecWait[^\r\n]*--check-install-path[^\r\n]*\s+IfErrors unsafe\s+StrCmp \$1 0 \+1 unsafe/);
+});
+
+test("NSIS registers the uninstaller before attempting nonfatal Start and Desktop shortcuts", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  const install = nsi.split('Section "Install"')[1].split("SectionEnd")[0];
+  const [registration, shortcuts] = install.split("!insertmacro RemoveShortcuts");
+  assert.match(registration, /WriteRegStr HKCU "\$\{UNINSTALL_KEY\}" "UninstallString"/);
+  assert.match(shortcuts, /CreateShortcut "\$SMPROGRAMS[^\r\n]*" "\$INSTDIR\\Emc2\.exe"[^\r\n]*\s+IfErrors startShortcutFailed\s+ExecWait[^\r\n]*--set-shortcut-app-id[^\r\n]*\s+IfErrors startShortcutFailed\s+StrCmp \$0 0 desktopShortcut\s+startShortcutFailed:\s+DetailPrint[^\r\n]*\s+MessageBox[^\r\n]*is installed/);
+  assert.match(shortcuts, /CreateShortcut "\$DESKTOP[^\r\n]*\s+IfErrors desktopShortcutFailed\s+ExecWait[^\r\n]*--set-shortcut-app-id[^\r\n]*\s+IfErrors desktopShortcutFailed\s+StrCmp \$0 0 shortcutsReady\s+desktopShortcutFailed:\s+DetailPrint[^\r\n]*\s+shortcutsReady:\s+ClearErrors\s+!insertmacro RefreshShortcuts/);
+  assert.doesNotMatch(shortcuts, /\bAbort\b|\bSetErrorLevel\b/);
 });

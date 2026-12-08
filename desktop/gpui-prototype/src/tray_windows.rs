@@ -616,7 +616,7 @@ struct Shell {
 }
 
 impl Shell {
-    fn new(icon_path: &Path) -> Result<Self> {
+    fn new(icon_path: &Path, title: &str) -> Result<Self> {
         unsafe {
             let module = GetModuleHandleW(null());
             TASKBAR_CREATED.store(
@@ -649,7 +649,7 @@ impl Shell {
             if window.is_null() {
                 return Err(io::Error::last_os_error().into());
             }
-            let icon = LoadImageW(
+            let mut icon = LoadImageW(
                 null_mut(),
                 wide(icon_path).as_ptr(),
                 IMAGE_ICON,
@@ -657,6 +657,9 @@ impl Shell {
                 0,
                 LR_LOADFROMFILE | LR_DEFAULTSIZE,
             );
+            if icon.is_null() {
+                icon = CopyIcon(LoadIconW(null_mut(), IDI_APPLICATION));
+            }
             let mut shell = Self {
                 data: NOTIFYICONDATAW {
                     cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -668,14 +671,19 @@ impl Shell {
                     ..Default::default()
                 },
             };
-            shell.set_tip("Emc² GPUI Preview — Starting", false);
-            if icon.is_null()
-                || Shell_NotifyIconW(NIM_ADD, &shell.data) == 0
-                || SetTimer(window, TICK, 250, None) == 0
-            {
-                return Err("The GPUI preview could not create its system tray icon.".into());
+            shell.set_tip(&format!("{title} — Starting"), false);
+            shell.add_icon();
+            if SetTimer(window, TICK, 250, None) == 0 {
+                let error = io::Error::last_os_error();
+                return Err(format!("Could not start the Emc² desktop timer: {error}").into());
             }
             Ok(shell)
+        }
+    }
+
+    fn add_icon(&self) {
+        if !self.data.hIcon.is_null() {
+            unsafe { Shell_NotifyIconW(NIM_ADD, &self.data) };
         }
     }
 
@@ -739,7 +747,7 @@ pub fn show_error(error: &str) {
         MessageBoxW(
             null_mut(),
             wide(error).as_ptr(),
-            windows_sys::w!("Emc² GPUI Preview"),
+            windows_sys::w!("Emc²"),
             MB_OK | MB_ICONERROR,
         );
     }
@@ -750,7 +758,14 @@ pub fn run() -> Result<()> {
         return Ok(());
     };
     let config = Config::from_args()?;
-    let mut shell = Shell::new(&config.icon)?;
+    let title = match &config.backend {
+        Backend::Rust { .. } => {
+            emc2_gpui_prototype::windows_app_id::set_process()?;
+            "Emc²"
+        }
+        Backend::Node { .. } => "Emc² GPUI Preview",
+    };
+    let mut shell = Shell::new(&config.icon, title)?;
     let service = Service::start(&config)?;
     let initial_tray = if config.open_on_ready {
         Tray::OpenWhenReady
@@ -794,7 +809,7 @@ pub fn run() -> Result<()> {
                 None
             }
             (EXPLORER_RESTART, _) => {
-                unsafe { Shell_NotifyIconW(NIM_ADD, &shell.data) };
+                shell.add_icon();
                 None
             }
             _ => {
@@ -812,10 +827,22 @@ pub fn run() -> Result<()> {
             host.event(event)?;
         }
         if !was_quitting && host.tray == Tray::Quitting {
-            shell.set_tip("Emc² GPUI Preview — Finishing mail", true);
+            shell.set_tip(&format!("{title} — Finishing mail"), true);
         } else if !was_ready && host.port != 0 && !was_quitting {
-            shell.set_tip("Emc² GPUI Preview", true);
+            shell.set_tip(title, true);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_tray_icon_does_not_block_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let shell = Shell::new(&directory.path().join("missing.ico"), "Emc²").unwrap();
+        assert!(!shell.data.hIcon.is_null());
+    }
 }

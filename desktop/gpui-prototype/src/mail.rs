@@ -707,7 +707,7 @@ impl MailApi {
 
     /// Uses GET and the same per-run desktop token as the baseline.
     fn get<T: DeserializeOwned>(&self, route: &str, query: &[(&str, &str)]) -> Result<T> {
-        Ok(self
+        let mut body = self
             .client
             .get(format!("http://127.0.0.1:{}/api/{route}", self.port))
             .header("X-Desktop-Token", &self.token)
@@ -716,8 +716,41 @@ impl MailApi {
             .body_mut()
             .with_config()
             .limit(12 * 1024 * 1024)
-            .read_json()?)
+            .read_to_vec()?;
+        match serde_json::from_slice(&body) {
+            Ok(value) => Ok(value),
+            Err(_) if replace_unpaired_surrogates(&mut body) => Ok(serde_json::from_slice(&body)?),
+            Err(error) => Err(error.into()),
+        }
     }
+}
+
+fn escaped_unit(bytes: &[u8]) -> Option<u16> {
+    let hex = bytes.strip_prefix(b"\\u")?.get(..4)?;
+    hex.iter().try_fold(0, |unit, &digit| {
+        Some((unit << 4) | char::from(digit).to_digit(16)? as u16)
+    })
+}
+
+fn replace_unpaired_surrogates(body: &mut [u8]) -> bool {
+    let mut changed = false;
+    let mut offset = 0;
+    while let Some(backslash) = body[offset..].iter().position(|&byte| byte == b'\\') {
+        offset += backslash;
+        let tail = &mut body[offset..];
+        match escaped_unit(tail) {
+            Some(0xd800..=0xdbff) if matches!(escaped_unit(&tail[6..]), Some(0xdc00..=0xdfff)) => {
+                offset += 12;
+            }
+            Some(0xd800..=0xdfff) => {
+                tail[..6].copy_from_slice(b"\\ufffd");
+                offset += 6;
+                changed = true;
+            }
+            _ => offset += tail.len().min(2),
+        }
+    }
+    changed
 }
 
 fn attachment_type(path: &std::path::Path) -> &'static str {
@@ -774,6 +807,71 @@ fn segment(id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn inbox_accepts_legacy_unpaired_utf16_in_previews() {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let api = super::MailApi::connect(port, "a".repeat(64)).unwrap();
+        let start = r#"{"accounts":[],"mailCursor":"v1","mailMode":"snapshot","removedMailIds":[],"csrf":"fixture","syncing":false,"googleConfigured":false,"messages":[{"id":"mail","accountId":"account","contentVersion":"v1","sender":"Synthetic","subject":""#;
+        let boundary = 2 * 1024 * 1024;
+        let padding = boundary - start.len() - 3;
+        let prefix = "a".repeat(padding);
+        let end = r#"\ud83d\ude00 \\ud83d","preview":"preview\ud83d end\ude00","date":100,"unread":true,"archived":false,"inboxTab":"primary"}]}"#;
+        let body = format!("{start}{prefix}{end}");
+        let server = std::thread::spawn(move || {
+            let valid = body.replace("preview\\ud83d end\\ude00", "preview\\ufffd end\\ufffd");
+            for body in [&valid, &body, &body] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("GET /api/state "));
+                while !line.is_empty() && line != "\r\n" {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                let (before, after) = body.as_bytes().split_at(boundary);
+                stream.write_all(before).unwrap();
+                stream.write_all(after).unwrap();
+            }
+        });
+
+        let original_snapshot = || {
+            api.client
+                .get(format!("http://127.0.0.1:{port}/api/state"))
+                .header("X-Desktop-Token", &api.token)
+                .call()
+                .unwrap()
+                .body_mut()
+                .with_config()
+                .limit(12 * 1024 * 1024)
+                .read_json::<super::Snapshot>()
+        };
+        let control = original_snapshot().unwrap();
+        let error = original_snapshot().err().expect("original parser should reject the lone surrogate");
+        assert!(error.to_string().contains("unexpected end of hex escape"), "{error}");
+        let snapshot = api.snapshot();
+        server.join().unwrap();
+        let snapshot = snapshot.unwrap();
+        assert_eq!(snapshot.messages[0].preview, "preview� end�");
+        assert_eq!(snapshot.messages[0].subject, control.messages[0].subject);
+        assert_eq!(snapshot.messages[0].subject.len(), padding + r"😀 \ud83d".len());
+        assert!(snapshot.messages[0].subject.ends_with(r"😀 \ud83d"));
+    }
 
     #[test]
     fn outbox_edit_does_not_release_an_unsupported_calendar_draft() {
