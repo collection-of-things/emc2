@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       nightly:
-        description: Build a nightly from main (uses the scheduled gate)
+        description: Build a nightly from main (requires new commits; bypasses cooldown)
         type: boolean
         default: false
 

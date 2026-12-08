@@ -16,9 +16,13 @@ export function latestNightly(releases) {
   return latest;
 }
 
-export function nightlyDue(last, sha, now, git) {
+export function shouldBypassCooldown(eventName) {
+  return eventName === "workflow_dispatch";
+}
+
+export function nightlyDue(last, sha, now, git, { bypassCooldown = false } = {}) {
   if (!last) return true;
-  if (now - last.time < minimumGap) return false;
+  if (!bypassCooldown && now - last.time < minimumGap) return false;
   return git.resolve(last.tag) !== sha && git.isAncestor(last.tag, sha);
 }
 
@@ -35,7 +39,7 @@ export function nightlyVersion(current, tags, now, runNumber) {
 }
 
 if (import.meta.main) {
-  const { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER, GITHUB_REPOSITORY, GITHUB_OUTPUT } = process.env;
+  const { GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA, GITHUB_RUN_NUMBER, GITHUB_REPOSITORY, GITHUB_OUTPUT } = process.env;
   assert.equal(GITHUB_REF, "refs/heads/main", "Nightlies must be built from main");
   const run = (command, args) => execFileSync(command, args, { encoding: "utf8" }).trim();
   const git = {
@@ -52,13 +56,16 @@ if (import.meta.main) {
     ".[] | select(.draft == false and .prerelease == true) | {tag_name, published_at}"]);
   const last = latestNightly(releases ? releases.split("\n").map(line => JSON.parse(line)) : []);
   const now = Date.now();
-  const due = nightlyDue(last, GITHUB_SHA, now, git);
+  const bypassCooldown = shouldBypassCooldown(GITHUB_EVENT_NAME);
+  const due = nightlyDue(last, GITHUB_SHA, now, git, { bypassCooldown });
   if (process.argv.includes("--verify")) {
     assert.ok(due, "Another nightly was published after this run's checks; not publishing this one.");
   } else if (due) {
     const { version } = JSON.parse(readFileSync("package.json", "utf8"));
     appendFileSync(GITHUB_OUTPUT, `version=${nightlyVersion(version, mergedReleaseTags(), now, GITHUB_RUN_NUMBER)}\n`);
   } else {
-    console.log("No new commits since the last nightly, or the six-hour gap has not elapsed.");
+    console.log(bypassCooldown
+      ? "No new commits since the last nightly."
+      : "No new commits since the last nightly, or the six-hour gap has not elapsed.");
   }
 }

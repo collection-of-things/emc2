@@ -195,7 +195,7 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
 - [Nightlies](.github/workflows/release.yml) check `main` twice an hour. They
   publish a versioned prerelease only for a newer commit and at least six
   hours after the last versioned nightly. The `nightly` dispatch option on
-  `main` uses the same gate. Set the repository Actions variable
+  `main` still requires a newer commit but bypasses the six-hour cooldown. Set the repository Actions variable
   `PAUSE_NIGHTLY=true` to pause scheduled nightlies. See
   [ADR 0161](docs/adr/0161-versioned-nightly-update-channel.md).
 - Stable publication in [Build installers and release](.github/workflows/release.yml) runs on eligible
