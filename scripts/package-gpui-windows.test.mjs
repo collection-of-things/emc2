@@ -166,3 +166,13 @@ test("NSIS checks for overlapping legacy paths before writing the GPUI destinati
   assert.match(nsi, /Function CheckDestination[\s\S]*?!insertmacro CheckDestinationAgainstElectron HKCU\s+SetRegView 64\s+!insertmacro CheckDestinationAgainstElectron HKLM\s+SetRegView 32\s+!insertmacro CheckDestinationAgainstElectron HKLM/);
   assert.match(nsi, /ExecWait[^\r\n]*--check-install-path[^\r\n]*\s+IfErrors unsafe\s+StrCmp \$1 0 \+1 unsafe/);
 });
+
+test("NSIS registers the uninstaller before attempting nonfatal Start and Desktop shortcuts", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  const install = nsi.split('Section "Install"')[1].split("SectionEnd")[0];
+  const [registration, shortcuts] = install.split("!insertmacro RemoveShortcuts");
+  assert.match(registration, /WriteRegStr HKCU "\$\{UNINSTALL_KEY\}" "UninstallString"/);
+  assert.match(shortcuts, /CreateShortcut "\$SMPROGRAMS[^\r\n]*" "\$INSTDIR\\Emc2\.exe"[^\r\n]*\s+IfErrors startShortcutFailed\s+ExecWait[^\r\n]*--set-shortcut-app-id[^\r\n]*\s+IfErrors startShortcutFailed\s+StrCmp \$0 0 desktopShortcut\s+startShortcutFailed:\s+DetailPrint[^\r\n]*\s+MessageBox[^\r\n]*is installed/);
+  assert.match(shortcuts, /CreateShortcut "\$DESKTOP[^\r\n]*\s+IfErrors desktopShortcutFailed\s+ExecWait[^\r\n]*--set-shortcut-app-id[^\r\n]*\s+IfErrors desktopShortcutFailed\s+StrCmp \$0 0 shortcutsReady\s+desktopShortcutFailed:\s+DetailPrint[^\r\n]*\s+shortcutsReady:\s+ClearErrors\s+!insertmacro RefreshShortcuts/);
+  assert.doesNotMatch(shortcuts, /\bAbort\b|\bSetErrorLevel\b/);
+});

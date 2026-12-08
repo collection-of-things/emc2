@@ -201,25 +201,6 @@ installFilesReady:
   Call RemoveElectron
   SetOutPath "$INSTDIR"
 
-  !insertmacro RemoveShortcuts
-  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
-  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
-  ClearErrors
-  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$SMPROGRAMS\${APP_NAME}.lnk"' $0
-  IfErrors shortcutFailed
-  StrCmp $0 0 0 shortcutFailed
-  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$DESKTOP\${APP_NAME}.lnk"' $0
-  IfErrors shortcutFailed
-  StrCmp $0 0 shortcutsReady
-shortcutFailed:
-  MessageBox MB_OK|MB_ICONSTOP "Could not register the ${APP_NAME} shortcuts." /SD IDOK
-  SetErrorLevel 1
-  Abort
-shortcutsReady:
-  !insertmacro RefreshShortcuts
-
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Screen"
@@ -228,6 +209,31 @@ shortcutsReady:
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+
+  !insertmacro RemoveShortcuts
+  CreateDirectory "$SMPROGRAMS\${APP_NAME}"
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
+  ClearErrors
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
+  IfErrors startShortcutFailed
+  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$SMPROGRAMS\${APP_NAME}.lnk"' $0
+  IfErrors startShortcutFailed
+  StrCmp $0 0 desktopShortcut
+startShortcutFailed:
+  DetailPrint "Could not register the ${APP_NAME} Start Menu shortcut."
+  MessageBox MB_OK|MB_ICONEXCLAMATION "${APP_NAME} is installed, but its Start Menu shortcut could not be registered. You can open Emc2.exe in $INSTDIR." /SD IDOK
+desktopShortcut:
+  ClearErrors
+  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
+  IfErrors desktopShortcutFailed
+  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$DESKTOP\${APP_NAME}.lnk"' $0
+  IfErrors desktopShortcutFailed
+  StrCmp $0 0 shortcutsReady
+desktopShortcutFailed:
+  DetailPrint "Could not register the optional ${APP_NAME} Desktop shortcut."
+shortcutsReady:
+  ClearErrors
+  !insertmacro RefreshShortcuts
 SectionEnd
 
 Section "Uninstall"
