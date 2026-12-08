@@ -3,7 +3,11 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::http::middleware::{HandleCors, PreventRequestForgery, SpoofMethods, TrustHosts};
 use serde_json::{Value, json};
-use std::{env, sync::Arc};
+use std::{
+    env,
+    sync::{Arc, RwLock},
+};
+use subtle::ConstantTimeEq;
 use url::Url;
 
 use crate::{
@@ -14,7 +18,7 @@ use crate::{
 };
 
 pub struct Settings {
-    pub desktop_token: String,
+    desktop_token: Arc<RwLock<String>>,
     pub origins: Vec<String>,
     pub csrf: String,
     pub app_url: String,
@@ -51,7 +55,7 @@ impl Settings {
         let mut csrf = [0; 32];
         getrandom::fill(&mut csrf).map_err(|_| anyhow::anyhow!("Cannot generate a CSRF token"))?;
         Ok(Self {
-            desktop_token,
+            desktop_token: Arc::new(RwLock::new(desktop_token)),
             origins,
             csrf: hex::encode(csrf),
             app_url,
@@ -69,6 +73,26 @@ impl Settings {
             jev_endpoint: env::var("TYPESAFE_ENDPOINT").ok(),
             jev_model: env::var("TYPESAFE_MODEL").ok(),
         })
+    }
+
+    pub fn desktop_token_handle(&self) -> Arc<RwLock<String>> {
+        self.desktop_token.clone()
+    }
+
+    pub fn has_desktop_token(&self) -> bool {
+        !self
+            .desktop_token
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    }
+
+    pub fn matches_desktop_token(&self, candidate: &[u8]) -> bool {
+        let token = self
+            .desktop_token
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        bool::from(candidate.ct_eq(token.as_bytes()))
     }
 
     pub fn google_credentials(&self, saved: &Value) -> Option<(String, String)> {

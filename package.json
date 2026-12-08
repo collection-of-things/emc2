@@ -16,6 +16,7 @@
     "start:web": "node --import tsx scripts/start-browser.mjs",
     "phone:link": "node scripts/phone-setup.mjs",
     "package": "npm run check:icons && npm run build && electron-builder --win nsis --x64 --publish never",
+    "package:gpui": "node scripts/package-gpui-windows.mjs",
     "package:dir": "npm run check:icons && npm run build && electron-builder --win --x64 --dir",
     "package:mac": "npm run check:icons && npm run build && electron-builder --mac dmg zip --publish never",
     "package:mac:dir": "npm run check:icons && npm run build && electron-builder --mac --dir --publish never",

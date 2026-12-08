@@ -87,7 +87,7 @@ pub async fn mail_body(
             MailBody::Found { mail, version } if !native => json_body(wire_json::encode(
                 &json!({"mail": mail, "contentVersion": version}),
             )),
-            MailBody::Found { .. } if settings.desktop_token.is_empty() => {
+            MailBody::Found { .. } if !settings.has_desktop_token() => {
                 (StatusCode::NOT_FOUND, "Not Found").into_response()
             }
             MailBody::Found { mail, .. } => {

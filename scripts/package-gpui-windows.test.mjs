@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { validateCandidate, verifyInstaller } from "../desktop/updates.ts";
+import { findMakensis, gpuiInstallerName, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
+
+test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
+  const name = gpuiInstallerName("0.4.1");
+  assert.equal(name, "Emc2-0.4.1-win-x64.exe");
+  assert.throws(() => gpuiInstallerName(""), /non-empty version/);
+});
+
+test("findMakensis prefers explicit env, system NSIS, electron-builder cache, then PATH", () => {
+  const explicit = findMakensis({
+    env: { MAKENSIS: "D:\\Tools\\makensis.exe" },
+    exists: (p) => p === "D:\\Tools\\makensis.exe",
+    probe: () => false,
+  });
+  assert.equal(explicit, "D:\\Tools\\makensis.exe");
+
+  const cached = findMakensis({
+    env: { LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local" },
+    exists: (p) =>
+      p === "C:\\Users\\Test\\AppData\\Local\\electron-builder\\Cache\\nsis" ||
+      p === "C:\\Users\\Test\\AppData\\Local\\electron-builder\\Cache\\nsis\\nsis-3.0.4.2\\Bin\\makensis.exe",
+    readdir: () => ["nsis-3.0.4.1", "nsis-3.0.4.2"],
+    probe: () => false,
+  });
+  assert.equal(
+    cached,
+    "C:\\Users\\Test\\AppData\\Local\\electron-builder\\Cache\\nsis\\nsis-3.0.4.2\\Bin\\makensis.exe",
+  );
+
+  const onPath = findMakensis({ env: {}, exists: () => false, probe: () => true });
+  assert.equal(onPath, "makensis");
+
+  assert.throws(
+    () => findMakensis({ env: {}, exists: () => false, probe: () => false }),
+    /Could not find makensis\.exe/,
+  );
+});
+
+test("stageGpuiBundle stages the Emc2 tray launcher, GPUI window, Rust mail service, and icon", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "emc2-gpui-stage-test-"));
+  try {
+    const inputs = {
+      tray: path.join(root, "emc2-preview-tray.exe"),
+      frontend: path.join(root, "emc2-gpui-prototype.exe"),
+      service: path.join(root, "emc2-mail-service.exe"),
+      icon: path.join(root, "icon.ico"),
+    };
+    for (const [label, file] of Object.entries(inputs)) writeFileSync(file, `synthetic-${label}`);
+    const stageDir = path.join(root, "stage");
+    stageGpuiBundle(stageDir, inputs);
+    assert.deepEqual(readdirSync(stageDir).sort(), [
+      "Emc2.exe",
+      "emc2-gpui-prototype.exe",
+      "emc2-mail-service.exe",
+      "icon.ico",
+    ]);
+    assert.equal(readFileSync(path.join(stageDir, "Emc2.exe"), "utf8"), "synthetic-tray");
+    assert.equal(readFileSync(path.join(stageDir, "emc2-mail-service.exe"), "utf8"), "synthetic-service");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("writeWindowsManifest produces latest.yml accepted by the updater verifier", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "emc2-gpui-manifest-test-"));
+  try {
+    const version = "0.4.1";
+    const installerName = gpuiInstallerName(version);
+    const installerPath = path.join(root, installerName);
+    const payload = Buffer.from("synthetic-gpui-nsis-installer-bytes");
+    writeFileSync(installerPath, payload);
+    const { manifestPath, size } = writeWindowsManifest(root, {
+      version,
+      installerName,
+      installerPath,
+      releaseDate: "2026-12-08T00:00:00.000Z",
+    });
+    const raw = readFileSync(manifestPath, "utf8");
+    const candidate = validateCandidate({
+      version,
+      asset: {
+        name: installerName,
+        size,
+        browser_download_url: `https://github.com/collection-of-things/emc2/releases/download/v${version}/${installerName}`,
+      },
+      manifest: {
+        name: "latest.yml",
+        size: Buffer.byteLength(raw),
+        browser_download_url: `https://github.com/collection-of-things/emc2/releases/download/v${version}/latest.yml`,
+      },
+    }, raw);
+    await verifyInstaller(installerPath, candidate);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("NSIS script installs Emc2 per-user with GPUI and Rust mail service binaries", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /RequestExecutionLevel user/);
+  assert.match(nsi, /InstallDir "\$LOCALAPPDATA\\Programs\\Emc2-GPUI"/);
+  assert.match(nsi, /File "\$\{STAGE_DIR\}\\Emc2\.exe"/);
+  assert.match(nsi, /File "\$\{STAGE_DIR\}\\emc2-gpui-prototype\.exe"/);
+  assert.match(nsi, /File "\$\{STAGE_DIR\}\\emc2-mail-service\.exe"/);
+  assert.match(nsi, /File "\$\{STAGE_DIR\}\\icon\.ico"/);
+  assert.match(nsi, /--force-run/);
+});

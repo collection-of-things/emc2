@@ -118,31 +118,93 @@ impl Drop for Instance {
     }
 }
 
+enum Backend {
+    Node { node: PathBuf, home: PathBuf },
+    Rust { service: PathBuf },
+}
+
 struct Config {
-    node: PathBuf,
-    home: PathBuf,
+    backend: Backend,
+    work_dir: PathBuf,
+    icon: PathBuf,
     frontend: PathBuf,
     preferences: PathBuf,
     profile: Option<PathBuf>,
+    open_on_ready: bool,
 }
 
 impl Config {
     fn from_args() -> Result<Self> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if args.is_empty()
+            || args.first().and_then(|arg| arg.to_str()) == Some("--profile")
+        {
+            return Self::standalone(&args);
+        }
         let [node, home, frontend, preferences, rest @ ..] = args.as_slice() else {
-            return Err("Start the tray using preview.mjs.".into());
+            return Err("Start the tray using preview.mjs or the installed Emc² GPUI app.".into());
         };
         if rest.len() > 1 || args.iter().any(|arg| !Path::new(arg).is_absolute()) {
             return Err("Invalid GPUI preview paths.".into());
         }
+        let home = PathBuf::from(home);
         Ok(Self {
-            node: node.into(),
-            home: home.into(),
+            icon: home.join("../../build/icon.ico"),
+            work_dir: home.clone(),
+            backend: Backend::Node {
+                node: node.into(),
+                home,
+            },
             frontend: frontend.into(),
             preferences: preferences.into(),
             profile: rest.first().map(PathBuf::from),
+            open_on_ready: false,
         })
     }
+
+    fn standalone(args: &[std::ffi::OsString]) -> Result<Self> {
+        let profile = match args {
+            [] => Some(default_desktop_profile()?),
+            [flag] if flag.to_str() == Some("--profile") => Some(default_desktop_profile()?),
+            [flag, path] if flag.to_str() == Some("--profile") && Path::new(path).is_absolute() => {
+                Some(PathBuf::from(path))
+            }
+            _ => {
+                return Err("Usage: Emc2-GPUI.exe [--profile [path]]".into());
+            }
+        };
+        let exe_dir = std::env::current_exe()?
+            .parent()
+            .ok_or("Could not resolve the Emc² GPUI installation directory.")?
+            .to_path_buf();
+        let service = exe_dir.join("emc2-mail-service.exe");
+        let frontend = exe_dir.join("emc2-gpui-prototype.exe");
+        let icon = exe_dir.join("icon.ico");
+        if !service.is_file() || !frontend.is_file() {
+            return Err("Emc² GPUI installation is incomplete. Reinstall Emc² GPUI.".into());
+        }
+        let local_data = std::env::var_os("LOCALAPPDATA")
+            .filter(|value| Path::new(value).is_absolute())
+            .ok_or("The Windows local app data directory is unavailable.")?;
+        Ok(Self {
+            backend: Backend::Rust { service },
+            work_dir: exe_dir,
+            icon,
+            frontend,
+            preferences: PathBuf::from(local_data)
+                .join("Emc2 GPUI Preview")
+                .join("remote-images"),
+            profile,
+            open_on_ready: true,
+        })
+    }
+}
+
+fn default_desktop_profile() -> Result<PathBuf> {
+    let app_data = std::env::var_os("APPDATA")
+        .filter(|value| Path::new(value).is_absolute())
+        .ok_or("The Windows roaming app data directory is unavailable.")?;
+    Ok(PathBuf::from(app_data).join("Emc²"))
 }
 
 struct SyntheticDirectory(PathBuf);
@@ -182,24 +244,31 @@ struct Service {
 
 impl Service {
     fn start(config: &Config) -> Result<Self> {
-        let mut command = Command::new(&config.node);
-        command.args(["--import", "tsx"]).current_dir(&config.home);
-        let (lock, directory, key) = if let Some(profile) = &config.profile {
+        match &config.backend {
+            Backend::Node { node, home } => Self::start_node(node, home, config.profile.as_deref()),
+            Backend::Rust { service } => {
+                Self::start_rust(service, &config.work_dir, config.profile.as_deref())
+            }
+        }
+    }
+
+    fn start_node(node: &Path, home: &Path, profile: Option<&Path>) -> Result<Self> {
+        let mut command = Command::new(node);
+        command.args(["--import", "tsx"]).current_dir(home);
+        let (lock, directory, key) = if let Some(profile) = profile {
             let path = profile.canonicalize()?;
             let lock = ProfileLock::acquire(&path)?;
             if !path.join("mail/mail.sqlite").is_file() {
                 return Err("The desktop profile has no existing mail database.".into());
             }
             let key = Zeroizing::new(lock.resolve_install_key()?.as_str().to_owned());
-            command
-                .arg(config.home.join("profile-service.mjs"))
-                .arg(path);
+            command.arg(home.join("profile-service.mjs")).arg(path);
             (Some(lock), None, key)
         } else {
             let directory = SyntheticDirectory::create()?;
             let key = Zeroizing::new(STANDARD.encode(random()?.as_slice()));
             command
-                .arg(config.home.join("preview-service.mjs"))
+                .arg(home.join("preview-service.mjs"))
                 .arg(&directory.0);
             (None, Some(directory), key)
         };
@@ -247,6 +316,77 @@ impl Service {
             lock.keep_locked_in(&service.child)?;
         }
         writeln!(service.input.as_mut().unwrap(), "{}", key.as_str())?;
+        Ok(service)
+    }
+
+    fn start_rust(binary: &Path, work_dir: &Path, profile: Option<&Path>) -> Result<Self> {
+        let profile = profile.ok_or(
+            "Installed Emc² requires an encrypted desktop profile; use preview.mjs for synthetic preview mode.",
+        )?;
+        fs::create_dir_all(profile)?;
+        let path = profile.canonicalize()?;
+        let lock = ProfileLock::acquire(&path)?;
+        let key = Zeroizing::new(lock.resolve_or_create_install_key()?.as_str().to_owned());
+        let port = 32145u16;
+        let data_dir = path.join("mail");
+        let config_path = path.join("settings.env");
+        let static_dir = path.join("no-preview-web-assets");
+        let (lock, directory) = (Some(lock), None);
+        let origin = format!("http://127.0.0.1:{port}");
+        let mut child = Command::new(binary)
+            .current_dir(work_dir)
+            .env("MAIL_DATA_KEY", key.as_str())
+            .env("MAIL_DATA_DIR", &data_dir)
+            .env("MAIL_CONFIG_PATH", &config_path)
+            .env("MAIL_STATIC_DIR", &static_dir)
+            .env("MAIL_DESKTOP_TOKEN", token()?.as_str())
+            .env("MAIL_DESKTOP_SIDECAR", "1")
+            .env("MAIL_DESKTOP_TRAY", "1")
+            .env("SERVER_PORT", port.to_string())
+            .env("APP_URL", &origin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        let input = child.stdin.take();
+        let output = child.stdout.take().unwrap();
+        let errors = child.stderr.take().unwrap();
+        let (sender, replies) = mpsc::channel();
+        let ready_sender = sender.clone();
+        let expected_banner = format!("Server running at `{origin}`.");
+        thread::spawn(move || {
+            let mut notified = false;
+            for line in BufReader::new(errors)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                if !notified && line.trim().starts_with(&expected_banner) {
+                    notified = true;
+                    let _ = ready_sender.send(Reply::Ready(port));
+                }
+            }
+        });
+        thread::spawn(move || {
+            for line in BufReader::new(output)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                if line.trim() == "PROFILE_SESSION" && sender.send(Reply::Authorized).is_err() {
+                    break;
+                }
+            }
+        });
+        let service = Self {
+            child,
+            input,
+            replies,
+            _lock: lock,
+            _directory: directory,
+        };
+        if let Some(lock) = &service._lock {
+            lock.keep_locked_in(&service.child)?;
+        }
         Ok(service)
     }
 
@@ -299,17 +439,17 @@ impl Host {
                     .ok_or("No window session was prepared.")?;
                 self.deadline = None;
                 let child = Command::new(&self.config.frontend)
-                    .current_dir(&self.config.home)
+                    .current_dir(&self.config.work_dir)
                     .env_remove("MAIL_DATA_KEY")
                     .env("MAIL_DESKTOP_TOKEN", token.as_str())
                     .env("EMC2_PROTOTYPE_PORT", self.port.to_string())
                     .env("EMC2_PREVIEW_IMAGE_PREF", &self.config.preferences)
                     .env(
                         "EMC2_PROTOTYPE_TITLE",
-                        if self.config.profile.is_some() {
-                            "Emc² GPUI Preview (desktop profile)"
-                        } else {
-                            "Emc² GPUI Preview (synthetic profile)"
+                        match (&self.config.backend, &self.config.profile) {
+                            (Backend::Rust { .. }, _) => "Emc²",
+                            (Backend::Node { .. }, Some(_)) => "Emc² GPUI Preview (desktop profile)",
+                            (Backend::Node { .. }, None) => "Emc² GPUI Preview (synthetic profile)",
                         },
                     )
                     .stdin(Stdio::null())
@@ -476,7 +616,7 @@ struct Shell {
 }
 
 impl Shell {
-    fn new(home: &Path) -> Result<Self> {
+    fn new(icon_path: &Path) -> Result<Self> {
         unsafe {
             let module = GetModuleHandleW(null());
             TASKBAR_CREATED.store(
@@ -511,7 +651,7 @@ impl Shell {
             }
             let icon = LoadImageW(
                 null_mut(),
-                wide(home.join("../../build/icon.ico")).as_ptr(),
+                wide(icon_path).as_ptr(),
                 IMAGE_ICON,
                 0,
                 0,
@@ -610,13 +750,18 @@ pub fn run() -> Result<()> {
         return Ok(());
     };
     let config = Config::from_args()?;
-    let mut shell = Shell::new(&config.home)?;
+    let mut shell = Shell::new(&config.icon)?;
     let service = Service::start(&config)?;
+    let initial_tray = if config.open_on_ready {
+        Tray::OpenWhenReady
+    } else {
+        Tray::Starting
+    };
     let mut host = Host {
         hwnd: shell.data.hWnd,
         config,
         service,
-        tray: Tray::Starting,
+        tray: initial_tray,
         port: 0,
         window: None,
         close_posted: false,

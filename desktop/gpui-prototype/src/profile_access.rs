@@ -2,11 +2,11 @@
 
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce, Tag, aead::AeadInPlace};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
-    io,
+    io::{self, Write},
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     process::Child,
@@ -14,7 +14,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_SHARING_VIOLATION, LocalFree},
-    Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData},
+    Security::Cryptography::{
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom, CRYPT_INTEGER_BLOB,
+        CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    },
     Storage::FileSystem::{
         FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
     },
@@ -130,14 +133,102 @@ impl ProfileLock {
         let blob = wrapping_blob(&state)?;
         decrypt_envelope(unprotect(&blob)?.as_bytes(), &envelope)
     }
+
+    /// Reads the existing DPAPI-protected install key, or creates one only when neither
+    /// `mail/key.protected` nor `mail/mail.sqlite` exists yet. If an earlier first launch
+    /// already wrote a valid `Local State`, its wrapping key is reused; unreadable files
+    /// always fail closed and are never overwritten.
+    pub fn resolve_or_create_install_key(&self) -> Result<InstallKey, ProfileError> {
+        let protected = self.profile.join("mail/key.protected");
+        let state_path = self.profile.join("Local State");
+        let database = self.profile.join("mail/mail.sqlite");
+        let exists = |path: &Path| match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        };
+        let has_protected = exists(&protected).map_err(ProfileError::ProtectedKeyIo)?;
+        let has_database = exists(&database).map_err(ProfileError::ProtectedKeyIo)?;
+        if has_protected || has_database {
+            return self.resolve_install_key();
+        }
+
+        let has_state = exists(&state_path).map_err(ProfileError::LocalStateIo)?;
+        let (wrapping_key, pending_state) = if has_state {
+            let state = fs::read(&state_path).map_err(ProfileError::LocalStateIo)?;
+            let blob = wrapping_blob(&state)?;
+            let unwrapped = unprotect(&blob)?;
+            let mut key = Zeroizing::new([0u8; KEY_BYTES]);
+            key.copy_from_slice(unwrapped.as_bytes());
+            (key, None)
+        } else {
+            let key = random_bytes::<KEY_BYTES>().map_err(ProfileError::LocalStateIo)?;
+            let protected_wrapping = protect(&*key)?;
+            let mut dpapi_blob = Vec::with_capacity(5 + protected_wrapping.as_bytes().len());
+            dpapi_blob.extend_from_slice(b"DPAPI");
+            dpapi_blob.extend_from_slice(protected_wrapping.as_bytes());
+            let state_json = serde_json::to_vec(&LocalState {
+                os_crypt: OsCrypt {
+                    encrypted_key: STANDARD.encode(&dpapi_blob),
+                },
+            })
+            .map_err(|_| ProfileError::InvalidLocalState)?;
+            (key, Some(state_json))
+        };
+
+        let raw_install = random_bytes::<KEY_BYTES>().map_err(ProfileError::ProtectedKeyIo)?;
+        let encoded_install = Zeroizing::new(STANDARD.encode(&*raw_install));
+        let encoded_bytes: &[u8; BASE64_KEY_BYTES] = encoded_install
+            .as_bytes()
+            .try_into()
+            .map_err(|_| ProfileError::InvalidInstallKey)?;
+        let install_key =
+            InstallKey::from_plaintext(encoded_bytes).ok_or(ProfileError::InvalidInstallKey)?;
+        let nonce_bytes = random_bytes::<NONCE_BYTES>().map_err(ProfileError::ProtectedKeyIo)?;
+        let cipher = Aes256Gcm::new_from_slice(&*wrapping_key)
+            .map_err(|_| ProfileError::InvalidLocalState)?;
+        let mut ciphertext = Zeroizing::new([0u8; BASE64_KEY_BYTES]);
+        ciphertext.copy_from_slice(encoded_install.as_bytes());
+        let tag = cipher
+            .encrypt_in_place_detached(Nonce::from_slice(&*nonce_bytes), b"", &mut *ciphertext)
+            .map_err(|_| ProfileError::AuthenticationFailed)?;
+        let mut envelope = Vec::with_capacity(3 + NONCE_BYTES + BASE64_KEY_BYTES + TAG_BYTES);
+        envelope.extend_from_slice(b"v10");
+        envelope.extend_from_slice(&*nonce_bytes);
+        envelope.extend_from_slice(&*ciphertext);
+        envelope.extend_from_slice(tag.as_slice());
+
+        if let Some(state_json) = pending_state {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&state_path)
+                .and_then(|mut file| {
+                    file.write_all(&state_json)?;
+                    file.sync_all()
+                })
+                .map_err(ProfileError::LocalStateIo)?;
+        }
+        fs::create_dir_all(self.profile.join("mail")).map_err(ProfileError::ProtectedKeyIo)?;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&protected)
+            .and_then(|mut file| {
+                file.write_all(&envelope)?;
+                file.sync_all()
+            })
+            .map_err(ProfileError::ProtectedKeyIo)?;
+        Ok(install_key)
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct LocalState {
     os_crypt: OsCrypt,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct OsCrypt {
     encrypted_key: String,
 }
@@ -176,6 +267,52 @@ impl Drop for Unprotected {
             }
         }
     }
+}
+
+fn random_bytes<const N: usize>() -> io::Result<Zeroizing<[u8; N]>> {
+    let mut bytes = Zeroizing::new([0u8; N]);
+    // SAFETY: BCryptGenRandom writes N bytes into the mutable buffer.
+    let status = unsafe {
+        BCryptGenRandom(
+            ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            N as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return Err(io::Error::other(
+            "Windows could not generate a cryptographic key.",
+        ));
+    }
+    Ok(bytes)
+}
+
+fn protect(payload: &[u8]) -> Result<Unprotected, ProfileError> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: payload
+            .len()
+            .try_into()
+            .map_err(|_| ProfileError::InvalidLocalState)?,
+        pbData: payload.as_ptr().cast_mut(),
+    };
+    let mut output = Unprotected(CRYPT_INTEGER_BLOB::default());
+    // SAFETY: CryptProtectData reads input without retaining it and allocates output with LocalAlloc.
+    let success = unsafe {
+        CryptProtectData(
+            &input,
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output.0,
+        )
+    };
+    if success == 0 {
+        return Err(ProfileError::UnprotectFailed(io::Error::last_os_error()));
+    }
+    Ok(output)
 }
 
 fn unprotect(payload: &[u8]) -> Result<Unprotected, ProfileError> {

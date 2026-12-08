@@ -24,7 +24,7 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
             origin.is_empty() || settings.origins.iter().any(|allowed| allowed == origin)
         })
     }) && origins.next().is_none();
-    let token_allowed = matches_secret(&request, "x-desktop-token", &settings.desktop_token);
+    let token_allowed = matches_desktop_token(&request, &settings);
     let csrf_allowed = matches_secret(&request, "x-csrf-token", &settings.csrf);
     let is_logo = matches!(*request.method(), Method::GET | Method::HEAD)
         && request.path().starts_with("/api/logo/");
@@ -55,6 +55,14 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
     } else {
         response.with_header("cache-control", "no-store")
     }
+}
+
+fn matches_desktop_token(request: &Request, settings: &Settings) -> bool {
+    let mut values = request.headers().get_all("x-desktop-token").iter();
+    let Some(value) = values.next() else {
+        return false;
+    };
+    values.next().is_none() && settings.matches_desktop_token(value.as_bytes())
 }
 
 fn matches_secret(request: &Request, name: &'static str, secret: &str) -> bool {

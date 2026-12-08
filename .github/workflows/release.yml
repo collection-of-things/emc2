@@ -170,19 +170,16 @@ jobs:
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
     name: Test and package (windows-x64)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
     env:
       PLATFORM: windows-x64
       RUST_TARGET: x86_64-pc-windows-msvc
-      BUILDER_ARGS: --win nsis --x64
-      NODE_ARCH: ""
       ARTIFACT: |
         release/*.exe
         release/latest.yml
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - name: Require successful checks
         if: needs.checks.result != 'success'
@@ -195,7 +192,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-          architecture: ${{ env.NODE_ARCH }}
           cache: npm
       - name: Install Rust toolchain
         shell: bash
@@ -204,18 +200,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/registry/cache
-          key: cargo-registry-${{ runner.os }}-${{ env.RUST_TARGET }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('server-rs/Cargo.lock') }}
-      - name: Cache Electron downloads
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/electron
-            ~/.cache/electron-builder
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-            ~/AppData/Local/electron/Cache
-            ~/AppData/Local/electron-builder/Cache
-          key: electron-${{ runner.os }}-${{ env.NODE_ARCH || runner.arch }}-${{ hashFiles('package-lock.json') }}
+          key: cargo-registry-${{ runner.os }}-${{ env.RUST_TARGET }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('server-rs/Cargo.lock', 'desktop/gpui-prototype/Cargo.lock') }}
       - name: Set build version
         env:
           EMC2_BUILD_REF: ${{ (github.event_name == 'push' || env.RELEASE_CHANNEL == 'nightly') && github.sha || github.ref }}
@@ -223,17 +208,18 @@ jobs:
           EMC2_NIGHTLY_VERSION: ${{ needs.checks.outputs.nightly_version }}
         run: node scripts/set-build-version.mjs
       - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run check:icons
       - run: npm run build
-      - name: Check desktop startup
-        if: runner.os != 'Linux'
-        timeout-minutes: 1
-        run: npm run check:desktop -- --user-data-dir="${{ runner.temp }}/emc2-check"
-      - name: Create installer
-        if: runner.os != 'macOS'
-        run: npx --no-install electron-builder ${{ env.BUILDER_ARGS }} --publish never
+      - name: Ensure NSIS is installed
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --no-progress -y
+          }
+      - name: Create GPUI installer (Windows)
+        run: npm run package:gpui
       - name: Verify updater metadata and installer integrity
-        if: runner.os != 'macOS'
         run: node --import tsx scripts/check-release-assets.ts ${{ env.PLATFORM }}
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
