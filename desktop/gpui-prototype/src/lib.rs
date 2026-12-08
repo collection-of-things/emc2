@@ -10,6 +10,7 @@ pub mod profile_access;
 #[cfg(any(windows, test))]
 mod profile_key;
 pub mod reader_model;
+pub mod sender;
 pub mod settings_sections;
 pub mod sidebar_layout;
 #[cfg(any(windows, test))]

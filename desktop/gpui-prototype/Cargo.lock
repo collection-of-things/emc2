@@ -1599,6 +1599,7 @@ dependencies = [
  "libc",
  "objc",
  "raw-window-handle",
+ "resvg",
  "secret-service",
  "security-framework",
  "security-framework-sys",

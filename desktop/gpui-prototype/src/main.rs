@@ -10,6 +10,7 @@ mod linux_icon;
 #[cfg(target_os = "macos")]
 mod macos_service;
 mod reader;
+mod sender_visual;
 mod theme;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod window_close;
@@ -57,6 +58,10 @@ struct Inbox {
     open: Option<usize>,
     body: Option<Reader>,
     images: reader::ImageCache,
+    logos: reader::ImageCache,
+    logo_requested: HashSet<String>,
+    logo_inflight: usize,
+    hovered_row: Option<usize>,
     settings: ReaderSettings,
     preference: Option<PathBuf>,
     preference_error: bool,
@@ -529,8 +534,15 @@ fn toolbar_button(
 /// Renders subject and preview as one ellipsized text. GPUI 0.2.2 truncates
 /// using the base font, so the heavier subject weight is the base and the
 /// preview is the lighter highlight; the cut then always fits on one line.
-/// Normal white-space keeps the layout cache keyed on the final width.
-fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
+/// Normal white-space keeps the flexible full-width layout cache keyed on its
+/// final width; split rows supply a definite width before using no-wrap.
+fn subject_line(
+    subject: &str,
+    preview: &str,
+    ink: Rgba,
+    unread: bool,
+    width: Option<Pixels>,
+) -> Div {
     let subject = subject.trim();
     let text = if preview.is_empty() {
         subject.to_owned()
@@ -546,6 +558,8 @@ fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
     div()
         .w_full()
         .min_w_0()
+        .line_clamp(1)
+        .when_some(width, |line, width| line.w(width).whitespace_nowrap())
         .text_ellipsis()
         .text_size(px(theme::LABEL_SIZE))
         .text_color(ink)
@@ -825,6 +839,10 @@ impl Inbox {
             open: None,
             body: None,
             images: Default::default(),
+            logos: Default::default(),
+            logo_requested: Default::default(),
+            logo_inflight: 0,
+            hovered_row: None,
             settings: ReaderSettings::new(saved_images),
             preference,
             preference_error: false,
@@ -2853,14 +2871,7 @@ impl Inbox {
                                             );
                                         }))
                                 })
-                                .child(
-                                    div()
-                                        .size(px(8.))
-                                        .mx(px(5.))
-                                        .flex_none()
-                                        .rounded_full()
-                                        .bg(rgb(theme::palette().category_ink[index % 6])),
-                                )
+                                .child(sender_visual::provider(account, self.settings.privacy))
                                 .child(
                                     div()
                                         .flex_1()
@@ -3362,14 +3373,173 @@ impl Inbox {
             )
     }
 
+    /// Fetch at most four visible-domain logos at once. Failed lookups are
+    /// remembered for this window; scrolling cannot repeatedly hit a sender.
+    fn request_logo(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.settings.privacy
+            || !self.settings.images()
+            || self.logo_requested.len() >= 128
+            || self.logo_inflight >= 4
+        {
+            return;
+        }
+        let Some(domain) = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.messages.get(*self.rows.get(row)?))
+            .and_then(|mail| mail.address.as_deref())
+            .and_then(emc2_gpui_prototype::sender::logo_domain)
+        else {
+            return;
+        };
+        if self.logo_requested.contains(&domain) {
+            return;
+        }
+        // Remember misses too; four in-flight requests and 128 domains bound
+        // both work and the cache independently of mailbox size.
+        self.logo_requested.insert(domain.clone());
+        self.logo_inflight += 1;
+        let api = self.api.clone();
+        let load = cx.background_executor().spawn(async move {
+            api.logo(&domain)
+                .ok()
+                .and_then(|(mime, bytes)| sender_visual::decode(&mime, &bytes))
+                .map(|image| (domain, image))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = load.await;
+            this.update(cx, |inbox, cx| {
+                inbox.logo_inflight -= 1;
+                if let Some((domain, image)) = result {
+                    inbox.logos.insert(domain, image);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn row_actions(&self, row: usize, mail: &Summary, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let enabled = !self.action_pending
+            && !self.sync_pending
+            && !self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.syncing);
+        let actions = [
+            ("archive", "Archive", MailAction::Archive),
+            (
+                "snooze",
+                "Snooze for one hour",
+                MailAction::Snooze {
+                    until: now_millis() + 3_600_000,
+                },
+            ),
+            (
+                "read",
+                if mail.unread {
+                    "Mark as read"
+                } else {
+                    "Mark as unread"
+                },
+                if mail.unread {
+                    MailAction::Read
+                } else {
+                    MailAction::Unread
+                },
+            ),
+            (
+                "star",
+                if mail.pinned {
+                    "Unpin email"
+                } else {
+                    "Pin email"
+                },
+                if mail.pinned {
+                    MailAction::Unpin
+                } else {
+                    MailAction::Pin
+                },
+            ),
+            ("trash", "Move to Trash", MailAction::Trash),
+        ];
+        div()
+            .id(("row-actions", row))
+            .absolute()
+            .right(px(6.))
+            .top(px(3.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .px_1()
+            .rounded(px(6.))
+            .bg(rgb(theme::palette().control_hover))
+            .children(
+                actions
+                    .into_iter()
+                    .filter(|(_, _, action)| self.view.allows(mail, *action, now_millis()))
+                    .map(|(icon, label, action)| {
+                        let identity = (mail.id.clone(), mail.account_id.clone());
+                        div()
+                            .id((icon, row))
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(|button| button.bg(rgb(theme::palette().raised)))
+                            .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+                            .child(theme::icon(icon).size(px(14.)))
+                            .on_click(cx.listener(move |inbox, _, window, cx| {
+                                cx.stop_propagation();
+                                if !enabled {
+                                    return;
+                                }
+                                let Some(mail) = inbox.snapshot.as_ref().and_then(|snapshot| {
+                                    emc2_gpui_prototype::mail::row_target(
+                                        &snapshot.messages,
+                                        &inbox.rows,
+                                        row,
+                                        (&identity.0, &identity.1),
+                                    )
+                                }) else {
+                                    return;
+                                };
+                                inbox.focus.focus(window);
+                                if matches!(action, MailAction::Trash) {
+                                    inbox.selected = row;
+                                    inbox.confirm_trash =
+                                        Some((mail.id.clone(), mail.account_id.clone()));
+                                    inbox.mail_control_focus[5].focus(window);
+                                    cx.notify();
+                                } else {
+                                    let action = if matches!(action, MailAction::Snooze { .. }) {
+                                        MailAction::Snooze {
+                                            until: now_millis() + 3_600_000,
+                                        }
+                                    } else {
+                                        action
+                                    };
+                                    inbox.act_on(row, action, cx);
+                                }
+                            }))
+                    }),
+            )
+    }
+
     /// Renders the visible rows for GPUI's virtual scrolling list.
     fn row(
-        &self,
+        &mut self,
         row: usize,
         split: bool,
         list_focused: bool,
-        cx: &Context<Self>,
+        window: &Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.request_logo(row, cx);
         let message = &self
             .snapshot
             .as_ref()
@@ -3417,7 +3587,7 @@ impl Inbox {
             .px(px(theme::ROW_INSET))
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .cursor_pointer()
             .when(!selected && !open, |this| {
                 this.hover(|this| this.bg(theme::hover()))
@@ -3429,13 +3599,28 @@ impl Inbox {
                     div()
                         .absolute()
                         .left(px(4.))
-                        .top(px(20.))
-                        .bottom(px(20.))
+                        .top(px(10.))
+                        .bottom(px(10.))
                         .rounded_full()
                         .w(px(theme::ROW_MARK_WIDTH))
                         .bg(rgb(theme::palette().accent)),
                 )
             })
+            // Build controls only for the hovered row, not hidden toolbars
+            // for every message in the viewport.
+            .on_hover(cx.listener(move |inbox, hovered, _, cx| {
+                let next = if *hovered {
+                    Some(row)
+                } else if inbox.hovered_row == Some(row) {
+                    None
+                } else {
+                    inbox.hovered_row
+                };
+                if inbox.hovered_row != next {
+                    inbox.hovered_row = next;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |inbox, event: &ClickEvent, window, cx| {
                 if inbox.automated {
                     return;
@@ -3451,7 +3636,22 @@ impl Inbox {
             }))
             .when(self.preview, |row_element| {
                 row_element.child(self.checkbox(row, message, cx))
-            });
+            })
+            .child(sender_visual::avatar(
+                &sender,
+                message.address.as_deref().unwrap_or(&sender),
+                hidden,
+                message.unread,
+                if hidden || !self.settings.images() {
+                    None
+                } else {
+                    message
+                        .address
+                        .as_deref()
+                        .and_then(emc2_gpui_prototype::sender::logo_domain)
+                        .and_then(|domain| self.logos.get(&domain).cloned())
+                },
+            ));
         if split {
             row_element.child(
                 div()
@@ -3469,6 +3669,7 @@ impl Inbox {
                                 div()
                                     .flex_1()
                                     .min_w_0()
+                                    .line_clamp(1)
                                     .text_ellipsis()
                                     .text_size(px(theme::LABEL_SIZE))
                                     .font_weight(weight)
@@ -3486,7 +3687,21 @@ impl Inbox {
                                 )
                             }),
                     )
-                    .child(subject_line(&subject, &preview, ink, message.unread)),
+                    .child(subject_line(
+                        &subject,
+                        &preview,
+                        ink,
+                        message.unread,
+                        Some(
+                            (self.split_list_width(window)
+                                - px(16.
+                                    + 2. * theme::ROW_INSET
+                                    + 24.
+                                    + 8.
+                                    + if self.preview { 28. } else { 0. }))
+                            .max(px(1.)),
+                        ),
+                    )),
             )
         } else {
             row_element
@@ -3495,7 +3710,6 @@ impl Inbox {
                     div()
                         .w(px(theme::COMPACT_SENDER_WIDTH))
                         .flex_none()
-                        .whitespace_nowrap()
                         .text_ellipsis()
                         .font_weight(weight)
                         .text_color(ink)
@@ -3506,6 +3720,7 @@ impl Inbox {
                     &preview,
                     ink,
                     message.unread,
+                    None,
                 )))
                 .when_some(date, |row, date| {
                     row.child(
@@ -3516,6 +3731,9 @@ impl Inbox {
                             .text_size(px(theme::META_SIZE))
                             .child(date),
                     )
+                })
+                .when(self.preview && self.hovered_row == Some(row), |element| {
+                    element.child(self.row_actions(row, message, cx))
                 })
         }
     }
@@ -3805,13 +4023,13 @@ impl Render for Inbox {
                     uniform_list(
                         "messages",
                         self.list_rows.len(),
-                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                             let today = mail_date::day(now_millis());
                             range
                                 .map(|index| match this.list_rows[index] {
-                                    ListRow::Mail(row) => {
-                                        this.row(row, split, list_focused, cx).into_any_element()
-                                    }
+                                    ListRow::Mail(row) => this
+                                        .row(row, split, list_focused, window, cx)
+                                        .into_any_element(),
                                     ListRow::Date(day) => div()
                                         .w_full()
                                         .h(px(if split {
@@ -3945,9 +4163,8 @@ impl Render for Inbox {
                             .min_w_0()
                             .min_h_0()
                             .m(px(theme::FRAME_GAP))
-                            .border_1()
-                            .border_color(rgb(theme::palette().viewport_edge))
-                            .rounded(px(theme::VIEWPORT_RADIUS))
+                            // A flat mail surface avoids a window-sized SDF
+                            // border/rounding pass on software renderers.
                             .bg(rgb(theme::palette().pane))
                             .overflow_hidden()
                             .flex()
