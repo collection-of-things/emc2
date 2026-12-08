@@ -56,6 +56,28 @@ Function .onInstSuccess
 done:
 FunctionEnd
 
+Function WaitForElectronExit
+  StrCpy $3 0
+check:
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; if ([Diagnostics.Process]::GetProcessesByName($\'${APP_NAME}$\').Length) { exit 2 }; exit 0"'
+  Pop $2
+  StrCmp $2 0 ready
+  StrCmp $2 2 0 checkFailed
+  IntOp $3 $3 + 1
+  IntCmp $3 12 ask 0 ask
+  Sleep 250
+  Goto check
+ask:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quit the previous ${APP_NAME} app, then select Retry. This lets it save drafts and finish mail operations." /SD IDCANCEL IDRETRY check
+  SetErrorLevel 1
+  Abort
+checkFailed:
+  MessageBox MB_OK|MB_ICONSTOP "Could not check whether the previous ${APP_NAME} app is running. Setup will not remove it." /SD IDOK
+  SetErrorLevel 1
+  Abort
+ready:
+FunctionEnd
+
 Function RemoveElectron
   ReadRegStr $0 HKCU "${ELECTRON_INSTALL_KEY}" "InstallLocation"
   StrCmp $0 "" done
@@ -64,6 +86,8 @@ Function RemoveElectron
   ClearErrors
   CopyFiles /SILENT /FILESONLY "$0\Uninstall ${APP_NAME}.exe" "$PLUGINSDIR"
   IfErrors failed
+  Call WaitForElectronExit
+  ClearErrors
   ExecWait '"$PLUGINSDIR\Uninstall ${APP_NAME}.exe" /currentuser /S --updated _?=$0' $1
   IfErrors failed
   StrCmp $1 0 0 failed
