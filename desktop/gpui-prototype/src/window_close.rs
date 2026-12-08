@@ -16,7 +16,7 @@ use windows_sys::Win32::{
 };
 
 #[cfg(target_os = "macos")]
-gpui::actions!(emc2_macos, [Quit]);
+gpui::actions!(emc2_macos, [CloseWindow, Quit]);
 
 #[cfg(target_os = "macos")]
 thread_local! {
@@ -116,7 +116,12 @@ pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
                 .detach();
         };
         NATIVE_QUIT.with(|handler| *handler.borrow_mut() = Some(Box::new(request_close.clone())));
-        cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+        cx.bind_keys([
+            gpui::KeyBinding::new("cmd-q", Quit, None),
+            gpui::KeyBinding::new("cmd-w", CloseWindow, None),
+        ]);
+        let close_window = request_close.clone();
+        cx.on_action(move |_: &CloseWindow, _| close_window());
         cx.on_action(move |_: &Quit, _| request_close());
         cx.set_menus(vec![gpui::Menu {
             name: "Emc²".into(),
