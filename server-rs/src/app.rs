@@ -210,18 +210,21 @@ pub fn configure(
     store: Store,
     port: u16,
     desktop_online: Option<Arc<std::sync::atomic::AtomicBool>>,
-) -> Application {
+) -> (Application, Arc<Store>, Arc<crate::outbox::Dispatch>) {
     let store = Arc::new(store);
     let settings = Arc::new(settings);
-    Application::configure()
+    let dispatch = Arc::new(crate::providers::dispatch(
+        store.clone(),
+        settings.clone(),
+        desktop_online,
+    ));
+    let registered_store = store.clone();
+    let registered_dispatch = dispatch.clone();
+    let app = Application::configure()
         .replace_env(Env::default())
         .with_envs([("APP_DEBUG", "false"), ("CACHE_STORE", "memory")])
         .with_services(move |services| {
-            services.instance(crate::providers::dispatch(
-                store.clone(),
-                settings.clone(),
-                desktop_online.clone(),
-            ));
+            services.instance_as::<crate::outbox::Dispatch>(registered_dispatch);
             services.instance(crate::providers::oauth::Pending::default());
             services.instance(crate::providers::accounts::AccountSync::default());
             services.instance(crate::mcp::Port(port));
@@ -230,7 +233,7 @@ pub fn configure(
             services.instance(crate::http::desktop::Assets::from_env());
             services
                 .instance_as::<Settings>(settings)
-                .instance_as::<Store>(store);
+                .instance_as::<Store>(registered_store);
         })
         .booted(|app| async move {
             let dispatch = app.resolve::<crate::outbox::Dispatch>().await?;
@@ -256,5 +259,6 @@ pub fn configure(
         .with_routing(|routing, _| {
             routing.routes(routes::api);
         })
-        .create()
+        .create();
+    (app, store, dispatch)
 }

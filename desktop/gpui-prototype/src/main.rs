@@ -1,11 +1,13 @@
-//! Native inbox window for the Windows preview and memory comparison.
+//! Native inbox window.
 mod commands;
 mod compose_input;
 mod composer;
 mod controls;
+#[cfg(target_os = "macos")]
+mod macos_service;
 mod reader;
 mod theme;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod window_close;
 
 use std::{
@@ -384,7 +386,12 @@ impl AccountForm {
 
 impl Inbox {
     /// Opens the window immediately and loads the real API snapshot off the UI thread.
-    fn new(api: MailApi, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        api: MailApi,
+        preference: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let dark = match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
             Ok("dark") => true,
             Ok("light") => false,
@@ -458,7 +465,6 @@ impl Inbox {
         }));
         let (commands, command_subscriptions) = commands::Commands::new(owner, window, cx);
         compose_subscriptions.extend(command_subscriptions);
-        let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
         let preview = preference.is_some();
         if preview {
             let executor = cx.background_executor().clone();
@@ -1391,10 +1397,10 @@ impl Inbox {
                 let value = &mut form.fields[index];
                 if key.key == "backspace" {
                     value.pop();
-                } else if key.modifiers.control && key.key == "a" {
+                } else if key.modifiers.secondary() && key.key == "a" {
                     value.clear();
                 } else {
-                    let text = if key.modifiers.control && key.key == "v" {
+                    let text = if key.modifiers.secondary() && key.key == "v" {
                         cx.read_from_clipboard().and_then(|item| item.text())
                     } else {
                         key.key_char.clone()
@@ -2728,12 +2734,21 @@ impl Render for Inbox {
     }
 }
 
-/// Boots only when a launcher has provisioned an authenticated service.
 fn main() {
     #[cfg(windows)]
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-service")) {
         std::process::exit(profile_service());
     }
+    #[cfg(target_os = "macos")]
+    let (sidecar, api, preference) = match macos_service::launch() {
+        Ok(Some((sidecar, api, preference))) => (sidecar, api, Some(preference)),
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("Could not start Emc²: {error}");
+            std::process::exit(1);
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
     let api = match MailApi::from_launcher() {
         Ok(api) => api,
         Err(error) => {
@@ -2741,19 +2756,39 @@ fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(not(target_os = "macos"))]
+    let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
     let title = env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc²".into());
+    #[cfg(target_os = "macos")]
+    window_close::install_native_quit_guard();
     Application::new()
         .with_assets(theme::Assets)
         .run(move |cx: &mut App| {
+            #[cfg(target_os = "macos")]
+            {
+                let mut sidecar = Some(sidecar);
+                cx.on_app_quit(move |_| {
+                    drop(sidecar.take());
+                    std::future::ready(())
+                })
+                .detach();
+            }
             theme::load_fonts(cx).expect("load bundled Lumen typefaces");
             compose_input::bind_keys(cx);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
+                    #[cfg(target_os = "macos")]
+                    window_close::allow_native_quit();
                     cx.quit();
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            let dimensions = if cfg!(target_os = "macos") {
+                size(px(1280.), px(800.))
+            } else {
+                size(px(1440.), px(900.))
+            };
+            let bounds = Bounds::centered(None, dimensions, cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -2771,13 +2806,15 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
-                    let inbox = cx.new(|cx| Inbox::new(api, window, cx));
-                    #[cfg(windows)]
+                    let inbox = cx.new(|cx| Inbox::new(api, preference, window, cx));
+                    #[cfg(any(windows, target_os = "macos"))]
                     window_close::guard(window, cx, inbox.downgrade());
                     inbox
                 },
             )
-            .expect("open the Windows GPUI window");
+            .expect("open the GPUI window");
+            #[cfg(target_os = "macos")]
+            cx.activate(true);
         });
 }
 

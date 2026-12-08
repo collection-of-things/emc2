@@ -541,6 +541,10 @@ impl MailApi {
     pub fn from_launcher() -> Result<Self> {
         let port: u16 = env::var("EMC2_PROTOTYPE_PORT")?.parse()?;
         let token = env::var("MAIL_DESKTOP_TOKEN")?;
+        Self::connect(port, token)
+    }
+
+    pub fn connect(port: u16, token: String) -> Result<Self> {
         if port == 0 || token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err("Use the GPUI preview or benchmark launcher.".into());
         }

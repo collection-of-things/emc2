@@ -64,12 +64,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-end", SelectEnd, context),
         KeyBinding::new("ctrl-shift-home", SelectDocumentStart, context),
         KeyBinding::new("ctrl-shift-end", SelectDocumentEnd, context),
-        KeyBinding::new("ctrl-a", SelectAll, context),
+        KeyBinding::new("secondary-a", SelectAll, context),
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("delete", Delete, context),
-        KeyBinding::new("ctrl-c", Copy, context),
-        KeyBinding::new("ctrl-x", Cut, context),
-        KeyBinding::new("ctrl-v", Paste, context),
+        KeyBinding::new("secondary-c", Copy, context),
+        KeyBinding::new("secondary-x", Cut, context),
+        KeyBinding::new("secondary-v", Paste, context),
         KeyBinding::new("enter", Newline, Some("ComposeBody")),
     ]);
 }

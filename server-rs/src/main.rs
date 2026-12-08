@@ -56,8 +56,9 @@ async fn main() -> Result<()> {
     store.hold_outbox(true)?;
     let desktop_online = (std::env::var("MAIL_DESKTOP_SIDECAR").as_deref() == Ok("1"))
         .then(|| Arc::new(AtomicBool::new(false)));
-    let service = app::configure(settings, store, port, desktop_online.clone())
-        .serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    let drain_on_exit = std::env::var("MAIL_DESKTOP_DRAIN_ON_EXIT").as_deref() == Ok("1");
+    let (app, store, dispatch) = app::configure(settings, store, port, desktop_online.clone());
+    let service = app.serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
     if let Some(online) = desktop_online {
         let (parent_closed, closed) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
@@ -66,7 +67,12 @@ async fn main() -> Result<()> {
         });
         tokio::select! {
             result = service => result?,
-            _ = closed => std::process::exit(0),
+            _ = closed => {
+                if drain_on_exit {
+                    dispatch.shutdown_drain(store).await;
+                }
+                std::process::exit(0);
+            }
         }
     } else {
         service.await?;

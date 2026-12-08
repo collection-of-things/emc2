@@ -74,8 +74,6 @@ test("every platform tests and packages with its existing architecture and runne
   const platforms = [
     ["linux", "linux-x64", "ubuntu-latest", "--linux AppImage --x64", 30],
     ["windows", "windows-x64", "windows-2025", "--win nsis --x64", 45],
-    ["macos-arm64", "macos-arm64", "macos-15", "--mac dmg --arm64", 45],
-    ["macos-x64", "macos-x64", "macos-15-intel", "--mac dmg --x64", 45],
   ];
   for (const [key, platform, runner, args, timeout] of platforms) {
     const body = job(key);
@@ -87,7 +85,6 @@ test("every platform tests and packages with its existing architecture and runne
     assert.ok(body.includes(`timeout-minutes: ${timeout}\n`), key);
     assert.match(body, /CSC_IDENTITY_AUTO_DISCOVERY: "false"/);
     assert.match(body, key === "linux" ? /steps: &platform-steps/ : /steps: \*platform-steps/, key);
-    if (key.startsWith("macos")) assert.match(body, /shell: bash --noprofile --norc -eo pipefail \{0\}/);
     if (key !== "linux") assert.match(body, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
   }
   const steps = job("linux");
@@ -98,10 +95,34 @@ test("every platform tests and packages with its existing architecture and runne
   assert.match(steps, /- run: npm ci --no-audit --no-fund\n      - if: runner.os == 'Linux'\n        run: npm test\n      - run: npm run check:icons\n      - run: npm run build/);
   assert.match(steps, /name: Check desktop startup\n        if: runner.os != 'Linux'/);
   assert.match(steps, /--user-data-dir="\$\{\{ runner.temp \}\}\/emc2-check"/);
-  assert.match(steps, /name: Install Rosetta for x64 builds\n        if: env.NODE_ARCH == 'x64' && runner.os == 'macOS'/);
-  assert.match(steps, /architecture: \$\{\{ env\.NODE_ARCH \}\}/);
-  assert.match(steps, /process\.arch !== 'x64'/);
-  assert.match(job("macos-x64"), /NODE_ARCH: x64/);
+});
+
+test("macOS release jobs ship only the native GPUI DMGs", () => {
+  const arm = job("macos-arm64");
+  const intel = job("macos-x64");
+  for (const [body, arch, runner] of [[arm, "arm64", "macos-15"], [intel, "x64", "macos-15-intel"]]) {
+    assert.ok(body.includes(`name: Test and package (macos-${arch})\n`));
+    assert.ok(body.includes(`PLATFORM: macos-${arch}\n`));
+    assert.ok(body.includes(`runs-on: ${runner}\n`));
+    assert.ok(body.includes(`ARTIFACT: release/*-mac-${arch}-gpui.dmg\n`));
+    assert.match(body, /needs: checks\n/);
+    assert.match(body, /if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
+    assert.match(body, /timeout-minutes: 45\n/);
+    assert.match(body, /shell: bash --noprofile --norc -eo pipefail \{0\}/);
+    assert.doesNotMatch(body, /electron|npm ci|BUILDER_ARGS|NODE_ARCH/);
+  }
+  assert.match(arm, /steps: &macos-gpui-steps/);
+  assert.match(intel, /steps: \*macos-gpui-steps/);
+  assert.match(arm, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(arm, /hashFiles\('server-rs\/Cargo\.lock', 'desktop\/gpui-prototype\/Cargo\.lock'\)/);
+  const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
+  const packageCommand = 'bash scripts/package-gpui-macos.sh "$RUST_TARGET"';
+  assert.ok(arm.includes(install));
+  assert.ok(arm.indexOf(install) < arm.indexOf(packageCommand));
+  assert.ok(arm.includes(packageCommand));
+  assert.ok(arm.indexOf("node scripts/set-build-version.mjs") < arm.indexOf(packageCommand));
+  assert.ok(arm.indexOf(packageCommand) < arm.indexOf("name: Upload installer"));
+  assert.match(arm, /if-no-files-found: error/);
 });
 
 test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {
@@ -153,9 +174,8 @@ test("release checks retain pinned actions, Node and checksum-verified actionlin
 
 test("installer steps preserve unpublished builds and updater integrity before upload", () => {
   const steps = job("linux");
-  assert.equal((steps.match(/electron-builder \$\{\{ env.BUILDER_ARGS \}\} --publish never/g) ?? []).length, 2);
+  assert.equal((steps.match(/electron-builder \$\{\{ env.BUILDER_ARGS \}\} --publish never/g) ?? []).length, 1);
   assert.match(steps, /name: Create installer\n        if: runner.os != 'macOS'/);
-  assert.match(steps, /name: Create installer \(macOS, with hdiutil retry\)\n        if: runner.os == 'macOS'/);
   assert.match(steps, /name: Verify updater metadata and installer integrity\n        if: runner.os != 'macOS'/);
   assert.ok(steps.indexOf("scripts/check-release-assets.ts") < steps.indexOf("name: Upload installer"));
   assert.match(steps, /if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n          overwrite: true/);

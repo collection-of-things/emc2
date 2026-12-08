@@ -1,6 +1,12 @@
-# Windows GPUI inbox prototype
+# GPUI desktop app
 
-## Opt-in preview
+## macOS installer
+
+See the [macOS installation guide](../../docs/install.md#macos) to build the GPUI
+DMG for Apple silicon or Intel. The bundled app launches the Rust mail service
+without Electron or Node.
+
+## Windows opt-in preview
 
 Electron remains the default desktop app. From the repository root on Windows
 x64 with the pinned Node major version, `npm ci`, Rust, and MSVC build tools, run:

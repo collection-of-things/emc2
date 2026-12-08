@@ -12,8 +12,8 @@ const version = "1.2.3";
 // Explicit fixture names make the test independent of the implementation's list.
 const names = [
   "Emc2-1.2.3-win-x64.exe",
-  "Emc2-1.2.3-mac-arm64.dmg",
-  "Emc2-1.2.3-mac-x64.dmg",
+  "Emc2-1.2.3-mac-arm64-gpui.dmg",
+  "Emc2-1.2.3-mac-x64-gpui.dmg",
   "Emc2-1.2.3-linux-x86_64.AppImage",
   "latest.yml",
   "latest-linux.yml",

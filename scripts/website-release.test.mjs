@@ -62,6 +62,16 @@ test("parseRelease maps the four installers and validates assets", () => {
   }
 });
 
+test("parseRelease maps GPUI macOS DMGs to their architectures", () => {
+  const arm64 = "Emc2-0.2.17-mac-arm64-gpui.dmg";
+  const x64 = "Emc2-0.2.17-mac-x64-gpui.dmg";
+  const release = parseRelease({
+    tag_name: "v0.2.17", published_at: "x", assets: [asset(arm64), asset(x64)],
+  });
+  assert.equal(release?.assets["mac-arm64"]?.name, arm64);
+  assert.equal(release?.assets["mac-x64"]?.name, x64);
+});
+
 test("installerFor picks the right installer for each platform", () => {
   assert.deepEqual(installerFor("windows", {}), { installer: "windows", archKnown: true });
   assert.deepEqual(installerFor("linux", {}), { installer: "linux", archKnown: true });
