@@ -928,6 +928,7 @@ impl Inbox {
                 self.in_account_scope(mail)
                     && if self.view == MailView::Waiting {
                         waiting.iter().any(|reminder| reminder.is_for(mail))
+                            && self.controls.includes(MailView::Cached, mail, now)
                     } else {
                         self.controls.includes(self.view, mail, now)
                     }
