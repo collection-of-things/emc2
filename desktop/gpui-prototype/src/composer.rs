@@ -541,16 +541,19 @@ impl Inbox {
     }
 
     pub fn compose_inline(&self) -> bool {
-        self.composer.as_ref().is_some_and(|form| {
-            !form.minimized
-                && !form.drafts_open
-                && form.reply_to.as_ref().is_some_and(|(account, id)| {
-                    self.open
-                        .and_then(|row| self.rows.get(row))
-                        .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
-                        .is_some_and(|message| &message.account_id == account && &message.id == id)
-                })
-        })
+        self.mail_page()
+            && self.composer.as_ref().is_some_and(|form| {
+                !form.minimized
+                    && !form.drafts_open
+                    && form.reply_to.as_ref().is_some_and(|(account, id)| {
+                        self.open
+                            .and_then(|row| self.rows.get(row))
+                            .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
+                            .is_some_and(|message| {
+                                &message.account_id == account && &message.id == id
+                            })
+                    })
+            })
     }
 
     pub fn compose_expanded(&self) -> bool {

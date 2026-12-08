@@ -526,6 +526,20 @@ impl Inbox {
         cx.notify();
     }
 
+    /// Drops search and the Unread, Pinned and relevance filters so the view lists every email.
+    pub fn show_all_mail(&mut self, cx: &mut Context<Self>) {
+        self.controls.unread = false;
+        self.controls.pinned = false;
+        self.controls.relevance = 0;
+        if self.controls.query.is_empty() {
+            self.apply_controls(cx);
+        } else {
+            self.search_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.search(String::new(), cx);
+        }
+    }
+
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
         if self.controls.query == query {
             return;

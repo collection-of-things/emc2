@@ -47,7 +47,15 @@ pub fn schedule_timestamp(value: &str, now: u64) -> Option<u64> {
     .then_some(at)
 }
 
-fn month_day(date: Date) -> String {
+/// The instant `date` starts in local time.
+pub fn local_midnight(date: Date) -> OffsetDateTime {
+    let local = PrimitiveDateTime::new(date, Time::MIDNIGHT);
+    let offset = UtcOffset::local_offset_at(local.assume_utc()).unwrap_or(UtcOffset::UTC);
+    let candidate = local.assume_offset(offset);
+    local.assume_offset(UtcOffset::local_offset_at(candidate).unwrap_or(offset))
+}
+
+pub fn month_day(date: Date) -> String {
     let month = date.month().to_string();
     format!("{} {}", &month[..3], date.day())
 }
@@ -66,11 +74,19 @@ pub fn full_date(milliseconds: u64) -> String {
     timestamp_label(local_datetime(milliseconds))
 }
 
+/// The local time of day, as `9:05 AM`.
+pub fn clock(milliseconds: u64) -> String {
+    clock_label(local_datetime(milliseconds))
+}
+
 fn timestamp_label(date: OffsetDateTime) -> String {
+    format!("{}, {}", month_day(date.date()), clock_label(date))
+}
+
+fn clock_label(date: OffsetDateTime) -> String {
     let hour = date.hour();
     format!(
-        "{}, {}:{:02} {}",
-        month_day(date.date()),
+        "{}:{:02} {}",
         if hour % 12 == 0 { 12 } else { hour % 12 },
         date.minute(),
         if hour < 12 { "AM" } else { "PM" }

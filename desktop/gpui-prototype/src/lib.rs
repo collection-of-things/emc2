@@ -20,3 +20,4 @@ pub mod windows_app_id;
 pub mod windows_frame;
 #[cfg(any(windows, test))]
 pub mod windows_ime;
+pub mod workspace;
