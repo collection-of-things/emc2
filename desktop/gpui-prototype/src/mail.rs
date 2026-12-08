@@ -48,6 +48,8 @@ pub struct ReplyReminder {
 pub struct ReminderSource {
     pub account_id: String,
     pub id: String,
+    /// Links a reminder set in Compose, keyed by its outbox entry, to the synced Sent copy.
+    pub message_id: Option<String>,
 }
 
 impl ReplyReminder {
@@ -57,6 +59,16 @@ impl ReplyReminder {
 
     pub fn due(&self, now: u64) -> bool {
         self.waiting() && self.due_at <= now
+    }
+
+    /// Matches the sent email the reminder was set on, as the Electron `reminderFor` does.
+    pub fn is_for(&self, mail: &Summary) -> bool {
+        mail.account_id == self.source.account_id
+            && (mail.id == self.source.id
+                || mail
+                    .message_id
+                    .as_ref()
+                    .is_some_and(|id| self.source.message_id.as_ref() == Some(id)))
     }
 }
 
@@ -1092,5 +1104,26 @@ mod tests {
         for id in ["", ".", ".."] {
             assert!(body_route(id).is_err());
         }
+    }
+
+    #[test]
+    fn compose_reminders_match_the_synced_sent_copy_by_message_id() {
+        let reminder: super::ReplyReminder = serde_json::from_str(
+            r#"{"source":{"accountId":"a","id":"outbox-1","messageId":"<outbox-1@emc2.local>"},"dueAt":1}"#,
+        )
+        .unwrap();
+        let sent = |account: &str, id: &str, message_id: Option<&str>| -> Summary {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "accountId": account, "contentVersion": "v1", "sender": "Synthetic",
+                "subject": "Hello", "preview": "", "date": 1, "unread": false, "archived": false,
+                "inboxTab": "primary", "direction": "sent", "messageId": message_id,
+            }))
+            .unwrap()
+        };
+        assert!(reminder.is_for(&sent("a", "outbox-1", None)));
+        assert!(reminder.is_for(&sent("a", "imap-9", Some("<outbox-1@emc2.local>"))));
+        assert!(!reminder.is_for(&sent("b", "imap-9", Some("<outbox-1@emc2.local>"))));
+        assert!(!reminder.is_for(&sent("a", "imap-9", Some("<other@emc2.local>"))));
+        assert!(!reminder.is_for(&sent("a", "imap-9", None)));
     }
 }

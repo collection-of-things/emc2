@@ -917,18 +917,17 @@ impl Inbox {
         }
         let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
-        let waiting: HashSet<_> = snapshot
+        let waiting: Vec<_> = snapshot
             .reply_reminders
             .iter()
             .filter(|reminder| reminder.waiting())
-            .map(|reminder| (&reminder.source.account_id, &reminder.source.id))
             .collect();
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
                 let mail = &snapshot.messages[index];
                 self.in_account_scope(mail)
                     && if self.view == MailView::Waiting {
-                        waiting.contains(&(&mail.account_id, &mail.id))
+                        waiting.iter().any(|reminder| reminder.is_for(mail))
                     } else {
                         self.controls.includes(self.view, mail, now)
                     }
@@ -971,7 +970,7 @@ impl Inbox {
 
     /// Accounts as the sidebar lists them, one row per address.
     fn rail_accounts(&self) -> Vec<&Account> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         self.snapshot
             .iter()
             .flat_map(|state| &state.accounts)
