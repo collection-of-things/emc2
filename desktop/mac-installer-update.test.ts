@@ -29,6 +29,16 @@ test("published DMG and SHA256SUMS selection follows the running process archite
   assert.equal(await macInstallerCandidate(release(), { ...target, version: "0.2.9" }, async () => sums), null);
 });
 
+test("legacy updater does not offer GPUI macOS DMGs as binary updates", async () => {
+  const latest = release();
+  latest.assets = latest.assets.map(item => item.name.endsWith(".dmg")
+    ? asset(item.name.replace(".dmg", "-gpui.dmg"))
+    : item);
+  await assert.rejects(macInstallerCandidate(latest, target, async () => {
+    assert.fail("the updater must reject GPUI before reading checksums");
+  }));
+});
+
 test("candidate preflight rejects malformed, foreign, missing and ambiguous releases and checksums", async () => {
   for (const value of [null, { ...release(), draft: true }, { ...release(), prerelease: true },
     { ...release(), tag_name: "v00.2.8" }, { ...release(), tag_name: "v0.2.8-ci.1" },

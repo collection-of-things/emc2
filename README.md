@@ -59,8 +59,8 @@ for your system. The installed app includes its runtime.
 | System | Download | Open it |
 | --- | --- | --- |
 | Windows x64 | `.exe` setup installer | Run setup, then open Emc² from Start. |
-| macOS, Apple silicon | `mac-arm64.dmg` | Drag Emc² into Applications, then open it there. |
-| macOS, Intel | `mac-x64.dmg` | Drag Emc² into Applications, then open it there. |
+| macOS, Apple silicon | `mac-arm64-gpui.dmg` | Drag Emc² into Applications, then open it there. |
+| macOS, Intel | `mac-x64-gpui.dmg` | Drag Emc² into Applications, then open it there. |
 | Linux x64 | `.AppImage` | Allow it to run as a program, then open it. |
 
 Windows may show an unknown-publisher warning. macOS releases are ad-hoc

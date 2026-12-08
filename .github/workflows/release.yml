@@ -201,7 +201,7 @@ jobs:
     env:
       PLATFORM: macos-arm64
       RUST_TARGET: aarch64-apple-darwin
-      ARTIFACT: release/*-mac-arm64.dmg
+      ARTIFACT: release/*-mac-arm64-gpui.dmg
     steps: &macos-gpui-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -250,7 +250,7 @@ jobs:
     env:
       PLATFORM: macos-x64
       RUST_TARGET: x86_64-apple-darwin
-      ARTIFACT: release/*-mac-x64.dmg
+      ARTIFACT: release/*-mac-x64-gpui.dmg
     steps: *macos-gpui-steps
 
   publish:

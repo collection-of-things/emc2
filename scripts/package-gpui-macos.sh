@@ -48,7 +48,7 @@ else
 fi
 
 ln -s /Applications "$source/Applications"
-dmg="Emc2-$version-mac-$arch.dmg"
+dmg="Emc2-$version-mac-$arch-gpui.dmg"
 for attempt in 1 2 3; do
   if hdiutil create -ov -format UDZO -volname "Emc²" -srcfolder "$source" "$stage/$dmg"; then
     hdiutil verify "$stage/$dmg"

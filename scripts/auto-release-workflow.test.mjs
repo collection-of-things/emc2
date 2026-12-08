@@ -104,7 +104,7 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
     assert.ok(body.includes(`name: Test and package (macos-${arch})\n`));
     assert.ok(body.includes(`PLATFORM: macos-${arch}\n`));
     assert.ok(body.includes(`runs-on: ${runner}\n`));
-    assert.ok(body.includes(`ARTIFACT: release/*-mac-${arch}.dmg\n`));
+    assert.ok(body.includes(`ARTIFACT: release/*-mac-${arch}-gpui.dmg\n`));
     assert.match(body, /needs: checks\n/);
     assert.match(body, /if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
     assert.match(body, /timeout-minutes: 45\n/);

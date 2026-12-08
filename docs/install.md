@@ -13,8 +13,8 @@ contains the desktop downloads. Choose the installer for your system.
 | System | Download |
 | --- | --- |
 | Windows x64 | `.exe` setup installer |
-| macOS, Apple silicon | `mac-arm64.dmg` |
-| macOS, Intel | `mac-x64.dmg` |
+| macOS, Apple silicon | `mac-arm64-gpui.dmg` |
+| macOS, Intel | `mac-x64-gpui.dmg` |
 | Linux x64 | `.AppImage` |
 
 ### Windows
@@ -32,8 +32,9 @@ show an unknown-publisher or SmartScreen warning.
 
 ### macOS
 
-Published releases include `Emc2-<version>-mac-arm64.dmg` for Apple silicon and
-`Emc2-<version>-mac-x64.dmg` for Intel. For a first installation, drag Emc² into
+Published releases include `Emc2-<version>-mac-arm64-gpui.dmg` for Apple silicon
+and `Emc2-<version>-mac-x64-gpui.dmg` for Intel. To switch from Electron to GPUI
+or install for the first time, drag Emc² into
 Applications and open it there. The app requires macOS 15 or later and includes
 the Rust mail service; no separate runtime is needed.
 

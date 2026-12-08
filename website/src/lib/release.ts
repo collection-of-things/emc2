@@ -18,8 +18,8 @@ export type LatestRelease = {
 
 const patterns: Record<Installer, RegExp> = {
   windows: /-win-x64\.exe$/i,
-  "mac-arm64": /-mac-arm64\.dmg$/i,
-  "mac-x64": /-mac-x64\.dmg$/i,
+  "mac-arm64": /-mac-arm64(?:-gpui)?\.dmg$/i,
+  "mac-x64": /-mac-x64(?:-gpui)?\.dmg$/i,
   linux: /-linux-x86_64\.appimage$/i,
 };
 
