@@ -14,7 +14,72 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
-## 0.4.0 - 2026-12-07
+## 0.4.0 - 2026-12-08
+
+### Highlights
+
+- **Rust mail service.** The standard Electron desktop installers now run the mail service rewritten in Rust with [Laravel for Rust](https://laravel.com/rust/docs) by default. To switch back to the bundled Node service with the same profile, set `EMC2_MAIL_SERVICE=node` before launching Electron. The browser-hosted app still uses Node. Microsoft Graph accounts, IMAP folder browsing and phone-access management are not available in the Rust service.
+- **Native GPUI desktop rewrite (Windows preview).** Try the native inbox, reader and composer from source on Windows x64 using the [GPUI preview instructions](https://github.com/collection-of-things/emc2/tree/v0.4.0/desktop/gpui-prototype#opt-in-preview). The preview is opt-in, starts with synthetic mail by default, and still runs the Node mail service. Electron remains the default desktop app.
+
+### Before updating
+
+- To back up local workspace records and draft attachments, open **Settings → About and storage → Encrypted workspace backup**, enter and confirm a passphrase of at least 12 characters, and choose **Export encrypted backup**. Keep the file and passphrase separately. The export is not a full profile or mailbox backup. See the [backup guide](https://github.com/collection-of-things/emc2/blob/v0.3.0/docs/storage-and-backups.md#encrypted-workspace-backups).
+
+### Added
+
+- The Rust mail service reads desktop bootstrap status from an existing encrypted profile and returns a draft count and change token from the same database snapshot. The GPUI preview still uses Node. ([#360](https://github.com/collection-of-things/emc2/pull/360))
+- The Rust mail service serves desktop mailbox metadata through `/api/state` without changing the encrypted profile. ([#362](https://github.com/collection-of-things/emc2/pull/362))
+- The Rust mail service opens locally stored messages and returns the desktop CSRF token. ([#364](https://github.com/collection-of-things/emc2/pull/364))
+- The Rust mail service saves Inbox autopilot settings in the existing encrypted profile. ([#365](https://github.com/collection-of-things/emc2/pull/365))
+- The Rust mail service lists and reopens encrypted local drafts without altering them. ([#366](https://github.com/collection-of-things/emc2/pull/366))
+- The Rust mail service saves and deletes local drafts, undoes local mail actions, and holds durable outbox entries for review. ([#368](https://github.com/collection-of-things/emc2/pull/368))
+- The Rust mail service syncs IMAP Inbox mail, applies remote mail actions, and sends queued mail over TLS SMTP. ([#369](https://github.com/collection-of-things/emc2/pull/369))
+- The Rust mail service supports Google sign-in, syncs Gmail Inbox mail, updates it remotely, and submits queued messages through the Gmail API. ([#370](https://github.com/collection-of-things/emc2/pull/370))
+- The Rust mail service supports local search and saved views, Gmail and IMAP archive search, on-demand Gmail conversation expansion and bounded Sent imports, account renaming and removal, IMAP account setup, contacts, sender logos, work sessions, and encrypted-store compaction. It downloads cached attachments, stores draft uploads, recovers message formatting and missing attachments, proxies referenced images, and supports forwarding, batch actions and reviewed unsubscribe. It serves Electron without phone-access management, supports local assistant grants, provider settings without exposing keys, Teach previews and saves, and reviewed reply drafts without automatic sending; new unread mail is eligible even when Teach classified it, unless already Handled. It supports commitment and project edits, project decisions, cross-backend version 1 encrypted backups, and restores pin, snooze and handled flags when mail is first cached. Calendar features include working hours, saved offers, availability and reviewed bookings, local calendar events, Google Calendar sync, and reviewed invitations, cancellations and RSVPs with reconciliation instead of automatic retries. ([#371](https://github.com/collection-of-things/emc2/pull/371))
+- The Rust mail service publishes new-mail and Google sign-in events to Electron, refreshes the Drafts badge after draft and Outbox changes, and supports local MCP discovery and scoped tools. MCP is off by default; replies remain drafts until explicitly sent. ([#372](https://github.com/collection-of-things/emc2/pull/372))
+- Needs attention opens first with unread, important and pinned Primary mail. Use Mark handled to clear a resolved email and Return to inbox to restore it.
+- Move an email to another Inbox tab from its action menu. You can also route future mail from that sender in the same account.
+- Create Auto Labels from mail filters or plain-language AI rules. Preview matches before saving, filter mail by the label and optionally send matches to an Inbox tab.
+- The mail reader blocks likely tracking pixels while displaying ordinary images. You can show blocked images for the current message when images are enabled and Privacy is off.
+- Set new-mail notifications per account to All mail, Needs attention or Off, with time-zone-aware quiet hours and exceptions for specific senders and conversations. Pick conversations from cached search results; Escape dismisses the picker before closing Settings.
+- Search finds mail by attachment with `has:attachment` and `filename:`, using attachment names already on the device without downloading files. Search older mail sends both to Gmail, applies them after import for IMAP, and its result line now names the dates the examined matches span.
+- Encrypted workspace backups include Auto Labels and one-message tab corrections. The import preview shows what can be restored and what will be skipped without changing existing inbox choices.
+- IMAP accounts can browse their provider folders, including nested folders, pin favorites under the account in the sidebar and move an email to another folder of the same account. Folder roles come only from the server's declared special-use flags, browsing is bounded to the newest 50 emails and says when results are empty or incomplete, a move back to Inbox keeps the email's pin, snooze and Handled state, and a move that the server does not confirm leaves the cached email unchanged and says so.
+- Desktop Settings can pair a phone with the current inbox and saved drafts over private Tailscale HTTPS. Access is off by default; paired passkeys remain trusted after restart, and Settings can revoke them.
+- Native Outlook and Microsoft 365 account support through Microsoft delegated OAuth (PKCE S256) and Microsoft Graph mail operations (inbox sync with pagination and partial-failure preservation, read/unread state, batch read-state updates, archive/inbox/trash moves, sent mail, search, attachment download, and send with existing outbox duplicate protection). Tokens are stored in the existing encrypted account store, and cancellation, reconnect, revocation, and tenant/consent restrictions surface clear, credential-safe errors.
+- Set a no-reply reminder in Compose or Sent. Waiting shows when to follow up and which synced reply cleared a reminder, without sending anything automatically. Set a default time and optionally skip weekends. [#325](https://github.com/collection-of-things/emc2/issues/325)
+- Import older Sent and Archive mail from Settings → Accounts, or open History import from Sent and All cached. See progress, stop, and resume per account without changing mail at your provider. Running imports pick up after the app restarts. ([#337](https://github.com/collection-of-things/emc2/issues/337))
+- Inbox settings let you choose Inbox, Today or a saved view at startup, pin and reorder saved views in the sidebar, and keep selected accounts out of the unified inbox without hiding them individually.
+- See why an email landed in its Inbox tab, including when expanded in a conversation, correct just that email, or explicitly teach a rule for future mail. Auto Labels support pause, account-specific priority, exceptions, and previewed changes to cached mail with local undo.
+
+### Changed
+
+- Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile. Electron waits for Rust to bind before authenticating, keeps connectivity updates flowing while the OpenCode replacement prompt is open, and holds pending mail for review at quit. Electron can still quit if the service stops. On 0.3.0 the pre-switch backup reminder appears only with Node. ([#373](https://github.com/collection-of-things/emc2/pull/373))
+- Release and nightly installers build the Rust mail service with the same pinned Rust version on Linux, macOS, and Windows. ([#374](https://github.com/collection-of-things/emc2/pull/374))
+- The desktop inbox chrome is calmer and more Zen-like: the sidebar and slim 38px toolbar sit on one continuous outer mat around a crisper embedded viewport, search is a quieter centered pill, sidebar selection uses a restrained accent tint, Inbox category icons are monochrome with accent reserved for the active tab, mail-row checkboxes stay hidden until hover, focus or bulk selection, hover and selection paint as inset rounded row pills without changing virtual row heights, and previews strip raw HTML-comment and markdown noise. The bottom account summary no longer repeats the separate All accounts filter. ([#307](https://github.com/collection-of-things/emc2/pull/307))
+- Nightlies now publish versioned prereleases from `main`. Desktop users can opt in under **Settings → About and storage**; stable installations never receive nightly offers unless opted in. ([#332](https://github.com/collection-of-things/emc2/pull/332))
+- The opt-in GPUI preview adopts quieter, borderless reader tools, compact Reply and Forward buttons, neutral selections and two-line mail cards, keeping the message—not button outlines—at the center of the interface.
+- The GPUI preview makes the inbox easier to scan with a unified selection toolbar, distinct unread and selected rows, and a measured reading pane with compact inline reply actions.
+- Matched the GPUI reader actions to the toolbar with quiet icons, neutral hover states, focus rings, and tooltips.
+- Katagami Sans gives the interface the same typography on Windows, macOS and Linux. ([#340](https://github.com/collection-of-things/emc2/pull/340))
+- The opt-in GPUI preview adopts Lumen light and dark appearances, bundled Host Grotesk and Geist Mono, a warmer inset shell, spacious avatar-free mail rows and soft controls. Only the inset mail pane has tighter 12px corners and an evenly inset category rail with concentric corners; buttons, search and dialogs keep their original Lumen geometry. The expanded From menu aligns with compose fields and leaves room for keyboard focus; inline Reply reveals its bottom edge after loading. The message editor matches the reader's body typography and uses a neutral blinking caret with a quiet focus border instead of a bright outer halo, respecting Windows' no-blink preference; other controls retain their typography, caret and focus indicators. A sun/moon header control switches appearance for the current session; Electron remains the default app. ([#341](https://github.com/collection-of-things/emc2/pull/341))
+- The opt-in GPUI preview centres header search on the window, uses brand Mass ink for the light lockup and headings, shows the reader date as quiet body text, and removes the line under mail-list date headings, and simplifies the sidebar with brand labels, account dots, hidden zero counts and a one-line sync status. The header is 8px shorter, giving the mail list and reader more height, with its row centred between the window top and the mail pane, and on Windows the frame around the mail pane is translucent over an acrylic blur unless Transparency effects is off. The composer and other controls are unchanged. ([#342](https://github.com/collection-of-things/emc2/pull/342))
+- Adding an email account starts with its address. Known domains open the matching sign-in or app-password setup; other addresses carry over to the provider chooser and manual IMAP/SMTP setup. Paired phones use the chooser for Outlook addresses; it shows desktop-only guidance instead of offering Microsoft OAuth. Privacy mode validates the address without revealing it. [#336](https://github.com/collection-of-things/emc2/issues/336)
+- Search older mail from cached search results, even when nothing matches locally. Pick one account and see the provider scope and match limit without opening search help. ([#337](https://github.com/collection-of-things/emc2/issues/337))
+
+### Fixed
+
+- History import reports messages skipped for size separately from cached mail and shows when an import completes with omissions.
+- Imported IMAP Archive mail can be moved to Trash when its saved mailbox identity is still valid.
+- Inbox placement names the Teach rule when it lets a known correspondent’s email sort by type instead of staying in Primary.
+- When the desktop app catches up on mail, it shows newly fetched rows together once each account finishes fetching, without waiting for AI sorting. Existing cached mail stays visible and the first import into an empty cache still shows progress. ([#361](https://github.com/collection-of-things/emc2/pull/361))
+
+### Documentation
+
+- [ADR 0160](https://github.com/collection-of-things/emc2/blob/v0.4.0/docs/adr/0160-offline-scheduled-delivery.md) proposes how Send Later could work with the Emc² host offline and compares provider scheduling with a hosted sender. Send Later still requires the host to be running and online. ([#331](https://github.com/collection-of-things/emc2/issues/331))
+- Propose which inbox settings and local triage state could sync across devices, including offline edits and revocation ([ADR 0209](https://github.com/collection-of-things/emc2/blob/v0.4.0/docs/adr/0209-cross-device-inbox-settings.md), [#330](https://github.com/collection-of-things/emc2/issues/330)). Sync is not implemented.
+
+## 0.3.1 - 2026-12-07
 
 ### Added
 
@@ -29,16 +94,6 @@ unversioned history without treating it as a release record.
 - The opt-in Windows GPUI preview now runs mail sync in the notification area. Close the window to free frontend memory; reopen it from the tray, or choose Quit to finish active mail work and shut down.
 - Closing the Windows GPUI preview or quitting from the tray now asks before discarding unsaved draft edits.
 - Fixed a Windows GPUI debug-build crash when rendering the inbox toolbar after opening from the tray.
-- The Rust mail service reads desktop bootstrap status from an existing encrypted profile and returns a draft count and change token from the same database snapshot. The GPUI preview still uses Node. ([#360](https://github.com/collection-of-things/emc2/pull/360))
-- The Rust mail service serves desktop mailbox metadata through `/api/state` without changing the encrypted profile. ([#362](https://github.com/collection-of-things/emc2/pull/362))
-- The Rust mail service opens locally stored messages and returns the desktop CSRF token. ([#364](https://github.com/collection-of-things/emc2/pull/364))
-- The Rust mail service saves Inbox autopilot settings in the existing encrypted profile. ([#365](https://github.com/collection-of-things/emc2/pull/365))
-- The Rust mail service lists and reopens encrypted local drafts without altering them. ([#366](https://github.com/collection-of-things/emc2/pull/366))
-- The Rust mail service saves and deletes local drafts, undoes local mail actions, and holds durable outbox entries for review. ([#368](https://github.com/collection-of-things/emc2/pull/368))
-- The Rust mail service syncs IMAP Inbox mail, applies remote mail actions, and sends queued mail over TLS SMTP. ([#369](https://github.com/collection-of-things/emc2/pull/369))
-- The Rust mail service supports Google sign-in, syncs Gmail Inbox mail, updates it remotely, and submits queued messages through the Gmail API. ([#370](https://github.com/collection-of-things/emc2/pull/370))
-- The Rust mail service supports local search and saved views, Gmail and IMAP archive search, on-demand Gmail conversation expansion and bounded Sent imports, account renaming and removal, IMAP account setup, contacts, sender logos, work sessions, and encrypted-store compaction. It downloads cached attachments, stores draft uploads, recovers message formatting and missing attachments, proxies referenced images, and supports forwarding, batch actions and reviewed unsubscribe. It serves Electron without phone-access management, supports local assistant grants, provider settings without exposing keys, Teach previews and saves, and reviewed reply drafts without automatic sending; new unread mail is eligible even when Teach classified it, unless already Handled. It supports commitment and project edits, project decisions, cross-backend version 1 encrypted backups, and restores pin, snooze and handled flags when mail is first cached. Calendar features include working hours, saved offers, availability and reviewed bookings, local calendar events, Google Calendar sync, and reviewed invitations, cancellations and RSVPs with reconciliation instead of automatic retries. ([#371](https://github.com/collection-of-things/emc2/pull/371))
-- The Rust mail service publishes new-mail and Google sign-in events to Electron, refreshes the Drafts badge after draft and Outbox changes, and supports local MCP discovery and scoped tools. MCP is off by default; replies remain drafts until explicitly sent. ([#372](https://github.com/collection-of-things/emc2/pull/372))
 
 ### Changed
 
@@ -49,8 +104,6 @@ unversioned history without treating it as a release record.
 - Matched the GPUI reader actions to the toolbar with high-contrast outlines, rounded hover states, focus rings, and tooltips.
 
 - The GPUI preview opens Commands with Ctrl+K, replies inline with an expand-to-window option, and offers local Send later scheduling and an undo-delay dropdown. Compose adds attachment limits and summary, grouped formatting icons, and window controls.
-- Electron starts the Rust mail service by default. Set `EMC2_MAIL_SERVICE=node` before launch to use the bundled Node service with the same profile. Electron waits for Rust to bind before authenticating, keeps connectivity updates flowing while the OpenCode replacement prompt is open, and holds pending mail for review at quit. Electron can still quit if the service stops. On 0.3.0 the pre-switch backup reminder appears only with Node. ([#373](https://github.com/collection-of-things/emc2/pull/373))
-- Release and nightly installers build the Rust mail service with the same pinned Rust version on Linux, macOS, and Windows. ([#374](https://github.com/collection-of-things/emc2/pull/374))
 - Contributors add separate changelog notes per pull request, so merging one stack no longer conflicts with another stack's release notes. The release owner collects those notes into the versioned changelog.
 
 ### Fixed
