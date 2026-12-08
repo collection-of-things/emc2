@@ -18,7 +18,7 @@ test("only the budgeted CI and unified release workflows remain", () => {
   assert.deepEqual(ci.match(/runs-on: \S+/g), ["runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: windows-latest"]);
   const windows = ci.split("\n  windows:\n")[1];
   assert.match(windows, /needs: budget\n    if: needs\.budget\.outputs\.ok == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15\n/);
-  assert.match(windows, /run: npx tsx --test --test-concurrency=1 --test-timeout=120000 desktop\/mac-source-update\.test\.ts scripts\/auto-release-workflow\.test\.mjs scripts\/web-deploy\.test\.mjs scripts\/web-startup\.test\.mjs server\/browser-access\.test\.ts\n/);
+  assert.match(windows, /run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy\/electron\/desktop\/mac-source-update\.test\.ts scripts\/auto-release-workflow\.test\.mjs scripts\/web-deploy\.test\.mjs scripts\/web-startup\.test\.mjs legacy\/electron\/server\/browser-access\.test\.ts\n/);
   assert.match(ci, /types: \[opened, synchronize, reopened, ready_for_review\]/);
   assert.match(ci, /paths-ignore:\n      - '\*\*\/\*\.md'\n      - 'docs\/\*\*'/);
   assert.match(ci, /if: github\.event_name == 'workflow_dispatch' \|\| !github\.event\.pull_request\.draft/);

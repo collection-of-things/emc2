@@ -145,7 +145,7 @@ test("the tray worker rotates window auth and holds pending Outbox mail on drain
     assert.equal((await request("state", windowToken)).status, 403);
     assert.equal((await request("state", reopened)).status, 200);
     assert.deepEqual(await first.stop(), [0, null]);
-    const store = new URL("../server/store.ts", import.meta.url).href;
+    const store = new URL("../legacy/electron/server/store.ts", import.meta.url).href;
     const { stdout } = await promisify(execFile)(process.execPath,
       ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e",
         `const { get, closeStore } = await import(${JSON.stringify(store)});

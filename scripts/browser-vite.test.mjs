@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createServer } from "vite";
-import config from "../vite.config.ts";
+import config from "../legacy/electron/vite.config.ts";
 
 test("browser development server denies private files including /@fs access", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "emc2-vite-private-"));

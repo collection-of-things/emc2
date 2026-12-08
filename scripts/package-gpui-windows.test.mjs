@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { validateCandidate, verifyInstaller } from "../desktop/updates.ts";
+import { validateCandidate, verifyInstaller } from "../legacy/electron/desktop/updates.ts";
 import { findMakensis, gpuiInstallerName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {

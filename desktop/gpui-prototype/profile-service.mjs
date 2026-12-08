@@ -16,11 +16,11 @@ async function serve() {
   process.env.MAIL_STATIC_DIR = path.join(profile, "no-preview-web-assets");
   process.env.EMC2_PREVIEW_READ_ONLY_CONFIG = "1";
   process.env.APP_URL = "http://127.0.0.1:32145";
-  const { closeStore } = await import("../../server/store.ts");
+  const { closeStore } = await import("../../legacy/electron/server/store.ts");
   delete process.env.MAIL_DATA_KEY;
   let server;
   try {
-    const backend = await import("../../server/index.ts");
+    const backend = await import("../../legacy/electron/server/index.ts");
     server = await backend.startServer(32145);
     control.ready(server);
     await waitForTrayStop(control.stop, backend);

@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import type { Mail } from "../shared/types.js";
+import type { Mail } from "../legacy/electron/shared/types.js";
 
 // Run only through the bounded verification runner. Every profile is synthetic,
 // owned by this process and removed after its children exit. Never accepts a path.
@@ -36,7 +36,7 @@ if (!phase) {
 } else {
   assert.ok(phase === "seed" || phase === "measure");
   const start = performance.now();
-  const store = await import("../server/store.js");
+  const store = await import("../legacy/electron/server/store.js");
   if (phase === "seed") {
     for (let a = 0; a < 4; a++) store.put("account", `a${a}`, { id: `a${a}`, email: `reader${a}@example.test`, provider: "imap", credentials: {} });
     for (let offset = 0; offset < count; offset += 128) store.transaction(() => {
@@ -89,8 +89,8 @@ if (!phase) {
     const deltaMs = performance.now() - deltaStart;
     assert.equal(cold.messages.length, count); assert.deepEqual(cold.messages, warm.messages);
     crypto.createDecipheriv = decipher; crypto.createHash = hash; JSON.parse = parse; syncBuiltinESMExports();
-    const { startServer } = await import("../server/index.js");
-    const { quietImapWatch, quietGmailRevision } = await import("../server/imap-watch-fixture.js");
+    const { startServer } = await import("../legacy/electron/server/index.js");
+    const { quietImapWatch, quietGmailRevision } = await import("../legacy/electron/server/imap-watch-fixture.js");
     const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
     const address = server.address(); assert.ok(address && typeof address === "object");
     let apiMs = 0, apiBytes = 0;

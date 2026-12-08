@@ -9,10 +9,10 @@
     "dev": "node scripts/dev-desktop.mjs",
     "icons": "node scripts/brand-icons.mjs",
     "check:icons": "node scripts/brand-icons.mjs --check",
-    "build": "tsc --noEmit && vite build && node scripts/build-browser.mjs && node scripts/build-desktop.mjs",
+    "build": "tsc --noEmit && vite build --config legacy/electron/vite.config.ts && node scripts/build-browser.mjs && node scripts/build-desktop.mjs",
     "start": "node scripts/launch-desktop.mjs",
-    "test": "tsx --test --test-concurrency=1 --test-timeout=120000 server/*.test.ts desktop/*.test.ts src/*.test.tsx scripts/*.test.mjs",
-    "dev:web": "concurrently -k \"node --watch-path=server --watch-path=shared --import tsx server/index.ts\" \"vite --host 127.0.0.1\"",
+    "test": "tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/server/*.test.ts legacy/electron/desktop/*.test.ts legacy/electron/src/*.test.tsx scripts/*.test.mjs",
+    "dev:web": "concurrently -k \"node --watch-path=legacy/electron/server --watch-path=legacy/electron/shared --watch-path=shared --import tsx legacy/electron/server/index.ts\" \"vite --config legacy/electron/vite.config.ts --host 127.0.0.1\"",
     "start:web": "node --import tsx scripts/start-browser.mjs",
     "phone:link": "node scripts/phone-setup.mjs",
     "package": "npm run check:icons && npm run build && electron-builder --win nsis --x64 --publish never",
@@ -23,7 +23,7 @@
     "check:desktop": "node scripts/launch-desktop.mjs --check-startup",
     "release": "node scripts/release.mjs",
     "cli": "node scripts/emc2.mjs",
-    "build:web": "tsc --noEmit && vite build && node scripts/build-browser.mjs"
+    "build:web": "tsc --noEmit && vite build --config legacy/electron/vite.config.ts && node scripts/build-browser.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.10.0",

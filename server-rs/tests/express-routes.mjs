@@ -55,7 +55,7 @@ function enumerate(stack, prefix) {
 }
 
 try {
-  await import("../../server/index.ts");
+  await import("../../legacy/electron/server/index.ts");
   assert.equal(apps.length, 1);
   enumerate(apps[0].router.stack, "/");
   assert.ok(routes.has("GET /api/bootstrap"));
@@ -66,7 +66,7 @@ try {
 } finally {
   express.application.init = init;
   express.Router.prototype.use = use;
-  const { closeStore } = await import("../../server/store.ts");
+  const { closeStore } = await import("../../legacy/electron/server/store.ts");
   closeStore();
   rmSync(profile, { recursive: true, force: true });
 }

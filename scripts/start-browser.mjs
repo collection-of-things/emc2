@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import path from "node:path";
-import { browserConfiguration, browserProfileDirectory } from "../server/browser-access.ts";
+import { browserConfiguration, browserProfileDirectory } from "../legacy/electron/server/browser-access.ts";
 
 try {
   let managed;
@@ -40,19 +40,19 @@ try {
   if (!process.env.MAIL_DATA_KEY) {
     const env = Object.fromEntries(["PATH", "HOME", "USERPROFILE", "SystemRoot", "SYSTEMROOT", "LOCALAPPDATA", "TEMP", "TMP", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY"].flatMap((name) => process.env[name] ? [[name, process.env[name]]] : []));
     try {
-      const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../server/browser-keyring.ts", import.meta.url)), directory], { env, timeout: 15_000, maxBuffer: 2048, windowsHide: true });
+      const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", fileURLToPath(new URL("../legacy/electron/server/browser-keyring.ts", import.meta.url)), directory], { env, timeout: 15_000, maxBuffer: 2048, windowsHide: true });
       process.env.MAIL_DATA_KEY = stdout;
     } catch { throw new Error("Protected browser-key setup failed. Unlock a persistent OS credential store or supply your original external key. Existing keys were not replaced."); }
   }
   browserConfiguration(process.env);
   process.env.MAIL_CONFIG_PATH ||= path.join(directory, "settings.env");
   if (managed) {
-    const ready = import("../server/index.ts").then(async runtime => ({ ...runtime, server: await runtime.startServer(Number(process.env.MAIL_WEB_PORT || 3001)) }));
+    const ready = import("../legacy/electron/server/index.ts").then(async runtime => ({ ...runtime, server: await runtime.startServer(Number(process.env.MAIL_WEB_PORT || 3001)) }));
     const stop = browserShutdown({ ready, exit: code => process.exit(code), warn: message => console.error(message) });
     process.on("SIGUSR2", stop);
     await ready;
     console.log(`Managed browser ready, revision ${process.env.MAIL_WEB_REVISION}`);
-  } else await import("../server/index.ts");
+  } else await import("../legacy/electron/server/index.ts");
 } catch (error) {
   // Never expose child stdout, key values, native-store errors or process environment.
   console.error(error instanceof Error ? error.message : "Browser startup failed.");
