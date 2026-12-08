@@ -2030,7 +2030,7 @@ No workflow creates a version commit; only the push lane creates a release tag.
   [asset preparation gate](../scripts/prepare-release-assets.mjs) requires the
   four expected nonempty regular installer files and the Windows updater manifest,
   rejects symlinks and unexpected files, and generates deterministic SHA-256
-  checksums. Per-platform Windows/Linux version, filename, size and SHA512
+  checksums. Per-platform Windows version, filename, size and SHA512
   validation remains before upload. Publication verifies that an existing tag,
   lightweight or annotated, resolves to the build commit.
 

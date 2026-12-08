@@ -72,7 +72,9 @@ findings. It supplements the scope above and does not widen it.
    drafts ([ADR 0053](docs/adr/0053-agent-replies-open-as-drafts.md)).
 4. **Desktop window → mail service.** Each GPUI window gets a fresh desktop
    token and never the database key. The launcher alone unlocks the key from
-   DPAPI, the macOS Keychain or Secret Service. In Electron, the renderer is
+   DPAPI, the macOS Keychain or Secret Service, or, for a fresh Linux profile
+   without a usable keyring, the `0600` `mail/key.local` file
+   ([ADR 0027](docs/adr/0027-linux-local-key-fallback.md)). In Electron, the renderer is
    sandboxed and context-isolated with no Node integration, the preload bridge
    exposes enum-validated IPC, navigation stays on the app origin and
    permission requests are denied.

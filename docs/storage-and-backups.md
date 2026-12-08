@@ -18,7 +18,8 @@ place. Electron used `~/Library/Application Support/Emc²` on macOS and
 
 On Windows, GPUI protects the database key with DPAPI through the profile's
 `Local State`, as Electron did. On macOS it uses the Keychain, and on Linux the
-Secret Service keyring. The desktop window never receives the key.
+Secret Service keyring, with the weaker `mail/key.local` fallback described
+below for fresh profiles. The desktop window never receives the key.
 
 The rest of this section describes Electron profiles. Renamed from Aggregate
 Mail in `0.1.4`.
@@ -30,8 +31,8 @@ safeStorage protects the database key using Windows DPAPI, the macOS Keychain or
 an available Linux system keyring. The renderer is sandboxed and has no Node
 access.
 
-On Linux, when system encryption is unavailable, a fresh profile may store its
-database key in a private local key file (Electron: `mail/key.local`, mode `0600`) and display a persistent
+On Linux, in GPUI and Electron, when system encryption is unavailable, a fresh profile may store its
+database key in `mail/key.local` with mode `0600` and display a persistent
 weaker-protection warning. The database stays encrypted, but anyone who can read
 that key can decrypt it. An existing local-key profile keeps using that fallback;
 an existing `key.protected` is never replaced or bypassed. See

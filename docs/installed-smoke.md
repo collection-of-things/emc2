@@ -52,8 +52,10 @@ On Linux, require `startup: passed (Linux GPUI and bundled Rust mail service)`
 and confirm both processes exited. Open the AppImage normally for the UI check
 below; the headless receipt alone does not prove rendering.
 On macOS, require the `PASS: bundled Rust mail service opened an isolated
-encrypted profile` line. Windows releases have no headless startup check; open
-the installed app on a disposable profile for the UI sequence. On either platform, inspect only sanitized logs and
+encrypted profile` line. Windows releases have no headless startup check.
+Before the UI sequence, quit Emc² and start the installed `Emc2.exe` with
+`--profile` and the absolute path of a new, empty directory; a plain launch
+opens the saved profile in `%APPDATA%\Emc²`. On either platform, inspect only sanitized logs and
 require the port and owned processes to close.
 
 ## UI sequence on that artifact

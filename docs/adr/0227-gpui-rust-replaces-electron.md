@@ -16,7 +16,9 @@ desktop features and fixes there.
 Keep the Electron app (`desktop/*.ts`) and the Node service (`server/`) in the
 repository for the browser target, the Windows GPUI source preview and the
 upgrade from Electron 0.4.0. Do not release Electron installers. On Windows,
-the GPUI installer replaces Electron and keeps its profile and key. On macOS
+the GPUI installer replaces a per-user Electron installation and keeps its
+profile and key; an all-users Electron installation stays installed and setup
+tells the user an administrator can remove it. On macOS
 and Linux, GPUI uses its own profile and leaves the Electron profile in place.
 
 Earlier ADRs that describe Electron behavior stay as history and still apply to

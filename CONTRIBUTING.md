@@ -125,8 +125,8 @@ per-launch token. Never commit secrets. Other environment variables
 | --- | --- |
 | Application | `npm test` and `npm run build` (build = strict `tsc`; there is no lint script) |
 | MCP | Also `node scripts/check-mcp.mjs` (isolated handshake and access check; not live delivery) |
-| GPUI app (`desktop/gpui-prototype/`) | `cargo test --locked --manifest-path desktop/gpui-prototype/Cargo.toml`, then startup on the affected OS per [docs/installed-smoke.md](docs/installed-smoke.md) |
-| Rust mail service (`server-rs/`) | `cargo test --locked --manifest-path server-rs/Cargo.toml` |
+| GPUI app (`desktop/gpui-prototype/`) | `cargo test --locked -j 1 --manifest-path desktop/gpui-prototype/Cargo.toml`, then startup on the affected OS per [docs/installed-smoke.md](docs/installed-smoke.md) |
+| Rust mail service (`server-rs/`) | `cargo test --locked -j 1 --manifest-path server-rs/Cargo.toml` |
 | Electron, preload, storage, packaging | Also `npm run check:desktop` with an isolated profile per [docs/KB.md](docs/KB.md); require startup result and exit |
 | Native Windows, macOS or Linux | Startup on the affected OS and architecture (macOS needs desktop and Keychain access) |
 | Android (`android/`) | Bounded unit tests, lint, APK build and synthetic Device Hub smoke per [docs/android.md](docs/android.md); desktop checks still apply to shared/root application changes |
