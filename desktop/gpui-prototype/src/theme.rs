@@ -41,30 +41,30 @@ pub struct Palette {
 }
 
 pub const LIGHT: Palette = Palette {
-    frame: 0xfff3f2,
-    pane: 0xfffefd,
-    viewport_edge: 0xe9e0dd,
+    frame: 0xf1f2f4,
+    pane: 0xffffff,
+    viewport_edge: 0xd8dbe1,
     raised: 0xffffff,
-    soft: 0xf7f3f1,
-    ink: 0x150510,
-    body_ink: 0x493a40,
-    nav_ink: 0x493a40,
-    read_ink: 0x493a40,
+    soft: 0xf3f4f6,
+    ink: 0x202124,
+    body_ink: 0x3c4043,
+    nav_ink: 0x30343b,
+    read_ink: 0x454b54,
     // Slightly deeper than the mockup to keep small metadata AA on active fills.
-    muted: 0x716067,
-    rule: 0xe9e0dd,
-    selected: 0xf7e9e7,
-    nav_selected: 0xf2dedf,
-    accent: 0xa50685,
-    accent_wash: 0xf7e9e7,
-    text_selection: 0xf2dedf,
-    primary: 0xa50685,
-    primary_hover: 0x85056c,
-    primary_ink: 0xfff3f2,
-    control_border: 0x948088,
-    quiet_border: 0xe9e0dd,
-    control_disabled: 0x7a696f,
-    control_hover: 0xf0eae7,
+    muted: 0x606771,
+    rule: 0xe8eaed,
+    selected: 0xe8eef9,
+    nav_selected: 0xdce6f7,
+    accent: 0x2459ba,
+    accent_wash: 0xe8eef9,
+    text_selection: 0xdce6f7,
+    primary: 0x2459ba,
+    primary_hover: 0x19499e,
+    primary_ink: 0xffffff,
+    control_border: 0x808791,
+    quiet_border: 0xe8eaed,
+    control_disabled: 0x6b727c,
+    control_hover: 0xedeff2,
     category_ink: [0xa50685, 0x63537e, 0x825a20, 0x526443, 0x2e6952, 0xa92b4a],
     danger: 0xa92b4a,
     success: 0x2e6952,
@@ -72,29 +72,29 @@ pub const LIGHT: Palette = Palette {
 };
 
 pub const DARK: Palette = Palette {
-    frame: 0x21191c,
-    pane: 0x282326,
-    viewport_edge: 0x44383d,
-    raised: 0x322c30,
-    soft: 0x302a2d,
-    ink: 0xfff3f2,
-    body_ink: 0xe8dcde,
-    nav_ink: 0xe8dcde,
-    read_ink: 0xe8dcde,
-    muted: 0xc0acb3,
-    rule: 0x44383d,
-    selected: 0x463039,
-    nav_selected: 0x432b35,
-    accent: 0xfcaec2,
-    accent_wash: 0x463039,
-    text_selection: 0x634150,
-    primary: 0xfcaec2,
-    primary_hover: 0xffc4d0,
-    primary_ink: 0x150510,
-    control_border: 0x968088,
-    quiet_border: 0x44383d,
-    control_disabled: 0xc0acb3,
-    control_hover: 0x3b3237,
+    frame: 0x202124,
+    pane: 0x26282c,
+    viewport_edge: 0x44474d,
+    raised: 0x303238,
+    soft: 0x34373d,
+    ink: 0xf1f3f4,
+    body_ink: 0xd9dce1,
+    nav_ink: 0xd9dce1,
+    read_ink: 0xd9dce1,
+    muted: 0xb5bcc7,
+    rule: 0x3c4047,
+    selected: 0x303f56,
+    nav_selected: 0x303f56,
+    accent: 0xa8c7fa,
+    accent_wash: 0x303f56,
+    text_selection: 0x405876,
+    primary: 0xa8c7fa,
+    primary_hover: 0xc2d7fc,
+    primary_ink: 0x202124,
+    control_border: 0x929aa6,
+    quiet_border: 0x44474d,
+    control_disabled: 0xb5bcc7,
+    control_hover: 0x383c43,
     category_ink: [0xfcaec2, 0xc6b4e6, 0xe6c493, 0xc5d8b4, 0xa7d8bc, 0xffafbb],
     danger: 0xffafbb,
     success: 0xa7d8bc,
@@ -172,8 +172,8 @@ pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
     ])
 }
 
-pub const SIDEBAR_WIDTH: f32 = 228.;
-pub const HEADER_HEIGHT: f32 = 44.;
+pub const SIDEBAR_WIDTH: f32 = 208.;
+pub const HEADER_HEIGHT: f32 = 40.;
 pub const FRAME_GAP: f32 = 8.;
 /// Header rows centre between the window top and the mail pane, which sits
 /// one frame gap below the header.
@@ -186,7 +186,7 @@ pub const VIEWPORT_RADIUS: f32 = 12.;
 pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
 pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
-pub const HEADER_SEARCH_HEIGHT: f32 = 34.;
+pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
 pub const HEADER_TITLE_WIDTH: f32 = 104.;
 const HEADER_TRAILING_WIDTH: f32 = if cfg!(windows) {
@@ -206,10 +206,10 @@ pub const CAPTION_SPACER: f32 = CAPTION_WIDTH * 3. - 16.;
 pub const BRAND_WIDTH: f32 = 104.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
-pub const NAV_HEIGHT: f32 = 34.;
-pub const NAV_HEADING_HEIGHT: f32 = 28.;
+pub const NAV_HEIGHT: f32 = 30.;
+pub const NAV_HEADING_HEIGHT: f32 = 26.;
 pub const CONTROL_HEIGHT: f32 = 30.;
-pub const TAB_HEIGHT: f32 = 34.;
+pub const TAB_HEIGHT: f32 = 28.;
 pub const CAPTION_WIDTH: f32 = 46.;
 #[cfg(windows)]
 pub const CAPTION_RESIZE_INSET: f32 = 8.;
@@ -225,9 +225,9 @@ pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 10.;
 pub const SUBJECT_SIZE: f32 = 28.;
-pub const ROW_HEIGHT: f32 = 66.;
-pub const COMPACT_ROW_HEIGHT: f32 = 66.;
-pub const COMPACT_SENDER_WIDTH: f32 = 208.;
+pub const ROW_HEIGHT: f32 = 54.;
+pub const COMPACT_ROW_HEIGHT: f32 = 38.;
+pub const COMPACT_SENDER_WIDTH: f32 = 184.;
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
 pub const READER_INSET: f32 = 28.;
@@ -236,7 +236,7 @@ pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
 pub const SPLITTER_WIDTH: f32 = 5.;
-pub const ROW_INSET: f32 = 20.;
+pub const ROW_INSET: f32 = 12.;
 pub const COMPOSE_BODY_MIN: f32 = 180.;
 pub const COMPOSE_QUOTE_BAR: f32 = 2.;
 pub const COMPOSE_QUOTE_PADDING: f32 = 12.;

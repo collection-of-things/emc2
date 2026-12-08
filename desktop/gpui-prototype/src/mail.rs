@@ -116,6 +116,8 @@ impl Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub id: String,
+    #[serde(default)]
+    pub provider: String,
     pub name: Option<String>,
     pub email: String,
     pub sync_status: Option<String>,
@@ -842,6 +844,29 @@ impl MailApi {
         Ok((mime, bytes))
     }
 
+    /// Logos use the existing authenticated, DNS-pinned service route, never a
+    /// sender-supplied URL. Keep the same byte budget as the service.
+    pub fn logo(&self, domain: &str) -> Result<(String, Vec<u8>)> {
+        let domain = crate::sender::logo_domain(domain).ok_or("Invalid logo domain")?;
+        let mut response = self
+            .client
+            .get(format!("http://127.0.0.1:{}/api/logo/{domain}", self.port))
+            .header("X-Desktop-Token", &self.token)
+            .call()?;
+        let mime = response
+            .headers()
+            .get("content-type")
+            .ok_or("Logo has no type")?
+            .to_str()?
+            .to_owned();
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(512 * 1024)
+            .read_to_vec()?;
+        Ok((mime, bytes))
+    }
+
     /// Uses GET and the same per-run desktop token as the baseline.
     fn get<T: DeserializeOwned>(&self, route: &str, query: &[(&str, &str)]) -> Result<T> {
         let mut body = self
@@ -1018,6 +1043,39 @@ mod tests {
             padding + r"😀 \ud83d".len()
         );
         assert!(snapshot.messages[0].subject.ends_with(r"😀 \ud83d"));
+    }
+
+    #[test]
+    fn logo_uses_the_authenticated_local_route_and_rejects_path_input() {
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let api =
+            super::MailApi::connect(listener.local_addr().unwrap().port(), "a".repeat(64)).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("get /api/logo/github.com "));
+            assert!(request.contains(&format!("x-desktop-token: {}\r\n", "a".repeat(64))));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4\r\nConnection: close\r\n\r\nlogo").unwrap();
+        });
+        assert!(api.logo("../../state").is_err());
+        assert_eq!(
+            api.logo("GitHub.com").unwrap(),
+            ("image/png".into(), b"logo".to_vec())
+        );
+        server.join().unwrap();
     }
 
     #[test]

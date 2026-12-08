@@ -77,16 +77,20 @@ off in each Privacy session; turning them on there does not change the saved
 preference. Unsupported formatting falls back to plain text when no supported
 content can be shown.
 
-The preview uses the warm Lumen shell with a branded rail and a shared
+The preview uses a compact neutral shell with a branded rail and a shared
 Privacy/Images toolbar. It starts in the system appearance; the header sun/moon
 control switches modes for this preview session. For reproducible captures,
 set `EMC2_GPUI_APPEARANCE` to `light` or `dark` before launch. Host Grotesk and
 Geist Mono are embedded with their SIL Open Font Licenses; no font download or
 installation is required. The Inbox fills the workspace until a reader
 or account form opens beside it. Full-width mail shows sender, subject and
-snippet in one 66px row; the split inbox uses 66px two-line cards. Categories
-and selected mail use rounded tinted fills; list avatars are omitted, with
-stronger unread sender/subject weights retained.
+snippet in one 38px row; the split inbox uses 54px two-line rows. Categories
+and selected mail use quiet blue fills. Sender logos use the authenticated
+logo service, falling back to stable colored initials for personal addresses,
+missing logos or offline use. Unread dots sit beside the avatars. Hovering a
+full-width row reveals Archive, Snooze, Read/Unread, Pin and Trash actions;
+the existing keyboard shortcuts and action toolbar remain available.
+Privacy hides sender identities and logos; turning Images off hides logos too.
 The list toolbar combines Select all and mail actions. Reader icons are quiet
 at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
 and Forward buttons sit below the measured message body; Reply opens the
@@ -114,7 +118,7 @@ do not change the approved pane or control radii; see
 [ADR 0166](../../docs/adr/0166-gpui-local-layout-consistency.md).
 On Windows, the app header contains the window controls in place of a separate
 title bar.
-The sidebar and header share the Lumen frame around an inset, rounded mail
+The sidebar and header share a neutral frame around an inset, flat mail
 viewport with an 8px frame gap and 12px radius. Only its category rail uses
 inset-derived corners: the first tab sits 8px from both the top and left
 outer edges (1px border plus 7px padding), with a 4px radius derived as
@@ -123,13 +127,13 @@ Buttons and search fields retain their original 10px corners; primary
 actions retain 12px corners. Dialogs and the composer retain their original
 20px corners and 16px padding. These controls do not inherit mail-pane geometry.
 Search is centred on the window, 180px to 480px wide. Rail headings are
-uppercase brand labels, accounts use small category dots, zero counts are
+compact group labels, accounts use provider icons, zero counts are
 hidden and the footer shows one sync line
 ([ADR 0169](../../docs/adr/0169-gpui-centred-search-brand-rail.md)).
-The header is 44px. On Windows the frame is 80% opaque over an acrylic
+The header is 40px. On Windows the frame is 80% opaque over an acrylic
 blur unless Transparency effects is off; panes stay opaque
 ([ADR 0170](../../docs/adr/0170-gpui-slim-header-translucent-frame.md)).
-The rail is 228px wide with 34px navigation rows. See
+The rail is 208px wide with 30px navigation rows. See
 [ADR 0163](../../docs/adr/0163-gpui-lumen-design-system.md) and the geometry
 scope correction in [ADR 0165](../../docs/adr/0165-gpui-mail-pane-corners-only.md),
 which supersedes the broader geometry changes in ADR 0164.
