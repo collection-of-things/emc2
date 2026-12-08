@@ -2968,6 +2968,7 @@ impl Inbox {
                             .focus(theme::focus_ring)
                             .on_click(cx.listener(|inbox, _, window, cx| {
                                 inbox.settings_page = Some(Section::Accounts);
+                                inbox.work_page = None;
                                 inbox.confirm_trash = None;
                                 inbox.focus.focus(window);
                                 cx.notify();
