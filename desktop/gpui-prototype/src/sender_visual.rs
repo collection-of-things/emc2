@@ -5,6 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 /// Rasterize the first frame only. SVGs have a fixed output budget and cannot
 /// resolve filesystem paths, external images, embedded images or system fonts.
+/// Pattern paint servers are unsupported because their intermediate allocation
+/// size is not constrained by the output bitmap.
 pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
     if mime.split(';').next()?.trim() != "image/svg+xml" {
         let decoded = reader::decode_image(mime.split(';').next()?.trim(), bytes)?;
@@ -23,6 +25,13 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         resolve_string: Box::new(|_, _| None),
     };
     let tree = resvg::usvg::Tree::from_data(bytes, &options).ok()?;
+    // resvg allocates pattern tiles at their transformed size, independently
+    // of our 48px output. Reject pattern paint servers (including subroots)
+    // rather than trying to reproduce the renderer's allocation calculations.
+    // Ordinary vector/gradient SVGs and raster favicons remain supported.
+    if !tree.patterns().is_empty() {
+        return None;
+    }
     let size = tree.size();
     let scale = 48. / size.width().max(size.height());
     let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48)?;
@@ -143,6 +152,30 @@ fn svg_image(markup: &str) -> Arc<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn svg_pattern_paint_is_rejected_before_rasterization() {
+        // Small tile: safely reproduces the extra allocation without exhausting
+        // memory in the regression test before the guard is installed.
+        let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><defs><pattern id='tile' patternUnits='userSpaceOnUse' width='2' height='2'><rect width='2' height='2' fill='red'/></pattern></defs><rect width='1' height='1' fill='url(#tile)'/></svg>";
+        assert!(decode("image/svg+xml", svg).is_none());
+        let svg = std::str::from_utf8(svg).unwrap();
+        // These must be rejected before resvg can allocate huge tile buffers.
+        for dimensions in ["1000", "100000"] {
+            let oversized = svg.replace("'2'", &format!("'{dimensions}'"));
+            assert!(decode("image/svg+xml", oversized.as_bytes()).is_none());
+        }
+        let stroke = svg.replace("fill='url(#tile)'", "fill='none' stroke='url(#tile)'");
+        assert!(decode("image/svg+xml", stroke.as_bytes()).is_none());
+        let masked = svg.replace(
+            "<rect width='1' height='1' fill='url(#tile)'/>",
+            "<mask id='m'><rect width='1' height='1' fill='url(#tile)'/></mask><rect width='1' height='1' mask='url(#m)'/>",
+        );
+        assert!(decode("image/svg+xml", masked.as_bytes()).is_none());
+
+        let gradient = b"<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><defs><linearGradient id='g'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient></defs><rect width='24' height='24' fill='url(#g)'/></svg>";
+        assert!(decode("image/svg+xml", gradient).is_some());
+    }
+
     #[test]
     fn ico_favicons_decode_for_service_mime_types() {
         use image::{ExtendedColorType, ImageEncoder, codecs::ico::IcoEncoder};
