@@ -1632,8 +1632,18 @@ impl Inbox {
         let api = self.api.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = prompt.await else {
-                return;
+            let path = match prompt.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    eprintln!("ATTACHMENT_ERROR {error}");
+                    this.update(cx, |inbox, cx| {
+                        inbox.attachments.insert(key, AttachmentState::Failed);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
             };
             let saving = key.clone();
             this.update(cx, |inbox, cx| {
