@@ -160,9 +160,15 @@ fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .create_new(true)
         .open(&temporary)
         .and_then(|mut file| {
-            // A replaced file keeps its permissions rather than taking the umask default.
+            // A replacement is never more readable than the file it replaces or a
+            // fresh save, since the rename can also change the file's group.
+            #[cfg(unix)]
             if let Ok(existing) = fs::metadata(path) {
-                file.set_permissions(existing.permissions())?;
+                use std::os::unix::fs::PermissionsExt;
+                let fresh = file.metadata()?.permissions().mode();
+                file.set_permissions(fs::Permissions::from_mode(
+                    fresh & existing.permissions().mode() & 0o777,
+                ))?;
             }
             file.write_all(bytes)?;
             file.sync_all()
