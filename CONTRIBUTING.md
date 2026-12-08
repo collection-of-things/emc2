@@ -94,6 +94,13 @@ npm ci
 npm run dev      # Electron with React/CSS hot reload; restart after desktop or server changes
 ```
 
+Released desktop builds are the GPUI app and the Rust mail service
+([ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)). They need Rust 1.99
+via rustup; build and run them per
+[desktop/gpui-prototype/README.md](desktop/gpui-prototype/README.md) and the
+source builds in [docs/install.md](docs/install.md). `npm run dev` still opens the
+unreleased Electron app.
+
 `npm run dev:web` is the optional browser target. Follow the required password,
 external encryption-key and isolated-profile setup in
 [Local browser access](docs/browser-access.md#local-browser-access). Export these startup
@@ -118,8 +125,10 @@ per-launch token. Never commit secrets. Other environment variables
 | --- | --- |
 | Application | `npm test` and `npm run build` (build = strict `tsc`; there is no lint script) |
 | MCP | Also `node scripts/check-mcp.mjs` (isolated handshake and access check; not live delivery) |
+| GPUI app (`desktop/gpui-prototype/`) | `cargo test --locked --manifest-path desktop/gpui-prototype/Cargo.toml`, then startup on the affected OS per [docs/installed-smoke.md](docs/installed-smoke.md) |
+| Rust mail service (`server-rs/`) | `cargo test --locked --manifest-path server-rs/Cargo.toml` |
 | Electron, preload, storage, packaging | Also `npm run check:desktop` with an isolated profile per [docs/KB.md](docs/KB.md); require startup result and exit |
-| Native Windows or macOS | Startup on the affected OS and architecture (macOS needs desktop and Keychain access) |
+| Native Windows, macOS or Linux | Startup on the affected OS and architecture (macOS needs desktop and Keychain access) |
 | Android (`android/`) | Bounded unit tests, lint, APK build and synthetic Device Hub smoke per [docs/android.md](docs/android.md); desktop checks still apply to shared/root application changes |
 | Documentation only | Relative links, command names, factual claims, `git diff --check` |
 
@@ -203,7 +212,7 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   `v<major>.<minor>.<patch>` tag resolving to the run commit and matching the
   source version. Tag pushes alone do not start this workflow.
 - Release checks include actionlint, tests, strict builds and installers for
-  Windows x64, macOS arm64, macOS x64 and Linux x64. Windows and macOS run
+  Windows x64, macOS arm64, macOS x64 and Linux x64. macOS and Linux run
   isolated startup checks. Every job uses a GitHub-hosted runner; macOS x64
   keeps its x64 Node guard. Tests run once on Linux.
 - Publishing waits for every platform job, validates the complete installer
@@ -231,11 +240,15 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   then set `git config user.email <id>+<login>@users.noreply.github.com`.
   Before pushing, run `node scripts/check-commit-emails.mjs origin/main..HEAD`.
   Commit privacy is no longer checked automatically by a PR workflow.
-- Local packaging: `npm run package` (Windows NSIS), `npm run package:mac`
-  (DMG and ZIP), `npm run package:mac:dir` (app bundle, source-install route).
-  Mac builds need Xcode Command Line Tools. Output goes to `release/`.
-- `npm run release` builds and publishes the Windows installer locally. It and
-  manual workflow dispatch require explicit release authorization.
+- Local GPUI packaging: `npm run package:gpui` (Windows NSIS),
+  `bash scripts/package-gpui-macos.sh <target>` (DMG) and
+  `bash scripts/package-gpui-linux.sh <binary-directory> <appimagetool>`
+  (AppImage). They need Rust 1.99 and, on macOS, Xcode with its Metal toolchain.
+  Output goes to `release/`. `npm run package`, `npm run package:mac` and
+  `npm run package:mac:dir` still build the unreleased Electron app.
+- `npm run release` builds and publishes an Electron Windows installer locally;
+  releases use the workflow instead. It and manual workflow dispatch require
+  explicit release authorization.
 - Never commit generated output or local app data.
 
 ## Changelog and release notes

@@ -26,9 +26,13 @@ a few days and either a fix or an explanation of the risk in the next release.
 
 ## In scope
 
-- The desktop app: Electron main process, preload bridge and React renderer.
-- The bundled mail service and its local HTTP and MCP endpoints, including their
+- The desktop app: the native GPUI app in `desktop/gpui-prototype/`, including
+  its Windows tray host and installer.
+- The bundled Rust mail service (`server-rs/`), the Node mail service used by
+  the browser target, and their local HTTP and MCP endpoints, including their
   authentication and CSRF handling.
+- The React interface served to browsers, and the Electron app shipped up to
+  0.4.0.
 - Credential and storage handling: OAuth tokens, `settings.env`,
   `key.protected`, and the encrypted mail store.
 - The release installers, the update path between versions, and the one-time
@@ -66,12 +70,17 @@ findings. It supplements the scope above and does not widen it.
    tokens or per-agent grants. Sending needs its own opt-in. Read and archive
    tools change mailbox state even with sending off. Agent replies open as
    drafts ([ADR 0053](docs/adr/0053-agent-replies-open-as-drafts.md)).
-4. **Renderer → Electron main.** The renderer is sandboxed and context-isolated
-   with no Node integration. The preload bridge exposes enum-validated IPC.
-   Navigation stays on the app origin and permission requests are denied.
-5. **Release channel → installed app.** The updater checks version,
-   architecture, size and SHA512. macOS replacement also verifies the code
-   signature ([ADR 0019](docs/adr/0019-app-update-prompt.md),
+4. **Desktop window → mail service.** Each GPUI window gets a fresh desktop
+   token and never the database key. The launcher alone unlocks the key from
+   DPAPI, the macOS Keychain or Secret Service. In Electron, the renderer is
+   sandboxed and context-isolated with no Node integration, the preload bridge
+   exposes enum-validated IPC, navigation stays on the app origin and
+   permission requests are denied.
+5. **Release channel → installed app.** GPUI has no in-app updater; releases
+   publish SHA-256 checksums. Electron's updater, which installs the GPUI
+   Windows installer from 0.4.0, checks version, architecture, size and SHA512.
+   Its macOS replacement also verifies the code signature
+   ([ADR 0019](docs/adr/0019-app-update-prompt.md),
    [ADR 0080](docs/adr/0080-macos-automatic-replacement.md)).
 6. **App → third parties.** Logo and favicon lookups use sender domains. AI
    sorting and agent providers receive mail content when the user configures

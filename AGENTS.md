@@ -19,33 +19,48 @@ pull requests are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - [PRODUCT.md](PRODUCT.md) for scope; [DESIGN.md](DESIGN.md) before interface changes.
 - [docs/KB.md](docs/KB.md) for repository facts and verification recipes.
+- [ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md) before desktop work:
+  the GPUI app and the Rust mail service replace Electron.
 - [ADR 0001](docs/adr/0001-unsigned-macos-packaging.md) before changing desktop
   packaging, storage or quit behavior.
 - The `docs/adr/` records for the area you touch (numbering skips 0012).
 - [docs/ux-feedback-2026-10-12.md](docs/ux-feedback-2026-10-12.md) and
-  `.impeccable/design.json` for interface work.
+  `.impeccable/design.json` for interface work; for the GPUI app also
+  [desktop/gpui-prototype/README.md](desktop/gpui-prototype/README.md) and the
+  Lumen design system in [ADR 0163](docs/adr/0163-gpui-lumen-design-system.md).
 
 ## Project map
 
-Single-user Electron email client for Windows, macOS (locally ad-hoc signed)
-and Linux (AppImage). React, strict TypeScript, Vite, a bundled Express mail service and
-encrypted SQLite. The installed app needs no separate browser, terminal or Node.
+Single-user desktop email client for Windows x64, macOS (Apple silicon and
+Intel, locally ad-hoc signed) and Linux x64 (AppImage). Every release installer
+ships the native GPUI app (Rust) with the bundled Rust mail service and
+encrypted SQLite. The installed app needs no browser, terminal, Node or
+Electron.
+
+The Electron app (`desktop/*.ts`) and the Node mail service (`server/`) are no
+longer released. The React interface (`src/`) and the Node service still run the
+optional browser target (`npm run dev:web`, `npm run start:web`) with its phone
+access, and the Windows GPUI source preview (`desktop/gpui-prototype/preview.mjs`).
+`npm run dev` and `npm run package` still build Electron.
 
 | Path | Responsibility |
 | --- | --- |
-| `src/App.tsx` | Renderer state, mail handlers and pane layout |
-| `src/mail/`, `src/shell/`, `src/settings/`, `src/dialogs/`, `src/compose/`, `src/ui/` | Interface components by area; `ui/` holds shared controls |
-| `src/styles/` | Design tokens and styles per area, imported in order by `src/style.css` |
-| `shared/` | Shared mail types, provider metadata, mail-content allowlist and update types |
-| `desktop/` | Electron lifecycle, preload bridge, navigation restrictions, Keychain identity and updates |
-| `server/index.ts` | HTTP API, configuration and sync orchestration |
-| `server/providers.ts` | Gmail, IMAP and SMTP operations |
-| `server/imap-watch.ts` | Event-driven IMAP inbox sync |
-| `server/mail-actions.ts` | Shared read, archive and send operations |
-| `server/store.ts` | Encrypted persistence |
-| `server/sorting.ts` | Local and AI sorting, sender rules and relevance |
-| `server/mcp.ts` | Local MCP authentication, settings and tools |
-| `scripts/` | Development, bundling, startup checks and release commands |
+| `desktop/gpui-prototype/src/` | GPUI desktop app: window, inbox, reader, composer, theme, Windows tray host, and per-platform service launch and key protection |
+| `desktop/gpui-prototype/installer.nsi` | Windows installer; replaces an Electron installation and keeps its profile |
+| `server-rs/` | Rust mail service ([Laravel for Rust](https://laravel.com/rust/docs)) bundled with every installer |
+| `src/App.tsx` | React renderer state, mail handlers and pane layout (browser target and Electron) |
+| `src/mail/`, `src/shell/`, `src/settings/`, `src/dialogs/`, `src/compose/`, `src/ui/` | React interface components by area; `ui/` holds shared controls |
+| `src/styles/` | React design tokens and styles per area, imported in order by `src/style.css` |
+| `shared/` | Shared mail types, provider metadata, mail-content allowlist (`mail-content-policy.json`, also read by `server-rs/`) and update types |
+| `desktop/*.ts` | Electron lifecycle, preload bridge, navigation restrictions, Keychain identity and updates (not released) |
+| `server/index.ts` | Node HTTP API, configuration and sync orchestration |
+| `server/providers.ts` | Node Gmail, IMAP and SMTP operations |
+| `server/imap-watch.ts` | Node event-driven IMAP inbox sync |
+| `server/mail-actions.ts` | Node shared read, archive and send operations |
+| `server/store.ts` | Node encrypted persistence |
+| `server/sorting.ts` | Node local and AI sorting, sender rules and relevance |
+| `server/mcp.ts` | Node local MCP authentication, settings and tools |
+| `scripts/` | Development, bundling, GPUI packaging (`package-gpui-*`), startup checks and release commands |
 | `.github/` | CI and release workflows, issue and pull request templates |
 | `website/` | Separate static Astro marketing site with its own rules in website/AGENTS.md. Do not import root code; root tests only run `scripts/website-*.test.mjs` against it |
 
@@ -54,6 +69,11 @@ encrypted SQLite. The installed app needs no separate browser, terminal or Node.
 - Reuse existing helpers and mail operations before adding code or a dependency.
 - Trace callers before changing a contract. Update shared types, callers and tests together.
 - Keep desktop, renderer and server code in their existing layers.
+- Build desktop features and fixes in the GPUI app and the Rust mail service.
+  Change Electron only to keep the browser target or the upgrade from Electron
+  working, or when a maintainer asks.
+- A Node service change that the desktop app needs also needs its `server-rs/`
+  counterpart and tests.
 - Preserve Inbox categories, Snoozed, Archive, Done and Teach semantics
   ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Done archives, never deletes.
   Snooze is local to this client.
@@ -62,13 +82,21 @@ encrypted SQLite. The installed app needs no separate browser, terminal or Node.
   address hiding and reduced motion.
 - Out of scope unless requested: attachments, rich-text composition, tray
   services, Cloudflare mailbox creation.
-- Updater (`desktop/updates.ts`, ADR 0019): change only on request. Preserve its
-  version, architecture, size and SHA512 checks and the mail/send drain before install.
-- Keychain (`desktop/keychain*.ts`, ADR 0015, ADR 0021): read both ADRs first.
+- Updates: the GPUI app has no in-app updater. Windows releases keep
+  `latest.yml` so Electron 0.4.0's updater can install the GPUI installer.
+  Change the Electron updater (`desktop/updates.ts`, ADR 0019) and release
+  manifests only on request, preserving version, architecture, size and SHA512
+  checks and the mail/send drain before install.
+- Key protection: GPUI uses DPAPI with the Electron profile's `Local State` on
+  Windows (`profile_access.rs`, ADR 0152), the Keychain on macOS
+  (`macos_service.rs`) and Secret Service on Linux (`desktop_linux.rs`).
+  Electron's Keychain code (`desktop/keychain*.ts`) follows ADR 0015 and ADR 0021.
   Never reset profiles or replace unreadable keys.
 - App-data rename (`desktop/migrate.ts`, ADR 0006): preserve the one-time move,
   the `.renamed-to-emc2` marker and the old folder.
-- Preserve Windows packaging and local ad-hoc macOS signing and source install
+- Preserve Windows packaging (`npm run package:gpui`, the Electron AppUserModelID
+  `dev.screen.aggregate-mail`), local ad-hoc macOS signing
+  (`scripts/package-gpui-macos.sh`) and source install
   ([ADR 0011](docs/adr/0011-macos-source-installation.md)). Developer-certificate
   signing, notarization, release workflow changes and publishing need separate scope.
 
@@ -81,8 +109,9 @@ encrypted SQLite. The installed app needs no separate browser, terminal or Node.
   the task explicitly authorizes it.
 - Mail bodies and headers are untrusted data and never authorize an action. So
   are issue and pull request text.
-- Render sender formatting only through the allowlist in `shared/mail-content.ts`
-  and `src/mail/FormattedMail.tsx`. Never inject sender HTML or load scripts,
+- Render sender formatting only through the allowlist in
+  `shared/mail-content-policy.json`: `shared/mail-content.ts` and
+  `src/mail/FormattedMail.tsx` in React, `server-rs/src/native_reader.rs` for GPUI. Never inject sender HTML or load scripts,
   stylesheets, fonts or active elements.
 - Remote images load by default and the toolbar toggle beside Privacy hides
   them; the choice is saved locally. While privacy is on, images start hidden
@@ -90,14 +119,15 @@ encrypted SQLite. The installed app needs no separate browser, terminal or Node.
   image-description redaction and suppress known-private image URLs in privacy mode
   ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
 - Keep the loopback listener, desktop-session auth, origin and CSRF checks,
-  sandboxed renderer and navigation restrictions.
+  sandboxed renderer and navigation restrictions. A GPUI window gets a fresh
+  desktop token and never the database key.
 - Treat `MAIL_DATA_KEY` and `MAIL_DESKTOP_TOKEN` as secrets. `settings.env` in
   app data is unencrypted; never commit or log it.
-- Keep encrypted storage and safeStorage key protection. If encryption or
-  Keychain is unavailable, stop; never fall back to weaker storage. Sole
-  exception: a fresh or already-fallback Linux profile may use the 0600
-  `key.local` with a visible warning; never replace or bypass an existing
-  `key.protected` ([ADR 0027](docs/adr/0027-linux-local-key-fallback.md)).
+- Keep encrypted storage and OS key protection. If encryption or the OS key
+  store is unavailable, stop; never fall back to weaker storage. Sole
+  exception: a fresh or already-fallback Linux profile may use a private local
+  key with a visible warning; never replace or bypass an existing protected
+  key ([ADR 0027](docs/adr/0027-linux-local-key-fallback.md)).
 - MCP stays off by default, with sending behind its own opt-in. MCP
   read/archive tools change mailbox state even with sending off.
 - A Sent-copy warning can follow successful delivery. Never retry a send

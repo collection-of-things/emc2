@@ -8,7 +8,7 @@ Windows, macOS and Linux desktop, plus an experimental standalone Android IMAP/S
 
 ## Stack
 
-Electron with React and TypeScript. Bundled mail service and local SQLite persistence. The user explicitly corrected the initial browser implementation and requested a desktop app matching the video frames.
+Native GPUI desktop app in Rust with a bundled Rust mail service and local encrypted SQLite persistence, released for Windows, macOS and Linux ([ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)). The earlier Electron app with React and TypeScript is no longer released; the React interface and Node service remain for the optional browser target. The user explicitly corrected the initial browser implementation and requested a desktop app matching the video frames.
 
 ## Product Purpose
 
@@ -16,20 +16,17 @@ Build the email aggregation client demonstrated in Ryan Vogel's supplied video. 
 
 ## Capabilities and Constraints
 
-One inbox across accounts, split into Primary, Social, Promotions, Newsletters, Transactions and Updates tabs. A small importance marker flags high-relevance mail. Keyboard navigation and account filtering. Teachable sorting. Optional Inbox autopilot uses local or Jev classification to move only new lowest-relevance mail in user-selected non-Primary categories into reversible Handled; it is off by default, skips the first import and never changes provider read or archive state. Gmail OAuth and IMAP providers. Installable Windows application with its own runtime and local app-data storage. Optional local MCP access lets AI clients read cached mail and reply through the running app. MCP is off by default, uses an encrypted persistent bearer token, and requires a separate opt-in for sending replies. Settings includes Interaction controls for keyboard shortcuts and single-click or double-click opening, plus Accounts, Sorting, Connection, MCP and About. Double-click remains the default. The reader preserves supported sender formatting through a bounded safe subset; remote images load by default and a toolbar button beside Privacy hides them. While personal text is hidden, images start hidden and the same button shows them for that session; image URLs containing detected private information stay blocked.
+One inbox across accounts, split into Primary, Social, Promotions, Newsletters, Transactions and Updates tabs. A small importance marker flags high-relevance mail. Keyboard navigation and account filtering. Teachable sorting. Optional Inbox autopilot uses local or Jev classification to move only new lowest-relevance mail in user-selected non-Primary categories into reversible Handled; it is off by default, skips the first import and never changes provider read or archive state. Gmail OAuth and IMAP providers. Installable Windows, macOS and Linux applications with their own runtime and local app-data storage. Optional local MCP access lets AI clients read cached mail and reply through the running app. MCP is off by default, uses an encrypted persistent bearer token, and requires a separate opt-in for sending replies. Settings includes Interaction controls for keyboard shortcuts and single-click or double-click opening, plus Accounts, Sorting, Connection, MCP and About. Double-click remains the default. The reader preserves supported sender formatting through a bounded safe subset; remote images load by default and a toolbar button beside Privacy hides them. While personal text is hidden, images start hidden and the same button shows them for that session; image URLs containing detected private information stay blocked.
 
-macOS updates can download the published architecture-matching DMG and verify
-its size and SHA256 against the same release. The app drains pending mail and
-drafts, replaces the app in its writable installed location, retains the previous
-app and requests a restart through macOS. Manual dragging is not required by this
-update route. Failed or uncertain launches retain recovery copies. This route
-needs no developer tools or Apple Developer account; the built-in downloader must support bounded transfers. Local source
-installation remains available for maintainers. The app uses explicit ad-hoc
-signing, without a developer certificate or notarization. Downloaded-app trust
-acceptance remains a macOS decision; the updater does not bypass it. Native menus,
-Command editing shortcuts and Keychain-backed database-key protection remain.
-See [the installer-update decision](docs/adr/0080-macos-automatic-replacement.md)
-and [the source-installation decision](docs/adr/0011-macos-source-installation.md).
+The GPUI app has no in-app updater: users install a newer release over it.
+Electron 0.4.0 on Windows upgrades into the GPUI installer through its own
+updater, and the installer keeps the existing encrypted profile. On macOS, GPUI
+keeps its own Keychain-protected profile and does not import the Electron one;
+Electron's in-place DMG replacement ([ADR 0080](docs/adr/0080-macos-automatic-replacement.md))
+applies only to Electron releases. Local source installation remains available
+for maintainers. The app uses explicit ad-hoc signing, without a developer
+certificate or notarization, and never bypasses macOS trust acceptance.
+See [the source-installation decision](docs/adr/0011-macos-source-installation.md).
 
 This is a maintainer-led open-source project. Public contributions must exclude
 personal information, local machine details, credentials and private runtime

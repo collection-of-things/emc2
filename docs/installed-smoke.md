@@ -11,12 +11,13 @@ for Linux commands. Never run against saved accounts without explicit scope.
    startup check or live verifier. Quit the current app normally only with
    authority; an occupied port is a blocker, not permission to kill a process.
 2. Freeze the integrated source file/hash manifest and archive. Record their
-   SHA256 values, branch/HEAD, lockfile hash, Node/Electron versions, OS and
+   SHA256 values, branch/HEAD, lockfile hash, Rust toolchain and Node versions, OS and
    architecture. Reuse matching checks; do not rerun them for a new session.
-3. Record the candidate executable and `resources/app.asar` SHA256 before
-   startup. On macOS, use `Contents/MacOS/Emc²` and
-   `Contents/Resources/app.asar`; run `codesign --verify --deep --strict` on
-   the app bundle. On Linux, hash the AppImage and the extracted GPUI and
+3. Record the candidate executables' SHA256 before startup. On Windows, hash
+   the installer and the installed `emc2-gpui-prototype.exe`,
+   `Emc2.exe` and `emc2-mail-service.exe`. On macOS, hash
+   `Contents/MacOS/Emc2` and `Contents/MacOS/emc2-mail-service`; run
+   `codesign --verify --deep --strict` on the app bundle. On Linux, hash the AppImage and the extracted GPUI and
    Rust mail service executables in `usr/bin/`.
 4. Create a private temporary profile. Never copy a saved profile to a test,
    expose keys, change credentials, bypass encryption or suppress sandboxing.
@@ -38,23 +39,21 @@ chmod 700 "$smoke_dir"
 On macOS, set `CANDIDATE` to the installed `.app` bundle and use the logged-in
 desktop session. Use the install owner's bounded process supervisor with a
 120-second deadline and identity-scoped cleanup around this command. Do not
-substitute Linux `timeout` or kill every Electron process.
+substitute Linux `timeout` or kill every Emc² process.
 
 ```sh
 smoke_dir=$(mktemp -d)
 chmod 700 "$smoke_dir"
-mkdir "$smoke_dir/profile"
-open -n -W "$CANDIDATE" \
-  --stdout "$smoke_dir/stdout.log" --stderr "$smoke_dir/stderr.log" \
-  --args --check-startup --user-data-dir="$smoke_dir/profile"
+"$CANDIDATE/Contents/MacOS/Emc2" --check-startup "$smoke_dir/profile" \
+  > "$smoke_dir/startup.log" 2>&1
 ```
 
 On Linux, require `startup: passed (Linux GPUI and bundled Rust mail service)`
 and confirm both processes exited. Open the AppImage normally for the UI check
 below; the headless receipt alone does not prove rendering.
-On macOS, require the structured `startup: passed` result with `packaged: true`,
-renderer loaded, database opened, isolated API, background close, native menu
-and protected-key storage. On either platform, inspect only sanitized logs and
+On macOS, require the `PASS: bundled Rust mail service opened an isolated
+encrypted profile` line. Windows releases have no headless startup check; open
+the installed app on a disposable profile for the UI sequence. On either platform, inspect only sanitized logs and
 require the port and owned processes to close.
 
 ## UI sequence on that artifact

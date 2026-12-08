@@ -8,10 +8,20 @@ encrypted workspace backup can restore.
 ## Local storage
 
 Mail, account credentials, rules and sync metadata are AES-256-GCM encrypted in
-the app-data folder's `mail` directory. The app-data folder is `%APPDATA%/Emc²` on
-Windows, `~/Library/Application Support/Emc²` on macOS and
-`$XDG_CONFIG_HOME/Emc²` (normally `~/.config/Emc²`) on Linux. Renamed from
-Aggregate Mail in `0.1.4`.
+the app-data folder's `mail` directory. The GPUI app uses `%APPDATA%/Emc²` on
+Windows, the same profile as Electron;
+`~/Library/Application Support/Emc2 GPUI` on macOS; and
+`$XDG_DATA_HOME/emc2-gpui` (normally `~/.local/share/emc2-gpui`) on Linux.
+GPUI on macOS and Linux starts a new profile and leaves the Electron profile in
+place. Electron used `~/Library/Application Support/Emc²` on macOS and
+`$XDG_CONFIG_HOME/Emc²` (normally `~/.config/Emc²`) on Linux.
+
+On Windows, GPUI protects the database key with DPAPI through the profile's
+`Local State`, as Electron did. On macOS it uses the Keychain, and on Linux the
+Secret Service keyring. The desktop window never receives the key.
+
+The rest of this section describes Electron profiles. Renamed from Aggregate
+Mail in `0.1.4`.
 
 The first launch under the new name moves the `mail` directory, `settings.env` and
 `Local State` from the old app-data folder into the new one, leaves the old folder
@@ -21,7 +31,7 @@ an available Linux system keyring. The renderer is sandboxed and has no Node
 access.
 
 On Linux, when system encryption is unavailable, a fresh profile may store its
-database key in `mail/key.local` with mode `0600` and display a persistent
+database key in a private local key file (Electron: `mail/key.local`, mode `0600`) and display a persistent
 weaker-protection warning. The database stays encrypted, but anyone who can read
 that key can decrypt it. An existing local-key profile keeps using that fallback;
 an existing `key.protected` is never replaced or bypassed. See

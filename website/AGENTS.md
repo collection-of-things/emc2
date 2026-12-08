@@ -1,7 +1,7 @@
 # Landing page instructions
 
 This folder is a static Astro site with no server. Treat it as separate from
-the Electron app in the repository root: do not import root code, and expect
+the desktop app and services in the repository root: do not import root code, and expect
 root tests to touch only `scripts/website-downloads.test.mjs` and
 `scripts/website-release.test.mjs`, which import `src/lib/downloads.ts` and
 `src/lib/release.ts` from here.
