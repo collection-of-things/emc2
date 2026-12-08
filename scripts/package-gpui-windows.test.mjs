@@ -138,8 +138,15 @@ test("NSIS receives UTF-8 and expands branded shortcut names", (t) => {
 
 test("NSIS waits for Electron to quit before invoking the legacy uninstaller", () => {
   const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
-  assert.match(nsi, /Function WaitForElectronExit[\s\S]*?GetProcessesByName[\s\S]*?MessageBox MB_RETRYCANCEL[^\r\n]*\/SD IDCANCEL IDRETRY check[\s\S]*?Abort/);
-  assert.match(nsi, /Call WaitForElectronExit\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
+  assert.match(nsi, /Function WaitForElectronExit[\s\S]*?GetProcessesByName[\s\S]*?IfSilent ready\s+MessageBox MB_RETRYCANCEL[^\r\n]*\/SD IDCANCEL IDRETRY check\s+Return/);
+  assert.match(nsi, /Call WaitForElectronExit\s+StrCmp \$2 0 \+3\s+SetErrorLevel 1\s+Abort\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
+});
+
+test("NSIS guards both automatic launch paths if all-users Electron may hold the profile", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /!define MUI_FINISHPAGE_RUN_FUNCTION LaunchGpui/);
+  assert.match(nsi, /Function \.onInstSuccess[\s\S]*?--force-run[^\r\n]*\s+IfErrors done\s+Call LaunchGpui\s+done:\s+FunctionEnd/);
+  assert.match(nsi, /Function LaunchGpui\s+\$\{If\} \$MachineElectron == 1\s+Call WaitForElectronExit\s+\$\{If\} \$2 != 0\s+DetailPrint[^\r\n]*\s+Return\s+\$\{EndIf\}\s+\$\{EndIf\}\s+Exec "\$INSTDIR\\Emc2\.exe"/);
 });
 
 test("NSIS warns about but does not uninstall all-users Electron from either registry view", () => {

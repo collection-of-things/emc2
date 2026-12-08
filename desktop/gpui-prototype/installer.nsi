@@ -32,10 +32,13 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
+Var MachineElectron
+
 !define MUI_ICON "${ICON_PATH}"
 !define MUI_UNICON "${ICON_PATH}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Emc2.exe"
+!define MUI_FINISHPAGE_RUN_FUNCTION LaunchGpui
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -53,8 +56,19 @@ Function .onInstSuccess
   ClearErrors
   ${GetOptions} $R0 "--force-run" $R1
   IfErrors done
-  Exec "$INSTDIR\Emc2.exe"
+  Call LaunchGpui
 done:
+FunctionEnd
+
+Function LaunchGpui
+  ${If} $MachineElectron == 1
+    Call WaitForElectronExit
+    ${If} $2 != 0
+      DetailPrint "Not launching ${APP_NAME} because the previous app has not been confirmed closed."
+      Return
+    ${EndIf}
+  ${EndIf}
+  Exec "$INSTDIR\Emc2.exe"
 FunctionEnd
 
 Function WaitForElectronExit
@@ -69,13 +83,11 @@ check:
   Sleep 250
   Goto check
 ask:
+  IfSilent ready
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quit the previous ${APP_NAME} app, then select Retry. This lets it save drafts and finish mail operations." /SD IDCANCEL IDRETRY check
-  SetErrorLevel 1
-  Abort
+  Return
 checkFailed:
-  MessageBox MB_OK|MB_ICONSTOP "Could not check whether the previous ${APP_NAME} app is running. Setup will not remove it." /SD IDOK
-  SetErrorLevel 1
-  Abort
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Could not confirm the previous ${APP_NAME} app is closed. Quit it before continuing." /SD IDOK
 ready:
 FunctionEnd
 
@@ -113,17 +125,17 @@ FunctionEnd
   ReadRegStr $1 HKLM "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
   ${If} $0 != ""
   ${OrIf} $1 != ""
-    StrCpy $2 1
+    StrCpy $MachineElectron 1
   ${EndIf}
 !macroend
 
 Function WarnAboutMachineElectron
-  StrCpy $2 0
+  StrCpy $MachineElectron 0
   SetRegView 64
   !insertmacro FindMachineElectron
   SetRegView 32
   !insertmacro FindMachineElectron
-  ${If} $2 == 1
+  ${If} $MachineElectron == 1
     DetailPrint "Keeping the all-users ${APP_NAME} installation. An administrator can remove it in Windows Settings without deleting app data."
     MessageBox MB_OK|MB_ICONINFORMATION "The previous ${APP_NAME} was installed for all users and will stay installed. This setup installs ${APP_NAME} only for your account. An administrator can remove the old app in Windows Settings; do not select the option to delete app data." /SD IDOK
   ${EndIf}
@@ -142,6 +154,9 @@ legacyFound:
   CopyFiles /SILENT /FILESONLY "$0\Uninstall ${APP_NAME}.exe" "$PLUGINSDIR"
   IfErrors failed
   Call WaitForElectronExit
+  StrCmp $2 0 +3
+  SetErrorLevel 1
+  Abort
   ClearErrors
   ExecWait '"$PLUGINSDIR\Uninstall ${APP_NAME}.exe" /currentuser /S --updated _?=$0' $1
   IfErrors failed
