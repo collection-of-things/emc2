@@ -47,6 +47,14 @@ pub fn schedule_timestamp(value: &str, now: u64) -> Option<u64> {
     .then_some(at)
 }
 
+/// The instant `date` starts in local time.
+pub fn local_midnight(date: Date) -> OffsetDateTime {
+    let local = PrimitiveDateTime::new(date, Time::MIDNIGHT);
+    let offset = UtcOffset::local_offset_at(local.assume_utc()).unwrap_or(UtcOffset::UTC);
+    let candidate = local.assume_offset(offset);
+    local.assume_offset(UtcOffset::local_offset_at(candidate).unwrap_or(offset))
+}
+
 pub fn month_day(date: Date) -> String {
     let month = date.month().to_string();
     format!("{} {}", &month[..3], date.day())

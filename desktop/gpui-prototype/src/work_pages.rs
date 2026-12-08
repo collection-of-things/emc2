@@ -7,8 +7,8 @@ use emc2_gpui_prototype::{
     mail_date,
     preview::preview_text,
     workspace::{
-        self, CalendarEvent, Commitment, ContactList, Entry, EntryKind, Proposal, Snooze, Status,
-        TodayTab, WorkPage, Workspace,
+        self, CalendarEvent, Commitment, ContactList, Entry, EntryKind, Project, Proposal, Snooze,
+        Status, TodayTab, WorkPage, Workspace,
     },
 };
 use gpui::{
@@ -425,20 +425,31 @@ impl Inbox {
 
     fn load_events(&mut self, cx: &mut Context<Self>) {
         let month = self.work.month;
-        let Some((from, to)) = workspace::grid_range(&workspace::month_grid(month)) else {
-            return;
-        };
+        let ranges = [-1, 0, 1].map(|by| {
+            workspace::month_range(workspace::shift_month(month, by), mail_date::local_midnight)
+        });
         self.work.events.pending = true;
         let api = self.api.clone();
-        let load = cx
-            .background_executor()
-            .spawn(async move { api.calendar(&from, &to) });
+        let load = cx.background_executor().spawn(async move {
+            let mut events: Vec<CalendarEvent> = Vec::new();
+            for (from, to) in &ranges {
+                for event in api.calendar(from, to)?.events {
+                    if !events
+                        .iter()
+                        .any(|seen| seen.id == event.id && seen.account_id == event.account_id)
+                    {
+                        events.push(event);
+                    }
+                }
+            }
+            emc2_gpui_prototype::mail::Result::Ok(events)
+        });
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
                 // A later month's request owns the feed once the user has moved on.
                 if inbox.work.month == month {
-                    inbox.work.events.finish(result.map(|feed| feed.events));
+                    inbox.work.events.finish(result);
                     cx.notify();
                 }
             })
@@ -472,6 +483,7 @@ impl Inbox {
         self.work_page = None;
         let mut row = row_for(self);
         if row.is_none() {
+            self.show_all_mail(cx);
             self.set_account_filter(None, cx);
             self.switch_view(MailView::Cached, cx);
             row = row_for(self);
@@ -498,6 +510,15 @@ impl Inbox {
             .enumerate()
             .find(|(_, account)| account.id == id)
             .map(|(index, account)| self.account_label(index, account))
+    }
+
+    /// Privacy numbers projects in list order, as Electron does.
+    fn project_name(&self, index: usize, project: &Project) -> String {
+        if self.settings.privacy {
+            format!("Project {}", index + 1)
+        } else {
+            project.name.clone()
+        }
     }
 
     fn private(&self, text: &str) -> String {
@@ -936,7 +957,10 @@ impl Inbox {
             )
             .child(
                 div()
+                    .id("calendar-weeks")
                     .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .border_r_1()
@@ -1074,12 +1098,13 @@ impl Inbox {
             );
         }
         let commitments = self.commitments();
-        let selected = self
+        let selected_index = self
             .work
             .project
             .as_ref()
-            .and_then(|id| projects.iter().find(|project| &project.id == id))
-            .unwrap_or(&projects[0]);
+            .and_then(|id| projects.iter().position(|project| &project.id == id))
+            .unwrap_or(0);
+        let selected = projects[selected_index];
         let list = div()
             .id("project-list")
             .w(px(248.))
@@ -1092,7 +1117,7 @@ impl Inbox {
             .flex()
             .flex_col()
             .gap_0p5()
-            .children(projects.iter().map(|project| {
+            .children(projects.iter().enumerate().map(|(index, project)| {
                 let open = commitments
                     .iter()
                     .filter(|item| item.project_id.as_ref() == Some(&project.id) && item.open())
@@ -1116,8 +1141,12 @@ impl Inbox {
                     row.hover(|row| row.bg(rgb(palette.selected)))
                 })
                 .child(
-                    text_line(project.name.clone(), theme::LABEL_SIZE, palette.ink)
-                        .font_weight(FontWeight::MEDIUM),
+                    text_line(
+                        self.project_name(index, project),
+                        theme::LABEL_SIZE,
+                        palette.ink,
+                    )
+                    .font_weight(FontWeight::MEDIUM),
                 )
                 .child(text_line(
                     format!(
@@ -1154,12 +1183,16 @@ impl Inbox {
             .snapshot
             .as_ref()
             .map_or(&[][..], |snapshot| &snapshot.messages);
-        let emails: Vec<_> = selected
+        let stored: Vec<_> = selected
             .source_mail_ids
             .iter()
             .filter_map(|id| messages.iter().find(|mail| &mail.id == id))
             .collect();
-        let missing = selected.source_mail_ids.len() - emails.len();
+        let missing = selected.source_mail_ids.len() - stored.len();
+        let emails: Vec<_> = stored
+            .into_iter()
+            .filter(|mail| self.in_work_scope(&mail.account_id))
+            .collect();
         let detail = div()
             .flex()
             .flex_col()
@@ -1169,7 +1202,7 @@ impl Inbox {
                     .text_size(px(17.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.ink))
-                    .child(selected.name.clone()),
+                    .child(self.project_name(selected_index, selected)),
             )
             .when(
                 tasks.is_empty() && decisions.is_empty() && emails.is_empty(),
@@ -1326,7 +1359,20 @@ impl Inbox {
             meta.push(format!("From {origin}"));
         }
         meta.push(theme::relative_date(proposal.created_at, now));
-        let recipients = proposal.recipients();
+        let recipients: Vec<_> = [("To", "to"), ("Cc", "cc"), ("Bcc", "bcc")]
+            .into_iter()
+            .filter_map(|(label, field)| {
+                let people = proposal.recipients(field);
+                (!people.is_empty()).then(|| {
+                    let people = if self.settings.privacy {
+                        HIDDEN.to_owned()
+                    } else {
+                        people.join(", ")
+                    };
+                    format!("{label} {people}")
+                })
+            })
+            .collect();
         let body = proposal.body().map(preview_text).map(|text| {
             if text.chars().count() > 280 {
                 format!("{}…", text.chars().take(280).collect::<String>().trim_end())
@@ -1382,20 +1428,11 @@ impl Inbox {
                         .font_weight(FontWeight::MEDIUM),
                 )
             })
-            .when(!recipients.is_empty(), |card| {
-                card.child(text_line(
-                    format!(
-                        "To {}",
-                        if self.settings.privacy {
-                            HIDDEN.to_owned()
-                        } else {
-                            recipients.join(", ")
-                        }
-                    ),
-                    theme::PREVIEW_SIZE,
-                    palette.muted,
-                ))
-            })
+            .children(
+                recipients
+                    .into_iter()
+                    .map(|line| text_line(line, theme::PREVIEW_SIZE, palette.muted)),
+            )
             .when_some(body.filter(|_| !self.settings.privacy), |card, body| {
                 card.child(
                     div()

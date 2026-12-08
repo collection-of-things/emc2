@@ -1,7 +1,7 @@
 //! Workspace pages backed by the mail service: Today, Calendar, Projects, Agent review, Contacts.
 
 use serde::Deserialize;
-use time::{Date, Duration, Month, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Duration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 use crate::mail_date;
 
@@ -246,8 +246,8 @@ impl Proposal {
         self.text("body")
     }
 
-    pub fn recipients(&self) -> Vec<&str> {
-        self.payload["to"]
+    pub fn recipients(&self, field: &str) -> Vec<&str> {
+        self.payload[field]
             .as_array()
             .into_iter()
             .flatten()
@@ -460,15 +460,22 @@ pub fn month_grid(month: Date) -> Vec<Date> {
     days
 }
 
-/// The service range covering a month grid, at most the 62 days the calendar route allows.
-pub fn grid_range(grid: &[Date]) -> Option<(String, String)> {
-    let (first, last) = (grid.first()?, grid.last()?);
-    let from = first.previous_day()?;
-    let to = last.next_day()?.next_day()?;
-    Some((
-        format!("{from}T00:00:00.000Z"),
-        format!("{to}T00:00:00.000Z"),
-    ))
+/// The service range for one month, from its first midnight to the next month's, as Electron's
+/// `monthRange` asks for it: the service only returns a synced Google Calendar window for the
+/// exact range it was synced with.
+pub fn month_range(month: Date, midnight: impl Fn(Date) -> OffsetDateTime) -> (String, String) {
+    let instant = |day: Date| {
+        let utc = midnight(day).to_offset(UtcOffset::UTC);
+        format!(
+            "{}T{:02}:{:02}:{:02}.000Z",
+            utc.date(),
+            utc.hour(),
+            utc.minute(),
+            utc.second()
+        )
+    };
+    let first = first_of_month(month);
+    (instant(first), instant(shift_month(first, 1)))
 }
 
 pub fn month_title(month: Date) -> String {
@@ -598,9 +605,17 @@ mod tests {
         assert_eq!(grid.first(), Some(&date(2026, 11, 30)));
         assert_eq!(grid.last(), Some(&date(2027, 1, 3)));
         assert_eq!(grid.len() % 7, 0);
-        let (from, to) = grid_range(&grid).unwrap();
-        assert_eq!(from, "2026-11-29T00:00:00.000Z");
-        assert_eq!(to, "2027-01-05T00:00:00.000Z");
+        let dubai = |day: Date| {
+            day.midnight()
+                .assume_offset(UtcOffset::from_hms(4, 0, 0).unwrap())
+        };
+        assert_eq!(
+            month_range(date(2026, 12, 9), dubai),
+            (
+                "2026-11-30T20:00:00.000Z".to_owned(),
+                "2026-12-31T20:00:00.000Z".to_owned()
+            )
+        );
         assert_eq!(shift_month(date(2026, 12, 1), 1), date(2027, 1, 1));
         assert_eq!(shift_month(date(2026, 1, 1), -1), date(2025, 12, 1));
     }
