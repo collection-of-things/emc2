@@ -3723,16 +3723,20 @@ mod tests {
     #[tokio::test]
     async fn desktop_shutdown_waits_for_an_active_dispatch_and_blocks_new_work() {
         let profile = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(profile.path(), &[7; 32]).unwrap());
+        let store = Arc::new(Store::synthetic_provider_store(
+            profile.path(),
+            &json!({"id":"synthetic","email":"own@example.test"}),
+        ));
         let dispatch = crate::outbox::Dispatch::default();
         let active = dispatch.admit().unwrap();
         let drain = dispatch.shutdown_drain(store);
         tokio::pin!(drain);
-        tokio::select! {
-            biased;
-            _ = &mut drain => panic!("shutdown finished while a send was active"),
-            _ = std::future::ready(()) => {}
-        }
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), &mut drain)
+                .await
+                .is_err(),
+            "shutdown finished while a send was active"
+        );
         assert!(matches!(dispatch.admit(), Err(crate::outbox::PAUSED)));
         drop(active);
         tokio::time::timeout(std::time::Duration::from_secs(2), drain)
