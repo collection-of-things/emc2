@@ -12,6 +12,8 @@ pub mod reader_model;
 #[cfg(any(windows, test))]
 pub mod tray_lifecycle;
 #[cfg(windows)]
+pub mod windows_app_id;
+#[cfg(windows)]
 pub mod windows_frame;
 #[cfg(any(windows, test))]
 pub mod windows_ime;

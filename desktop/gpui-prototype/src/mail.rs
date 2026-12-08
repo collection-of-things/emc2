@@ -817,33 +817,60 @@ mod tests {
         };
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let api = super::MailApi::connect(listener.local_addr().unwrap().port(), "a".repeat(64))
-            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let api = super::MailApi::connect(port, "a".repeat(64)).unwrap();
+        let start = r#"{"accounts":[],"mailCursor":"v1","mailMode":"snapshot","removedMailIds":[],"csrf":"fixture","syncing":false,"googleConfigured":false,"messages":[{"id":"mail","accountId":"account","contentVersion":"v1","sender":"Synthetic","subject":""#;
+        let boundary = 2 * 1024 * 1024;
+        let padding = boundary - start.len() - 3;
+        let prefix = "a".repeat(padding);
+        let end = r#"\ud83d\ude00 \\ud83d","preview":"preview\ud83d end\ude00","date":100,"unread":true,"archived":false,"inboxTab":"primary"}]}"#;
+        let body = format!("{start}{prefix}{end}");
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            let mut reader = BufReader::new(&mut stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert!(line.starts_with("GET /api/state "));
-            while !line.is_empty() && line != "\r\n" {
-                line.clear();
+            let valid = body.replace("preview\\ud83d end\\ude00", "preview\\ufffd end\\ufffd");
+            for body in [&valid, &body, &body] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
+                assert!(line.starts_with("GET /api/state "));
+                while !line.is_empty() && line != "\r\n" {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                let (before, after) = body.as_bytes().split_at(boundary);
+                stream.write_all(before).unwrap();
+                stream.write_all(after).unwrap();
             }
-            let body = r#"{"accounts":[],"mailCursor":"v1","mailMode":"snapshot","removedMailIds":[],"csrf":"fixture","syncing":false,"googleConfigured":false,"messages":[{"id":"mail","accountId":"account","contentVersion":"v1","sender":"Synthetic","subject":"\ud83d\ude00 \\ud83d","preview":"preview\ud83d end\ude00","date":100,"unread":true,"archived":false,"inboxTab":"primary"}]}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
         });
 
+        let original_snapshot = || {
+            api.client
+                .get(format!("http://127.0.0.1:{port}/api/state"))
+                .header("X-Desktop-Token", &api.token)
+                .call()
+                .unwrap()
+                .body_mut()
+                .with_config()
+                .limit(12 * 1024 * 1024)
+                .read_json::<super::Snapshot>()
+        };
+        let control = original_snapshot().unwrap();
+        let error = original_snapshot().err().expect("original parser should reject the lone surrogate");
+        assert!(error.to_string().contains("unexpected end of hex escape"), "{error}");
         let snapshot = api.snapshot();
         server.join().unwrap();
         let snapshot = snapshot.unwrap();
         assert_eq!(snapshot.messages[0].preview, "preview� end�");
-        assert_eq!(snapshot.messages[0].subject, r"😀 \ud83d");
+        assert_eq!(snapshot.messages[0].subject, control.messages[0].subject);
+        assert_eq!(snapshot.messages[0].subject.len(), padding + r"😀 \ud83d".len());
+        assert!(snapshot.messages[0].subject.ends_with(r"😀 \ud83d"));
     }
 
     #[test]

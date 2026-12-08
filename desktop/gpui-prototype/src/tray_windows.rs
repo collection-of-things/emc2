@@ -759,7 +759,10 @@ pub fn run() -> Result<()> {
     };
     let config = Config::from_args()?;
     let title = match &config.backend {
-        Backend::Rust { .. } => "Emc²",
+        Backend::Rust { .. } => {
+            emc2_gpui_prototype::windows_app_id::set_process()?;
+            "Emc²"
+        }
         Backend::Node { .. } => "Emc² GPUI Preview",
     };
     let mut shell = Shell::new(&config.icon, title)?;

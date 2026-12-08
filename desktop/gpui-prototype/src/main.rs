@@ -2754,6 +2754,10 @@ fn main() {
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-service")) {
         std::process::exit(profile_service());
     }
+    #[cfg(windows)]
+    if env::var("EMC2_PROTOTYPE_TITLE").as_deref() == Ok("Emc²") {
+        let _ = emc2_gpui_prototype::windows_app_id::set_process();
+    }
     #[cfg(target_os = "linux")]
     if env::var_os("EMC2_PROTOTYPE_PORT").is_none() {
         match desktop_linux::Desktop::start() {

@@ -129,7 +129,9 @@ test("NSIS receives UTF-8 and expands branded shortcut names", (t) => {
     return;
   }
   const nsi = execFileSync(makensis, ["/OUTPUTCHARSET", "UTF8", "/PPO", ...args], { encoding: "utf8" });
-  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc²\\Emc².lnk" "$INSTDIR\\Emc2.exe" "" "$INSTDIR\\icon.ico"'));
+  assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc².lnk" "$INSTDIR\\Emc2.exe" "" "$INSTDIR\\icon.ico"'));
   assert.ok(nsi.includes('CreateShortcut "$SMPROGRAMS\\Emc²\\Uninstall Emc².lnk"'));
+  assert.ok(nsi.includes(' --set-shortcut-app-id "$SMPROGRAMS\\Emc².lnk"'));
+  assert.ok(nsi.includes(' --set-shortcut-app-id "$DESKTOP\\Emc².lnk"'));
   assert.doesNotMatch(nsi, /CreateShortcut[^\r\n]*EmcÂ²/);
 });

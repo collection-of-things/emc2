@@ -77,6 +77,23 @@ failed:
 done:
 FunctionEnd
 
+!macro RemoveShortcuts
+  Delete "$DESKTOP\${APP_NAME}.lnk"
+  Delete "$DESKTOP\${OLD_GPUI_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\${OLD_GPUI_NAME}.lnk"
+  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\Uninstall ${OLD_GPUI_NAME}.lnk"
+  RMDir "$SMPROGRAMS\${OLD_GPUI_NAME}"
+  RMDir "$SMPROGRAMS\${APP_NAME}"
+!macroend
+
+!macro RefreshShortcuts
+  System::Call 'shell32::SHChangeNotify(i 0x1000, i 0x1005, w "$SMPROGRAMS", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
 Section "Install"
   Call RemoveElectron
   SetOutPath "$INSTDIR"
@@ -88,15 +105,24 @@ Section "Install"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  Delete "$DESKTOP\${OLD_GPUI_NAME}.lnk"
-  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\${OLD_GPUI_NAME}.lnk"
-  Delete "$SMPROGRAMS\${OLD_GPUI_NAME}\Uninstall ${OLD_GPUI_NAME}.lnk"
-  RMDir "$SMPROGRAMS\${OLD_GPUI_NAME}"
-
+  !insertmacro RemoveShortcuts
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
+  CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\Emc2.exe" "" "$INSTDIR\icon.ico" 0
+  ClearErrors
+  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$SMPROGRAMS\${APP_NAME}.lnk"' $0
+  IfErrors shortcutFailed
+  StrCmp $0 0 0 shortcutFailed
+  ExecWait '"$INSTDIR\Emc2.exe" --set-shortcut-app-id "$DESKTOP\${APP_NAME}.lnk"' $0
+  IfErrors shortcutFailed
+  StrCmp $0 0 shortcutsReady
+shortcutFailed:
+  MessageBox MB_OK|MB_ICONSTOP "Could not register the ${APP_NAME} shortcuts." /SD IDOK
+  SetErrorLevel 1
+  Abort
+shortcutsReady:
+  !insertmacro RefreshShortcuts
 
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
@@ -109,10 +135,8 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
-  Delete "$DESKTOP\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
-  RMDir "$SMPROGRAMS\${APP_NAME}"
+  !insertmacro RemoveShortcuts
+  !insertmacro RefreshShortcuts
 
   Delete "$INSTDIR\Emc2.exe"
   Delete "$INSTDIR\emc2-gpui-prototype.exe"

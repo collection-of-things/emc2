@@ -1,1 +1,0 @@
-The Windows installer now creates correctly named shortcuts and replaces the previous Electron installation without removing the mail profile. Emc² opens even if Windows cannot register the tray icon, and cached mail previews with unpaired UTF-16 no longer prevent the inbox from loading.
