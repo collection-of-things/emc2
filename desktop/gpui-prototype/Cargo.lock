@@ -1260,6 +1260,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gpui",
  "image",
+ "objc",
  "raw-window-handle",
  "security-framework",
  "security-framework-sys",

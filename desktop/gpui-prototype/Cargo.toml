@@ -35,6 +35,7 @@ zeroize = "1"
 base64 = "0.22"
 getrandom = "0.4"
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit"], optional = true }
+objc = "0.2"
 security-framework = "3"
 security-framework-sys = "2"
 zeroize = "1"

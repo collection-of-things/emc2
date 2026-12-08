@@ -2,8 +2,12 @@ use crate::Inbox;
 #[cfg(windows)]
 use emc2_gpui_prototype::tray_lifecycle::{TRAY_CLOSE_OWNER, TRAY_CLOSE_REJECTED};
 use gpui::{App, PromptButton, PromptLevel, WeakEntity, Window};
+#[cfg(target_os = "macos")]
+use objc::runtime::{Class, Object, Sel, YES, class_addMethod, sel_registerName};
 #[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+#[cfg(target_os = "macos")]
+use std::cell::RefCell;
 use std::{cell::Cell, rc::Rc};
 #[cfg(windows)]
 use windows_sys::Win32::{
@@ -13,6 +17,44 @@ use windows_sys::Win32::{
 
 #[cfg(target_os = "macos")]
 gpui::actions!(emc2_macos, [Quit]);
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    static NATIVE_QUIT: RefCell<Option<Box<dyn Fn()>>> = RefCell::new(None);
+}
+
+#[cfg(target_os = "macos")]
+pub fn allow_native_quit() {
+    NATIVE_QUIT.with(|handler| handler.borrow_mut().take());
+}
+
+#[cfg(target_os = "macos")]
+pub fn install_native_quit_guard() {
+    extern "C" fn should_terminate(_: &Object, _: Sel, _: *mut Object) -> usize {
+        NATIVE_QUIT.with(|handler| match handler.borrow().as_ref() {
+            Some(request_close) => {
+                request_close();
+                0 // NSTerminateCancel
+            }
+            None => 1, // NSTerminateNow
+        })
+    }
+
+    // GPUI 0.2.2 calls on_app_quit from applicationWillTerminate, too late to cancel.
+    let delegate = Class::get("GPUIApplicationDelegate").expect("GPUI AppKit delegate");
+    let installed = unsafe {
+        class_addMethod(
+            std::ptr::from_ref(delegate).cast_mut(),
+            sel_registerName(c"applicationShouldTerminate:".as_ptr()),
+            std::mem::transmute::<
+                extern "C" fn(&Object, Sel, *mut Object) -> usize,
+                objc::runtime::Imp,
+            >(should_terminate),
+            c"Q@:@".as_ptr(),
+        )
+    };
+    assert_eq!(installed, YES, "install AppKit quit guard");
+}
 
 pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
     let prompting = Rc::new(Cell::new(false));
@@ -56,17 +98,26 @@ pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
     #[cfg(target_os = "macos")]
     {
         let handle = window.window_handle();
-        cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
-        cx.on_action(move |_: &Quit, cx| {
+        let async_cx = cx.to_async();
+        let request_close = move || {
             let close = close.clone();
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| {
-                    if close(window, cx) {
-                        window.remove_window();
-                    }
-                });
-            });
-        });
+            let cx = async_cx.clone();
+            async_cx
+                .foreground_executor()
+                .spawn(async move {
+                    let _ = cx.update(|cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            if close(window, cx) {
+                                window.remove_window();
+                            }
+                        });
+                    });
+                })
+                .detach();
+        };
+        NATIVE_QUIT.with(|handler| *handler.borrow_mut() = Some(Box::new(request_close.clone())));
+        cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+        cx.on_action(move |_: &Quit, _| request_close());
         cx.set_menus(vec![gpui::Menu {
             name: "Emc²".into(),
             items: vec![gpui::MenuItem::action("Quit Emc²", Quit)],

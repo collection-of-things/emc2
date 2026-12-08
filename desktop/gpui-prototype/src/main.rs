@@ -2759,6 +2759,8 @@ fn main() {
     #[cfg(not(target_os = "macos"))]
     let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
     let title = env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc²".into());
+    #[cfg(target_os = "macos")]
+    window_close::install_native_quit_guard();
     Application::new()
         .with_assets(theme::Assets)
         .run(move |cx: &mut App| {
@@ -2775,6 +2777,8 @@ fn main() {
             compose_input::bind_keys(cx);
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
+                    #[cfg(target_os = "macos")]
+                    window_close::allow_native_quit();
                     cx.quit();
                 }
             })
