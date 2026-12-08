@@ -30,10 +30,39 @@ pub struct Desktop {
 struct Service {
     child: Child,
     input: Option<ChildStdin>,
+    online_reporter: Option<(mpsc::Sender<()>, thread::JoinHandle<()>)>,
+}
+
+impl Service {
+    fn report_online(&mut self) -> io::Result<()> {
+        let mut input = self.input.take().expect("piped service stdin");
+        let mut previous = is_online();
+        input.write_all(if previous { b"1" } else { b"0" })?;
+        let (stop, stopped) = mpsc::channel();
+        let reporter = thread::spawn(move || {
+            while let Err(mpsc::RecvTimeoutError::Timeout) =
+                stopped.recv_timeout(Duration::from_millis(250))
+            {
+                let current = is_online();
+                if current != previous {
+                    if input.write_all(if current { b"1" } else { b"0" }).is_err() {
+                        break;
+                    }
+                    previous = current;
+                }
+            }
+        });
+        self.online_reporter = Some((stop, reporter));
+        Ok(())
+    }
 }
 
 impl Drop for Service {
     fn drop(&mut self) {
+        if let Some((stop, reporter)) = self.online_reporter.take() {
+            drop(stop);
+            let _ = reporter.join();
+        }
         drop(self.input.take());
         for _ in 0..50 {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
@@ -135,7 +164,11 @@ impl Desktop {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;
-        let mut service = Service { child, input: None };
+        let mut service = Service {
+            child,
+            input: None,
+            online_reporter: None,
+        };
         service.input = service.child.stdin.take();
         let stderr = service.child.stderr.take().expect("piped service stderr");
         let banner = format!("Server running at `{origin}`. Press Ctrl+C to stop.");
@@ -151,11 +184,7 @@ impl Desktop {
         startup.recv_timeout(Duration::from_secs(15))
             .map_err(|_| "The bundled mail service did not start. Close other Emc² apps and check that port 32145 is free.")?;
         if !check {
-            service
-                .input
-                .as_mut()
-                .expect("piped service stdin")
-                .write_all(b"1")?;
+            service.report_online()?;
         }
         Ok(Self {
             api: MailApi::connect(PORT, token)?,
@@ -166,6 +195,41 @@ impl Desktop {
             _lock: lock,
         })
     }
+}
+
+fn is_online() -> bool {
+    fs::read_to_string("/proc/net/route").is_ok_and(|routes| has_default_route(&routes, false))
+        || fs::read_to_string("/proc/net/ipv6_route")
+            .is_ok_and(|routes| has_default_route(&routes, true))
+}
+
+fn has_default_route(routes: &str, ipv6: bool) -> bool {
+    const UP: u32 = 0x1;
+    const REJECT: u32 = 0x200;
+    routes.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let (interface, destination, prefix_or_mask, flags) = if ipv6 {
+            let destination = fields.next();
+            let prefix = fields.next();
+            let flags = fields.nth(6);
+            (fields.next(), destination, prefix, flags)
+        } else {
+            let interface = fields.next();
+            let destination = fields.next();
+            let flags = fields.nth(1);
+            (interface, destination, fields.nth(3), flags)
+        };
+        let default = if ipv6 {
+            destination == Some("00000000000000000000000000000000") && prefix_or_mask == Some("00")
+        } else {
+            destination == Some("00000000") && prefix_or_mask == Some("00000000")
+        };
+        default
+            && interface.is_some_and(|name| name != "lo")
+            && flags
+                .and_then(|flags| u32::from_str_radix(flags, 16).ok())
+                .is_some_and(|flags| flags & (UP | REJECT) == UP)
+    })
 }
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -290,6 +354,36 @@ fn save_secret(id: &str, key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn online_requires_a_non_loopback_usable_default_route() {
+        let v4 = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n\
+                  lo 00000000 00000000 0001 0 0 0 00000000 0 0 0\n\
+                  eth0 00000000 0100000A 0003 0 0 0 000000FF 0 0 0\n\
+                  eth0 00000000 0100000A 0203 0 0 0 00000000 0 0 0\n\
+                  eth0 00000000 0100000A 0002 0 0 0 00000000 0 0 0";
+        assert!(!has_default_route(v4, false));
+        assert!(has_default_route(
+            &format!("{v4}\neth0 00000000 0100000A 0003 0 0 1 00000000 0 0 0"),
+            false
+        ));
+
+        let zero = "00000000000000000000000000000000";
+        let gateway = "fe800000000000000000000000000001";
+        let v6 = format!(
+            "{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200 lo\n\
+             {zero} 01 {zero} 00 {gateway} 00000064 00000001 00000000 00000003 eth0"
+        );
+        assert!(!has_default_route(&v6, true));
+        assert!(has_default_route(
+            &format!(
+                "{v6}\n{zero} 00 {zero} 00 {gateway} 00000064 00000001 00000000 00000003 eth0"
+            ),
+            true
+        ));
+        assert!(!has_default_route("", false));
+        assert!(!has_default_route("malformed", true));
+    }
 
     #[test]
     fn reuses_an_existing_private_local_key() {
