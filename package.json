@@ -12,7 +12,7 @@
     "build": "tsc --noEmit && vite build --config legacy/electron/vite.config.ts && node scripts/build-browser.mjs && node scripts/build-desktop.mjs",
     "start": "node scripts/launch-desktop.mjs",
     "test": "tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/server/*.test.ts legacy/electron/desktop/*.test.ts legacy/electron/src/*.test.tsx scripts/*.test.mjs",
-    "dev:web": "concurrently -k \"node --watch-path=legacy/electron/server --watch-path=legacy/electron/shared --import tsx legacy/electron/server/index.ts\" \"vite --config legacy/electron/vite.config.ts --host 127.0.0.1\"",
+    "dev:web": "concurrently -k \"node --watch-path=legacy/electron/server --watch-path=legacy/electron/shared --watch-path=shared --import tsx legacy/electron/server/index.ts\" \"vite --config legacy/electron/vite.config.ts --host 127.0.0.1\"",
     "start:web": "node --import tsx scripts/start-browser.mjs",
     "phone:link": "node scripts/phone-setup.mjs",
     "package": "npm run check:icons && npm run build && electron-builder --win nsis --x64 --publish never",
