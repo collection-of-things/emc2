@@ -2072,13 +2072,16 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        if self.settings_page.is_some() {
+        if self.settings_page.is_some() && self.composer.is_none() && !self.commands.visible() {
             match event.keystroke.key.as_str() {
                 "escape" => self.toggle_settings(window, cx),
                 "[" if self.preview => self.toggle_sidebar(cx),
+                "tab" if modifiers.shift => window.focus_prev(),
+                "tab" => window.focus_next(),
                 _ => return,
             }
             cx.stop_propagation();
+            cx.notify();
             return;
         }
         if self.preview {
@@ -2161,14 +2164,6 @@ impl Inbox {
         }
         if self.preview && event.keystroke.key == "[" {
             return self.toggle_sidebar(cx);
-        }
-        if self.settings_page.is_some() {
-            if event.keystroke.key == "escape" {
-                self.settings_page = None;
-                self.focus.focus(window);
-                cx.notify();
-            }
-            return;
         }
         if self.open.is_some() && event.keystroke.key == "escape" {
             self.close_reader();
