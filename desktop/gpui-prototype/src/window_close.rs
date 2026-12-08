@@ -19,8 +19,11 @@ use windows_sys::Win32::{
 gpui::actions!(emc2_macos, [CloseWindow, Quit]);
 
 #[cfg(target_os = "macos")]
+type NativeQuit = Box<dyn Fn() -> bool>;
+
+#[cfg(target_os = "macos")]
 thread_local! {
-    static NATIVE_QUIT: RefCell<Option<Box<dyn Fn()>>> = RefCell::new(None);
+    static NATIVE_QUIT: RefCell<Option<NativeQuit>> = RefCell::new(None);
 }
 
 #[cfg(target_os = "macos")]
@@ -32,11 +35,8 @@ pub fn allow_native_quit() {
 pub fn install_native_quit_guard() {
     extern "C" fn should_terminate(_: &Object, _: Sel, _: *mut Object) -> usize {
         NATIVE_QUIT.with(|handler| match handler.borrow().as_ref() {
-            Some(request_close) => {
-                request_close();
-                0 // NSTerminateCancel
-            }
-            None => 1, // NSTerminateNow
+            Some(can_terminate) if !can_terminate() => 0, // NSTerminateCancel
+            _ => 1,                                       // NSTerminateNow
         })
     }
 
@@ -58,14 +58,19 @@ pub fn install_native_quit_guard() {
 
 pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
     let prompting = Rc::new(Cell::new(false));
+    let needs_confirmation = move |window: &Window, cx: &App| {
+        inbox
+            .upgrade()
+            .is_some_and(|inbox| inbox.read(cx).needs_window_close_confirmation(window, cx))
+    };
+    #[cfg(target_os = "macos")]
+    let (native_prompting, native_needs_confirmation) =
+        (prompting.clone(), needs_confirmation.clone());
     let close = Rc::new(move |window: &mut Window, cx: &mut App| {
         if prompting.get() {
             return false;
         }
-        if !inbox
-            .upgrade()
-            .is_some_and(|inbox| inbox.read(cx).needs_window_close_confirmation(window, cx))
-        {
+        if !needs_confirmation(window, cx) {
             finish(window, false);
             return true;
         }
@@ -99,6 +104,7 @@ pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
     {
         let handle = window.window_handle();
         let async_cx = cx.to_async();
+        let native_cx = async_cx.clone();
         let request_close = move || {
             let close = close.clone();
             let cx = async_cx.clone();
@@ -115,7 +121,20 @@ pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
                 })
                 .detach();
         };
-        NATIVE_QUIT.with(|handler| *handler.borrow_mut() = Some(Box::new(request_close.clone())));
+        let native_request_close = request_close.clone();
+        NATIVE_QUIT.with(|handler| {
+            *handler.borrow_mut() = Some(Box::new(move || {
+                let can_terminate = handle
+                    .update(&mut native_cx.clone(), |_, window, cx| {
+                        !native_prompting.get() && !native_needs_confirmation(window, cx)
+                    })
+                    .unwrap_or(false);
+                if !can_terminate {
+                    native_request_close();
+                }
+                can_terminate
+            }));
+        });
         cx.bind_keys([
             gpui::KeyBinding::new("cmd-q", Quit, None),
             gpui::KeyBinding::new("cmd-w", CloseWindow, None),
