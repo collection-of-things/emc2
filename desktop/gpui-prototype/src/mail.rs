@@ -65,10 +65,11 @@ impl ReplyReminder {
     pub fn is_for(&self, mail: &Summary) -> bool {
         mail.account_id == self.source.account_id
             && (mail.id == self.source.id
-                || mail
-                    .message_id
-                    .as_ref()
-                    .is_some_and(|id| self.source.message_id.as_ref() == Some(id)))
+                || mail.direction.as_deref() == Some("sent")
+                    && mail
+                        .message_id
+                        .as_ref()
+                        .is_some_and(|id| self.source.message_id.as_ref() == Some(id)))
     }
 }
 
@@ -1125,5 +1126,11 @@ mod tests {
         assert!(!reminder.is_for(&sent("b", "imap-9", Some("<outbox-1@emc2.local>"))));
         assert!(!reminder.is_for(&sent("a", "imap-9", Some("<other@emc2.local>"))));
         assert!(!reminder.is_for(&sent("a", "imap-9", None)));
+        let mut copy = sent("a", "inbox-3", Some("<outbox-1@emc2.local>"));
+        copy.direction = Some("received".into());
+        assert!(
+            !reminder.is_for(&copy),
+            "a self-copy in Inbox is not the sent email"
+        );
     }
 }
