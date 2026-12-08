@@ -141,3 +141,11 @@ test("NSIS waits for Electron to quit before invoking the legacy uninstaller", (
   assert.match(nsi, /Function WaitForElectronExit[\s\S]*?GetProcessesByName[\s\S]*?MessageBox MB_RETRYCANCEL[^\r\n]*\/SD IDCANCEL IDRETRY check[\s\S]*?Abort/);
   assert.match(nsi, /Call WaitForElectronExit\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
 });
+
+test("NSIS checks both machine registry views and requires elevation for an all-users Electron uninstall", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /SetRegView 64\s+!insertmacro RemoveElectronFrom HKLM allusers machine64\s+SetRegView 32\s+!insertmacro RemoveElectronFrom HKLM allusers machine32\s+!insertmacro RemoveElectronFrom HKCU currentuser user/);
+  assert.match(nsi, /!if "\$\{ROOT\}" == "HKLM"\s+System::Call 'shell32::IsUserAnAdmin\(\) i\.r1'\s+StrCmp \$1 0 needsAdmin/);
+  assert.match(nsi, /needsAdmin:\s+MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*administrator[^\r\n]*\/SD IDOK\s+SetErrorLevel 1\s+Abort/);
+  assert.match(nsi, /ExecWait[^\r\n]*\/\$\{MODE\} \/S --updated/);
+});
