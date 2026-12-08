@@ -158,6 +158,17 @@ impl Dispatch {
         self.wait_idle(true).await;
     }
 
+    pub async fn shutdown_drain(&self, store: Arc<Store>) {
+        self.quit_hold.store(true, Ordering::SeqCst);
+        {
+            let mut state = self.state.lock().unwrap();
+            state.paused = true;
+            state.draining += 1;
+        }
+        let _ = tokio::task::spawn_blocking(move || store.hold_outbox(false)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(30), self.drained()).await;
+    }
+
     pub async fn wait_until_idle(&self) {
         self.wait_idle(false).await;
     }

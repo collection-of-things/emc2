@@ -12,7 +12,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
@@ -22,6 +22,7 @@ const DESKTOP_PORT: u16 = 32145;
 pub struct Sidecar {
     child: Child,
     input: Option<ChildStdin>,
+    shutdown_timeout: Duration,
     _lock: File,
 }
 
@@ -61,6 +62,7 @@ impl Sidecar {
             .env("MAIL_DATA_KEY", key.as_str())
             .env("MAIL_DESKTOP_TOKEN", &token)
             .env("MAIL_DESKTOP_SIDECAR", "1")
+            .env("MAIL_DESKTOP_DRAIN_ON_EXIT", "1")
             .env("SERVER_PORT", port.to_string())
             .env_remove("APP_URL")
             .env_remove("MAIL_RENDERER_ORIGIN")
@@ -74,6 +76,7 @@ impl Sidecar {
         let mut service = Self {
             child,
             input,
+            shutdown_timeout: Duration::from_secs(1),
             _lock: lock,
         };
         let (ready, listener) = mpsc::sync_channel(1);
@@ -99,14 +102,17 @@ impl Sidecar {
         if !smoke {
             service.input.as_mut().unwrap().write_all(b"1")?;
         }
-        Ok((service, MailApi::connect(actual_port, token)?))
+        let api = MailApi::connect(actual_port, token)?;
+        service.shutdown_timeout = Duration::from_secs(32);
+        Ok((service, api))
     }
 }
 
 impl Drop for Sidecar {
     fn drop(&mut self) {
         drop(self.input.take());
-        for _ in 0..100 {
+        let deadline = Instant::now() + self.shutdown_timeout;
+        while Instant::now() < deadline {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
                 return;
             }

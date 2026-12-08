@@ -3720,6 +3720,27 @@ mod tests {
         worker.abort();
     }
 
+    #[tokio::test]
+    async fn desktop_shutdown_waits_for_an_active_dispatch_and_blocks_new_work() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(profile.path(), &[7; 32]).unwrap());
+        let dispatch = crate::outbox::Dispatch::default();
+        let active = dispatch.admit().unwrap();
+        let drain = dispatch.shutdown_drain(store);
+        tokio::pin!(drain);
+        tokio::select! {
+            biased;
+            _ = &mut drain => panic!("shutdown finished while a send was active"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(matches!(dispatch.admit(), Err(crate::outbox::PAUSED)));
+        drop(active);
+        tokio::time::timeout(std::time::Duration::from_secs(2), drain)
+            .await
+            .unwrap();
+        assert!(matches!(dispatch.admit(), Err(crate::outbox::PAUSED)));
+    }
+
     #[test]
     fn outbox_claim_and_receipt_survive_restart_without_retrying() {
         let profile = tempfile::tempdir().unwrap();
