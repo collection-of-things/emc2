@@ -198,37 +198,20 @@ impl Desktop {
 }
 
 fn is_online() -> bool {
-    fs::read_to_string("/proc/net/route").is_ok_and(|routes| has_default_route(&routes, false))
-        || fs::read_to_string("/proc/net/ipv6_route")
-            .is_ok_and(|routes| has_default_route(&routes, true))
+    has_online_interface(Path::new("/sys/class/net"))
 }
 
-fn has_default_route(routes: &str, ipv6: bool) -> bool {
-    const UP: u32 = 0x1;
-    const REJECT: u32 = 0x200;
-    routes.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        let (interface, destination, prefix_or_mask, flags) = if ipv6 {
-            let destination = fields.next();
-            let prefix = fields.next();
-            let flags = fields.nth(6);
-            (fields.next(), destination, prefix, flags)
-        } else {
-            let interface = fields.next();
-            let destination = fields.next();
-            let flags = fields.nth(1);
-            (interface, destination, fields.nth(3), flags)
-        };
-        let default = if ipv6 {
-            destination == Some("00000000000000000000000000000000") && prefix_or_mask == Some("00")
-        } else {
-            destination == Some("00000000") && prefix_or_mask == Some("00000000")
-        };
-        default
-            && interface.is_some_and(|name| name != "lo")
-            && flags
-                .and_then(|flags| u32::from_str_radix(flags, 16).ok())
-                .is_some_and(|flags| flags & (UP | REJECT) == UP)
+fn has_online_interface(interfaces: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(interfaces) else {
+        return false;
+    };
+    entries.filter_map(|entry| entry.ok()).any(|entry| {
+        let interface = entry.path();
+        fs::read_to_string(interface.join("operstate")).is_ok_and(|state| state.trim() == "up")
+            && fs::read_to_string(interface.join("flags"))
+                .ok()
+                .and_then(|flags| u32::from_str_radix(flags.trim().strip_prefix("0x")?, 16).ok())
+                .is_some_and(|flags| flags & libc::IFF_LOOPBACK as u32 == 0)
     })
 }
 
@@ -356,33 +339,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn online_requires_a_non_loopback_usable_default_route() {
-        let v4 = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n\
-                  lo 00000000 00000000 0001 0 0 0 00000000 0 0 0\n\
-                  eth0 00000000 0100000A 0003 0 0 0 000000FF 0 0 0\n\
-                  eth0 00000000 0100000A 0203 0 0 0 00000000 0 0 0\n\
-                  eth0 00000000 0100000A 0002 0 0 0 00000000 0 0 0";
-        assert!(!has_default_route(v4, false));
-        assert!(has_default_route(
-            &format!("{v4}\neth0 00000000 0100000A 0003 0 0 1 00000000 0 0 0"),
-            false
-        ));
-
-        let zero = "00000000000000000000000000000000";
-        let gateway = "fe800000000000000000000000000001";
-        let v6 = format!(
-            "{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200 lo\n\
-             {zero} 01 {zero} 00 {gateway} 00000064 00000001 00000000 00000003 eth0"
-        );
-        assert!(!has_default_route(&v6, true));
-        assert!(has_default_route(
-            &format!(
-                "{v6}\n{zero} 00 {zero} 00 {gateway} 00000064 00000001 00000000 00000003 eth0"
-            ),
-            true
-        ));
-        assert!(!has_default_route("", false));
-        assert!(!has_default_route("malformed", true));
+    fn online_tracks_non_loopback_interfaces_without_requiring_a_route() {
+        let interfaces = tempfile::tempdir().unwrap();
+        let root = interfaces.path();
+        let loopback = root.join("loopback");
+        let lan = root.join("lan0");
+        assert!(!has_online_interface(root));
+        fs::create_dir(&loopback).unwrap();
+        fs::write(loopback.join("flags"), "0x9\n").unwrap();
+        fs::write(loopback.join("operstate"), "up\n").unwrap();
+        fs::create_dir(&lan).unwrap();
+        fs::write(lan.join("flags"), "0x1003\n").unwrap();
+        fs::write(lan.join("operstate"), "down\n").unwrap();
+        assert!(!has_online_interface(root));
+        fs::write(lan.join("operstate"), "up\n").unwrap();
+        assert!(has_online_interface(root));
+        fs::write(lan.join("operstate"), "lowerlayerdown\n").unwrap();
+        assert!(!has_online_interface(root));
     }
 
     #[test]
