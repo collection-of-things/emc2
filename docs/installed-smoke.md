@@ -59,6 +59,12 @@ require the port and owned processes to close.
 
 ## UI sequence on that artifact
 
+On a virtual Linux X11 display, the window can open and load mail without
+presenting pixels. If that happens with Mesa lavapipe, retry the isolated
+synthetic run with `VK_ICD_FILENAMES` pointing to Chrome's
+`vk_swiftshader_icd.json` and `GPUI_X11_SCALE_FACTOR=1`. Capture the app
+window and confirm the inbox is visible; the startup log alone is not proof.
+
 Run at 1280×800 and 900×650, in light and dark appearance. Use accessible control
 names for automation, refreshing locators after navigation. Drive browser
 previews only through T3's preview tools; a preview must serve the identified
