@@ -1596,7 +1596,7 @@ impl Inbox {
         let name = Path::new(&file.filename)
             .file_name()
             .and_then(|name| name.to_str())
-            .filter(|name| !name.trim().is_empty())
+            .filter(|name| !self.settings.privacy && !name.trim().is_empty())
             .unwrap_or("attachment")
             .to_owned();
         let prompt = cx.prompt_for_new_path(&download_dir(), Some(&name));
