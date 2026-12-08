@@ -39,6 +39,7 @@ gpui = { version = "=0.2.2", default-features = false, features = ["x11", "wayla
 # zed-async-tar's xattr 0.2 still uses libc::ENOATTR, removed in newer libc.
 libc = "=0.2.186"
 secret-service = { version = "5.1", features = ["rt-async-io-crypto-rust"] }
+x11rb = "0.13"
 zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]

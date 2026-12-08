@@ -5,6 +5,8 @@ mod composer;
 mod controls;
 #[cfg(target_os = "linux")]
 mod desktop_linux;
+#[cfg(target_os = "linux")]
+mod linux_icon;
 #[cfg(target_os = "macos")]
 mod macos_service;
 mod reader;
@@ -2873,6 +2875,8 @@ fn run_window(
                     ..Default::default()
                 },
                 move |window, cx| {
+                    #[cfg(target_os = "linux")]
+                    linux_icon::set();
                     let inbox = cx.new(|cx| Inbox::new(api, preference, warning, window, cx));
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     window_close::guard(window, cx, inbox.downgrade());
