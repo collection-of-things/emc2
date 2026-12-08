@@ -146,6 +146,27 @@ fn download_dir() -> PathBuf {
         .unwrap_or_else(env::temp_dir)
 }
 
+/// Writes beside `path` first so a failed download never truncates the file it replaces.
+fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temporary = path.with_file_name(format!(".{name}.{nonce}.part"));
+    let result = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+        .and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1616,7 +1637,7 @@ impl Inbox {
             let saved = executor
                 .spawn(async move {
                     let bytes = api.attachment(&csrf, &id, &file)?;
-                    fs::write(&target, bytes)?;
+                    write_download(&target, &bytes)?;
                     Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
                 })
                 .await;
