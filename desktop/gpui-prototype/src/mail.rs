@@ -185,6 +185,17 @@ pub struct Attachment {
     pub size_is_estimate: bool,
 }
 
+/// Resolve a rendered row only while it still represents the same message.
+pub fn row_target<'a>(
+    messages: &'a [Summary],
+    rows: &[usize],
+    row: usize,
+    expected: (&str, &str),
+) -> Option<&'a Summary> {
+    let mail = messages.get(*rows.get(row)?)?;
+    (mail.id == expected.0 && mail.account_id == expected.1).then_some(mail)
+}
+
 #[derive(Deserialize)]
 struct SearchResult {
     matches: Vec<SearchMatch>,
@@ -969,6 +980,35 @@ fn segment(id: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::{MailAction, MailView, Summary, body_route};
+
+    #[test]
+    fn rendered_row_target_is_invalidated_by_refresh_or_account_change() {
+        let message = |id: &str, account: &str| -> Summary {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "accountId": account, "contentVersion": "v1", "sender": "Synthetic",
+                "subject": "Subject", "preview": "", "date": 100, "unread": true,
+                "archived": false, "inboxTab": "primary"
+            }))
+            .unwrap()
+        };
+        let mut messages = vec![message("first", "account"), message("second", "account")];
+        let rows = vec![0, 1];
+        let expected = ("first", "account");
+        assert_eq!(
+            super::row_target(&messages, &rows, 0, expected).unwrap().id,
+            "first"
+        );
+        assert!(super::row_target(&messages, &[1, 0], 0, expected).is_none());
+        messages[0].content_version = "v2".into();
+        assert!(super::row_target(&messages, &rows, 0, expected).is_some());
+        // Refresh inserts/reorders mail while the old row listener is queued.
+        messages.swap(0, 1);
+        assert!(super::row_target(&messages, &rows, 0, expected).is_none());
+        messages[0] = message("first", "another-account");
+        assert!(super::row_target(&messages, &rows, 0, expected).is_none());
+        assert!(super::row_target(&messages, &[], 0, expected).is_none());
+        assert!(super::row_target(&messages, &[100], 0, expected).is_none());
+    }
 
     #[test]
     fn inbox_accepts_legacy_unpaired_utf16_in_previews() {

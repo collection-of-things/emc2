@@ -3481,6 +3481,7 @@ impl Inbox {
                     .into_iter()
                     .filter(|(_, _, action)| self.view.allows(mail, *action, now_millis()))
                     .map(|(icon, label, action)| {
+                        let identity = (mail.id.clone(), mail.account_id.clone());
                         div()
                             .id((icon, row))
                             .size(px(28.))
@@ -3497,19 +3498,23 @@ impl Inbox {
                                 if !enabled {
                                     return;
                                 }
+                                let Some(mail) = inbox.snapshot.as_ref().and_then(|snapshot| {
+                                    emc2_gpui_prototype::mail::row_target(
+                                        &snapshot.messages,
+                                        &inbox.rows,
+                                        row,
+                                        (&identity.0, &identity.1),
+                                    )
+                                }) else {
+                                    return;
+                                };
                                 inbox.focus.focus(window);
                                 if matches!(action, MailAction::Trash) {
-                                    if let Some(mail) =
-                                        inbox.snapshot.as_ref().and_then(|snapshot| {
-                                            snapshot.messages.get(*inbox.rows.get(row)?)
-                                        })
-                                    {
-                                        inbox.selected = row;
-                                        inbox.confirm_trash =
-                                            Some((mail.id.clone(), mail.account_id.clone()));
-                                        inbox.mail_control_focus[5].focus(window);
-                                        cx.notify();
-                                    }
+                                    inbox.selected = row;
+                                    inbox.confirm_trash =
+                                        Some((mail.id.clone(), mail.account_id.clone()));
+                                    inbox.mail_control_focus[5].focus(window);
+                                    cx.notify();
                                 } else {
                                     let action = if matches!(action, MailAction::Snooze { .. }) {
                                         MailAction::Snooze {

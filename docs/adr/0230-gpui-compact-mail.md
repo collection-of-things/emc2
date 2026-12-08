@@ -25,12 +25,17 @@ of Gmail and Apple Mail rather than a spacious card interface.
   suppresses new logo requests; Images off also hides logos and stops requests.
 - Fetch only rendered domains, at most four at once and 128 per window,
   remembering failed lookups. Cache one 48px bitmap per domain. SVG rasterization
-  cannot resolve files, remote resources or embedded images.
+  cannot resolve files, remote resources or embedded images. Pattern-painted
+  SVGs fall back to initials: resvg's pattern intermediate allocations are
+  independent of the output size, so these paint servers are rejected before
+  rendering rather than attempting to duplicate the renderer's size arithmetic.
 - Show local Gmail, iCloud and Outlook provider marks in the sidebar; unknown
   providers keep an envelope. Hidden account identity uses the generic icon.
 - Full-width row hover exposes existing mail actions without opening the
   message. Preserve target account/message identity, Trash confirmation,
   keyboard shortcuts, checkbox selection and the persistent action toolbar.
+  Queued hover listeners reject stale row indices after refresh by comparing
+  the current account/message pair with the pair captured during rendering.
 
 ## Consequences
 

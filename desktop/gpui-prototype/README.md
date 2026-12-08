@@ -87,9 +87,14 @@ or account form opens beside it. Full-width mail shows sender, subject and
 snippet in one 38px row; the split inbox uses 54px two-line rows. Categories
 and selected mail use quiet blue fills. Sender logos use the authenticated
 logo service, falling back to stable colored initials for personal addresses,
-missing logos or offline use. Unread dots sit beside the avatars. Hovering a
+missing logos or offline use. Pattern-painted SVGs also fall back to initials
+because the renderer cannot bound their intermediate tile allocations from
+the output size; ordinary vector/gradient SVGs and raster favicons remain supported.
+Unread dots sit beside the avatars. Hovering a
 full-width row reveals Archive, Snooze, Read/Unread, Pin and Trash actions;
-the existing keyboard shortcuts and action toolbar remain available.
+the existing keyboard shortcuts and action toolbar remain available. Hover
+actions verify the rendered account/message identity again at click time,
+discarding stale listeners after a list refresh or filter change.
 Privacy hides sender identities and logos; turning Images off hides logos too.
 The list toolbar combines Select all and mail actions. Reader icons are quiet
 at rest, with a hover wash and an accent keyboard-focus outline. Compact Reply
