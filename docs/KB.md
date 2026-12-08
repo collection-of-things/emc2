@@ -1255,10 +1255,6 @@ check; starting consent requires an authenticated session and CSRF token. Covere
 
 ## Desktop targets
 
-Releases ship the GPUI app and the Rust mail service
-([ADR 0227](adr/0227-gpui-rust-replaces-electron.md)). Electron sections below
-describe the unreleased Electron app and the upgrade from it.
-
 ### App updates
 
 Packaged macOS builds use `desktop/mac-installer-update.ts`, following
