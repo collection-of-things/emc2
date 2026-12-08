@@ -91,21 +91,99 @@ jobs:
     needs: checks
     if: always() && needs.checks.result != 'skipped' && (needs.checks.result != 'success' || github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != '')
     name: Test and package (linux-x64)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      RUST_TARGET: x86_64-unknown-linux-gnu
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - name: Require successful checks
+        if: needs.checks.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Set build version
+        env:
+          EMC2_BUILD_REF: ${{ (github.event_name == 'push' || env.RELEASE_CHANNEL == 'nightly') && github.sha || github.ref }}
+          EMC2_RELEASE_VERSION: ${{ needs.checks.outputs.version }}
+          EMC2_NIGHTLY_VERSION: ${{ needs.checks.outputs.nightly_version }}
+        run: node scripts/set-build-version.mjs
+      - run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm test
+      - run: npm run check:icons
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+            libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Install Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"
+      - name: Cache Cargo registry downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry/cache
+          key: cargo-registry-${{ runner.os }}-${{ env.RUST_TARGET }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('desktop/gpui-prototype/Cargo.lock', 'server-rs/Cargo.lock') }}
+      - name: Test GPUI and build native binaries
+        run: |
+          cargo test --release --locked --target "$RUST_TARGET" --manifest-path desktop/gpui-prototype/Cargo.toml -j 2
+          cargo build --release --locked --target "$RUST_TARGET" --manifest-path desktop/gpui-prototype/Cargo.toml --bin emc2-gpui-prototype -j 2
+          cargo build --release --locked --target "$RUST_TARGET" --manifest-path server-rs/Cargo.toml -j 2
+      - name: Create GPUI AppImage
+        run: |
+          tool="$RUNNER_TEMP/appimagetool"
+          curl --fail --silent --show-error --location \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+            --output "$tool"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check --strict
+          chmod +x "$tool"
+          bash scripts/package-gpui-linux.sh "$CARGO_TARGET_DIR/$RUST_TARGET/release" "$tool"
+      - name: Check bundled Rust mail service
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+        run: |
+          appimages=(release/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          "${appimages[0]}" --check-startup --user-data-dir "$RUNNER_TEMP/emc2-gpui-check"
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-linux-x64
+          path: release/*.AppImage
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  windows:
+    needs: checks
+    if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
+    name: Test and package (windows-x64)
+    runs-on: windows-2025
+    timeout-minutes: 45
     defaults:
       run:
-        shell: bash
+        shell: pwsh
     env:
-      PLATFORM: linux-x64
-      RUST_TARGET: x86_64-unknown-linux-gnu
-      BUILDER_ARGS: --linux AppImage --x64
+      PLATFORM: windows-x64
+      RUST_TARGET: x86_64-pc-windows-msvc
+      BUILDER_ARGS: --win nsis --x64
       NODE_ARCH: ""
       ARTIFACT: |
-        release/*.AppImage
-        release/latest-linux.yml
+        release/*.exe
+        release/latest.yml
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-    steps: &platform-steps
+    steps:
       - name: Require successful checks
         if: needs.checks.result != 'success'
         run: exit 1
@@ -145,8 +223,6 @@ jobs:
           EMC2_NIGHTLY_VERSION: ${{ needs.checks.outputs.nightly_version }}
         run: node scripts/set-build-version.mjs
       - run: npm ci --no-audit --no-fund
-      - if: runner.os == 'Linux'
-        run: npm test
       - run: npm run check:icons
       - run: npm run build
       - name: Check desktop startup
@@ -168,26 +244,6 @@ jobs:
           retention-days: 1
           compression-level: 0
           overwrite: true
-
-  windows:
-    needs: checks
-    if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
-    name: Test and package (windows-x64)
-    runs-on: windows-2025
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      PLATFORM: windows-x64
-      RUST_TARGET: x86_64-pc-windows-msvc
-      BUILDER_ARGS: --win nsis --x64
-      NODE_ARCH: ""
-      ARTIFACT: |
-        release/*.exe
-        release/latest.yml
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
-    steps: *platform-steps
 
   macos-arm64:
     needs: checks
@@ -322,7 +378,7 @@ jobs:
             args=(--prerelease --latest=false --notes "Nightly build of main at ${GITHUB_SHA}. It uses the same local data as stable. Back up your data before trying it; to keep receiving nightlies, opt in under Settings → About and storage.")
           fi
           gh release create "${TAG}" \
-            ./*.exe ./*.dmg ./*.AppImage latest.yml latest-linux.yml SHA256SUMS.txt \
+            ./*.exe ./*.dmg ./*.AppImage latest.yml SHA256SUMS.txt \
             --repo "${GITHUB_REPOSITORY}" --verify-tag \
             --title "${TAG}" \
             "${args[@]}"

@@ -165,5 +165,5 @@ fn finish(window: &Window, rejected: bool) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn finish(_: &Window, _: bool) {}

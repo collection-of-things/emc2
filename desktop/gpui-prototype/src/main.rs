@@ -3,11 +3,13 @@ mod commands;
 mod compose_input;
 mod composer;
 mod controls;
+#[cfg(target_os = "linux")]
+mod desktop_linux;
 #[cfg(target_os = "macos")]
 mod macos_service;
 mod reader;
 mod theme;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod window_close;
 
 use std::{
@@ -38,6 +40,7 @@ use gpui::{
 /// Owns one read-only inbox, its cursor, and at most one open message.
 struct Inbox {
     api: MailApi,
+    startup_warning: Option<&'static str>,
     snapshot: Option<Snapshot>,
     rows: Vec<usize>,
     list_rows: Vec<ListRow>,
@@ -389,6 +392,7 @@ impl Inbox {
     fn new(
         api: MailApi,
         preference: Option<PathBuf>,
+        startup_warning: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -517,6 +521,7 @@ impl Inbox {
         .detach();
         Self {
             api,
+            startup_warning,
             snapshot: None,
             rows: Vec::new(),
             list_rows: Vec::new(),
@@ -2655,6 +2660,16 @@ impl Render for Inbox {
                     .flex()
                     .flex_col()
                     .child(self.workspace_toolbar(cx))
+                    .when_some(self.startup_warning, |workspace, warning| {
+                        workspace.child(
+                            div()
+                                .mx_4()
+                                .py_1()
+                                .text_size(px(theme::LABEL_SIZE))
+                                .text_color(rgb(theme::palette().muted))
+                                .child(warning),
+                        )
+                    })
                     .child(
                         div()
                             .id("working-viewport")
@@ -2739,6 +2754,39 @@ fn main() {
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--profile-service")) {
         std::process::exit(profile_service());
     }
+    #[cfg(target_os = "linux")]
+    if env::var_os("EMC2_PROTOTYPE_PORT").is_none() {
+        match desktop_linux::Desktop::start() {
+            Ok(desktop) => {
+                if desktop.check {
+                    match desktop.api.snapshot() {
+                        Ok(_) => {
+                            println!("startup: passed (Linux GPUI and bundled Rust mail service)")
+                        }
+                        Err(error) => {
+                            eprintln!("Could not load the startup mailbox: {error}");
+                            drop(desktop);
+                            std::process::exit(1);
+                        }
+                    }
+                } else {
+                    run_window(
+                        desktop.api.clone(),
+                        Some(desktop.preference.clone()),
+                        desktop.warning,
+                    );
+                    if let Err(error) = desktop.api.drain() {
+                        eprintln!("Could not finish pending mail work before closing: {error}");
+                    }
+                }
+                return;
+            }
+            Err(error) => {
+                eprintln!("Could not start Emc²: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     #[cfg(target_os = "macos")]
     let (sidecar, api, preference) = match macos_service::launch() {
         Ok(Some((sidecar, api, preference))) => (sidecar, api, Some(preference)),
@@ -2758,6 +2806,18 @@ fn main() {
     };
     #[cfg(not(target_os = "macos"))]
     let preference = env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from);
+    #[cfg(not(target_os = "macos"))]
+    run_window(api, preference, None);
+    #[cfg(target_os = "macos")]
+    run_window(api, preference, None, sidecar);
+}
+
+fn run_window(
+    api: MailApi,
+    preference: Option<PathBuf>,
+    warning: Option<&'static str>,
+    #[cfg(target_os = "macos")] sidecar: macos_service::Sidecar,
+) {
     let title = env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc²".into());
     #[cfg(target_os = "macos")]
     window_close::install_native_quit_guard();
@@ -2775,6 +2835,7 @@ fn main() {
             }
             theme::load_fonts(cx).expect("load bundled Lumen typefaces");
             compose_input::bind_keys(cx);
+            #[cfg(not(target_os = "linux"))]
             cx.on_window_closed(|cx| {
                 if cx.windows().is_empty() {
                     #[cfg(target_os = "macos")]
@@ -2803,11 +2864,13 @@ fn main() {
                         appears_transparent: cfg!(windows),
                         ..Default::default()
                     }),
+                    #[cfg(target_os = "linux")]
+                    app_id: Some("emc2".into()),
                     ..Default::default()
                 },
                 move |window, cx| {
-                    let inbox = cx.new(|cx| Inbox::new(api, preference, window, cx));
-                    #[cfg(any(windows, target_os = "macos"))]
+                    let inbox = cx.new(|cx| Inbox::new(api, preference, warning, window, cx));
+                    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     window_close::guard(window, cx, inbox.downgrade());
                     inbox
                 },
