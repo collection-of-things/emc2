@@ -74,7 +74,7 @@ FunctionEnd
 Function WaitForElectronExit
   StrCpy $3 0
 check:
-  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; if ([Diagnostics.Process]::GetProcessesByName($\'${APP_NAME}$\').Length) { exit 2 }; exit 0"'
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; $$session = [Diagnostics.Process]::GetCurrentProcess().SessionId; if ([Diagnostics.Process]::GetProcessesByName($\'${APP_NAME}$\') | Where-Object SessionId -eq $$session) { exit 2 }; exit 0"'
   Pop $2
   StrCmp $2 0 ready
   StrCmp $2 2 0 checkFailed

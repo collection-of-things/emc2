@@ -138,6 +138,7 @@ test("NSIS receives UTF-8 and expands branded shortcut names", (t) => {
 
 test("NSIS waits for Electron to quit before invoking the legacy uninstaller", () => {
   const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /\$\$session = \[Diagnostics\.Process\]::GetCurrentProcess\(\)\.SessionId; if \(\[Diagnostics\.Process\]::GetProcessesByName\([^\r\n]*?\) \| Where-Object SessionId -eq \$\$session\) \{ exit 2 \}; exit 0/);
   assert.match(nsi, /Function WaitForElectronExit[\s\S]*?GetProcessesByName[\s\S]*?IfSilent ready\s+MessageBox MB_RETRYCANCEL[^\r\n]*\/SD IDCANCEL IDRETRY check\s+Return/);
   assert.match(nsi, /Call WaitForElectronExit\s+StrCmp \$2 0 \+3\s+SetErrorLevel 1\s+Abort\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
 });
