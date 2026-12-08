@@ -30,6 +30,34 @@ pub struct Snapshot {
     pub last_sync: Option<u64>,
     pub draft_count: Option<usize>,
     pub google_configured: bool,
+    #[serde(default)]
+    pub reply_reminders: Vec<ReplyReminder>,
+}
+
+/// A no-reply reminder on a sent message; `reply` is set once someone answers.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplyReminder {
+    pub source: ReminderSource,
+    pub due_at: u64,
+    pub reply: Option<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ReminderSource {
+    pub account_id: String,
+    pub id: String,
+}
+
+impl ReplyReminder {
+    pub fn waiting(&self) -> bool {
+        self.reply.is_none()
+    }
+
+    pub fn due(&self, now: u64) -> bool {
+        self.waiting() && self.due_at <= now
+    }
 }
 
 #[derive(Deserialize)]
@@ -147,6 +175,7 @@ enum SearchMatch {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MailView {
+    Attention,
     Primary,
     Social,
     Promotions,
@@ -157,6 +186,7 @@ pub enum MailView {
     Done,
     Handled,
     Sent,
+    Waiting,
     Cached,
 }
 
@@ -172,6 +202,7 @@ impl MailView {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Attention => "Needs attention",
             Self::Primary => "Primary",
             Self::Social => "Social",
             Self::Promotions => "Promotions",
@@ -182,6 +213,7 @@ impl MailView {
             Self::Done => "Archive",
             Self::Handled => "Handled",
             Self::Sent => "Sent",
+            Self::Waiting => "Waiting",
             Self::Cached => "All cached",
         }
     }
@@ -194,11 +226,30 @@ impl MailView {
             Self::Newsletters => "newsletters",
             Self::Transactions => "transactions",
             Self::Updates => "updates",
-            Self::Snoozed | Self::Done | Self::Handled | Self::Sent | Self::Cached => return None,
+            Self::Attention
+            | Self::Snoozed
+            | Self::Done
+            | Self::Handled
+            | Self::Sent
+            | Self::Waiting
+            | Self::Cached => return None,
         })
     }
 
+    /// Whether the sidebar shows a count for this view, even a zero one while it is open.
+    pub fn counted(self) -> bool {
+        matches!(
+            self,
+            Self::Attention | Self::Snoozed | Self::Handled | Self::Waiting
+        )
+    }
+
+    /// Whether `mail` belongs in this view. Waiting lists reminder sources, so
+    /// the caller matches it against the snapshot's reminders instead.
     pub fn includes(self, mail: &Summary, now: u64) -> bool {
+        if self == Self::Waiting {
+            return false;
+        }
         let sent = mail.direction.as_deref() == Some("sent");
         if self == Self::Cached || self == Self::Sent {
             return self == Self::Cached || sent;
@@ -211,6 +262,10 @@ impl MailView {
             Self::Snoozed => !mail.archived && snoozed,
             Self::Done => mail.archived,
             Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
+            Self::Attention => {
+                Self::Primary.includes(mail, now)
+                    && (mail.unread || mail.relevance == 3 || mail.pinned)
+            }
             tab => {
                 !mail.archived
                     && !snoozed
@@ -872,7 +927,9 @@ mod tests {
             let valid = body.replace("preview\\ud83d end\\ude00", "preview\\ufffd end\\ufffd");
             for body in [&valid, &body, &body] {
                 let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
                 let mut reader = BufReader::new(&mut stream);
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -905,14 +962,22 @@ mod tests {
                 .read_json::<super::Snapshot>()
         };
         let control = original_snapshot().unwrap();
-        let error = original_snapshot().err().expect("original parser should reject the lone surrogate");
-        assert!(error.to_string().contains("unexpected end of hex escape"), "{error}");
+        let error = original_snapshot()
+            .err()
+            .expect("original parser should reject the lone surrogate");
+        assert!(
+            error.to_string().contains("unexpected end of hex escape"),
+            "{error}"
+        );
         let snapshot = api.snapshot();
         server.join().unwrap();
         let snapshot = snapshot.unwrap();
         assert_eq!(snapshot.messages[0].preview, "preview� end�");
         assert_eq!(snapshot.messages[0].subject, control.messages[0].subject);
-        assert_eq!(snapshot.messages[0].subject.len(), padding + r"😀 \ud83d".len());
+        assert_eq!(
+            snapshot.messages[0].subject.len(),
+            padding + r"😀 \ud83d".len()
+        );
         assert!(snapshot.messages[0].subject.ends_with(r"😀 \ud83d"));
     }
 

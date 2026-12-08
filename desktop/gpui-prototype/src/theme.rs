@@ -261,6 +261,11 @@ pub const PAPER_INSET: f32 = 28.;
 pub const PORT_FIELD_WIDTH: f32 = 96.;
 pub const ACCOUNT_FORM_WIDTH: f32 = 440.;
 pub const TOOLTIP_RADIUS: f32 = 8.;
+pub const SETTINGS_RAIL_WIDTH: f32 = 232.;
+pub const SETTINGS_MEASURE: f32 = 640.;
+pub const SWITCH_WIDTH: f32 = 34.;
+pub const SWITCH_HEIGHT: f32 = 20.;
+pub const ACCOUNT_CARD_AVATAR: f32 = 32.;
 pub const BACKDROP: u32 = 0x000000a6;
 
 const fn inner_radius(outer: f32, inset: f32) -> f32 {
@@ -367,6 +372,19 @@ fn icon_markup(name: &str) -> Option<&'static str> {
         "undo" => "<path d='m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10h-3'/>",
         "close" => "<path d='m6 6 12 12M18 6 6 18'/>",
         "chevron" => "<path d='m6 9 6 6 6-6'/>",
+        "chevron-right" => "<path d='m9 6 6 6-6 6'/>",
+        "settings" => {
+            "<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z'/>"
+        }
+        "sidebar" => "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16'/>",
+        "plug" => "<path d='M9 2v6m6-6v6M6 8h12v4a6 6 0 0 1-12 0zm6 10v4'/>",
+        "keyboard" => {
+            "<rect x='2' y='6' width='20' height='12' rx='2'/><path d='M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10'/>"
+        }
+        "palette" => {
+            "<path d='M12 3a9 9 0 0 0 0 18c1.4 0 2-1 2-2 0-1.5-1.5-2-1.5-3.2 0-1 .8-1.8 2-1.8H17a4 4 0 0 0 4-4c0-3.9-4-7-9-7Z'/><path d='M7.5 11h.01M10 7.5h.01M15 7.5h.01'/>"
+        }
+        "info" => "<circle cx='12' cy='12' r='9'/><path d='M12 11v5m0-8h.01'/>",
         "bold" => "<path d='M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z'/>",
         "italic" => "<path d='M19 4h-9m4 16H5m10-16L9 20'/>",
         "underline" => "<path d='M6 4v7a6 6 0 0 0 12 0V4M4 21h16'/>",
