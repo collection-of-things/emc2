@@ -142,12 +142,13 @@ test("NSIS waits for Electron to quit before invoking the legacy uninstaller", (
   assert.match(nsi, /Call WaitForElectronExit\s+ClearErrors\s+ExecWait[^\r\n]*--updated/);
 });
 
-test("NSIS checks both machine registry views and requires elevation for an all-users Electron uninstall", () => {
+test("NSIS warns about but does not uninstall all-users Electron from either registry view", () => {
   const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
-  assert.match(nsi, /SetRegView 64\s+!insertmacro RemoveElectronFrom HKLM allusers machine64\s+SetRegView 32\s+!insertmacro RemoveElectronFrom HKLM allusers machine32\s+!insertmacro RemoveElectronFrom HKCU currentuser user/);
-  assert.match(nsi, /!if "\$\{ROOT\}" == "HKLM"\s+System::Call 'shell32::IsUserAnAdmin\(\) i\.r1'\s+StrCmp \$1 0 needsAdmin/);
-  assert.match(nsi, /needsAdmin:\s+MessageBox MB_OK\|MB_ICONSTOP[^\r\n]*administrator[^\r\n]*\/SD IDOK\s+SetErrorLevel 1\s+Abort/);
-  assert.match(nsi, /ExecWait[^\r\n]*\/\$\{MODE\} \/S --updated/);
+  assert.match(nsi, /SetRegView 64\s+!insertmacro FindMachineElectron\s+SetRegView 32\s+!insertmacro FindMachineElectron/);
+  assert.match(nsi, /DetailPrint[^\r\n]*Keeping the all-users[^\r\n]*\s+MessageBox MB_OK\|MB_ICONINFORMATION[^\r\n]*will stay installed[^\r\n]*Windows Settings[^\r\n]*\/SD IDOK/);
+  assert.match(nsi, /Call WarnAboutMachineElectron\s+ReadRegStr \$0 HKCU/);
+  assert.match(nsi, /ExecWait[^\r\n]*\/currentuser \/S --updated/);
+  assert.doesNotMatch(nsi, /ExecWait[^\r\n]*\/allusers/);
 });
 
 test("NSIS aborts on install file errors before removing Electron", () => {

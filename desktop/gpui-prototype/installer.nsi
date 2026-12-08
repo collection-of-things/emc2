@@ -108,16 +108,34 @@ unsafe:
   Abort
 FunctionEnd
 
-!macro RemoveElectronFrom ROOT MODE TAG
-  ReadRegStr $0 ${ROOT} "${ELECTRON_INSTALL_KEY}" "InstallLocation"
-  StrCmp $0 "" 0 legacyFound${TAG}
-  ReadRegStr $1 ${ROOT} "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
-  StrCmp $1 "" legacyDone${TAG} failed
-legacyFound${TAG}:
-  !if "${ROOT}" == "HKLM"
-    System::Call 'shell32::IsUserAnAdmin() i.r1'
-    StrCmp $1 0 needsAdmin
-  !endif
+!macro FindMachineElectron
+  ReadRegStr $0 HKLM "${ELECTRON_INSTALL_KEY}" "InstallLocation"
+  ReadRegStr $1 HKLM "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
+  ${If} $0 != ""
+  ${OrIf} $1 != ""
+    StrCpy $2 1
+  ${EndIf}
+!macroend
+
+Function WarnAboutMachineElectron
+  StrCpy $2 0
+  SetRegView 64
+  !insertmacro FindMachineElectron
+  SetRegView 32
+  !insertmacro FindMachineElectron
+  ${If} $2 == 1
+    DetailPrint "Keeping the all-users ${APP_NAME} installation. An administrator can remove it in Windows Settings without deleting app data."
+    MessageBox MB_OK|MB_ICONINFORMATION "The previous ${APP_NAME} was installed for all users and will stay installed. This setup installs ${APP_NAME} only for your account. An administrator can remove the old app in Windows Settings; do not select the option to delete app data." /SD IDOK
+  ${EndIf}
+FunctionEnd
+
+Function RemoveElectron
+  Call WarnAboutMachineElectron
+  ReadRegStr $0 HKCU "${ELECTRON_INSTALL_KEY}" "InstallLocation"
+  StrCmp $0 "" 0 legacyFound
+  ReadRegStr $1 HKCU "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
+  StrCmp $1 "" done failed
+legacyFound:
   IfFileExists "$0\Uninstall ${APP_NAME}.exe" 0 failed
   InitPluginsDir
   ClearErrors
@@ -125,32 +143,19 @@ legacyFound${TAG}:
   IfErrors failed
   Call WaitForElectronExit
   ClearErrors
-  ExecWait '"$PLUGINSDIR\Uninstall ${APP_NAME}.exe" /${MODE} /S --updated _?=$0' $1
+  ExecWait '"$PLUGINSDIR\Uninstall ${APP_NAME}.exe" /currentuser /S --updated _?=$0' $1
   IfErrors failed
   StrCmp $1 0 0 failed
   IfFileExists "$0\Emc².exe" failed
-  ReadRegStr $1 ${ROOT} "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
+  ReadRegStr $1 HKCU "${ELECTRON_UNINSTALL_KEY}" "UninstallString"
   StrCmp $1 "" 0 failed
-  ReadRegStr $1 ${ROOT} "${ELECTRON_INSTALL_KEY}" "InstallLocation"
-  StrCmp $1 "" 0 failed
-legacyDone${TAG}:
-!macroend
-
-Function RemoveElectron
-  SetRegView 64
-  !insertmacro RemoveElectronFrom HKLM allusers machine64
-  SetRegView 32
-  !insertmacro RemoveElectronFrom HKLM allusers machine32
-  !insertmacro RemoveElectronFrom HKCU currentuser user
-  Return
-needsAdmin:
-  MessageBox MB_OK|MB_ICONSTOP "The previous ${APP_NAME} was installed for all users. Uninstall it from Windows Settings as an administrator without deleting app data, then run setup again." /SD IDOK
-  SetErrorLevel 1
-  Abort
+  ReadRegStr $1 HKCU "${ELECTRON_INSTALL_KEY}" "InstallLocation"
+  StrCmp $1 "" done
 failed:
   MessageBox MB_OK|MB_ICONSTOP "Could not remove the previous ${APP_NAME} installation. Uninstall it from Windows Settings, then run this installer again." /SD IDOK
   SetErrorLevel 1
   Abort
+done:
 FunctionEnd
 
 !macro RemoveShortcuts
