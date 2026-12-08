@@ -566,6 +566,17 @@ impl MailApi {
         self.get("state", &[])
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn drain(&self) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Session {
+            csrf: String,
+        }
+        let session: Session = self.get("csrf", &[])?;
+        let _: serde::de::IgnoredAny = self.write("POST", "lifecycle/drain", &session.csrf, &())?;
+        Ok(())
+    }
+
     pub fn refresh(&self, cursor: &str) -> Result<Snapshot> {
         self.get("state", &[("mailCursor", cursor)])
     }

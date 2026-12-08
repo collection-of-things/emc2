@@ -16,22 +16,22 @@ for Linux commands. Never run against saved accounts without explicit scope.
 3. Record the candidate executable and `resources/app.asar` SHA256 before
    startup. On macOS, use `Contents/MacOS/Emc²` and
    `Contents/Resources/app.asar`; run `codesign --verify --deep --strict` on
-   the app bundle. On Linux, hash the AppImage and record its extracted
-   `resources/app.asar` digest as well.
+   the app bundle. On Linux, hash the AppImage and the extracted GPUI and
+   Rust mail service executables in `usr/bin/`.
 4. Create a private temporary profile. Never copy a saved profile to a test,
    expose keys, change credentials, bypass encryption or suppress sandboxing.
    A Keychain prompt requires the user at the Mac. Preserve rollback copies.
 
 ## Packaged startup
 
-On Linux, set `CANDIDATE` to the installed AppImage, then run in a desktop
-session. The existing startup mode disables update traffic and exits itself.
+On Linux, set `CANDIDATE` to the GPUI AppImage. This headless check opens a
+fresh encrypted profile, queries the bundled Rust service and exits.
 
 ```sh
 smoke_dir=$(mktemp -d)
 chmod 700 "$smoke_dir"
 "$FLEET_BIN" verification bounded --memory-mib 2048 --timeout 120 -- \
-  "$CANDIDATE" --check-startup --user-data-dir="$smoke_dir/profile" \
+  env APPIMAGE_EXTRACT_AND_RUN=1 "$CANDIDATE" --check-startup --user-data-dir="$smoke_dir/profile" \
   > "$smoke_dir/startup.log" 2>&1
 ```
 
@@ -49,11 +49,13 @@ open -n -W "$CANDIDATE" \
   --args --check-startup --user-data-dir="$smoke_dir/profile"
 ```
 
-Require the structured `startup: passed` result with `packaged: true`, renderer
-loaded, database opened, isolated API and background close, followed by process
-exit. macOS also requires native-menu success and protected-key storage. Inspect
-only this test's sanitized log. Require the port and owned processes to close.
-An `open` exit, window appearance or source `check:desktop` does not pass this gate.
+On Linux, require `startup: passed (Linux GPUI and bundled Rust mail service)`
+and confirm both processes exited. Open the AppImage normally for the UI check
+below; the headless receipt alone does not prove rendering.
+On macOS, require the structured `startup: passed` result with `packaged: true`,
+renderer loaded, database opened, isolated API, background close, native menu
+and protected-key storage. On either platform, inspect only sanitized logs and
+require the port and owned processes to close.
 
 ## UI sequence on that artifact
 

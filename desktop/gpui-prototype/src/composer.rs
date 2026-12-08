@@ -1006,7 +1006,7 @@ impl Inbox {
         cx.notify();
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub fn needs_window_close_confirmation(&self, window: &Window, cx: &App) -> bool {
         self.composer.as_ref().is_some_and(|form| {
             form.busy

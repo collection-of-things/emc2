@@ -16,7 +16,6 @@ export function releaseAssetNames(version) {
     `Emc2-${version}-mac-x64-gpui.dmg`,
     `Emc2-${version}-linux-x86_64.AppImage`,
     "latest.yml",
-    "latest-linux.yml",
   ].sort();
 }
 

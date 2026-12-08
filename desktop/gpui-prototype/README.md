@@ -1,4 +1,4 @@
-# GPUI desktop app
+# Emc² GPUI desktop app
 
 ## macOS installer
 
@@ -6,9 +6,37 @@ See the [macOS installation guide](../../docs/install.md#macos) to build the GPU
 DMG for Apple silicon or Intel. The bundled app launches the Rust mail service
 without Electron or Node.
 
-## Windows opt-in preview
+## Linux x64
 
-Electron remains the default desktop app. From the repository root on Windows
+Make the release AppImage executable and open it. It starts and stops its own
+Rust mail service; Node and Electron are not needed. Wayland and X11 are
+enabled. A working Vulkan driver is required.
+
+Linux GPUI uses a separate profile at `$XDG_DATA_HOME/emc2-gpui` (normally
+`~/.local/share/emc2-gpui`). It does not migrate Electron profiles. The mail
+key is kept in an unlocked Secret Service keyring when available. A fresh
+profile without one falls back to a private local key and shows a warning;
+existing keyring profiles never fall back.
+
+To build from source on Ubuntu:
+
+```sh
+sudo apt-get install clang cmake pkg-config libfontconfig1-dev libfreetype-dev libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev
+export CARGO_TARGET_DIR="$PWD/desktop/gpui-prototype/target"
+cargo build --release --locked --manifest-path desktop/gpui-prototype/Cargo.toml --bin emc2-gpui-prototype
+cargo build --release --locked --manifest-path server-rs/Cargo.toml
+"$CARGO_TARGET_DIR/release/emc2-gpui-prototype" --user-data-dir "$(mktemp -d)"
+```
+
+To package those binaries with the release version from `package.json`, run
+`bash scripts/package-gpui-linux.sh "$CARGO_TARGET_DIR/release" /path/to/appimagetool`
+with Node and the x64 appimagetool version pinned in the release workflow.
+Run the AppImage with `--check-startup --user-data-dir PATH` for an isolated
+startup check that queries the bundled mail service without opening a window.
+
+## Windows preview
+
+From the repository root on Windows
 x64 with the pinned Node major version, `npm ci`, Rust, and MSVC build tools, run:
 
 ```powershell

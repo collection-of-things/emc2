@@ -16,7 +16,6 @@ const names = [
   "Emc2-1.2.3-mac-x64-gpui.dmg",
   "Emc2-1.2.3-linux-x86_64.AppImage",
   "latest.yml",
-  "latest-linux.yml",
 ];
 const contents = (name) => Buffer.from(`synthetic release asset: ${name}\n`);
 const script = fileURLToPath(new URL("./prepare-release-assets.mjs", import.meta.url));
@@ -33,7 +32,7 @@ async function rejectsWithoutChecksums(directory, pattern) {
   assert.equal((await readdir(directory)).includes("SHA256SUMS.txt"), false);
 }
 
-test("complete release set produces exact deterministic SHA256SUMS with six entries", async (t) => {
+test("complete release set produces exact deterministic SHA256SUMS with five entries", async (t) => {
   const directory = await fixture(t);
   assert.deepEqual(await prepareReleaseAssets(directory, version), [...names].sort());
   const expected = [...names].sort().map((name) =>
@@ -74,7 +73,7 @@ for (const replacement of [
   });
 }
 
-for (const name of ["extra.exe", "Emc2-1.2.3-mac-arm64.zip", "latest-mac.yml", ".hidden"]) {
+for (const name of ["extra.exe", "Emc2-1.2.3-mac-arm64.zip", "latest-mac.yml", "latest-linux.yml", ".hidden"]) {
   test(`rejects unexpected asset ${name}`, async (t) => {
     const directory = await fixture(t);
     await writeFile(path.join(directory, name), "extra");
@@ -130,7 +129,7 @@ test("accepts only exact stable versions", () => {
   for (const value of [undefined, "", "v1.2.3", "1.2", "01.2.3", "1.02.3", "1.2.03", "1.2.3-ci.1", "1.2.3+build", " 1.2.3", "1.2.3\n", "../1.2.3"]) {
     assert.throws(() => releaseAssetNames(value), /exact stable version/);
   }
-  assert.equal(releaseAssetNames("0.0.0").length, 6);
+  assert.equal(releaseAssetNames("0.0.0").length, 5);
   assert.deepEqual(releaseAssetNames(version), [...names].sort());
 });
 
@@ -139,7 +138,7 @@ test("CLI accepts directory and version and fails closed on invalid inputs", asy
   const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
   const success = run(directory, version);
   assert.equal(success.status, 0, success.stderr);
-  assert.match(success.stdout, /validated 6 release assets/);
+  assert.match(success.stdout, /validated 5 release assets/);
   assert.notEqual(run(directory).status, 0);
   assert.notEqual(run(directory, version, "extra").status, 0);
   assert.notEqual(run(directory, "v1.2.3").status, 0);

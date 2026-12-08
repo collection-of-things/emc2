@@ -70,9 +70,8 @@ test("manual release requires an existing stable tag at the immutable build comm
   }
 });
 
-test("every platform tests and packages with its existing architecture and runner", () => {
+test("the Windows installer retains its existing architecture and runner", () => {
   const platforms = [
-    ["linux", "linux-x64", "ubuntu-latest", "--linux AppImage --x64", 30],
     ["windows", "windows-x64", "windows-2025", "--win nsis --x64", 45],
   ];
   for (const [key, platform, runner, args, timeout] of platforms) {
@@ -84,15 +83,14 @@ test("every platform tests and packages with its existing architecture and runne
     assert.ok(body.includes(`BUILDER_ARGS: ${args}\n`), key);
     assert.ok(body.includes(`timeout-minutes: ${timeout}\n`), key);
     assert.match(body, /CSC_IDENTITY_AUTO_DISCOVERY: "false"/);
-    assert.match(body, key === "linux" ? /steps: &platform-steps/ : /steps: \*platform-steps/, key);
-    if (key !== "linux") assert.match(body, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
+    assert.match(body, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
   }
-  const steps = job("linux");
+  const steps = job("windows");
   assert.match(steps, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(steps, /EMC2_BUILD_REF: \$\{\{ \(github\.event_name == 'push' \|\| env\.RELEASE_CHANNEL == 'nightly'\) && github\.sha \|\| github\.ref \}\}/);
   assert.match(steps, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
-  assert.match(steps, /- run: npm ci --no-audit --no-fund\n      - if: runner.os == 'Linux'\n        run: npm test\n      - run: npm run check:icons\n      - run: npm run build/);
+  assert.match(steps, /- run: npm ci --no-audit --no-fund\n      - run: npm run check:icons\n      - run: npm run build/);
   assert.match(steps, /name: Check desktop startup\n        if: runner.os != 'Linux'/);
   assert.match(steps, /--user-data-dir="\$\{\{ runner.temp \}\}\/emc2-check"/);
 });
@@ -128,7 +126,7 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
 test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {
   const manifest = readFileSync(new URL("../server-rs/Cargo.toml", import.meta.url), "utf8");
   const [, minimum] = manifest.match(/^rust-version = "([\d.]+)"$/m);
-  const steps = job("linux");
+  const steps = job("windows");
   assert.ok(workflow.includes(`RUSTUP_TOOLCHAIN: "${minimum}.0"`));
   const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
   assert.ok(steps.includes(install));
@@ -140,6 +138,19 @@ test("desktop packaging provisions the crate's Rust version and each installer t
     ["macos-arm64", "aarch64-apple-darwin"],
     ["macos-x64", "x86_64-apple-darwin"],
   ]) assert.ok(job(name).includes(`RUST_TARGET: ${target}\n`), name);
+});
+
+test("Linux tests and uploads only the native x64 AppImage with its Rust service", () => {
+  const linux = job("linux");
+  assert.match(linux, /runs-on: ubuntu-22\.04/);
+  assert.match(linux, /- run: npm ci --no-audit --no-fund\n        env:\n          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"\n      - run: npm test/);
+  assert.match(linux, /actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false\n          ref: \$\{\{ github\.sha \}\}/);
+  assert.match(linux, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
+  assert.match(linux, /run: node scripts\/set-build-version\.mjs/);
+  assert.match(linux, /Install Rust toolchain[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo.toml[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo.toml/);
+  assert.match(linux, /appimagetool-x86_64\.AppImage[\s\S]*sha256sum --check --strict[\s\S]*bash scripts\/package-gpui-linux\.sh/);
+  assert.match(linux, /--check-startup --user-data-dir "\$RUNNER_TEMP\/emc2-gpui-check"[\s\S]*name: installer-linux-x64\n          path: release\/\*\.AppImage/);
+  assert.doesNotMatch(linux, /electron-builder|latest-linux\.yml|check-release-assets\.ts/);
 });
 
 test("failed workflow or tag checks fail the required Linux job before checkout", () => {
@@ -173,13 +184,12 @@ test("release checks retain pinned actions, Node and checksum-verified actionlin
 });
 
 test("installer steps preserve unpublished builds and updater integrity before upload", () => {
-  const steps = job("linux");
+  const steps = job("windows");
   assert.equal((steps.match(/electron-builder \$\{\{ env.BUILDER_ARGS \}\} --publish never/g) ?? []).length, 1);
   assert.match(steps, /name: Create installer\n        if: runner.os != 'macOS'/);
   assert.match(steps, /name: Verify updater metadata and installer integrity\n        if: runner.os != 'macOS'/);
   assert.ok(steps.indexOf("scripts/check-release-assets.ts") < steps.indexOf("name: Upload installer"));
   assert.match(steps, /if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n          overwrite: true/);
-  assert.match(steps, /release\/\*\.AppImage\n        release\/latest-linux.yml/);
   assert.match(job("windows"), /release\/\*\.exe\n        release\/latest.yml/);
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(pkg.scripts.test, /^tsx --test --test-concurrency=1 --test-timeout=120000 /);
@@ -207,7 +217,7 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.ok(publish.indexOf("name: Create the release tag") < publish.indexOf("gh release create"));
   assert.match(publish, /test "\$sha" = "\$GITHUB_SHA"/);
   assert.match(publish, /gh release create "\$\{TAG\}"/);
-  assert.match(publish, /\.\/\*\.exe \.\/\*\.dmg \.\/\*\.AppImage latest.yml latest-linux.yml SHA256SUMS.txt/);
+  assert.match(publish, /\.\/\*\.exe \.\/\*\.dmg \.\/\*\.AppImage latest.yml SHA256SUMS.txt/);
   assert.match(publish, /--verify-tag/);
   assert.doesNotMatch(publish, /sha256sum/);
   assert.match(workflow, /group: .*'nightly' \|\| 'release'/);

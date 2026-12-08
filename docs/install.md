@@ -71,14 +71,18 @@ signature verification or startup fails, stop and report the error.
 
 ### Close the window or quit
 
-On macOS, closing the last window quits GPUI and its bundled mail service.
-Unsaved drafts require confirmation. Windows and Linux retain Open and Quit
+On macOS and Linux, closing the last window quits GPUI and its bundled mail
+service. Unsaved drafts require confirmation. Windows retains Open and Quit
 in the tray menu.
 
 ### Linux
 
-Download the `.AppImage` from the latest release. In your file manager, allow it
-to run as a program, then open it. Keep the file where you want to launch Emc².
+Download the x64 `.AppImage` from the latest release. In your file manager,
+allow it to run as a program, then open it. It includes the native GPUI app
+and Rust mail service and needs a Vulkan-capable driver, not Node or Electron.
+Closing the app also stops the mail service. Update by downloading the newer
+AppImage; you don't need to delete your GPUI profile.
 
-See [local storage](storage-and-backups.md#local-storage) for how the app protects
-its mail data.
+GPUI uses its own encrypted profile and does not migrate an Electron profile.
+See the [GPUI Linux guide](../desktop/gpui-prototype/README.md#linux-x64) for
+profile storage and source builds.

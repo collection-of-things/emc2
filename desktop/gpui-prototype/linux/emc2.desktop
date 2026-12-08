@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Emc²
+Comment=One inbox for every account
+Exec=AppRun
+Icon=emc2
+StartupWMClass=emc2
+Categories=Network;Email;
+Terminal=false
