@@ -144,6 +144,25 @@ fn svg_image(markup: &str) -> Arc<Image> {
 mod tests {
     use super::*;
     #[test]
+    fn ico_favicons_decode_for_service_mime_types() {
+        use image::{ExtendedColorType, ImageEncoder, codecs::ico::IcoEncoder};
+        let mut bytes = Vec::new();
+        IcoEncoder::new(&mut bytes)
+            .write_image(
+                &[255, 0, 0, 255].repeat(16 * 16),
+                16,
+                16,
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        for mime in ["image/x-icon", "image/vnd.microsoft.icon"] {
+            let logo = decode(mime, &bytes)
+                .expect("service favicon should render, not fall back to initials");
+            assert_eq!(&logo.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+        }
+    }
+
+    #[test]
     fn svg_logo_has_fixed_raster_budget_and_rejects_invalid_data() {
         let logo = decode("image/svg+xml", b"<svg xmlns='http://www.w3.org/2000/svg' width='100000' height='100000'><rect width='100000' height='100000' fill='red'/></svg>").unwrap();
         assert_eq!(logo.as_bytes(0).unwrap().len(), 48 * 48 * 4);

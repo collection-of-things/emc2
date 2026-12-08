@@ -17,6 +17,7 @@ pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         "image/webp" => ImageFormat::WebP,
         "image/gif" => ImageFormat::Gif,
         "image/bmp" => ImageFormat::Bmp,
+        "image/x-icon" | "image/vnd.microsoft.icon" => ImageFormat::Ico,
         _ => return None,
     };
     let reader = || ImageReader::with_format(Cursor::new(bytes), format);
