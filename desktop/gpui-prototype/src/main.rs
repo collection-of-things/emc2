@@ -990,7 +990,10 @@ impl Inbox {
     fn save_sidebar(&self) {
         if let Some(path) = &self.preference {
             // The layout still applies for this session when it cannot be saved.
-            let _ = fs::write(sidebar_file(path), self.sidebar.serialize());
+            let _ = path
+                .parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(sidebar_file(path), self.sidebar.serialize()));
         }
     }
 
