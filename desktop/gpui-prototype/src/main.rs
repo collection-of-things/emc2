@@ -146,6 +146,14 @@ fn download_dir() -> PathBuf {
         .unwrap_or_else(env::temp_dir)
 }
 
+/// File types a private save name may keep, since any other suffix could be private text.
+const PRIVATE_SAVE_TYPES: &[&str] = &[
+    "pdf", "txt", "csv", "rtf", "md", "html", "ics", "vcf", "eml", "doc", "docx", "xls", "xlsx",
+    "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key", "png", "jpg", "jpeg", "gif",
+    "webp", "heic", "svg", "bmp", "tif", "tiff", "mp3", "m4a", "wav", "mp4", "mov", "webm", "zip",
+    "7z", "gz", "tar", "json", "xml",
+];
+
 /// Writes beside `path` first so a failed download never truncates the file it replaces.
 fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -1640,12 +1648,15 @@ impl Inbox {
             .file_name()
             .and_then(|name| name.to_str())
             .filter(|name| !name.trim().is_empty());
-        // Privacy hides the name but keeps the extension so the file opens with its app.
+        // Privacy hides the name but keeps a common file type so the file opens with
+        // its app; any other suffix could itself be private text.
         let name = match filename {
             Some(name) if !self.settings.privacy => name.to_owned(),
             _ => match filename
                 .and_then(|name| Path::new(name).extension())
                 .and_then(|extension| extension.to_str())
+                .map(str::to_ascii_lowercase)
+                .filter(|extension| PRIVATE_SAVE_TYPES.contains(&extension.as_str()))
             {
                 Some(extension) => format!("attachment.{extension}"),
                 None => "attachment".to_owned(),
