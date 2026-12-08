@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
-import { validateCandidate, verifyInstaller } from "../desktop/updates.js";
+import { validateCandidate, verifyInstaller } from "../legacy/electron/desktop/updates.js";
 
 const platform = process.argv[2];
 assert.ok(platform === "windows-x64" || platform === "linux-x64", "Expected windows-x64 or linux-x64");

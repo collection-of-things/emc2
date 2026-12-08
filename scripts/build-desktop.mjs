@@ -21,7 +21,7 @@ execFileSync("cargo", [
 ], { stdio: "inherit" });
 
 await build({
-  entryPoints: ["desktop/entry.ts"],
+  entryPoints: ["legacy/electron/desktop/entry.ts"],
   outfile: ".desktop/main.cjs",
   bundle: true,
   platform: "node",
@@ -31,7 +31,7 @@ await build({
 });
 copyFileSync(`server-rs/target/${cross ? `${target}/` : ""}release/${binary}`, `.desktop/${binary}`);
 await build({
-  entryPoints: ["desktop/preload.ts"],
+  entryPoints: ["legacy/electron/desktop/preload.ts"],
   outfile: ".desktop/preload.cjs",
   bundle: true,
   platform: "node",
@@ -41,7 +41,7 @@ await build({
 });
 
 await build({
-  entryPoints: ["desktop/mac-update-helper.ts"],
+  entryPoints: ["legacy/electron/desktop/mac-update-helper.ts"],
   outfile: ".desktop/mac-update-helper.cjs",
   bundle: true,
   platform: "node",
@@ -50,7 +50,7 @@ await build({
 });
 
 await build({
-  entryPoints: ["desktop/mac-binary-helper.ts"],
+  entryPoints: ["legacy/electron/desktop/mac-binary-helper.ts"],
   outfile: ".desktop/mac-binary-replacement.cjs",
   bundle: true,
   platform: "node",

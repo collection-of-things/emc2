@@ -13,9 +13,9 @@ process.env.MAIL_DATA_DIR = mailbox;
 process.env.MAIL_CONFIG_PATH = path.join(directory, "absent.env");
 process.env.MAIL_STATIC_DIR = path.resolve("dist");
 
-const { put, transaction, closeStore } = await import("../../server/store.ts");
-const { startServer, setOutboxOnlineCheck } = await import("../../server/index.ts");
-const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
+const { put, transaction, closeStore } = await import("../../legacy/electron/server/store.ts");
+const { startServer, setOutboxOnlineCheck } = await import("../../legacy/electron/server/index.ts");
+const { quietImapWatch, quietGmailRevision } = await import("../../legacy/electron/server/imap-watch-fixture.ts");
 const count = 5_000;
 const senders = ["Dispatch", "Studio North", "Accounts", "Field Notes", "Design Review", "Office"];
 const subjects = ["November workspace summary", "Timeline for the revised handoff", "Invoice ready for review",

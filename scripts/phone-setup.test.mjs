@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { Readable } from "node:stream";
 import { test } from "node:test";
 import express from "express";
-import { browserAccess } from "../server/browser-access.ts";
+import { browserAccess } from "../legacy/electron/server/browser-access.ts";
 import { createPhoneSetupLink, phoneSetup } from "./phone-setup.mjs";
 
 const password = "synthetic-recovery-passphrase";

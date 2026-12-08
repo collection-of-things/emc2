@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "server", "shared", "desktop", "vite.config.ts"]
+  "include": ["legacy/electron/src", "legacy/electron/server", "legacy/electron/shared", "legacy/electron/desktop", "legacy/electron/vite.config.ts"]
 }

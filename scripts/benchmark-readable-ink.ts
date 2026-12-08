@@ -1,8 +1,8 @@
 // Synthetic allocation/CPU probe; not native layout or installed-app proof.
 import { JSDOM } from "jsdom";
 import assert from "node:assert/strict";
-import { parseMailContent } from "../shared/mail-content.js";
-const { applyReadableInk } = await import(process.argv[2] || "../src/mail/readable-ink.js");
+import { parseMailContent } from "../legacy/electron/shared/mail-content.js";
+const { applyReadableInk } = await import(process.argv[2] || "../legacy/electron/src/mail/readable-ink.js");
 
 const depth = 80, branches = 20;
 const html = (`${'<div>text'.repeat(depth)}${'</div>'.repeat(depth)}`).repeat(branches);

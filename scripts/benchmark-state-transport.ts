@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import express from "express";
-import { writeStateResponse } from "../server/state-response.js";
+import { writeStateResponse } from "../legacy/electron/server/state-response.js";
 
 // Transport-only synthetic fixture. No store import, profile, provider or saved
 // authentication. Run serially through Fleet's bounded verification runner.

@@ -4,6 +4,7 @@ import electron from "electron";
 import "./build-desktop.mjs";
 
 const vite = await createServer({
+  configFile: "legacy/electron/vite.config.ts",
   server: {
     host: "127.0.0.1",
     port: 5173,

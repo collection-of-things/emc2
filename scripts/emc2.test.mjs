@@ -62,9 +62,9 @@ test('CLI uses the real authenticated MCP contract with isolated synthetic encry
   const directory = await mkdtemp(path.join(tmpdir(), 'emc2-cli-'));
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
     import express from 'express';
-    const { put, closeStore, all } = await import('./server/store.ts');
-    const { providers } = await import('./server/providers.ts');
-    const { mountMcp, authorizeMcp } = await import('./server/mcp.ts');
+    const { put, closeStore, all } = await import('./legacy/electron/server/store.ts');
+    const { providers } = await import('./legacy/electron/server/providers.ts');
+    const { mountMcp, authorizeMcp } = await import('./legacy/electron/server/mcp.ts');
     providers.gmail.update = async () => {};
     put('account', 'fixture-account', { id:'fixture-account', email:'user@example.com', provider:'gmail', credentials:{refreshToken:'fixture-hidden-credential'} });
     const mail = { id:'fixture-mail', accountId:'fixture-account', remoteId:'1', sender:'Alice', address:'alice@example.com', to:'user@example.com', subject:'Synthetic meeting', preview:'Preview', body:'Synthetic full body', date:1700000000000, unread:true, category:'important', relevance:3, reason:'Team', archived:false, snoozedUntil:null };

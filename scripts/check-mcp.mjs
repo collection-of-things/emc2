@@ -8,7 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 
 const directory = mkdtempSync(path.join(tmpdir(), "aggregate-mcp-smoke-"));
-const moduleUrl = new URL("../server/index.ts", import.meta.url).href;
+const moduleUrl = new URL("../legacy/electron/server/index.ts", import.meta.url).href;
 // Per-run values: no fixed token is published or inherited by the child.
 const token = randomBytes(32).toString("hex");
 const child = spawn(

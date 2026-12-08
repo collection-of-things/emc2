@@ -13,6 +13,6 @@ export async function stampBrowserBuild(directory) {
   return id;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-await build({ entryPoints: ["src/phone-auth.ts"], outfile: "dist/auth-passkey.js", bundle: true, platform: "browser", target: "es2022", minify: true });
+await build({ entryPoints: ["legacy/electron/src/phone-auth.ts"], outfile: "dist/auth-passkey.js", bundle: true, platform: "browser", target: "es2022", minify: true });
 await stampBrowserBuild("dist");
 }

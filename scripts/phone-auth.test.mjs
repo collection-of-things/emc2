@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
-const bundle = (await build({ entryPoints: [fileURLToPath(new URL("../src/phone-auth.ts", import.meta.url))], bundle: true, platform: "browser", target: "es2022", minify: true, write: false })).outputFiles[0].text;
+const bundle = (await build({ entryPoints: [fileURLToPath(new URL("../legacy/electron/src/phone-auth.ts", import.meta.url))], bundle: true, platform: "browser", target: "es2022", minify: true, write: false })).outputFiles[0].text;
 test("pairing client clears the fragment before its first request and sends it only in the POST body", async () => {
   const token = "a".repeat(43);
   const dom = new JSDOM('<p id="passkey-status"></p><p id="pair-code"></p><ol id="pair-steps"><li>Compare on host</li></ol><button id="passkey-register" disabled></button>', { url: `https://mail.synthetic-tailnet.ts.net:8444/auth/pair#${token}`, runScripts: "outside-only" });

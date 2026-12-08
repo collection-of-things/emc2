@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import React, { act, Profiler } from "react";
 import { JSDOM } from "jsdom";
-import type { State } from "../shared/types";
+import type { State } from "../legacy/electron/shared/types";
 
 // Synthetic DOM/React timing only. No browser, provider connection or saved profile.
 const dom = new JSDOM("<!doctype html><div id='root'></div>", { url: "http://localhost/" });
@@ -39,7 +39,7 @@ globalThis.fetch = async (input) => new Response(JSON.stringify(
   String(input) === "/api/workspace" ? { commitments: [], projects: [], decisions: [], coverage: [], proposals: [] } : String(input) === "/api/state" ? { ...structuredClone(state), csrf: "synthetic" } : { errors: [] },
 ), { headers: { "Content-Type": "application/json" } });
 const { createRoot } = await import("react-dom/client");
-const { App } = await import("../src/App");
+const { App } = await import("../legacy/electron/src/App");
 const container = document.getElementById("root");
 assert.ok(container);
 const root = createRoot(container);

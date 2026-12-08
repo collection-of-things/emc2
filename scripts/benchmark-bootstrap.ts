@@ -26,9 +26,9 @@ if (!phase) {
 } else {
   assert.ok(phase === "baseline" || phase === "bootstrap");
   const processStart = performance.now();
-  const { startServer } = await import("../server/index.js");
-  const { closeStore } = await import("../server/store.js");
-  const { quietImapWatch, quietGmailRevision } = await import("../server/imap-watch-fixture.js");
+  const { startServer } = await import("../legacy/electron/server/index.js");
+  const { closeStore } = await import("../legacy/electron/server/store.js");
+  const { quietImapWatch, quietGmailRevision } = await import("../legacy/electron/server/imap-watch-fixture.js");
   const server = await startServer(0, undefined, undefined, undefined, quietImapWatch, quietGmailRevision);
   const address = server.address(); assert.ok(address && typeof address === "object");
   const serviceReadyMs = performance.now() - processStart;

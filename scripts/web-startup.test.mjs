@@ -16,7 +16,7 @@ test("real managed browser starts with a synthetic encrypted profile, rejects un
   try {
     await mkdir(path.join(directory, "scripts"), { recursive: true });
     await mkdir(path.join(directory, "dist"));
-    for (const name of ["server", "shared"]) await cp(path.join(source, name), path.join(directory, name), { recursive: true });
+    for (const name of ["legacy/electron/server", "legacy/electron/shared", "shared"]) await cp(path.join(source, name), path.join(directory, name), { recursive: true });
     for (const name of ["start-browser.mjs", "browser-shutdown.mjs"]) await cp(path.join(source, "scripts", name), path.join(directory, "scripts", name));
     await symlink(path.join(source, "node_modules"), path.join(directory, "node_modules"), "dir");
     const pkg = JSON.parse(await readFile(path.join(source, "package.json"), "utf8"));

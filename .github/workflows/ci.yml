@@ -121,4 +121,4 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npx tsx --test --test-concurrency=1 --test-timeout=120000 desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs server/browser-access.test.ts
+      - run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs legacy/electron/server/browser-access.test.ts

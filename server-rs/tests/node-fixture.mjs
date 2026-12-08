@@ -16,7 +16,7 @@ if (mode === "seed" || mode === "change") {
   if (mode === "change") assert.equal(readFileSync(path.join(profile, "synthetic"), "utf8"), "emc2 Node fixture\n");
   else
   mkdirSync(profile, { mode: 0o700 });
-  const { appendUpload, beginUpload, closeStore, finishUpload, get, put, remove, transaction } = await import("../../server/store.ts");
+  const { appendUpload, beginUpload, closeStore, finishUpload, get, put, remove, transaction } = await import("../../legacy/electron/server/store.ts");
   const mail = (id, subject, changes = {}) => ({
     id, accountId: "imap", remoteId: id, sender: "Synthetic", address: "sender@example.test",
     to: "reader@example.test", subject, preview: "Preview", body: "Synthetic body not in summary",
@@ -108,7 +108,7 @@ if (mode === "seed" || mode === "change") {
     }
   } else if (variant === "workspace") {
     put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
-    const { fingerprint } = await import("../../server/workspace.ts");
+    const { fingerprint } = await import("../../legacy/electron/server/workspace.ts");
     put("mail", "source", mail("source", "Source", { messageId: "root", threadId: "thread" }));
     put("mail", "reply", mail("reply", "Reply", { inReplyTo: "root", references: ["absent"], date: 1700000000001 }));
     put("mail", "other-account", mail("other-account", "Cross-account", { accountId: "other", threadId: "thread" }));
@@ -137,7 +137,7 @@ if (mode === "seed" || mode === "change") {
         "list_projects", "list_commitments", "create_project", "track_commitment"] });
   } else if (variant === "agent-reviews") {
     put("account", "imap", { id: "imap", email: "reader@example.test", provider: "imap", credentials: {} });
-    const { fingerprint } = await import("../../server/workspace.ts");
+    const { fingerprint } = await import("../../legacy/electron/server/workspace.ts");
     put("mail", "source", mail("source", "Source"));
     put("agent", "assistant", { id: "assistant", name: "Synthetic assistant", accountIds: ["imap"], tools: ["read_email", "propose_draft", "reply_to_email"] });
     for (const action of ["draft", "send"]) {
@@ -279,9 +279,9 @@ if (mode === "seed" || mode === "change") {
 } else {
   assert.equal(mode, "serve");
   assert.equal(readFileSync(path.join(profile, "synthetic"), "utf8"), "emc2 Node fixture\n");
-  const { startServer, setOutboxOnlineCheck } = await import("../../server/index.ts");
-  const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
-  const { closeStore } = await import("../../server/store.ts");
+  const { startServer, setOutboxOnlineCheck } = await import("../../legacy/electron/server/index.ts");
+  const { quietImapWatch, quietGmailRevision } = await import("../../legacy/electron/server/imap-watch-fixture.ts");
+  const { closeStore } = await import("../../legacy/electron/server/store.ts");
   setOutboxOnlineCheck(() => false);
   const oauth = process.env.SYNTHETIC_OAUTH_EVENTS;
   const changes = process.env.SYNTHETIC_MAIL_CHANGED_EVENTS;

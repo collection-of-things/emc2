@@ -21,7 +21,7 @@ async function store(mode, profile) {
   process.env.MAIL_CONFIG_PATH = path.join(profile, "settings.env");
   process.env.MAIL_DESKTOP_TOKEN = randomBytes(32).toString("hex");
   assertStore(profile);
-  const { all, closeStore, put } = await import("../../../server/store.ts");
+  const { all, closeStore, put } = await import("../../../legacy/electron/server/store.ts");
   try {
     if (mode === "seed-account") {
       assert.equal(all("account").length, 0);
@@ -39,7 +39,7 @@ async function store(mode, profile) {
       put("compose", "preferences", preferences);
       return;
     }
-    const { startServer } = await import("../../../server/index.ts");
+    const { startServer } = await import("../../../legacy/electron/server/index.ts");
     const http = await startServer(0);
     try {
       const response = await fetch(`http://127.0.0.1:${http.address().port}/api/compose-preferences`, {

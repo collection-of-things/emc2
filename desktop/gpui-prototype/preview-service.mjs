@@ -18,13 +18,13 @@ process.env.APP_URL = "http://127.0.0.1:32145";
 process.env.GOOGLE_CLIENT_ID = "synthetic-preview";
 process.env.GOOGLE_CLIENT_SECRET = "synthetic-preview";
 
-const { closeStore, get, put, transaction } = await import("../../server/store.ts");
+const { closeStore, get, put, transaction } = await import("../../legacy/electron/server/store.ts");
 delete process.env.MAIL_DATA_KEY;
-const backend = await import("../../server/index.ts");
+const backend = await import("../../legacy/electron/server/index.ts");
 const { setOutboxOnlineCheck, startServer } = backend;
-const { quietImapWatch, quietGmailRevision } = await import("../../server/imap-watch-fixture.ts");
-const { providers, parse, SentCopyError } = await import("../../server/providers.ts");
-const { google } = await import("../../server/google-api.ts");
+const { quietImapWatch, quietGmailRevision } = await import("../../legacy/electron/server/imap-watch-fixture.ts");
+const { providers, parse, SentCopyError } = await import("../../legacy/electron/server/providers.ts");
+const { google } = await import("../../legacy/electron/server/google-api.ts");
 const { ImapFlow } = await import("imapflow");
 const { default: nodemailer } = await import("nodemailer");
 
