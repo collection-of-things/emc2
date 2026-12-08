@@ -84,7 +84,11 @@ impl Inbox {
         toolbar_icon(
             "open-commands",
             "commands",
-            "Commands (Ctrl+K)",
+            if cfg!(target_os = "macos") {
+                "Commands (⌘K)"
+            } else {
+                "Commands (Ctrl+K)"
+            },
             &self.commands.button,
             true,
         )
@@ -266,8 +270,10 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = &event.keystroke;
-        let toggle =
-            key.key == "k" && key.modifiers.control && !key.modifiers.alt && !key.modifiers.shift;
+        let toggle = key.key == "k"
+            && key.modifiers.secondary()
+            && !key.modifiers.alt
+            && !key.modifiers.shift;
         if self.commands.open
             && !toggle
             && !palette_navigation_key(&key.key, self.commands.input.read(cx).field.is_composing())

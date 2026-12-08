@@ -1006,7 +1006,7 @@ impl Inbox {
         cx.notify();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn needs_window_close_confirmation(&self, window: &Window, cx: &App) -> bool {
         self.composer.as_ref().is_some_and(|form| {
             form.busy
@@ -1037,7 +1037,7 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         if self.compose_inputs[2].read(cx).focus.is_focused(window)
-            && event.keystroke.modifiers.control
+            && event.keystroke.modifiers.secondary()
             && !event.keystroke.modifiers.alt
             && let Some(format) = match event.keystroke.key.as_str() {
                 "b" => Some(Format::Bold),
@@ -1059,7 +1059,7 @@ impl Inbox {
             }
             cx.stop_propagation();
         } else if !self.drafts_visible()
-            && event.keystroke.modifiers.control
+            && event.keystroke.modifiers.secondary()
             && event.keystroke.key == "s"
         {
             self.save_composer(false, None, window, cx);

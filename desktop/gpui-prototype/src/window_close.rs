@@ -1,22 +1,29 @@
 use crate::Inbox;
+#[cfg(windows)]
 use emc2_gpui_prototype::tray_lifecycle::{TRAY_CLOSE_OWNER, TRAY_CLOSE_REJECTED};
 use gpui::{App, PromptButton, PromptLevel, WeakEntity, Window};
+#[cfg(windows)]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::Cell, rc::Rc};
+#[cfg(windows)]
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{PostMessageW, RemovePropW},
 };
 
-pub fn guard(window: &mut Window, cx: &App, inbox: WeakEntity<Inbox>) {
+#[cfg(target_os = "macos")]
+gpui::actions!(emc2_macos, [Quit]);
+
+pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
     let prompting = Rc::new(Cell::new(false));
-    window.on_window_should_close(cx, move |window, cx| {
+    let close = Rc::new(move |window: &mut Window, cx: &mut App| {
         if prompting.get() {
             return false;
         }
-        if !inbox.upgrade().is_some_and(|inbox| {
-            inbox.read(cx).needs_window_close_confirmation(window, cx)
-        }) {
+        if !inbox
+            .upgrade()
+            .is_some_and(|inbox| inbox.read(cx).needs_window_close_confirmation(window, cx))
+        {
             finish(window, false);
             return true;
         }
@@ -29,20 +36,45 @@ pub fn guard(window: &mut Window, cx: &App, inbox: WeakEntity<Inbox>) {
             cx,
         );
         let prompting = prompting.clone();
-        window.to_async(cx).spawn(async move |cx| {
-            let discard = matches!(answer.await, Ok(1));
-            prompting.set(false);
-            let _ = cx.update(|window, _| {
-                finish(window, !discard);
-                if discard {
-                    window.remove_window();
-                }
-            });
-        }).detach();
+        window
+            .to_async(cx)
+            .spawn(async move |cx| {
+                let discard = matches!(answer.await, Ok(1));
+                prompting.set(false);
+                let _ = cx.update(|window, _| {
+                    finish(window, !discard);
+                    if discard {
+                        window.remove_window();
+                    }
+                });
+            })
+            .detach();
         false
     });
+    let titlebar_close = close.clone();
+    window.on_window_should_close(cx, move |window, cx| titlebar_close(window, cx));
+    #[cfg(target_os = "macos")]
+    {
+        let handle = window.window_handle();
+        cx.bind_keys([gpui::KeyBinding::new("cmd-q", Quit, None)]);
+        cx.on_action(move |_: &Quit, cx| {
+            let close = close.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    if close(window, cx) {
+                        window.remove_window();
+                    }
+                });
+            });
+        });
+        cx.set_menus(vec![gpui::Menu {
+            name: "Emc²".into(),
+            items: vec![gpui::MenuItem::action("Quit Emc²", Quit)],
+        }]);
+    }
 }
 
+#[cfg(windows)]
 fn finish(window: &Window, rejected: bool) {
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
         return;
@@ -57,3 +89,6 @@ fn finish(window: &Window, rejected: bool) {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+fn finish(_: &Window, _: bool) {}

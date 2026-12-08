@@ -34,95 +34,45 @@ show an unknown-publisher or SmartScreen warning.
 
 Published releases include `Emc2-<version>-mac-arm64.dmg` for Apple silicon and
 `Emc2-<version>-mac-x64.dmg` for Intel. For a first installation, drag Emc² into
-Applications and open it there. In an automatic-update-capable build, select
-**Download, install and restart**.
+Applications and open it there. The app requires macOS 15 or later and includes
+the Rust mail service; no separate runtime is needed.
 
-Emc² verifies the architecture-matching DMG against its release's
-`SHA256SUMS.txt`, prepares the app, finishes pending mail and saved drafts,
-replaces the running app and asks macOS to reopen it. Run the app from a writable
-Applications folder, not a mounted disk image. Your mail and settings stay outside
-the app.
-
-The previous app is retained until a later update confirms the exact replacement
-started successfully with the same profile. If replacement cannot finish, Finder
-shows the existing app or retained recovery files. Keep both copies and stop if
-macOS blocks the replacement.
+GPUI keeps its encrypted mail data in `~/Library/Application Support/Emc2 GPUI`
+and protects its key in Keychain. It starts with a new profile and does not
+import or delete your Electron profile. Keep a backup of your old app and data
+if you need them. GPUI updates are manual: quit Emc², then replace the app in
+Applications with a newer matching DMG.
 
 Downloaded releases are ad-hoc signed and not notarized; macOS can still show
 trust prompts or block opening. Checksums do not establish publisher trust. No
 quarantine attribute is removed and Gatekeeper remains enabled.
 
-This flow needs no Git, Node, npm, Xcode or Apple Developer account. It requires
-built-in curl 8.4 or newer for bounded transfers. Older builds retain their
-existing update behavior until replaced.
-
-See [ADR 0080](adr/0080-macos-automatic-replacement.md).
-
 ### Build from source on macOS
 
-For a local source installation, build Emc² on the Mac that will run it. This
-route requires no Apple Developer account or signing certificate. Install
-[Node.js](https://nodejs.org/en/download) 24.22.1 or a newer 24.x release with npm,
-then install Apple's Command Line Tools if needed:
-
-```sh
-xcode-select --install
-```
-
-Clone the source with Git, install the locked dependencies and build the app:
+Build on a Mac with Xcode and its Metal toolchain, Rust 1.99 or later via
+[rustup](https://rustup.rs/), and [Node.js](https://nodejs.org/en/download) 24.22.1
+or a newer 24.x release. No Apple Developer account or signing certificate is
+needed. Select the Rust target for the Mac where the app will run:
 
 ```sh
 git clone https://github.com/collection-of-things/emc2.git
 cd emc2
-npm ci
-npm run package:mac:dir
+target=aarch64-apple-darwin # Use x86_64-apple-darwin for Intel.
+rustup target add "$target"
+bash scripts/package-gpui-macos.sh "$target"
 ```
 
-On Apple silicon, the app is `release/mac-arm64/Emc².app`; on Intel, it is
-`release/mac/Emc².app`. The command builds for the current Mac's architecture.
-Check the finished signature before opening the app in Finder:
-
-```sh
-# Apple silicon; use release/mac on Intel.
-codesign --verify --deep --strict --verbose=2 "release/mac-arm64/Emc².app"
-open "release/mac-arm64"
-```
-
-You can drag the app to your user Applications folder for later launches. Quit an
-existing copy first and keep it until the new build works. Replacing an app does
-not require deleting its saved accounts or mail.
-
-Node and build tools are needed to compile; the finished app includes its runtime.
-
-The packaging hook signs explicitly ad hoc and skips certificate and
-provisioning-profile discovery. Build and run the app locally. Copying it to
-another Mac creates a separate downloaded-app trust question.
-
-The existing GitHub macOS binaries are unnotarized, and the published 0.1.4 arm64
-app has invalid signatures. Use the source route instead.
+Open the matching DMG in `release/` and drag the app into Applications. The
+script signs the app ad hoc and verifies the signature; it does not publish.
 
 Do not remove quarantine or disable Gatekeeper to make a build launch. If
-signature verification or startup fails, stop and report the error. See [the
-source-installation decision](adr/0011-macos-source-installation.md).
-
-### Package a local macOS build
-
-For local DMG and ZIP output, `npm run package:mac` uses the same signing hook.
-Local packaging never publishes downloads. Public binary distribution with a
-verified publisher still requires Developer ID signing and notarization by an
-authorized Apple team.
-
-The version-tag release workflow remains unchanged.
+signature verification or startup fails, stop and report the error.
 
 ### Close the window or quit
 
-The macOS menu provides standard Command shortcuts for editing, closing and
-quitting. The window controls sit at the top left, over the sidebar header.
-Closing the window keeps the app running in the background.
-
-On macOS, reopen it from the Dock and quit through the application menu. Windows
-and Linux retain Open and Quit in the tray menu. Unsent drafts still require
-confirmation.
+On macOS, closing the last window quits GPUI and its bundled mail service.
+Unsaved drafts require confirmation. Windows and Linux retain Open and Quit
+in the tray menu.
 
 ### Linux
 
