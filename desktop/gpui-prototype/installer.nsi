@@ -84,10 +84,9 @@ check:
     $$dir = $$env:EMC2_LEGACY_INSTALL_DIR; if ($$dir) { $$dir = [IO.Path]::GetFullPath($$dir).TrimEnd([char]92) + [char]92 }; \
     $$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
     foreach ($$p in (Get-CimInstance Win32_Process -Filter ($\'Name = {0}{1}{0}$\' -f [char]39, $\'${APP_NAME}.exe$\'))) { \
-      if ($$dir -and $$p.ExecutablePath) { if ($$p.ExecutablePath.StartsWith($$dir, [StringComparison]::OrdinalIgnoreCase)) { exit 2 }; continue }; \
-      $$owner = Invoke-CimMethod -InputObject $$p -MethodName GetOwnerSid; \
-      if ($$owner.ReturnValue -ne 0) { if (Get-Process -Id $$p.ProcessId -ErrorAction SilentlyContinue) { exit 3 }; continue }; \
-      if ($$owner.Sid -eq $$sid) { if ($$dir) { exit 3 }; exit 2 } }; exit 0"'
+      if ($$dir) { if ($$p.ExecutablePath -and $$p.ExecutablePath.StartsWith($$dir, [StringComparison]::OrdinalIgnoreCase)) { exit 2 }; continue }; \
+      $$owner = Invoke-CimMethod -InputObject $$p -MethodName GetOwnerSid -ErrorAction SilentlyContinue; \
+      if ($$owner.ReturnValue -eq 0 -and $$owner.Sid -eq $$sid) { exit 2 } }; exit 0"'
   Pop $2
   System::Call 'kernel32::SetEnvironmentVariableW(w "EMC2_LEGACY_INSTALL_DIR", p 0)'
   StrCmp $2 0 ready
