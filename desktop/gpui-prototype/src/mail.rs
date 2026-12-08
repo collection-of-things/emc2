@@ -61,15 +61,29 @@ impl ReplyReminder {
         self.waiting() && self.due_at <= now
     }
 
-    /// Matches the sent email the reminder was set on, as the Electron `reminderFor` does.
+    /// Matches a copy of the email the reminder was set on, as the Electron `reminderFor` does.
     pub fn is_for(&self, mail: &Summary) -> bool {
         mail.account_id == self.source.account_id
             && (mail.id == self.source.id
-                || mail.direction.as_deref() == Some("sent")
-                    && mail
-                        .message_id
-                        .as_ref()
-                        .is_some_and(|id| self.source.message_id.as_ref() == Some(id)))
+                || mail
+                    .message_id
+                    .as_ref()
+                    .is_some_and(|id| self.source.message_id.as_ref() == Some(id)))
+    }
+
+    /// The one row Waiting shows for the reminder: its sent copy, else any copy.
+    ///
+    /// A self-cc'd IMAP send also lands in Inbox, while Gmail keeps one received-looking
+    /// message for a send that carries both `SENT` and `INBOX` labels.
+    pub fn source_in(&self, messages: &[Summary]) -> Option<usize> {
+        let mut copies = (0..messages.len()).filter(|&index| self.is_for(&messages[index]));
+        let first = copies.next()?;
+        Some(
+            std::iter::once(first)
+                .chain(copies)
+                .find(|&index| messages[index].direction.as_deref() == Some("sent"))
+                .unwrap_or(first),
+        )
     }
 }
 
@@ -1126,11 +1140,21 @@ mod tests {
         assert!(!reminder.is_for(&sent("b", "imap-9", Some("<outbox-1@emc2.local>"))));
         assert!(!reminder.is_for(&sent("a", "imap-9", Some("<other@emc2.local>"))));
         assert!(!reminder.is_for(&sent("a", "imap-9", None)));
-        let mut copy = sent("a", "inbox-3", Some("<outbox-1@emc2.local>"));
-        copy.direction = Some("received".into());
-        assert!(
-            !reminder.is_for(&copy),
-            "a self-copy in Inbox is not the sent email"
+        let copy = || {
+            let mut copy = sent("a", "inbox-3", Some("<outbox-1@emc2.local>"));
+            copy.direction = Some("received".into());
+            copy
+        };
+        let synced = sent("a", "imap-9", Some("<outbox-1@emc2.local>"));
+        assert_eq!(
+            reminder.source_in(&[copy(), synced]),
+            Some(1),
+            "a self-cc'd Inbox copy gives way to the sent copy"
+        );
+        assert_eq!(
+            reminder.source_in(&[copy()]),
+            Some(0),
+            "a Gmail send labelled SENT and INBOX arrives as received"
         );
     }
 }

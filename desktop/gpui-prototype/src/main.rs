@@ -917,17 +917,18 @@ impl Inbox {
         }
         let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
-        let waiting: Vec<_> = snapshot
+        let waiting: HashSet<usize> = snapshot
             .reply_reminders
             .iter()
             .filter(|reminder| reminder.waiting())
+            .filter_map(|reminder| reminder.source_in(&snapshot.messages))
             .collect();
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
                 let mail = &snapshot.messages[index];
                 self.in_account_scope(mail)
                     && if self.view == MailView::Waiting {
-                        waiting.iter().any(|reminder| reminder.is_for(mail))
+                        waiting.contains(&index)
                             && self.controls.includes(MailView::Cached, mail, now)
                     } else {
                         self.controls.includes(self.view, mail, now)
