@@ -253,10 +253,46 @@ pub const DIALOG_RADIUS: f32 = 20.;
 pub const TRASH_DIALOG_WIDTH: f32 = 520.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_CELL: f32 = 32.;
+pub const TOOLTIP_OFFSET: f32 = 20.;
+pub const FIELD_HEIGHT: f32 = 36.;
+pub const FORM_TITLE_SIZE: f32 = 20.;
+pub const ATTACHMENT_NAME_WIDTH: f32 = 220.;
+pub const PAPER_INSET: f32 = 28.;
+pub const PORT_FIELD_WIDTH: f32 = 96.;
+pub const ACCOUNT_FORM_WIDTH: f32 = 440.;
+pub const TOOLTIP_RADIUS: f32 = 8.;
 pub const BACKDROP: u32 = 0x000000a6;
 
 const fn inner_radius(outer: f32, inset: f32) -> f32 {
     if outer > inset { outer - inset } else { 0. }
+}
+
+/// Blends two `0xRRGGBB` colors; `amount` is the share of `a`.
+pub fn mix(a: u32, b: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let (a, b) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        ((a * amount + b * (1. - amount)).round() as u32) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+/// Formats a byte count the way the attachment list shows it.
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.;
+    let mut unit = 0;
+    while value >= 1024. && unit + 1 < UNITS.len() {
+        value /= 1024.;
+        unit += 1;
+    }
+    if value < 10. {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.0} {}", UNITS[unit])
+    }
 }
 
 pub fn relative_date(date: u64, now: u64) -> String {
@@ -340,6 +376,8 @@ fn icon_markup(name: &str) -> Option<&'static str> {
         "bullets" => "<path d='M4 6h1m-1 6h1m-1 6h1M9 6h11M9 12h11M9 18h11'/>",
         "numbers" => "<path d='M4 4h1v5m-1 4h2l-2 4h2m3-11h11M9 12h11M9 18h11'/>",
         "quote" => "<path d='M10 6c-4 2-5 5-5 9h5v-5H6m13-4c-4 2-5 5-5 9h5v-5h-4'/>",
+        "paper" => "<path d='M6 3h9l4 4v14H6z'/><path d='M14 3v5h5M9 13h6m-6 4h6'/>",
+        "download" => "<path d='M12 4v11m-5-5 5 5 5-5M5 20h14'/>",
         "paperclip" => {
             "<path d='m20 11-8 8a5 5 0 0 1-7-7l9-9a3 3 0 0 1 4 4l-9 9a1 1 0 0 1-2-2l8-8'/>"
         }

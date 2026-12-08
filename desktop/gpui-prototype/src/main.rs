@@ -15,8 +15,9 @@ mod theme;
 mod window_close;
 
 use std::{
+    collections::HashMap,
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -26,8 +27,9 @@ use std::{
 
 use emc2_gpui_prototype::{
     account::imap_setup,
-    mail::{MailAction, MailApi, MailView, Snapshot, Summary, Undo},
+    mail::{Account, Attachment, MailAction, MailApi, MailView, Snapshot, Summary, Undo},
     mail_date,
+    preview::preview_text,
     reader_model::{Reader, ReaderSettings},
 };
 #[cfg(windows)]
@@ -90,6 +92,18 @@ struct Inbox {
     commands: commands::Commands,
     schedule_input: gpui::Entity<compose_input::ComposeInput>,
     controls: controls::Controls,
+    /// The sidebar account filter; `None` shows every account.
+    account_filter: Option<String>,
+    /// Draws the opened email on a light paper card in dark mode.
+    paper: bool,
+    paper_focus: FocusHandle,
+    attachments: HashMap<String, AttachmentState>,
+}
+
+enum AttachmentState {
+    Saving,
+    Saved(PathBuf),
+    Failed,
 }
 
 enum ListRow {
@@ -123,6 +137,13 @@ fn control_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
         .border_color(gpui::transparent_black())
         .cursor_pointer()
         .child(label)
+}
+
+fn download_dir() -> PathBuf {
+    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(env::temp_dir)
 }
 
 fn now_millis() -> u64 {
@@ -169,6 +190,25 @@ fn rail_heading(label: &'static str) -> Div {
         .child(label.to_uppercase())
 }
 
+/// A muted keycap naming the key that activates a sidebar row.
+fn shortcut_hint(key: gpui::SharedString) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(rgb(theme::palette().quiet_border))
+        .font_family(theme::META_FONT)
+        .text_size(px(theme::META_SIZE))
+        .text_color(rgb(theme::palette().muted))
+        .child(key)
+}
+
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     rail_row(id, icon, label).hover(|row| row.bg(rgb(theme::palette().selected)))
 }
@@ -187,21 +227,90 @@ fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::
         .child(div().flex_1().child(label))
 }
 
+#[derive(Clone, Copy)]
+enum ActionKind {
+    Primary,
+    Secondary,
+    Ghost,
+}
+
+/// A labelled form button: filled primary, outlined secondary or borderless ghost.
+fn account_action(
+    id: &'static str,
+    label: &'static str,
+    focus: &FocusHandle,
+    kind: ActionKind,
+    enabled: bool,
+) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    let (bg, ink, border, hover) = match kind {
+        ActionKind::Primary => (
+            Some(palette.primary),
+            palette.primary_ink,
+            None,
+            palette.primary_hover,
+        ),
+        ActionKind::Secondary => (
+            Some(palette.raised),
+            palette.ink,
+            Some(palette.control_border),
+            palette.selected,
+        ),
+        ActionKind::Ghost => (None, palette.nav_ink, None, palette.selected),
+    };
+    div()
+        .id(id)
+        .h(px(theme::FIELD_HEIGHT))
+        .px_4()
+        .flex()
+        .items_center()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(border.map_or(gpui::transparent_black(), |color| rgb(color).into()))
+        .text_size(px(theme::LABEL_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(ink))
+        .when_some(bg, |button, bg| button.bg(rgb(bg)))
+        .track_focus(focus)
+        .focus(theme::focus_ring)
+        .child(label)
+        .map(|button| {
+            if enabled {
+                keep_pointer_focus(button)
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(rgb(hover)))
+            } else {
+                button.opacity(0.55).cursor_default()
+            }
+        })
+}
+
 struct ControlTooltip(&'static str);
 
 impl Render for ControlTooltip {
+    /// GPUI places a tooltip's corner at the pointer, so the bubble is inset
+    /// below it and clears the hovered control and its neighbours.
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .bg(rgb(theme::palette().raised))
-            .text_color(rgb(theme::palette().ink))
-            .text_size(px(theme::PREVIEW_SIZE))
-            .border_1()
-            .border_color(rgb(theme::palette().quiet_border))
-            .child(self.0)
+        div().pt(px(theme::TOOLTIP_OFFSET)).child(
+            theme::menu_shadow(div())
+                .px_2()
+                .py_1()
+                .rounded(px(theme::TOOLTIP_RADIUS))
+                .bg(rgb(theme::palette().raised))
+                .text_color(rgb(theme::palette().ink))
+                .text_size(px(theme::PREVIEW_SIZE))
+                .whitespace_nowrap()
+                .border_1()
+                .border_color(rgb(theme::palette().quiet_border))
+                .child(self.0),
+        )
     }
+}
+
+/// Keeps keyboard focus where it was when a pointer presses the control, so a
+/// mouse click does not leave the keyboard focus ring on it.
+fn keep_pointer_focus<T: InteractiveElement>(element: T) -> T {
+    element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 fn icon_control(
@@ -210,7 +319,7 @@ fn icon_control(
     label: &'static str,
     focus: &FocusHandle,
 ) -> gpui::Stateful<Div> {
-    focused_control(id, "", focus)
+    keep_pointer_focus(focused_control(id, "", focus))
         .p_0()
         .size(px(theme::ICON_CELL))
         .flex_none()
@@ -226,7 +335,7 @@ fn toolbar_button(
     tooltip: &'static str,
     enabled: bool,
 ) -> gpui::Stateful<Div> {
-    control_base(id, label)
+    keep_pointer_focus(control_base(id, label))
         .focus(theme::focus_ring)
         .when(enabled, |button| {
             button.hover(|style| {
@@ -244,6 +353,7 @@ fn toolbar_button(
 /// preview is the lighter highlight; the cut then always fits on one line.
 /// Normal white-space keeps the layout cache keyed on the final width.
 fn subject_line(subject: &str, preview: &str, ink: Rgba, unread: bool) -> Div {
+    let subject = subject.trim();
     let text = if preview.is_empty() {
         subject.to_owned()
     } else {
@@ -574,6 +684,10 @@ impl Inbox {
             commands,
             schedule_input,
             controls: controls::Controls::new(cx),
+            account_filter: None,
+            paper: false,
+            paper_focus: cx.focus_handle().tab_stop(true),
+            attachments: HashMap::new(),
         }
     }
 
@@ -613,11 +727,19 @@ impl Inbox {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
+        if self
+            .account_filter
+            .as_ref()
+            .is_some_and(|id| !snapshot.accounts.iter().any(|account| &account.id == id))
+        {
+            self.account_filter = None;
+        }
+        let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
-                self.controls
-                    .includes(self.view, &snapshot.messages[index], now)
+                let mail = &snapshot.messages[index];
+                self.in_account_scope(mail) && self.controls.includes(self.view, mail, now)
             })
             .collect();
         self.rows.sort_by(|&a, &b| {
@@ -649,9 +771,48 @@ impl Inbox {
         }
     }
 
+    fn in_account_scope(&self, mail: &Summary) -> bool {
+        self.account_filter
+            .as_ref()
+            .is_none_or(|id| &mail.account_id == id)
+    }
+
+    /// Accounts as the sidebar lists them, one row per address.
+    fn rail_accounts(&self) -> Vec<&Account> {
+        let mut seen = std::collections::HashSet::new();
+        self.snapshot
+            .iter()
+            .flat_map(|state| &state.accounts)
+            .filter(|account| seen.insert(account.email.trim().to_ascii_lowercase()))
+            .collect()
+    }
+
+    fn set_account_filter(&mut self, filter: Option<String>, cx: &mut Context<Self>) {
+        if self.account_filter != filter {
+            self.account_filter = filter;
+            self.display_view(self.view, cx);
+        }
+    }
+
+    fn activate_account_filter(
+        &mut self,
+        filter: Option<String>,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_account_filter(filter, cx);
+        if matches!(event, ClickEvent::Mouse(_)) && self.composer.is_none() && self.setup.is_none()
+        {
+            self.focus.focus(window);
+        }
+    }
+
     fn close_reader(&mut self) {
         self.open = None;
         self.body = None;
+        self.paper = false;
+        self.attachments.clear();
         self.image_request.store(true, Ordering::Relaxed);
         self.images.clear();
         self.confirm_trash = None;
@@ -1104,7 +1265,7 @@ impl Inbox {
                         }
                         if let Some(url) = url {
                             cx.open_url(&url);
-                            "Complete synthetic sign-in in your browser.".into()
+                            "Finish signing in to Google in your browser.".into()
                         } else {
                             inbox.refresh(cx);
                             "Account connected. Sync will start automatically.".into()
@@ -1126,90 +1287,355 @@ impl Inbox {
         cx.notify();
     }
 
-    fn account_form(&self, cx: &mut Context<Self>) -> Div {
+    fn account_field(&self, i: usize, label: &'static str, cx: &mut Context<Self>) -> Div {
         let form = self.setup.as_ref().unwrap();
-        let labels = [
-            "Email",
-            "Password",
-            "Username (optional)",
-            "IMAP server",
-            "IMAP port",
-            "SMTP server",
-            "SMTP port",
-        ];
+        let value = if i == 1 {
+            "•".repeat(form.fields[i].chars().count())
+        } else {
+            form.fields[i].clone()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(theme::PREVIEW_SIZE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme::palette().muted))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .id(("account-field", i))
+                    .h(px(theme::FIELD_HEIGHT))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .bg(rgb(theme::palette().raised))
+                    .border_1()
+                    .border_color(rgb(theme::palette().control_border))
+                    .cursor(CursorStyle::IBeam)
+                    .track_focus(&self.account_fields[i])
+                    .focus(theme::focus_ring)
+                    .child(value)
+                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                        if let Some(form) = &mut inbox.setup {
+                            form.last_field = i;
+                        }
+                        inbox.account_fields[i].focus(window);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn account_form(&self, cx: &mut Context<Self>) -> Div {
+        let google = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.google_configured);
+        let pending = self.setup_pending;
+        let server_row =
+            |inbox: &Self, server: usize, port: usize, label, cx: &mut Context<Self>| {
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(inbox.account_field(server, label, cx)),
+                    )
+                    .child(
+                        div()
+                            .w(px(theme::PORT_FIELD_WIDTH))
+                            .flex_none()
+                            .child(inbox.account_field(port, "Port", cx)),
+                    )
+            };
         div().flex_1().min_w_0().child(
             div()
                 .id("account-setup")
                 .size_full()
                 .overflow_y_scroll()
-                .p_4()
+                .flex()
+                .justify_center()
+                .px_6()
+                .py_8()
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Add a synthetic account"),
-                )
-                .children(labels.into_iter().enumerate().map(|(i, label)| {
-                    let value = if i == 1 {
-                        "•".repeat(form.fields[i].chars().count())
-                    } else {
-                        form.fields[i].clone()
-                    };
-                    div().mt_2().child(label).child(
-                        div()
-                            .id(("account-field", i))
-                            .min_h(px(32.))
-                            .px_2()
-                            .py_1()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .bg(rgb(theme::palette().raised))
-                            .border_1()
-                            .track_focus(&self.account_fields[i])
-                            .border_color(rgb(theme::palette().control_border))
-                            .focus(theme::focus_ring)
-                            .child(value)
-                            .on_click(cx.listener(move |inbox, _, window, cx| {
-                                if let Some(form) = &mut inbox.setup {
-                                    form.last_field = i;
-                                }
-                                inbox.account_fields[i].focus(window);
-                                cx.notify();
-                            })),
-                    )
-                }))
-                .child(
-                    div().mt_3().flex().gap_2().children(
-                        [
-                            (
-                                "imap-connect",
-                                if self.setup_pending {
-                                    "Connecting…"
-                                } else {
-                                    "Connect IMAP"
-                                },
-                            ),
-                            ("google-connect", "Connect Google"),
-                            ("account-close", "Close"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (id, label))| {
-                            focused_control(id, label, &self.account_buttons[index + 2]).on_click(
-                                cx.listener(move |inbox, _, window, cx| match id {
-                                    "account-close" => {
-                                        inbox.setup = None;
-                                        inbox.focus.focus(window);
-                                        cx.notify();
-                                    }
-                                    _ => inbox.submit_setup(id == "google-connect", window, cx),
-                                }),
+                        .w_full()
+                        .max_w(px(theme::ACCOUNT_FORM_WIDTH))
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(theme::FORM_TITLE_SIZE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Add account"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(theme::LABEL_SIZE))
+                                        .text_color(rgb(theme::palette().muted))
+                                        .child(
+                                            "Sign in with Google, or connect any IMAP mailbox \
+                                             with an app password.",
+                                        ),
+                                ),
+                        )
+                        .child(
+                            account_action(
+                                "google-connect",
+                                "Continue with Google",
+                                &self.account_buttons[3],
+                                ActionKind::Secondary,
+                                google && !pending,
                             )
-                        }),
-                    ),
-                )
-                .when_some(self.status.as_ref(), |form, status| {
-                    form.child(div().mt_2().child(status.clone()))
-                }),
+                            .w_full()
+                            .justify_center()
+                            .on_click(cx.listener(
+                                |inbox, _, window, cx| inbox.submit_setup(true, window, cx),
+                            )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(theme::palette().muted))
+                                .child(div().flex_1().h(px(1.)).bg(rgb(theme::palette().rule)))
+                                .child("or connect with IMAP")
+                                .child(div().flex_1().h(px(1.)).bg(rgb(theme::palette().rule))),
+                        )
+                        .child(self.account_field(0, "Email", cx))
+                        .child(self.account_field(1, "App password", cx))
+                        .child(self.account_field(2, "Username (optional)", cx))
+                        .child(server_row(self, 3, 4, "IMAP server", cx))
+                        .child(server_row(self, 5, 6, "SMTP server", cx))
+                        .when_some(self.status.as_ref(), |form, status| {
+                            form.child(
+                                div()
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .text_color(rgb(theme::palette().muted))
+                                    .child(status.clone()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    account_action(
+                                        "account-close",
+                                        "Cancel",
+                                        &self.account_buttons[4],
+                                        ActionKind::Ghost,
+                                        true,
+                                    )
+                                    .on_click(cx.listener(
+                                        |inbox, _, window, cx| {
+                                            inbox.setup = None;
+                                            inbox.focus.focus(window);
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    account_action(
+                                        "imap-connect",
+                                        if pending {
+                                            "Connecting…"
+                                        } else {
+                                            "Connect IMAP"
+                                        },
+                                        &self.account_buttons[2],
+                                        ActionKind::Primary,
+                                        !pending,
+                                    )
+                                    .on_click(cx.listener(
+                                        |inbox, _, window, cx| {
+                                            inbox.submit_setup(false, window, cx)
+                                        },
+                                    )),
+                                ),
+                        ),
+                ),
         )
+    }
+
+    fn attachment_list(&self, mail: &Summary, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_4()
+            .border_t_1()
+            .border_color(rgb(palette.rule))
+            .child(
+                div()
+                    .text_size(px(theme::META_SIZE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(palette.muted))
+                    .child(format!(
+                        "{} ATTACHMENT{}",
+                        mail.attachments.len(),
+                        if mail.attachments.len() == 1 { "" } else { "S" }
+                    )),
+            )
+            .child(div().flex().flex_wrap().gap_2().children(
+                mail.attachments.iter().enumerate().map(|(index, file)| {
+                    let key = format!("{}:{}", mail.id, file.id);
+                    let state = self.attachments.get(&key);
+                    let name = if self.settings.privacy || file.filename.trim().is_empty() {
+                        format!("Attachment {}", index + 1)
+                    } else {
+                        file.filename.clone()
+                    };
+                    let size = if file.size_is_estimate {
+                        format!("About {}", theme::file_size(file.size))
+                    } else {
+                        theme::file_size(file.size)
+                    };
+                    let (detail, icon, label) = match state {
+                        Some(AttachmentState::Saving) => ("Saving…".to_owned(), "sync", "Saving"),
+                        Some(AttachmentState::Saved(_)) => {
+                            ("Saved · Open".to_owned(), "forward", "Open file")
+                        }
+                        Some(AttachmentState::Failed) => (
+                            "Download failed · Retry".to_owned(),
+                            "download",
+                            "Retry download",
+                        ),
+                        None => (size, "download", "Download"),
+                    };
+                    let id = mail.id.clone();
+                    let file = file.clone();
+                    div()
+                        .id(("attachment", index))
+                        .h(px(theme::FIELD_HEIGHT + 8.))
+                        .pl_2()
+                        .pr_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(rgb(palette.quiet_border))
+                        .bg(rgb(palette.raised))
+                        .cursor_pointer()
+                        .hover(|chip| chip.bg(rgb(palette.control_hover)))
+                        .tab_index(0)
+                        .focus(theme::focus_ring)
+                        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
+                        .child(
+                            div()
+                                .size(px(28.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.))
+                                .bg(rgb(palette.soft))
+                                .child(theme::icon("paperclip").text_color(rgb(palette.muted))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .max_w(px(theme::ATTACHMENT_NAME_WIDTH))
+                                .child(
+                                    div()
+                                        .text_size(px(theme::LABEL_SIZE))
+                                        .text_color(rgb(palette.ink))
+                                        .text_ellipsis()
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(theme::META_SIZE))
+                                        .font_family(theme::META_FONT)
+                                        .text_color(rgb(palette.muted))
+                                        .child(detail),
+                                ),
+                        )
+                        .child(theme::icon(icon).text_color(rgb(palette.muted)))
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            inbox.save_attachment(id.clone(), file.clone(), cx)
+                        }))
+                }),
+            ))
+    }
+
+    /// Asks where to save an attachment, then downloads it; a saved file opens.
+    fn save_attachment(&mut self, id: String, file: Attachment, cx: &mut Context<Self>) {
+        let key = format!("{id}:{}", file.id);
+        match self.attachments.get(&key) {
+            Some(AttachmentState::Saving) => return,
+            Some(AttachmentState::Saved(path)) => return cx.open_with_system(path),
+            _ => {}
+        }
+        let Some(csrf) = self.snapshot.as_ref().map(|state| state.csrf.clone()) else {
+            return;
+        };
+        let name = Path::new(&file.filename)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or("attachment")
+            .to_owned();
+        let prompt = cx.prompt_for_new_path(&download_dir(), Some(&name));
+        let api = self.api.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = prompt.await else {
+                return;
+            };
+            let saving = key.clone();
+            this.update(cx, |inbox, cx| {
+                inbox.attachments.insert(saving, AttachmentState::Saving);
+                cx.notify();
+            })
+            .ok();
+            let target = path.clone();
+            let saved = executor
+                .spawn(async move {
+                    let bytes = api.attachment(&csrf, &id, &file)?;
+                    fs::write(&target, bytes)?;
+                    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+                })
+                .await;
+            this.update(cx, |inbox, cx| {
+                if let Err(error) = &saved {
+                    eprintln!("ATTACHMENT_ERROR {error}");
+                }
+                inbox.attachments.insert(
+                    key,
+                    match saved {
+                        Ok(()) => AttachmentState::Saved(path),
+                        Err(_) => AttachmentState::Failed,
+                    },
+                );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Fetches the selected message without changing its read state.
@@ -1228,6 +1654,10 @@ impl Inbox {
         );
         if !self.has_detail_pane() {
             self.reveal_mail_row(row, ScrollStrategy::Center);
+        }
+        if self.open != Some(row) {
+            self.paper = false;
+            self.attachments.clear();
         }
         self.selected = row;
         self.open = Some(row);
@@ -1449,6 +1879,19 @@ impl Inbox {
         if self.preview && event.keystroke.key == "c" {
             return self.show_composer(window, cx);
         }
+        if self.preview
+            && let [digit @ b'0'..=b'9'] = event.keystroke.key.as_bytes()
+        {
+            let filter = match usize::from(digit - b'0') {
+                0 => None,
+                n => match self.rail_accounts().get(n - 1) {
+                    Some(account) => Some(account.id.clone()),
+                    None => return,
+                },
+            };
+            self.set_account_filter(filter, cx);
+            return;
+        }
         if self.rows.is_empty() {
             return;
         }
@@ -1534,13 +1977,7 @@ impl Inbox {
         let ready = self.preview && self.snapshot.is_some();
         let running =
             self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
-        let mut seen_addresses = std::collections::HashSet::new();
-        let accounts = self
-            .snapshot
-            .iter()
-            .flat_map(|state| &state.accounts)
-            .filter(|account| seen_addresses.insert(account.email.trim().to_ascii_lowercase()))
-            .collect::<Vec<_>>();
+        let accounts = self.rail_accounts();
         let inbox_count = self
             .snapshot
             .as_ref()
@@ -1550,9 +1987,10 @@ impl Inbox {
                     .messages
                     .iter()
                     .filter(|message| {
-                        MailView::INBOX
-                            .iter()
-                            .any(|view| view.includes(message, now))
+                        self.in_account_scope(message)
+                            && MailView::INBOX
+                                .iter()
+                                .any(|view| view.includes(message, now))
                     })
                     .count()
             })
@@ -1690,16 +2128,19 @@ impl Inbox {
                 .mt_4()
                 .child(rail_heading("Accounts"))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .h(px(theme::NAV_HEIGHT))
-                        .text_size(px(theme::LABEL_SIZE))
-                        .text_color(rgb(theme::palette().nav_ink))
-                        .child(theme::icon("accounts").text_color(rgb(theme::palette().muted)))
-                        .child("All accounts"),
+                    rail_control("account-all", "accounts", "All accounts")
+                        .when(self.account_filter.is_none(), |row| {
+                            row.bg(rgb(theme::palette().nav_selected))
+                                .text_color(rgb(theme::palette().ink))
+                        })
+                        .when(self.preview, |row| {
+                            row.child(shortcut_hint("0".into()))
+                                .tab_index(0)
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, event, window, cx| {
+                                    inbox.activate_account_filter(None, event, window, cx);
+                                }))
+                        }),
                 )
                 .children(accounts.iter().enumerate().map(|(index, account)| {
                     let label = if self.settings.privacy {
@@ -1707,14 +2148,38 @@ impl Inbox {
                     } else {
                         account.name.as_ref().unwrap_or(&account.email).clone()
                     };
+                    let id = account.id.clone();
+                    let active = self.account_filter.as_ref() == Some(&account.id);
                     div()
+                        .id(("account-filter", index))
                         .min_h(px(theme::NAV_HEIGHT))
                         .px_2()
                         .flex()
                         .items_center()
                         .gap_2()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
                         .text_size(px(theme::LABEL_SIZE))
                         .text_color(rgb(theme::palette().nav_ink))
+                        .when(active, |row| {
+                            row.bg(rgb(theme::palette().nav_selected))
+                                .text_color(rgb(theme::palette().ink))
+                        })
+                        .when(self.preview, |row| {
+                            row.cursor_pointer()
+                                .hover(|row| row.bg(rgb(theme::palette().selected)))
+                                .tab_index(0)
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(move |inbox, event, window, cx| {
+                                    inbox.activate_account_filter(
+                                        Some(id.clone()),
+                                        event,
+                                        window,
+                                        cx,
+                                    );
+                                }))
+                        })
                         .child(
                             div()
                                 .size(px(8.))
@@ -1751,6 +2216,9 @@ impl Inbox {
                                     },
                                 ),
                         )
+                        .when(self.preview && index < 9, |row| {
+                            row.child(shortcut_hint((index + 1).to_string().into()))
+                        })
                 }))
                 .when(ready, |group| {
                     group.child(
@@ -1956,8 +2424,7 @@ impl Inbox {
                             },
                             &self.appearance_focus,
                         )
-                        .on_click(cx.listener(|inbox, _, window, cx| {
-                            inbox.appearance_focus.focus(window);
+                        .on_click(cx.listener(|_, _, _, cx| {
                             theme::set_dark(!theme::is_dark());
                             cx.refresh_windows();
                         })),
@@ -1984,8 +2451,7 @@ impl Inbox {
                                 if index == 0 { enabled } else { !enabled },
                             )
                             .on_click(cx.listener(
-                                move |inbox, _, window, cx| {
-                                    inbox.reader_toggles[index].focus(window);
+                                move |inbox, _, _, cx| {
                                     inbox.update_reader_settings(index == 0, cx);
                                 },
                             ))
@@ -2146,7 +2612,7 @@ impl Inbox {
         let preview = if hidden {
             String::new()
         } else {
-            message.preview.clone()
+            preview_text(&message.preview)
         };
         let selected = self.selected == row;
         let open = self.open == Some(row);
@@ -2257,39 +2723,12 @@ impl Inbox {
                         .text_color(ink)
                         .child(sender),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_baseline()
-                        .gap_2()
-                        .child(
-                            div()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .min_w_0()
-                                .font_weight(if message.unread {
-                                    FontWeight::MEDIUM
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(ink)
-                                .child(subject),
-                        )
-                        .when(!preview.is_empty(), |line| {
-                            line.child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(theme::PREVIEW_SIZE))
-                                    .text_color(rgb(theme::palette().muted))
-                                    .child(preview),
-                            )
-                        }),
-                )
+                .child(div().flex_1().min_w_0().child(subject_line(
+                    &subject,
+                    &preview,
+                    ink,
+                    message.unread,
+                )))
                 .when_some(date, |row, date| {
                     row.child(
                         div()
@@ -2315,7 +2754,18 @@ impl Inbox {
             (Some(row), Some(snapshot)) => {
                 let message = &snapshot.messages[self.rows[row]];
                 let body = self.body.as_ref();
-                let content = body.map(|body| reader::content(body, &self.images));
+                let paper = self.paper && theme::is_dark();
+                let content = body.map(|body| {
+                    reader::content(
+                        body,
+                        &self.images,
+                        if paper {
+                            &theme::LIGHT
+                        } else {
+                            theme::palette()
+                        },
+                    )
+                });
                 if let Some((_, formatted)) = &content {
                     if self.reported_body != Some(self.body_request) {
                         self.reported_body = Some(self.body_request);
@@ -2420,12 +2870,50 @@ impl Inbox {
                                     })
                                     .when(self.preview, |actions| {
                                         actions.children(self.reader_heading(row, message, cx))
+                                    })
+                                    .when(theme::is_dark() && !body.nodes.is_empty(), |actions| {
+                                        actions.child(
+                                            toolbar_toggle(
+                                                "reader-paper",
+                                                "paper",
+                                                if paper {
+                                                    "Use dark background"
+                                                } else {
+                                                    "Use light background"
+                                                },
+                                                &self.paper_focus,
+                                                paper,
+                                            )
+                                            .on_click(
+                                                cx.listener(|inbox, _, _, cx| {
+                                                    inbox.paper = !inbox.paper;
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        )
                                     }),
                             )
                         },
                     ))
                     .when_some(content, |this, (element, _)| {
-                        this.child(div().min_w_0().pl(px(text_indent)).child(element))
+                        this.child(div().min_w_0().pl(px(text_indent)).child(if paper {
+                            div()
+                                .p(px(theme::PAPER_INSET))
+                                .rounded(px(theme::PRIMARY_RADIUS))
+                                .bg(rgb(theme::LIGHT.raised))
+                                .border_1()
+                                .border_color(rgb(theme::DARK.quiet_border))
+                                .child(element)
+                        } else {
+                            div().child(element)
+                        }))
+                    })
+                    .when(body.is_some() && !message.attachments.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .pl(px(text_indent))
+                                .child(self.attachment_list(message, cx)),
+                        )
                     })
                     .when(body.is_some() && self.preview, |this| {
                         this.child(

@@ -1,0 +1,1 @@
+The GPUI mail list cleans bot and Markdown previews and ellipsizes long rows, account rows filter the list (`0` to `9`), the reader shows call-to-action buttons, attachments and a light-paper mode, and Add account uses production copy with styled actions.

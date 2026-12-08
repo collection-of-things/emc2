@@ -3,6 +3,9 @@ use std::{collections::HashSet, env, error::Error, fmt::Write, time::Duration};
 
 use crate::reader_model::Reader;
 
+/// The service's attachment download limit.
+pub const ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
+
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 /// Talks to the per-run loopback service that the launcher owns.
@@ -106,6 +109,23 @@ pub struct Summary {
     pub direction: Option<String>,
     pub inbox_tab: String,
     pub handled: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+}
+
+/// Attachment metadata from the mail summary; bytes download on request.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    #[serde(default)]
+    pub filename: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub unavailable: bool,
+    #[serde(default)]
+    pub size_is_estimate: bool,
 }
 
 #[derive(Deserialize)]
@@ -678,6 +698,29 @@ impl MailApi {
                 ("images", if images { "1" } else { "0" }),
             ],
         )
+    }
+
+    /// Fetches an attachment's bytes, first asking the service to download a
+    /// file it has not cached from the provider.
+    pub fn attachment(&self, csrf: &str, id: &str, file: &Attachment) -> Result<Vec<u8>> {
+        let route = format!("{}/attachments/{}", message_route(id)?, segment(&file.id)?);
+        if file.unavailable {
+            let _: serde::de::IgnoredAny = self.write(
+                "POST",
+                &format!("{route}/download"),
+                csrf,
+                &serde_json::json!({}),
+            )?;
+        }
+        Ok(self
+            .client
+            .get(format!("http://127.0.0.1:{}/api/{route}", self.port))
+            .header("X-Desktop-Token", &self.token)
+            .call()?
+            .body_mut()
+            .with_config()
+            .limit(ATTACHMENT_BYTES)
+            .read_to_vec()?)
     }
 
     pub fn image(&self, id: &str, source: &str) -> Result<(String, Vec<u8>)> {

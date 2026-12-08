@@ -7,7 +7,7 @@ use gpui::{
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
-use crate::theme::{self, MAIL_BODY_SIZE};
+use crate::theme::{self, MAIL_BODY_SIZE, Palette};
 pub type ImageCache = HashMap<String, Arc<RenderImage>>;
 
 pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
@@ -37,10 +37,18 @@ pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new([Frame::new(pixels)])))
 }
 
-pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
+/// Renders the sanitized reader nodes in `palette`, which is the light palette
+/// when the reader shows the email on light paper in dark mode.
+pub fn content(
+    body: &Reader,
+    images: &ImageCache,
+    palette: &'static Palette,
+) -> (AnyElement, bool) {
     let mut renderer = ReaderView {
         images,
+        palette,
         next_link: 0,
+        next_button: 0,
     };
     let mut blocks = if body.nodes.is_empty() {
         vec![div().child(body.text.clone()).into_any_element()]
@@ -54,7 +62,7 @@ pub fn content(body: &Reader, images: &ImageCache) -> (AnyElement, bool) {
             .flex_col()
             .text_size(px(MAIL_BODY_SIZE))
             .line_height(relative(1.65))
-            .text_color(rgb(theme::palette().body_ink))
+            .text_color(rgb(palette.body_ink))
             .gap(px(13.))
             .children(blocks)
             .into_any_element(),
@@ -77,7 +85,7 @@ struct Line {
 }
 
 impl Line {
-    fn append(&mut self, text: &str, style: InlineStyle<'_>, pre: bool) {
+    fn append(&mut self, text: &str, style: InlineStyle<'_>, pre: bool, link: u32) {
         let start = self.text.len();
         if pre {
             self.text.push_str(text);
@@ -113,7 +121,7 @@ impl Line {
                 HighlightStyle {
                     font_weight: style.bold.then_some(FontWeight::BOLD),
                     font_style: style.italic.then_some(FontStyle::Italic),
-                    color: href.as_ref().map(|_| rgb(theme::palette().accent).into()),
+                    color: href.as_ref().map(|_| rgb(link).into()),
                     underline: href.map(|_| UnderlineStyle {
                         thickness: px(1.),
                         ..Default::default()
@@ -127,7 +135,50 @@ impl Line {
 
 struct ReaderView<'a> {
     images: &'a ImageCache,
+    palette: &'static Palette,
     next_link: usize,
+    next_button: usize,
+}
+
+fn plain_text(nodes: &[Node], out: &mut String) {
+    for node in nodes {
+        match node {
+            Node::Text { text } => out.push_str(text),
+            Node::Element { children, .. } => plain_text(children, out),
+            Node::Image { .. } => {}
+        }
+    }
+}
+
+/// A block whose only content is one short bold link is a sender's call to
+/// action, such as "Review payment"; it reads as a button, not inline text.
+fn call_to_action(children: &[Node]) -> Option<(String, String)> {
+    let mut content = children
+        .iter()
+        .filter(|node| !matches!(node, Node::Text { text } if text.trim().is_empty()));
+    let (
+        Some(Node::Element {
+            tag,
+            children,
+            href: Some(href),
+            bold,
+            ..
+        }),
+        None,
+    ) = (content.next(), content.next())
+    else {
+        return None;
+    };
+    let strong = *bold
+        || children.iter().any(|child| {
+            matches!(child, Node::Element { tag, bold, .. } if *bold || matches!(tag.as_str(), "b" | "strong"))
+        });
+    let url = browser_url(href)?;
+    let mut label = String::new();
+    plain_text(children, &mut label);
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    (tag == "a" && strong && !label.is_empty() && label.chars().count() <= 40)
+        .then(|| (label, url.to_string()))
 }
 
 impl ReaderView<'_> {
@@ -178,7 +229,7 @@ impl ReaderView<'_> {
     ) {
         for node in nodes {
             match node {
-                Node::Text { text } => line.append(text, style, pre),
+                Node::Text { text } => line.append(text, style, pre, self.palette.accent),
                 Node::Image { tiny: true, .. } => {}
                 Node::Image {
                     source,
@@ -208,7 +259,7 @@ impl ReaderView<'_> {
                     } else if source.is_none() && !alt.is_empty() {
                         output.push(
                             div()
-                                .text_color(rgb(theme::palette().muted))
+                                .text_color(rgb(self.palette.muted))
                                 .child(alt.clone())
                                 .into_any_element(),
                         );
@@ -239,22 +290,61 @@ impl ReaderView<'_> {
                                 self.finish_line(output, line);
                                 continue;
                             }
-                            "hr" => div().h(px(1.)).bg(rgb(theme::palette().rule)),
+                            "hr" => div().h(px(1.)).bg(rgb(self.palette.rule)),
                             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => div()
-                                .text_size(px(17.))
+                                .text_size(px(match tag.as_str() {
+                                    "h1" => 22.,
+                                    "h2" => 19.,
+                                    "h3" => 17.,
+                                    _ => MAIL_BODY_SIZE,
+                                }))
+                                .line_height(relative(1.3))
+                                .text_color(rgb(self.palette.ink))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .children(self.flow(children, style, pre)),
+                            "p" | "div" | "center" | "caption"
+                                if let Some((label, url)) = call_to_action(children) =>
+                            {
+                                let id = self.next_button;
+                                self.next_button += 1;
+                                div()
+                                    .flex()
+                                    .when(tag == "center", |row| row.justify_center())
+                                    .child(
+                                        div()
+                                            .id(("reader-button", id))
+                                            .px_4()
+                                            .py_2()
+                                            .rounded(px(theme::CONTROL_RADIUS))
+                                            .bg(rgb(self.palette.accent))
+                                            .text_color(rgb(self.palette.primary_ink))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .line_height(relative(1.3))
+                                            .cursor_pointer()
+                                            .hover(|button| button.opacity(0.9))
+                                            .child(label)
+                                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    )
+                            }
                             "p" | "div" | "center" | "li" | "caption" => {
                                 div().children(self.flow(children, style, pre))
                             }
                             "blockquote" => div()
                                 .border_l_2()
-                                .border_color(rgb(theme::palette().rule))
-                                .pl_3()
+                                .border_color(rgb(theme::mix(
+                                    self.palette.accent,
+                                    self.palette.rule,
+                                    0.45,
+                                )))
+                                .pl(px(14.))
+                                .text_color(rgb(self.palette.muted))
                                 .children(self.flow(children, style, pre)),
                             "pre" => div()
-                                .bg(rgb(theme::palette().raised))
-                                .p_2()
+                                .bg(rgb(self.palette.soft))
+                                .rounded(px(8.))
+                                .px_3()
+                                .py_2()
+                                .text_size(px(13.))
                                 .font_family(theme::META_FONT)
                                 .children(self.flow(children, style, true)),
                             "ul" | "ol" => {
@@ -289,8 +379,9 @@ impl ReaderView<'_> {
                             }
                             "table" => div()
                                 .border_1()
-                                .border_color(rgb(theme::palette().rule))
-                                .rounded_md()
+                                .border_color(rgb(self.palette.rule))
+                                .rounded(px(8.))
+                                .overflow_hidden()
                                 .children(self.flow(children, style, pre)),
                             "thead" | "tbody" | "tfoot" => {
                                 div().children(self.flow(children, style, pre))
@@ -298,7 +389,7 @@ impl ReaderView<'_> {
                             "tr" => div()
                                 .flex()
                                 .border_b_1()
-                                .border_color(rgb(theme::palette().rule))
+                                .border_color(rgb(self.palette.rule))
                                 .children(children.iter().filter_map(|node| {
                                     match node {
                                         Node::Element { tag, children, .. }
@@ -311,7 +402,7 @@ impl ReaderView<'_> {
                                                     .px_3()
                                                     .py_2()
                                                     .when(tag == "th", |cell| {
-                                                        cell.bg(rgb(theme::palette().raised))
+                                                        cell.bg(rgb(self.palette.soft))
                                                             .font_weight(FontWeight::SEMIBOLD)
                                                     })
                                                     .children(self.flow(children, style, pre)),

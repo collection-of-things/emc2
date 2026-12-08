@@ -4,6 +4,7 @@ pub mod compose_format;
 pub mod compose_text;
 pub mod mail;
 pub mod mail_date;
+pub mod preview;
 #[cfg(windows)]
 pub mod profile_access;
 #[cfg(any(windows, test))]
