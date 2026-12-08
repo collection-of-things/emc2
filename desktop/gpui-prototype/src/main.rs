@@ -819,6 +819,7 @@ impl Inbox {
     fn set_account_filter(&mut self, filter: Option<String>, cx: &mut Context<Self>) {
         if self.account_filter != filter {
             self.account_filter = filter;
+            self.controls.clear_checked();
             self.display_view(self.view, cx);
         }
     }

@@ -54,6 +54,10 @@ impl Controls {
         }
     }
 
+    pub fn clear_checked(&mut self) {
+        self.checked.clear();
+    }
+
     pub fn visit(&mut self, view: MailView) {
         if self.history[self.location] != view {
             self.checked.clear();
