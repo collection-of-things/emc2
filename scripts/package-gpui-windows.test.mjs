@@ -158,3 +158,10 @@ test("NSIS aborts on install file errors before removing Electron", () => {
   for (const write of writes) assert.ok(install.includes(`${write}\n  IfErrors installFilesFailed`) || install.includes(`${write}\r\n  IfErrors installFilesFailed`));
   assert.match(install, /installFilesFailed:\s+MessageBox[^\r\n]*The previous app has not been removed[^\r\n]*\s+SetErrorLevel 1\s+Abort\s+installFilesReady:\s+Call RemoveElectron/);
 });
+
+test("NSIS checks for overlapping legacy paths before writing the GPUI destination", () => {
+  const nsi = readFileSync(new URL("../desktop/gpui-prototype/installer.nsi", import.meta.url), "utf8");
+  assert.match(nsi, /Section "Install"\s+Call CheckDestination\s+ClearErrors\s+SetOutPath "\$INSTDIR"/);
+  assert.match(nsi, /Function CheckDestination[\s\S]*?!insertmacro CheckDestinationAgainstElectron HKCU\s+SetRegView 64\s+!insertmacro CheckDestinationAgainstElectron HKLM\s+SetRegView 32\s+!insertmacro CheckDestinationAgainstElectron HKLM/);
+  assert.match(nsi, /ExecWait[^\r\n]*--check-install-path[^\r\n]*\s+IfErrors unsafe\s+StrCmp \$1 0 \+1 unsafe/);
+});

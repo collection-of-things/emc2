@@ -2,6 +2,7 @@ Unicode True
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef VERSION
   !error "VERSION must be defined"
@@ -78,6 +79,35 @@ checkFailed:
 ready:
 FunctionEnd
 
+!macro CheckDestinationAgainstElectron ROOT
+  ReadRegStr $0 ${ROOT} "${ELECTRON_INSTALL_KEY}" "InstallLocation"
+  ${If} $0 != ""
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\Emc2.exe" --check-install-path "$INSTDIR\." "$0\."' $1
+    IfErrors unsafe
+    StrCmp $1 0 +1 unsafe
+  ${EndIf}
+!macroend
+
+Function CheckDestination
+  InitPluginsDir
+  ClearErrors
+  SetOutPath "$PLUGINSDIR"
+  IfErrors unsafe
+  File "${STAGE_DIR}\Emc2.exe"
+  IfErrors unsafe
+  !insertmacro CheckDestinationAgainstElectron HKCU
+  SetRegView 64
+  !insertmacro CheckDestinationAgainstElectron HKLM
+  SetRegView 32
+  !insertmacro CheckDestinationAgainstElectron HKLM
+  Return
+unsafe:
+  MessageBox MB_OK|MB_ICONSTOP "Setup could not verify that the destination is separate from the previous ${APP_NAME} installation. Choose a different folder outside the previous installation and run setup again. The previous app has not been removed." /SD IDOK
+  SetErrorLevel 1
+  Abort
+FunctionEnd
+
 !macro RemoveElectronFrom ROOT MODE TAG
   ReadRegStr $0 ${ROOT} "${ELECTRON_INSTALL_KEY}" "InstallLocation"
   StrCmp $0 "" 0 legacyFound${TAG}
@@ -141,6 +171,7 @@ FunctionEnd
 !macroend
 
 Section "Install"
+  Call CheckDestination
   ClearErrors
   SetOutPath "$INSTDIR"
   IfErrors installFilesFailed
