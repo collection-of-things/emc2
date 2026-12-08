@@ -70,29 +70,22 @@ test("manual release requires an existing stable tag at the immutable build comm
   }
 });
 
-test("the Windows installer retains its existing architecture and runner", () => {
-  const platforms = [
-    ["windows", "windows-x64", "windows-2025", "--win nsis --x64", 45],
-  ];
-  for (const [key, platform, runner, args, timeout] of platforms) {
-    const body = job(key);
-    assert.match(body, /needs: checks\n/);
-    assert.ok(body.includes(`name: Test and package (${platform})`), key);
-    assert.ok(body.includes(`PLATFORM: ${platform}\n`), key);
-    assert.ok(body.includes(`runs-on: ${runner}\n`), key);
-    assert.ok(body.includes(`BUILDER_ARGS: ${args}\n`), key);
-    assert.ok(body.includes(`timeout-minutes: ${timeout}\n`), key);
-    assert.match(body, /CSC_IDENTITY_AUTO_DISCOVERY: "false"/);
-    assert.match(body, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
-  }
+test("the Windows installer ships only the native GPUI + Rust NSIS installer", () => {
   const steps = job("windows");
+  assert.match(steps, /needs: checks\n/);
+  assert.ok(steps.includes("name: Test and package (windows-x64)\n"));
+  assert.ok(steps.includes("PLATFORM: windows-x64\n"));
+  assert.ok(steps.includes("runs-on: windows-2025\n"));
+  assert.ok(steps.includes("timeout-minutes: 60\n"));
+  assert.match(steps, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
   assert.match(steps, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(steps, /EMC2_BUILD_REF: \$\{\{ \(github\.event_name == 'push' \|\| env\.RELEASE_CHANNEL == 'nightly'\) && github\.sha \|\| github\.ref \}\}/);
   assert.match(steps, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
-  assert.match(steps, /- run: npm ci --no-audit --no-fund\n      - run: npm run check:icons\n      - run: npm run build/);
-  assert.match(steps, /name: Check desktop startup\n        if: runner.os != 'Linux'/);
-  assert.match(steps, /--user-data-dir="\$\{\{ runner.temp \}\}\/emc2-check"/);
+  assert.match(steps, /- run: npm ci --no-audit --no-fund\n        env:\n          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"\n      - run: npm run check:icons\n      - run: npm run build/);
+  assert.match(steps, /name: Ensure NSIS is installed/);
+  assert.match(steps, /name: Create GPUI installer \(Windows\)\n        run: npm run package:gpui/);
+  assert.doesNotMatch(steps, /electron-builder|BUILDER_ARGS|NODE_ARCH|CSC_IDENTITY_AUTO_DISCOVERY|check:desktop|Cache Electron downloads/);
 });
 
 test("macOS release jobs ship only the native GPUI DMGs", () => {
@@ -131,7 +124,7 @@ test("desktop packaging provisions the crate's Rust version and each installer t
   const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
   assert.ok(steps.includes(install));
   assert.ok(steps.indexOf(install) < steps.indexOf("run: npm run build"));
-  assert.match(steps, /key: cargo-registry-\$\{\{ runner\.os \}\}-\$\{\{ env\.RUST_TARGET \}\}-\$\{\{ env\.RUSTUP_TOOLCHAIN \}\}-\$\{\{ hashFiles\('server-rs\/Cargo\.lock'\) \}\}/);
+  assert.match(steps, /key: cargo-registry-\$\{\{ runner\.os \}\}-\$\{\{ env\.RUST_TARGET \}\}-\$\{\{ env\.RUSTUP_TOOLCHAIN \}\}-\$\{\{ hashFiles\('server-rs\/Cargo\.lock', 'desktop\/gpui-prototype\/Cargo\.lock'\) \}\}/);
   for (const [name, target] of [
     ["linux", "x86_64-unknown-linux-gnu"],
     ["windows", "x86_64-pc-windows-msvc"],
@@ -183,11 +176,12 @@ test("release checks retain pinned actions, Node and checksum-verified actionlin
   assert.match(checks, /8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8[^\n]+sha256sum --check --strict/);
 });
 
-test("installer steps preserve unpublished builds and updater integrity before upload", () => {
+test("installer steps ship zero Electron installers and verify Windows updater integrity before upload", () => {
   const steps = job("windows");
-  assert.equal((steps.match(/electron-builder \$\{\{ env.BUILDER_ARGS \}\} --publish never/g) ?? []).length, 1);
-  assert.match(steps, /name: Create installer\n        if: runner.os != 'macOS'/);
-  assert.match(steps, /name: Verify updater metadata and installer integrity\n        if: runner.os != 'macOS'/);
+  assert.doesNotMatch(workflow, /electron-builder/);
+  assert.match(steps, /name: Create GPUI installer \(Windows\)\n        run: npm run package:gpui/);
+  assert.match(steps, /name: Verify updater metadata and installer integrity\n        run: node --import tsx scripts\/check-release-assets\.ts \$\{\{ env\.PLATFORM \}\}/);
+  assert.ok(steps.indexOf("npm run package:gpui") < steps.indexOf("scripts/check-release-assets.ts"));
   assert.ok(steps.indexOf("scripts/check-release-assets.ts") < steps.indexOf("name: Upload installer"));
   assert.match(steps, /if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n          overwrite: true/);
   assert.match(job("windows"), /release\/\*\.exe\n        release\/latest.yml/);
@@ -198,7 +192,6 @@ test("installer steps preserve unpublished builds and updater integrity before u
   assert.equal(pkg.build.mac.notarize, false);
   assert.equal(pkg.build.dmg.sign, false);
   assert.doesNotMatch(workflow, /TEST_SHARD|check-runs|id: plan/);
-  assert.match(steps, /key: electron-\$\{\{ runner\.os \}\}-\$\{\{ env\.NODE_ARCH \|\| runner\.arch \}\}/);
 });
 
 test("publication needs all four successful builds and validates artifacts before publishing", () => {
