@@ -164,6 +164,14 @@ fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
+    #[cfg(windows)]
+    if result.is_ok() {
+        // The Internet-zone mark makes Windows warn before opening sender files.
+        // Volumes without alternate data streams cannot hold it.
+        let mut zone = path.as_os_str().to_owned();
+        zone.push(":Zone.Identifier");
+        let _ = fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
     result
 }
 
