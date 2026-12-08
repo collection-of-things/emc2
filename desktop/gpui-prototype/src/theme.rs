@@ -13,7 +13,6 @@ use gpui::{
 pub struct Palette {
     pub frame: u32,
     pub pane: u32,
-    pub viewport_edge: u32,
     pub raised: u32,
     pub soft: u32,
     pub ink: u32,
@@ -43,7 +42,6 @@ pub struct Palette {
 pub const LIGHT: Palette = Palette {
     frame: 0xf1f2f4,
     pane: 0xffffff,
-    viewport_edge: 0xd8dbe1,
     raised: 0xffffff,
     soft: 0xf3f4f6,
     ink: 0x202124,
@@ -74,7 +72,6 @@ pub const LIGHT: Palette = Palette {
 pub const DARK: Palette = Palette {
     frame: 0x202124,
     pane: 0x26282c,
-    viewport_edge: 0x44474d,
     raised: 0x303238,
     soft: 0x34373d,
     ink: 0xf1f3f4,
