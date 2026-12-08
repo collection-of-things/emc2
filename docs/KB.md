@@ -2023,14 +2023,14 @@ No workflow creates a version commit; only the push lane creates a release tag.
   1.7.12 before the platform jobs.
 - **Test and package (`<platform>`)** uses the existing shared step list for
   checkout, Node setup, cached Electron downloads, `npm ci`, serial tests,
-  strict build, installer creation and artifact upload. Windows and macOS also
+  strict build, installer creation and artifact upload. macOS and Linux also
   run an isolated production-startup check. Linux rejects an unsuccessful
   Checks dependency before checkout; publication requires every build job.
 - **Publish** downloads all installers with digest mismatch rejection. The
   [asset preparation gate](../scripts/prepare-release-assets.mjs) requires the
-  four expected nonempty regular installer files and both updater manifests,
+  four expected nonempty regular installer files and the Windows updater manifest,
   rejects symlinks and unexpected files, and generates deterministic SHA-256
-  checksums. Per-platform Windows/Linux version, filename, size and SHA512
+  checksums. Per-platform Windows version, filename, size and SHA512
   validation remains before upload. Publication verifies that an existing tag,
   lightweight or annotated, resolves to the build commit.
 

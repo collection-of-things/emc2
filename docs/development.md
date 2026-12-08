@@ -7,9 +7,17 @@ setup, required checks, coordination and releases.
 
 ## Development
 
-The desktop app uses Electron, React and TypeScript, with a bundled mail service
-and encrypted SQLite storage. Its original interface was based on Ryan Vogel's
+Released desktop builds are the native GPUI app in `desktop/gpui-prototype/`
+(Rust) with the bundled Rust mail service in `server-rs/` and encrypted SQLite
+storage. Build, run and test them with the
+[GPUI guide](../desktop/gpui-prototype/README.md) and the source builds in
+[Install Emc²](install.md). The original interface was based on Ryan Vogel's
 video.
+
+The earlier Electron app (`desktop/*.ts`, React and TypeScript in `src/`) and the
+Node mail service in `server/` are no longer released. They still run the
+browser target and the Windows GPUI source preview, and the commands below
+still build them.
 
 Use Node 24.22.1 or a newer 24.x from `.nvmrc` for development:
 
@@ -18,13 +26,14 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` launches the desktop app with React Fast Refresh and live CSS
+`npm run dev` launches the Electron app with React Fast Refresh and live CSS
 updates. Choose Quit in the macOS application menu or the Windows/Linux tray menu
 to stop its development server. Restart this command after changing desktop or
 backend code. UI changes that require a full reload can reset an unsent draft.
 OAuth uses the same [callback registration](accounts.md#advanced-google-oauth-setup)
 in development. `npm start` opens the last
 production build, created with `npm run build`. `npm run package` creates the
+Electron Windows installer; `npm run package:gpui` creates the released GPUI
 Windows installer. `npm run check:desktop` checks production startup, database
 access and API isolation without driving the UI; `npm run dev -- --check-startup`
 also checks the hot reload client and development API proxy. `npm run dev:web`
@@ -41,7 +50,7 @@ Local verification remains documented in [CONTRIBUTING.md](../CONTRIBUTING.md).
 [Build installers and release](../.github/workflows/release.yml) runs on eligible
 pushes to `main`. It tests, builds and packages Windows x64, macOS arm64, macOS
 x64 and Linux x64, then publishes after all four platforms and asset validation
-pass. Windows and macOS also run isolated startup checks.
+pass. macOS and Linux also run isolated startup checks.
 
 The same workflow publishes versioned nightlies from `main` when there are
 new commits and six hours have elapsed. Nightly installers share the stable

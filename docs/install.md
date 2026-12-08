@@ -25,9 +25,18 @@ Download the newest published Windows setup installer from
 creates Start menu and desktop shortcuts. Launch Emc² and connect accounts in
 Settings.
 
-To build it yourself instead, run `npm run package` and open the installer it
-writes to `release/`. You can also run `release/win-unpacked/Emc².exe` directly;
-keep its surrounding files together. The installer is unsigned, so Windows may
+The installer includes the native GPUI app and the Rust mail service. Installing
+over Electron 0.4.0, by running it or through 0.4.0's update offer, replaces
+Electron and keeps your existing encrypted profile in `%APPDATA%\Emc²`. If
+Electron was installed for all users, it stays installed: setup installs Emc²
+for your account only and says an administrator can remove the old app in
+Windows Settings (without deleting app data). Update later by running a newer
+installer.
+
+To build it yourself instead, on Windows x64 with Node 24, Rust, the MSVC build
+tools and NSIS, run `npm ci`, `npm run build` (which builds the Rust mail
+service) and `npm run package:gpui`, then open the `Emc2-<version>-win-x64.exe`
+it writes to `release/`. The installer is unsigned, so Windows may
 show an unknown-publisher or SmartScreen warning.
 
 ### macOS

@@ -204,8 +204,10 @@ succeeded and you must not resend.
 ### Credentials and approval boundaries
 
 The listener is bound to `127.0.0.1`. Agent credentials and action history are
-encrypted in the same SQLite store as mail, protected by Electron safeStorage on
-desktop. Credentials are never stored in `settings.env`.
+encrypted in the same SQLite store as mail, protected by the desktop app's OS key
+protection (DPAPI, Keychain or Secret Service; a fresh Linux profile without a
+keyring uses the weaker `mail/key.local` fallback in
+[Local storage](storage-and-backups.md#local-storage)). Credentials are never stored in `settings.env`.
 
 Requests with browser origins or non-local hostnames are rejected. Disabling MCP
 blocks MCP access and approval of MCP-created proposals; replies the app
