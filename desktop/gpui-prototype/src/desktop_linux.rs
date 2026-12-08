@@ -198,21 +198,31 @@ impl Desktop {
 }
 
 fn is_online() -> bool {
-    has_online_interface(Path::new("/sys/class/net"))
+    let mut interfaces = std::ptr::null_mut();
+    // getifaddrs includes IFF_RUNNING for both operationally up and unknown links.
+    // Unlike /sys/class/net/*/flags, it includes the kernel's volatile flags.
+    if unsafe { libc::getifaddrs(&mut interfaces) } != 0 {
+        return false;
+    }
+    // The linked list is valid until freeifaddrs, and no pointers escape.
+    unsafe {
+        let mut current = interfaces;
+        let mut online = false;
+        while let Some(interface) = current.as_ref() {
+            if is_online_interface(interface.ifa_flags) {
+                online = true;
+                break;
+            }
+            current = interface.ifa_next;
+        }
+        libc::freeifaddrs(interfaces);
+        online
+    }
 }
 
-fn has_online_interface(interfaces: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(interfaces) else {
-        return false;
-    };
-    entries.filter_map(|entry| entry.ok()).any(|entry| {
-        let interface = entry.path();
-        fs::read_to_string(interface.join("operstate")).is_ok_and(|state| state.trim() == "up")
-            && fs::read_to_string(interface.join("flags"))
-                .ok()
-                .and_then(|flags| u32::from_str_radix(flags.trim().strip_prefix("0x")?, 16).ok())
-                .is_some_and(|flags| flags & libc::IFF_LOOPBACK as u32 == 0)
-    })
+fn is_online_interface(flags: libc::c_uint) -> bool {
+    let up_and_running = (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_uint;
+    flags & (up_and_running | libc::IFF_LOOPBACK as libc::c_uint) == up_and_running
 }
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -340,22 +350,17 @@ mod tests {
 
     #[test]
     fn online_tracks_non_loopback_interfaces_without_requiring_a_route() {
-        let interfaces = tempfile::tempdir().unwrap();
-        let root = interfaces.path();
-        let loopback = root.join("loopback");
-        let lan = root.join("lan0");
-        assert!(!has_online_interface(root));
-        fs::create_dir(&loopback).unwrap();
-        fs::write(loopback.join("flags"), "0x9\n").unwrap();
-        fs::write(loopback.join("operstate"), "up\n").unwrap();
-        fs::create_dir(&lan).unwrap();
-        fs::write(lan.join("flags"), "0x1003\n").unwrap();
-        fs::write(lan.join("operstate"), "down\n").unwrap();
-        assert!(!has_online_interface(root));
-        fs::write(lan.join("operstate"), "up\n").unwrap();
-        assert!(has_online_interface(root));
-        fs::write(lan.join("operstate"), "lowerlayerdown\n").unwrap();
-        assert!(!has_online_interface(root));
+        let up = libc::IFF_UP as libc::c_uint;
+        let running = libc::IFF_RUNNING as libc::c_uint;
+        let loopback = libc::IFF_LOOPBACK as libc::c_uint;
+        let broadcast = libc::IFF_BROADCAST as libc::c_uint;
+        let point_to_point = libc::IFF_POINTOPOINT as libc::c_uint;
+        assert!(is_online_interface(up | running | broadcast));
+        assert!(!is_online_interface(up | broadcast));
+        assert!(!is_online_interface(up | running | loopback));
+        assert!(is_online_interface(up | running | point_to_point));
+        assert!(!is_online_interface(up | point_to_point));
+        assert!(!is_online_interface(running | point_to_point));
     }
 
     #[test]
