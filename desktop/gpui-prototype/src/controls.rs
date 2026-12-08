@@ -675,13 +675,7 @@ impl Inbox {
             .whitespace_nowrap()
             .text_ellipsis()
             .font_weight(FontWeight::SEMIBOLD)
-            .child(if self.setup.is_some() {
-                "Add account"
-            } else if self.view.inbox_tab().is_some() {
-                "Inbox"
-            } else {
-                self.view.label()
-            })
+            .child(self.page_title())
             .into_any_element();
         let mut search = div()
             .flex_basis(px(theme::HEADER_SEARCH_WIDTH))

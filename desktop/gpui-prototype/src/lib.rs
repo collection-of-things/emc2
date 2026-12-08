@@ -10,6 +10,8 @@ pub mod profile_access;
 #[cfg(any(windows, test))]
 mod profile_key;
 pub mod reader_model;
+pub mod settings_sections;
+pub mod sidebar_layout;
 #[cfg(any(windows, test))]
 pub mod tray_lifecycle;
 #[cfg(windows)]
