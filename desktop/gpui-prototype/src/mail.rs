@@ -683,6 +683,18 @@ impl MailApi {
         self.get("state", &[("mailCursor", cursor)])
     }
 
+    pub fn workspace(&self) -> Result<crate::workspace::Workspace> {
+        self.get("workspace", &[])
+    }
+
+    pub fn calendar(&self, from: &str, to: &str) -> Result<crate::workspace::CalendarFeed> {
+        self.get("calendar/events", &[("from", from), ("to", to)])
+    }
+
+    pub fn contacts(&self) -> Result<crate::workspace::ContactList> {
+        self.get("contacts", &[])
+    }
+
     pub fn sync(&self, csrf: &str) -> Result<SyncResult> {
         self.write(
             "POST",

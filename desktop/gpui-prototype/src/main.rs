@@ -13,6 +13,7 @@ mod reader;
 mod theme;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod window_close;
+mod work_pages;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -33,6 +34,7 @@ use emc2_gpui_prototype::{
     reader_model::{Reader, ReaderSettings},
     settings_sections::{Group, Section},
     sidebar_layout::{Heading, SidebarLayout},
+    workspace::WorkPage,
 };
 #[cfg(windows)]
 use gpui::WindowControlArea;
@@ -102,6 +104,9 @@ struct Inbox {
     attachments: HashMap<String, AttachmentState>,
     /// The open Settings section; the working viewport shows Settings while set.
     settings_page: Option<Section>,
+    /// The open workspace page; the working viewport shows it while set.
+    work_page: Option<WorkPage>,
+    work: work_pages::WorkState,
     sidebar: SidebarLayout,
     /// Settings gear, sidebar toggle, and the Settings account actions.
     rail_focus: [FocusHandle; 4],
@@ -867,6 +872,8 @@ impl Inbox {
             paper_focus: cx.focus_handle().tab_stop(true),
             attachments: HashMap::new(),
             settings_page: None,
+            work_page: None,
+            work: work_pages::WorkState::new(now_millis()),
             sidebar,
             rail_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
@@ -1010,9 +1017,15 @@ impl Inbox {
         cx.notify();
     }
 
+    /// Whether the working viewport shows mail rather than Settings or a workspace page.
+    fn mail_page(&self) -> bool {
+        self.settings_page.is_none() && self.work_page.is_none()
+    }
+
     fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_page.take().is_none() {
             self.settings_page = Some(Section::Accounts);
+            self.work_page = None;
             self.confirm_trash = None;
         }
         self.focus.focus(window);
@@ -1022,6 +1035,7 @@ impl Inbox {
     fn show_account_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.setup_pending && self.composer.is_none() {
             self.settings_page = None;
+            self.work_page = None;
             self.setup = Some(AccountForm::new());
             self.status = None;
             self.account_fields[0].focus(window);
@@ -1032,6 +1046,8 @@ impl Inbox {
     fn page_title(&self) -> &'static str {
         if self.settings_page.is_some() {
             "Settings"
+        } else if let Some(page) = self.work_page {
+            page.label()
         } else if self.setup.is_some() {
             "Add account"
         } else if self.view.inbox_tab().is_some() {
@@ -1106,6 +1122,7 @@ impl Inbox {
 
     fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.settings_page = None;
+        self.work_page = None;
         self.close_reader();
         self.selected = 0;
         self.view = view;
@@ -1124,7 +1141,7 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != view || self.settings_page.is_some() {
+        if self.view != view || !self.mail_page() {
             self.switch_view(view, cx);
             if matches!(event, ClickEvent::Mouse(_))
                 && self.composer.is_none()
@@ -2076,9 +2093,10 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        if self.settings_page.is_some() && self.composer.is_none() && !self.commands.visible() {
+        if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
             match event.keystroke.key.as_str() {
-                "escape" => self.toggle_settings(window, cx),
+                "escape" if self.settings_page.is_some() => self.toggle_settings(window, cx),
+                "escape" => self.close_work_page(window, cx),
                 "[" if self.preview => self.toggle_sidebar(cx),
                 "tab" if modifiers.shift => window.focus_prev(),
                 "tab" => window.focus_next(),
@@ -2325,7 +2343,7 @@ impl Inbox {
         count: usize,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let active = self.settings_page.is_none() && self.view == view;
+        let active = self.mail_page() && self.view == view;
         rail_control(view.label(), icon, view.label())
             .tab_index(0)
             .focus(theme::focus_ring)
@@ -2653,8 +2671,8 @@ impl Inbox {
                 .filter(|reminder| reminder.due(now))
                 .count()
         });
-        // Settings replaces the mail views, so none of them reads as current.
-        let current = self.settings_page.is_none();
+        // Settings and workspace pages replace the mail views, so none of them reads as current.
+        let current = self.mail_page();
         let mut nav = div()
             .id("source-rail-scroll")
             .flex_1()
@@ -2682,28 +2700,21 @@ impl Inbox {
                 .mt_4()
                 .child(self.rail_section(Heading::Workspace, "Workspace", cx))
                 .when(!self.sidebar.folded(Heading::Workspace), |group| {
-                    group.children(
-                        [
-                            ("today", "Today"),
-                            ("calendar", "Calendar"),
-                            ("projects", "Projects"),
-                            ("agents", "Agent review"),
-                            ("contacts", "Contacts"),
-                        ]
-                        .into_iter()
-                        .map(|(icon, label)| {
-                            div()
-                                .h(px(theme::NAV_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_2()
-                                .text_size(px(theme::LABEL_SIZE))
-                                .text_color(rgb(theme::palette().muted))
-                                .child(theme::icon(icon).text_color(rgb(theme::palette().muted)))
-                                .child(label)
-                        }),
-                    )
+                    group.children(WorkPage::ALL.into_iter().map(|page| {
+                        rail_control(page.icon(), page.icon(), page.label())
+                            .when(self.work_page == Some(page), |row| {
+                                row.bg(rgb(theme::palette().nav_selected))
+                                    .text_color(rgb(theme::palette().ink))
+                            })
+                            .when(ready, |row| {
+                                row.tab_index(0)
+                                    .focus(theme::focus_ring)
+                                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                                        inbox.open_work_page(page, window, cx)
+                                    }))
+                            })
+                            .when(!ready, |row| row.cursor_default())
+                    }))
                 }),
         );
         nav = nav.child(
@@ -2732,7 +2743,9 @@ impl Inbox {
                                     .on_click(cx.listener(|inbox, _, window, cx| {
                                         if inbox.view.inbox_tab().is_none() {
                                             inbox.switch_view(MailView::Primary, cx);
-                                        } else if inbox.settings_page.take().is_some() {
+                                        } else if !inbox.mail_page() {
+                                            inbox.settings_page = None;
+                                            inbox.work_page = None;
                                             cx.notify();
                                         }
                                         if inbox.composer.is_none() && inbox.setup.is_none() {
@@ -3941,7 +3954,10 @@ impl Render for Inbox {
                             .when_some(self.settings_page, |viewport, section| {
                                 viewport.child(self.settings_view(section, cx))
                             })
-                            .when(self.settings_page.is_none(), |viewport| {
+                            .when_some(self.work_page, |viewport, page| {
+                                viewport.child(self.work_view(page, cx))
+                            })
+                            .when(self.mail_page(), |viewport| {
                                 viewport
                                     .when(self.preview, |viewport| {
                                         viewport.children(self.search_feedback(cx))
