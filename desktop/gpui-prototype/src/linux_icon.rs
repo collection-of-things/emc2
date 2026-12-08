@@ -26,7 +26,7 @@ fn set_x11() -> Result<(), Box<dyn std::error::Error>> {
     };
     let root = connection.setup().roots[screen].root;
     let pid = connection.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
-    let Some(window) = find_window(&connection, root, pid, std::process::id(), 2) else {
+    let Some(window) = find_window(&connection, root, pid, std::process::id()) else {
         return Ok(());
     };
     let icon = connection
@@ -40,14 +40,14 @@ fn set_x11() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Searches `parent` and, below `depth` 1, window manager frames under it.
+/// Searches the window tree below `parent`, through any depth of window
+/// manager frames, without descending into other processes' windows.
 /// Windows that close during the search are skipped.
 fn find_window(
     connection: &impl Connection,
     parent: Window,
     pid_atom: Atom,
     pid: u32,
-    depth: u8,
 ) -> Option<Window> {
     let tree = connection.query_tree(parent).ok()?.reply().ok()?;
     tree.children.into_iter().find_map(|child| {
@@ -57,12 +57,10 @@ fn find_window(
             .reply()
             .ok()
             .and_then(|reply| reply.value32()?.next());
-        if owner == Some(pid) {
-            Some(child)
-        } else if depth > 1 {
-            find_window(connection, child, pid_atom, pid, depth - 1)
-        } else {
-            None
+        match owner {
+            Some(owner) if owner == pid => Some(child),
+            Some(_) => None,
+            None => find_window(connection, child, pid_atom, pid),
         }
     })
 }
