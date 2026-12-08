@@ -1677,8 +1677,12 @@ impl Inbox {
                 })
                 .await;
             this.update(cx, |inbox, cx| {
-                if let Err(error) = &saved {
-                    eprintln!("ATTACHMENT_ERROR {error}");
+                match &saved {
+                    // The file now holds this attachment, so other chips no longer open it.
+                    Ok(()) => inbox.attachments.retain(|_, state| {
+                        !matches!(state, AttachmentState::Saved(saved) if saved == &path)
+                    }),
+                    Err(error) => eprintln!("ATTACHMENT_ERROR {error}"),
                 }
                 inbox.attachments.insert(
                     key,
