@@ -25,11 +25,9 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         resolve_string: Box::new(|_, _| None),
     };
     let tree = resvg::usvg::Tree::from_data(bytes, &options).ok()?;
-    // resvg allocates pattern tiles at their transformed size, independently
-    // of our 48px output. Reject pattern paint servers (including subroots)
-    // rather than trying to reproduce the renderer's allocation calculations.
-    // Ordinary vector/gradient SVGs and raster favicons remain supported.
-    if !tree.patterns().is_empty() {
+    // Inspect renderable roots directly: usvg's paint-server inventory misses
+    // patterns deeper in linked mask/clip chains followed by resvg.
+    if !supported_svg(tree.root(), 0, &mut 4096) {
         return None;
     }
     let size = tree.size();
@@ -60,6 +58,60 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
     }
     let buffer = image::RgbaImage::from_raw(48, 48, bytes)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+/// resvg's pattern tiles are not bounded by the 48px output. Accept ordinary
+/// vector/gradient paint, but reject patterns anywhere the renderer can reach.
+/// Bound traversal depth/work as well, including shared linked resources.
+fn supported_svg(group: &resvg::usvg::Group, depth: usize, budget: &mut usize) -> bool {
+    use resvg::usvg::{Node, Paint, filter::Kind};
+    if depth > 32 || *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    for (index, mask) in std::iter::successors(group.mask(), |mask| mask.mask()).enumerate() {
+        if !supported_svg(mask.root(), depth + index + 1, budget) {
+            return false;
+        }
+    }
+    for (index, clip) in
+        std::iter::successors(group.clip_path(), |clip| clip.clip_path()).enumerate()
+    {
+        if !supported_svg(clip.root(), depth + index + 1, budget) {
+            return false;
+        }
+    }
+    for primitive in group
+        .filters()
+        .iter()
+        .flat_map(|filter| filter.primitives())
+    {
+        if let Kind::Image(image) = primitive.kind()
+            && !supported_svg(image.root(), depth + 1, budget)
+        {
+            return false;
+        }
+    }
+    group.children().iter().all(|node| {
+        let Some(remaining) = budget.checked_sub(1) else {
+            return false;
+        };
+        *budget = remaining;
+        match node {
+            Node::Group(group) => supported_svg(group, depth + 1, budget),
+            Node::Path(path) => {
+                !path
+                    .fill()
+                    .is_some_and(|fill| matches!(fill.paint(), Paint::Pattern(_)))
+                    && !path
+                        .stroke()
+                        .is_some_and(|stroke| matches!(stroke.paint(), Paint::Pattern(_)))
+            }
+            Node::Text(text) => supported_svg(text.flattened(), depth + 1, budget),
+            // Embedded/remote images are disabled by the resolver above.
+            Node::Image(_) => false,
+        }
+    })
 }
 
 pub fn avatar(
@@ -152,6 +204,33 @@ fn svg_image(markup: &str) -> Arc<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn svg_falls_back_for_excessive_layers_or_render_work() {
+        let deep = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'>{}<rect width='1' height='1'/>{}</svg>",
+            "<g opacity='.9'>".repeat(40),
+            "</g>".repeat(40),
+        );
+        assert!(decode("image/svg+xml", deep.as_bytes()).is_none());
+        let wide = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'>{}</svg>",
+            "<rect width='1' height='1'/>".repeat(5000),
+        );
+        assert!(decode("image/svg+xml", wide.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn svg_rejects_pattern_in_full_linked_mask_chain() {
+        let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'><defs><pattern id='p' patternUnits='userSpaceOnUse' width='2' height='2'><rect width='2' height='2' fill='red'/></pattern><mask id='deep'><rect width='1' height='1' fill='url(#p)'/></mask><mask id='middle' mask='url(#deep)'><rect width='1' height='1' fill='white'/></mask><mask id='outer' mask='url(#middle)'><rect width='1' height='1' fill='white'/></mask></defs><rect width='1' height='1' fill='red' mask='url(#outer)'/></svg>";
+        assert!(decode("image/svg+xml", svg).is_none());
+        let ordinary = std::str::from_utf8(svg)
+            .unwrap()
+            .replace("fill='url(#p)'", "fill='white'");
+        assert!(decode("image/svg+xml", ordinary.as_bytes()).is_some());
+        let large = std::str::from_utf8(svg).unwrap().replace("'2'", "'100000'");
+        assert!(decode("image/svg+xml", large.as_bytes()).is_none());
+    }
+
     #[test]
     fn svg_pattern_paint_is_rejected_before_rasterization() {
         // Small tile: safely reproduces the extra allocation without exhausting

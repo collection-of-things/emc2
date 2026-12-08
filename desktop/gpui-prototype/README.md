@@ -90,6 +90,8 @@ logo service, falling back to stable colored initials for personal addresses,
 missing logos or offline use. Pattern-painted SVGs also fall back to initials
 because the renderer cannot bound their intermediate tile allocations from
 the output size; ordinary vector/gradient SVGs and raster favicons remain supported.
+The SVG preflight follows complete mask/clip chains and filter-image roots,
+limiting traversal to 32 levels and 4,096 visits; overcomplex logos use initials.
 Unread dots sit beside the avatars. Hovering a
 full-width row reveals Archive, Snooze, Read/Unread, Pin and Trash actions;
 the existing keyboard shortcuts and action toolbar remain available. Hover
