@@ -62,6 +62,7 @@ FunctionEnd
 
 Function LaunchGpui
   ${If} $MachineElectron == 1
+    StrCpy $4 ""
     Call WaitForElectronExit
     ${If} $2 != 0
       DetailPrint "Not launching ${APP_NAME} because the previous app has not been confirmed closed."
@@ -74,8 +75,21 @@ FunctionEnd
 Function WaitForElectronExit
   StrCpy $3 0
 check:
-  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; $$session = [Diagnostics.Process]::GetCurrentProcess().SessionId; if ([Diagnostics.Process]::GetProcessesByName($\'${APP_NAME}$\') | Where-Object SessionId -eq $$session) { exit 2 }; exit 0"'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "EMC2_LEGACY_INSTALL_DIR", w r4) i .r2'
+  ${If} $2 == 0
+    StrCpy $2 "error"
+    Goto checkFailed
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = $\'Stop$\'; \
+    $$dir = $$env:EMC2_LEGACY_INSTALL_DIR; if ($$dir) { $$dir = [IO.Path]::GetFullPath($$dir).TrimEnd([char]92) + [char]92 }; \
+    $$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; \
+    foreach ($$p in (Get-CimInstance Win32_Process -Filter ($\'Name = {0}{1}{0}$\' -f [char]39, $\'${APP_NAME}.exe$\'))) { \
+      if ($$dir -and $$p.ExecutablePath) { if ($$p.ExecutablePath.StartsWith($$dir, [StringComparison]::OrdinalIgnoreCase)) { exit 2 }; continue }; \
+      $$owner = Invoke-CimMethod -InputObject $$p -MethodName GetOwnerSid; \
+      if ($$owner.ReturnValue -ne 0) { if (Get-Process -Id $$p.ProcessId -ErrorAction SilentlyContinue) { exit 3 }; continue }; \
+      if ($$owner.Sid -eq $$sid) { if ($$dir) { exit 3 }; exit 2 } }; exit 0"'
   Pop $2
+  System::Call 'kernel32::SetEnvironmentVariableW(w "EMC2_LEGACY_INSTALL_DIR", p 0)'
   StrCmp $2 0 ready
   StrCmp $2 2 0 checkFailed
   IntOp $3 $3 + 1
@@ -153,6 +167,7 @@ legacyFound:
   ClearErrors
   CopyFiles /SILENT /FILESONLY "$0\Uninstall ${APP_NAME}.exe" "$PLUGINSDIR"
   IfErrors failed
+  StrCpy $4 "$0"
   Call WaitForElectronExit
   StrCmp $2 0 +3
   SetErrorLevel 1
