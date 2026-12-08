@@ -14,6 +14,32 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-08
+
+### Beta
+
+- **Emc² 0.5.0 is a Beta.** The native GPUI + Rust desktop app now replaces Electron on Windows, macOS and Linux. It is usable day to day but still has rough edges and known issues. Back up your data before updating, and report problems on [GitHub Issues](https://github.com/collection-of-things/emc2/issues).
+
+### Upgrading
+
+- **Windows x64:** v0.4.0 offers this update in the app. Installing it, or running `Emc2-0.5.0-win-x64.exe`, replaces the Electron app in place and keeps your existing profile, accounts and mail.
+- **macOS:** Requires macOS 15 or later. Download the DMG for Apple silicon (`arm64`) or Intel (`x64`) manually; the app does not update itself to this version. The GPUI app starts with its own profile folder (`~/Library/Application Support/Emc2 GPUI`), so add your accounts again.
+- **Linux x64:** Download the AppImage manually; the app does not update itself to this version. The GPUI app starts with its own profile folder (`~/.local/share/emc2-gpui`), so add your accounts again.
+
+### Added
+
+- macOS now ships the native GPUI desktop app and its bundled Rust mail service for Apple silicon and Intel.
+- Windows x64 releases now ship the native GPUI + Rust desktop installer (`Emc2-<version>-win-x64.exe`) in place of Electron.
+
+### Changed
+
+- Linux x64 releases now ship the native GPUI AppImage with the bundled Rust mail service instead of Electron.
+
+### Fixed
+
+- The Windows installer restores the Emc² Start search shortcut and replaces the previous Electron installation without removing the mail profile. Emc² opens even if Windows cannot register the tray icon, and cached mail previews with unpaired UTF-16 no longer prevent the inbox from loading.
+- The Linux app shows the Emc² icon in its window title bar and taskbar on X11.
+
 ## 0.4.0 - 2026-12-08
 
 ### Highlights
