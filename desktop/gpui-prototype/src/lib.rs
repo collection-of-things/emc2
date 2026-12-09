@@ -15,6 +15,7 @@ pub mod settings_sections;
 pub mod sidebar_layout;
 #[cfg(any(windows, test))]
 pub mod tray_lifecycle;
+pub mod updates;
 #[cfg(windows)]
 pub mod windows_app_id;
 #[cfg(windows)]

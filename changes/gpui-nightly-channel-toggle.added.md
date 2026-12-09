@@ -1,0 +1,1 @@
+Add a "Receive nightly updates" toggle and update-check control to Settings → About and storage in the GPUI desktop app so stable installs can opt in to nightly releases and switch back to stable without downgrading.
