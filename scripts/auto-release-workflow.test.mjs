@@ -95,7 +95,7 @@ test("the Windows installer ships only the native GPUI + Rust NSIS installer", (
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
   assert.match(steps, /uses: \.\/\.github\/actions\/setup-node/);
   assert.match(steps, /uses: \.\/\.github\/actions\/setup-rust/);
-  assert.match(steps, /npm run check:icons\n\s+npm run build/);
+  assert.match(steps, /run: npm run check:icons\n\s+- name: Build desktop assets\n\s+run: npm run build/);
   assert.match(steps, /name: Ensure NSIS is installed/);
   assert.match(steps, /name: Create GPUI installer \(Windows\)\n        run: npm run package:gpui/);
   assert.doesNotMatch(steps, /electron-builder|BUILDER_ARGS|NODE_ARCH|CSC_IDENTITY_AUTO_DISCOVERY|check:desktop|Cache Electron downloads/);

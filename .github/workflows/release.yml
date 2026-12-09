@@ -269,10 +269,10 @@ jobs:
           EMC2_RELEASE_VERSION: ${{ needs.checks.outputs.version }}
           EMC2_NIGHTLY_VERSION: ${{ needs.checks.outputs.nightly_version }}
         run: node scripts/set-build-version.mjs
-      - name: Verify icons and build desktop assets
-        run: |
-          npm run check:icons
-          npm run build
+      - name: Verify icons
+        run: npm run check:icons
+      - name: Build desktop assets
+        run: npm run build
       - name: Ensure NSIS is installed
         run: |
           if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
