@@ -482,7 +482,11 @@ mod tests {
         );
 
         set_keyboard_focus(true);
-        let mut control = focus_ring(gpui::div());
+        // Message checkboxes already have a muted border before focus.
+        // Keyboard focus must visibly change it, not reapply the same color.
+        let mut base = gpui::div().border_1().border_color(rgb(palette().muted));
+        let unfocused_border = base.style().border_color;
+        let mut control = focus_ring(base);
         assert!(
             control
                 .style()
@@ -492,6 +496,7 @@ mod tests {
         );
         assert!(control.style().background.is_none());
         assert!(control.style().border_color.is_some());
+        assert_ne!(control.style().border_color, unfocused_border);
 
         set_keyboard_focus(false);
         let mut control = focus_ring(gpui::div());
@@ -597,7 +602,7 @@ pub fn focus_ring<T: Styled>(element: T) -> T {
     if !KEYBOARD_FOCUS.load(Ordering::Relaxed) {
         return element;
     }
-    element.border_color(rgb(palette().muted))
+    element.border_color(rgb(palette().ink))
 }
 
 /// Paint the rounded pane without a window-sized rounded/bordered quad. Only
