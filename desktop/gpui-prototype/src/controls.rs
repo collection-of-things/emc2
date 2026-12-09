@@ -353,6 +353,7 @@ impl Inbox {
                     .when(can_select, |button| {
                         button
                             .tab_index(0)
+                            .border_1()
                             .focus(theme::focus_ring)
                             .hover(|button| button.bg(theme::hover()))
                             .on_click(cx.listener(|inbox, _, _, cx| {
@@ -420,6 +421,7 @@ impl Inbox {
             actions = actions.child(if enabled {
                 button
                     .tab_index(0)
+                    .border_1()
                     .focus(theme::focus_ring)
                     .hover(|button| button.bg(theme::hover()))
                     .on_click(cx.listener(move |inbox, _, window, cx| {

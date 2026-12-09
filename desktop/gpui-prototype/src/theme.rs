@@ -22,6 +22,7 @@ pub struct Palette {
     pub muted: u32,
     pub rule: u32,
     pub selected: u32,
+    /// Neutral selection tint in 0xRRGGBBAA, composited over the native frame.
     pub nav_selected: u32,
     pub accent: u32,
     pub accent_wash: u32,
@@ -52,7 +53,7 @@ pub const LIGHT: Palette = Palette {
     muted: 0x606771,
     rule: 0xe8eaed,
     selected: 0xe8eef9,
-    nav_selected: 0xdce6f7,
+    nav_selected: 0x2021240e,
     accent: 0x2459ba,
     accent_wash: 0xe8eef9,
     text_selection: 0xdce6f7,
@@ -81,7 +82,7 @@ pub const DARK: Palette = Palette {
     muted: 0xb5bcc7,
     rule: 0x3c4047,
     selected: 0x303f56,
-    nav_selected: 0x303f56,
+    nav_selected: 0xf1f3f41a,
     accent: 0xa8c7fa,
     accent_wash: 0x303f56,
     text_selection: 0x405876,
@@ -101,6 +102,30 @@ pub const DARK: Palette = Palette {
 // The prototype has one native window; resolving at render time also updates
 // independently rendered text inputs, icons, tooltips and hover callbacks.
 static DARK_MODE: AtomicBool = AtomicBool::new(false);
+// Like appearance, input modality belongs to the single native window. A
+// pointer click (including programmatic focus after it) must not draw a halo.
+static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_keyboard_focus(visible: bool) -> bool {
+    KEYBOARD_FOCUS.swap(visible, Ordering::Relaxed) != visible
+}
+
+/// Observe the window's capture phase without a hitbox. A root Div's mouse
+/// listener is skipped beneath occluding composers, dialogs and menus.
+pub fn pointer_modality() -> impl gpui::IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && set_keyboard_focus(false) {
+                    cx.refresh_windows();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
 
 pub fn is_dark() -> bool {
     DARK_MODE.load(Ordering::Relaxed)
@@ -175,13 +200,13 @@ pub const FRAME_GAP: f32 = 8.;
 /// Header rows centre between the window top and the mail pane, which sits
 /// one frame gap below the header.
 pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
-pub const VIEWPORT_BORDER: f32 = 1.;
-pub const VIEWPORT_RADIUS: f32 = 12.;
+pub const VIEWPORT_EDGE_INSET: f32 = 1.;
+pub const VIEWPORT_RADIUS: f32 = 6.;
 // Only the mail pane's category rail nests against its rounded outer edge.
-// Include the border when measuring the first tab's equal top/left inset.
+// Include the content edge when measuring the first tab's equal top/left inset.
 // Buttons, search fields and dialogs keep their independent Lumen geometry.
-pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
-pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
+pub const VIEWPORT_CONTENT_INSET: f32 = 2.;
+pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
@@ -462,6 +487,46 @@ pub fn toolbar_group() -> Div {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pointer_focus_has_no_outer_halo() {
+        set_keyboard_focus(false);
+        let mut control = focus_ring(gpui::div());
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+
+        set_keyboard_focus(true);
+        // Message checkboxes already have a muted border before focus.
+        // Keyboard focus must visibly change it, not reapply the same color.
+        let mut base = gpui::div().border_1().border_color(rgb(palette().muted));
+        let unfocused_border = base.style().border_color;
+        let mut control = focus_ring(base);
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+        assert!(control.style().background.is_none());
+        assert!(control.style().border_color.is_some());
+        assert_ne!(control.style().border_color, unfocused_border);
+
+        set_keyboard_focus(false);
+        let mut control = focus_ring(gpui::div());
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+    }
+
     fn luminance(color: u32) -> f64 {
         let linear = |shift| {
             let s = f64::from((color >> shift) & 0xffu32) / 255.;
@@ -481,6 +546,23 @@ mod tests {
             (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
         };
         for p in [LIGHT, DARK] {
+            // Selection and its opaque ink must work over the native frame,
+            // not just over an opaque copy of the palette's background.
+            for backdrop in [0xe52470, 0x133d8d, 0x113c32, 0xffe347] {
+                let frame = mix(p.frame, backdrop, FRAME_ALPHA as f32 / 255.);
+                let selected = mix(
+                    p.nav_selected >> 8,
+                    frame,
+                    (p.nav_selected & 0xff) as f32 / 255.,
+                );
+                for ink in [p.ink, p.nav_ink] {
+                    assert!(
+                        contrast(ink, selected) >= 4.5,
+                        "{ink:06x} on {selected:06x}"
+                    );
+                }
+                assert!(contrast(p.muted, selected) >= 3.);
+            }
             for (fg, bg) in [
                 (p.primary_ink, p.primary),
                 (p.primary_ink, p.primary_hover),
@@ -505,7 +587,14 @@ mod tests {
                 (p.ink, p.frame),
                 (p.nav_ink, p.frame),
                 (p.muted, p.frame),
-                (p.muted, p.nav_selected),
+                (
+                    p.muted,
+                    mix(
+                        p.nav_selected >> 8,
+                        p.frame,
+                        (p.nav_selected & 0xff) as f32 / 255.,
+                    ),
+                ),
                 (p.ink, p.control_hover),
                 (p.body_ink, p.pane),
                 (p.danger, p.pane),
@@ -547,25 +636,62 @@ pub fn hover() -> Hsla {
     rgb(palette().control_hover).into()
 }
 
-/// A two-pixel focus ring separated from a control by a two-pixel surface gap.
-/// Shadows do not change layout or the virtual list's measured row height.
+/// A quiet neutral indicator for keyboard navigation only. Pointer presses
+/// and auto-focused dialog controls do not acquire the old blue outer halo.
+/// Callers reserve a border in their base style, so focus changes only color,
+/// never geometry. Unlike a shadow, a border cannot fill transparent controls.
 pub fn focus_ring<T: Styled>(element: T) -> T {
-    // GPUI 0.2.2's shadow shader divides by the blur radius. A zero-radius
-    // shadow produces no pixels on native renderers, so keep a subpixel blur.
-    element.shadow(vec![
-        BoxShadow {
-            color: rgb(palette().accent).into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.25),
-            spread_radius: px(4.),
+    if !KEYBOARD_FOCUS.load(Ordering::Relaxed) {
+        return element;
+    }
+    element.border_color(rgb(palette().ink))
+}
+
+/// Paint the rounded pane without a window-sized rounded/bordered quad. Only
+/// four 12px corner tiles use the SDF shader's curved-edge work. The three
+/// flat strips do not overlap, avoiding a second full-center fill on software
+/// renderers.
+/// No corner-cover overlays: the real native frame shows through the cutouts.
+pub fn viewport_surface() -> impl gpui::IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        |bounds, (), window, _| {
+            use gpui::{Bounds, fill, size};
+            let r = px(VIEWPORT_RADIUS)
+                .min(bounds.size.width / 2.)
+                .min(bounds.size.height / 2.);
+            let color = rgb(palette().pane);
+            window.paint_quad(fill(
+                Bounds::new(
+                    bounds.origin + point(r, px(0.)),
+                    size(bounds.size.width - r * 2., bounds.size.height),
+                ),
+                color,
+            ));
+            for x in [bounds.left(), bounds.right() - r] {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(x, bounds.top() + r),
+                        size(r, bounds.size.height - r * 2.),
+                    ),
+                    color,
+                ));
+            }
+            for x in [bounds.left(), bounds.right() - r * 2.] {
+                for y in [bounds.top(), bounds.bottom() - r * 2.] {
+                    window.paint_quad(
+                        fill(Bounds::new(point(x, y), size(r * 2., r * 2.)), color).corner_radii(r),
+                    );
+                }
+            }
         },
-        BoxShadow {
-            color: rgb(palette().pane).into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.25),
-            spread_radius: px(2.),
-        },
-    ])
+    )
+    .absolute()
+    // Anchor to the viewport, not its padded content's static position.
+    // Otherwise the 1px content edge also insets this background canvas.
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 pub fn menu_shadow<T: Styled>(element: T) -> T {

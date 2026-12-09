@@ -1,0 +1,1 @@
+Remove blue pointer-focus halos and shortcut badge borders, use the floating composer for replies, keep Add account visible, soften sidebar selection over native transparency, distinguish Calendar selection from today, and round the outer Windows shell and compact concentric mail pane without a full-window rounded shader.
