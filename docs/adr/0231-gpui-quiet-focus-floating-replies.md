@@ -22,8 +22,9 @@ without restoring the large rounded rendering pass that delayed double-clicks.
   above the fixed account summary. Preserve the existing group order and folds.
 - Calendar's selected day uses a neutral surface; only today's number has the
   blue date badge. Moving months may still select the first day for its agenda.
-- Paint the opaque mail surface with two flat strips and four small rounded
-  corner tiles, not a window-sized rounded or bordered quad. Keep the 12px outer
+- Paint the opaque mail surface with three non-overlapping flat strips and four
+  small rounded corner tiles, not a window-sized rounded or bordered quad. Avoid
+  filling the large center twice on software renderers. Keep the 12px outer
   radius, 8px content inset and 4px tab radius concentric. Transparent corner
   cutouts reveal the native frame; do not cover corners with opaque frame paint.
 - Preserve the OS transparency preference and native blurred frame, keeping

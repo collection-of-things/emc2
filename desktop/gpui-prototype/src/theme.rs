@@ -623,8 +623,9 @@ pub fn focus_ring<T: Styled>(element: T) -> T {
 }
 
 /// Paint the rounded pane without a window-sized rounded/bordered quad. Only
-/// four 24px corner tiles use the SDF shader's curved-edge work; the two flat
-/// strips and opaque overlaps keep the large mail area on its fast path.
+/// four 24px corner tiles use the SDF shader's curved-edge work. The three
+/// flat strips do not overlap, avoiding a second full-center fill on software
+/// renderers.
 /// No corner-cover overlays: the real native frame shows through the cutouts.
 pub fn viewport_surface() -> impl gpui::IntoElement {
     gpui::canvas(
@@ -642,13 +643,15 @@ pub fn viewport_surface() -> impl gpui::IntoElement {
                 ),
                 color,
             ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    bounds.origin + point(px(0.), r),
-                    size(bounds.size.width, bounds.size.height - r * 2.),
-                ),
-                color,
-            ));
+            for x in [bounds.left(), bounds.right() - r] {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(x, bounds.top() + r),
+                        size(r, bounds.size.height - r * 2.),
+                    ),
+                    color,
+                ));
+            }
             for x in [bounds.left(), bounds.right() - r * 2.] {
                 for y in [bounds.top(), bounds.bottom() - r * 2.] {
                     window.paint_quad(
