@@ -191,8 +191,8 @@ jobs:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           target: ${{ env.RUST_TARGET }}
           workspaces: |
-            desktop/gpui-prototype -> target
-            server-rs -> target
+            desktop/gpui-prototype -> ../../target
+            server-rs -> ../target
           cache-key-suffix: linux-x64
       - name: Test GPUI and build native binaries
         run: |
