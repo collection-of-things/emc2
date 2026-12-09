@@ -17,6 +17,8 @@ for the compact layout.
 - Use a 4px selected-category radius, exactly 2px from the viewport edge,
   inside a 6px outer radius. Include the existing 1px content edge in that
   spacing, so both the top and left edges are concentric.
+  Anchor the absolute background at the viewport's top-left, not the padded
+  content's static position, so that edge does not inset the background too.
 - Retain the three non-overlapping flat strips and four rounded corner tiles.
   The smaller radius reduces each corner tile from 24px to 12px; do not add
   a full-window rounded shader or change double-click timing.

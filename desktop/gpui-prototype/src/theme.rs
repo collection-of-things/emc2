@@ -687,6 +687,10 @@ pub fn viewport_surface() -> impl gpui::IntoElement {
         },
     )
     .absolute()
+    // Anchor to the viewport, not its padded content's static position.
+    // Otherwise the 1px content edge also insets this background canvas.
+    .top_0()
+    .left_0()
     .size_full()
 }
 
