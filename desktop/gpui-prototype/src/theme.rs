@@ -109,6 +109,23 @@ pub fn set_keyboard_focus(visible: bool) -> bool {
     KEYBOARD_FOCUS.swap(visible, Ordering::Relaxed) != visible
 }
 
+/// Observe the window's capture phase without a hitbox. A root Div's mouse
+/// listener is skipped beneath occluding composers, dialogs and menus.
+pub fn pointer_modality() -> impl gpui::IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && set_keyboard_focus(false) {
+                    cx.refresh_windows();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 pub fn is_dark() -> bool {
     DARK_MODE.load(Ordering::Relaxed)
 }

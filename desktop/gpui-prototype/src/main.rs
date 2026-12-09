@@ -4089,17 +4089,13 @@ impl Render for Inbox {
             .text_size(px(theme::BODY_SIZE))
             .font_family(theme::UI_FONT)
             .line_height(relative(19. / theme::BODY_SIZE))
-            .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
-                if theme::set_keyboard_focus(false) {
-                    cx.refresh_windows();
-                }
-            }))
             .capture_key_down(cx.listener(|_, _, _, cx| {
                 if theme::set_keyboard_focus(true) {
                     cx.refresh_windows();
                 }
             }))
             .on_key_down(cx.listener(Self::on_key))
+            .child(theme::pointer_modality())
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|inbox, _: &gpui::MouseUpEvent, _, _| {
