@@ -1,4 +1,4 @@
-# ADR 0231: Quiet focus, floating replies and concentric mail corners
+# ADR 0232: Quiet focus, floating replies and concentric mail corners
 
 Status: Accepted. Supersedes inline replies from ADR 0153, the shared blue
 focus halo from ADR 0163, and the square-pane choice in ADR 0230.

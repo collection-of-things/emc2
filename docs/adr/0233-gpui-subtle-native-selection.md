@@ -1,6 +1,6 @@
-# ADR 0232: Subtle native selection and compact concentric corners
+# ADR 0233: Subtle native selection and compact concentric corners
 
-Status: Accepted. Supersedes the viewport dimensions in ADR 0231 and the
+Status: Accepted. Supersedes the viewport dimensions in ADR 0232 and the
 opaque sidebar selection from ADR 0163.
 
 ## Context
