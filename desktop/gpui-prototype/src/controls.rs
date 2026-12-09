@@ -58,6 +58,15 @@ impl Controls {
         self.checked.clear();
     }
 
+    pub fn is_checked(&self, mail: &Summary) -> bool {
+        self.checked
+            .contains(&(mail.id.clone(), mail.account_id.clone()))
+    }
+
+    pub fn toggle_checked(&mut self, identity: (String, String)) -> Result<bool, &'static str> {
+        toggle_checked_set(&mut self.checked, identity)
+    }
+
     pub fn visit(&mut self, view: MailView) {
         if self.history[self.location] != view {
             self.checked.clear();
@@ -278,34 +287,64 @@ impl Inbox {
     pub fn checkbox(&self, row: usize, mail: &Summary, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let identity = (mail.id.clone(), mail.account_id.clone());
         let checked = self.controls.checked.contains(&identity);
+        let palette = theme::palette();
         div()
             .id(("select-message", row))
             .tab_index(0)
-            .size(px(18.))
+            .size(px(24.))
             .flex_none()
-            .border_1()
-            .rounded(px(3.))
-            .border_color(rgb(theme::palette().muted))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .cursor_pointer()
             .focus(theme::focus_ring)
-            .when(checked, |button| {
-                button
-                    .bg(rgb(theme::palette().accent_wash))
-                    .child(theme::icon("check"))
-            })
+            .child(
+                div()
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .rounded(px(4.))
+                    .when(checked, |box_control| {
+                        box_control
+                            .bg(rgb(palette.accent))
+                            .border_color(rgb(palette.accent))
+                            .child(
+                                theme::icon("check")
+                                    .size(px(13.))
+                                    .text_color(rgb(palette.primary_ink)),
+                            )
+                    })
+                    .when(!checked, |box_control| {
+                        box_control
+                            .bg(rgb(palette.pane))
+                            .border_color(rgb(palette.control_border))
+                    }),
+            )
             .on_click(cx.listener(move |inbox, _, _, cx| {
                 cx.stop_propagation();
-                if inbox.action_pending {
-                    return;
-                }
-                if !inbox.controls.checked.remove(&identity) {
-                    if inbox.controls.checked.len() == BATCH_LIMIT {
-                        inbox.status = Some("Selection limited to 200 messages.".into());
-                    } else {
-                        inbox.controls.checked.insert(identity.clone());
-                    }
-                }
-                cx.notify();
+                inbox.toggle_checked(identity.clone(), cx);
             }))
+    }
+
+    pub fn toggle_checked(&mut self, identity: (String, String), cx: &mut Context<Self>) {
+        if !self.preview || self.action_pending {
+            return;
+        }
+        if let Err(message) = self.controls.toggle_checked(identity) {
+            self.status = Some(message.into());
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_selected_checked(&mut self, cx: &mut Context<Self>) {
+        let Some(mail) = self.selected_mail() else {
+            return;
+        };
+        let identity = (mail.id.clone(), mail.account_id.clone());
+        self.toggle_checked(identity, cx);
     }
 
     pub fn batch_bar(&self, show_single_actions: bool, cx: &mut Context<Self>) -> Div {
@@ -331,19 +370,32 @@ impl Inbox {
                 control_base("bulk-select-all", "")
                     .pl_0()
                     .gap_2()
-                    .child(
+                    .child({
+                        let palette = theme::palette();
                         div()
                             .size(px(18.))
                             .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .border_1()
-                            .rounded(px(3.))
-                            .border_color(rgb(theme::palette().muted))
+                            .rounded(px(4.))
                             .when(all, |box_control| {
                                 box_control
-                                    .bg(rgb(theme::palette().accent_wash))
-                                    .child(theme::icon("check"))
-                            }),
-                    )
+                                    .bg(rgb(palette.accent))
+                                    .border_color(rgb(palette.accent))
+                                    .child(
+                                        theme::icon("check")
+                                            .size(px(13.))
+                                            .text_color(rgb(palette.primary_ink)),
+                                    )
+                            })
+                            .when(!all, |box_control| {
+                                box_control
+                                    .bg(rgb(palette.pane))
+                                    .border_color(rgb(palette.control_border))
+                            })
+                    })
                     .child("Select all")
                     .when(!can_select, |button| {
                         button
@@ -863,6 +915,24 @@ impl Inbox {
     }
 }
 
+pub(super) fn show_row_checkbox(preview: bool, hovered: bool, checked: bool) -> bool {
+    preview && (hovered || checked)
+}
+
+fn toggle_checked_set(
+    checked: &mut HashSet<(String, String)>,
+    identity: (String, String),
+) -> Result<bool, &'static str> {
+    if checked.remove(&identity) {
+        Ok(false)
+    } else if checked.len() == BATCH_LIMIT {
+        Err("Selection limited to 200 messages.")
+    } else {
+        checked.insert(identity);
+        Ok(true)
+    }
+}
+
 fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     toolbar_button(id, label, label, true)
         .tab_index(0)
@@ -871,4 +941,37 @@ fn reader_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
 
 fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
     control(id, label).tab_index(0).focus(theme::focus_ring)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BATCH_LIMIT, show_row_checkbox, toggle_checked_set};
+    use std::collections::HashSet;
+
+    #[test]
+    fn row_checkbox_appears_only_on_hover_or_when_checked() {
+        assert!(!show_row_checkbox(true, false, false));
+        assert!(show_row_checkbox(true, true, false));
+        assert!(show_row_checkbox(true, false, true));
+        assert!(show_row_checkbox(true, true, true));
+        assert!(!show_row_checkbox(false, true, true));
+    }
+
+    #[test]
+    fn toggle_checked_set_toggles_and_enforces_batch_limit() {
+        let mut checked = HashSet::new();
+        let id = ("m1".to_string(), "a1".to_string());
+        assert_eq!(toggle_checked_set(&mut checked, id.clone()), Ok(true));
+        assert!(checked.contains(&id));
+        assert_eq!(toggle_checked_set(&mut checked, id.clone()), Ok(false));
+        assert!(!checked.contains(&id));
+
+        for i in 0..BATCH_LIMIT {
+            assert_eq!(
+                toggle_checked_set(&mut checked, (format!("m{i}"), "a1".to_string())),
+                Ok(true)
+            );
+        }
+        assert!(toggle_checked_set(&mut checked, ("overflow".to_string(), "a1".to_string())).is_err());
+    }
 }

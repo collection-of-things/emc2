@@ -2226,6 +2226,7 @@ impl Inbox {
                 ScrollStrategy::Bottom
             }
             "enter" | "o" => return self.open_row(self.selected, cx),
+            "x" => return self.toggle_selected_checked(cx),
             "escape" => {
                 if self.confirm_trash.take().is_none() {
                     self.close_reader();
@@ -3640,24 +3641,32 @@ impl Inbox {
                     cx.notify();
                 }
             }))
-            .when(self.preview, |row_element| {
-                row_element.child(self.checkbox(row, message, cx))
-            })
-            .child(sender_visual::avatar(
-                &sender,
-                message.address.as_deref().unwrap_or(&sender),
-                hidden,
-                message.unread,
-                if hidden || !self.settings.images() {
-                    None
+            .child(
+                if controls::show_row_checkbox(
+                    self.preview,
+                    self.hovered_row == Some(row),
+                    self.controls.is_checked(message),
+                ) {
+                    self.checkbox(row, message, cx).into_any_element()
                 } else {
-                    message
-                        .address
-                        .as_deref()
-                        .and_then(emc2_gpui_prototype::sender::logo_domain)
-                        .and_then(|domain| self.logos.get(&domain).cloned())
+                    sender_visual::avatar(
+                        &sender,
+                        message.address.as_deref().unwrap_or(&sender),
+                        hidden,
+                        message.unread,
+                        if hidden || !self.settings.images() {
+                            None
+                        } else {
+                            message
+                                .address
+                                .as_deref()
+                                .and_then(emc2_gpui_prototype::sender::logo_domain)
+                                .and_then(|domain| self.logos.get(&domain).cloned())
+                        },
+                    )
+                    .into_any_element()
                 },
-            ));
+            );
         if split {
             row_element.child(
                 div()
@@ -3700,11 +3709,7 @@ impl Inbox {
                         message.unread,
                         Some(
                             (self.split_list_width(window)
-                                - px(16.
-                                    + 2. * theme::ROW_INSET
-                                    + 24.
-                                    + 8.
-                                    + if self.preview { 28. } else { 0. }))
+                                - px(16. + 2. * theme::ROW_INSET + 24. + 8.))
                             .max(px(1.)),
                         ),
                     )),
