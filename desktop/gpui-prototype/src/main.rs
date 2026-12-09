@@ -2226,6 +2226,7 @@ impl Inbox {
                 ScrollStrategy::Bottom
             }
             "enter" | "o" => return self.open_row(self.selected, cx),
+            "x" => return self.toggle_selected_checked(cx),
             "escape" => {
                 if self.confirm_trash.take().is_none() {
                     self.close_reader();
