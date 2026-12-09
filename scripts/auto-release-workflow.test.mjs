@@ -15,9 +15,17 @@ const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).spl
 test("only the budgeted CI and unified release workflows remain", () => {
   assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "release.yml"]);
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.deepEqual(ci.match(/runs-on: \S+/g), ["runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: ubuntu-latest", "runs-on: windows-latest"]);
-  const windows = ci.split("\n  windows:\n")[1];
-  assert.match(windows, /needs: budget\n    if: needs\.budget\.outputs\.ok == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15\n/);
+  assert.deepEqual(ci.match(/runs-on: \S+/g), [
+    "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest",
+    "runs-on: windows-latest",
+    "runs-on: ubuntu-latest",
+  ]);
+  const windows = ci.split("\n  windows:\n")[1].split("\n  # ── Stage 3:")[0];
+  assert.match(windows, /needs: plan\n    if: needs\.plan\.outputs\.ok == 'true' && needs\.plan\.outputs\.test_windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15\n/);
   assert.match(windows, /run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy\/electron\/desktop\/mac-source-update\.test\.ts scripts\/auto-release-workflow\.test\.mjs scripts\/web-deploy\.test\.mjs scripts\/web-startup\.test\.mjs legacy\/electron\/server\/browser-access\.test\.ts\n/);
   assert.match(ci, /types: \[opened, synchronize, reopened, ready_for_review\]/);
   assert.match(ci, /paths-ignore:\n      - '\*\*\/\*\.md'\n      - 'docs\/\*\*'/);
@@ -30,6 +38,9 @@ test("only the budgeted CI and unified release workflows remain", () => {
   assert.match(ci, /MAX_RUNS: 150/);
   assert.match(ci, /actions\/workflows\/ci\.yml\/disable/);
   assert.match(ci, /cancel-in-progress: true/);
+  assert.match(ci, /uses: \.\/\.github\/actions\/ci-changes/);
+  assert.match(ci, /uses: \.\/\.github\/actions\/setup-node/);
+  assert.match(ci, /\n  check:\n    name: Check\n/);
   assert.doesNotMatch(ci, /\n  (push|schedule|merge_group|workflow_call):/);
   assert.equal(existsSync(new URL("../.github/dependabot.yml", import.meta.url)), false);
   const triggers = workflow.split("\non:\n")[1].split("\npermissions:")[0];
@@ -73,16 +84,18 @@ test("manual release requires an existing stable tag at the immutable build comm
 test("the Windows installer ships only the native GPUI + Rust NSIS installer", () => {
   const steps = job("windows");
   assert.match(steps, /needs: checks\n/);
-  assert.ok(steps.includes("name: Test and package (windows-x64)\n"));
+  assert.ok(steps.includes("name: Package (windows-x64)\n"));
   assert.ok(steps.includes("PLATFORM: windows-x64\n"));
   assert.ok(steps.includes("runs-on: windows-2025\n"));
-  assert.ok(steps.includes("timeout-minutes: 60\n"));
+  assert.ok(steps.includes("timeout-minutes: 45\n"));
   assert.match(steps, /\n    if: github.event_name != 'schedule' && !inputs.nightly \|\| needs.checks.outputs.nightly_version != ''/);
   assert.match(steps, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(steps, /EMC2_BUILD_REF: \$\{\{ \(github\.event_name == 'push' \|\| env\.RELEASE_CHANNEL == 'nightly'\) && github\.sha \|\| github\.ref \}\}/);
   assert.match(steps, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
-  assert.match(steps, /- run: npm ci --no-audit --no-fund\n        env:\n          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"\n      - run: npm run check:icons\n      - run: npm run build/);
+  assert.match(steps, /uses: \.\/\.github\/actions\/setup-node/);
+  assert.match(steps, /uses: \.\/\.github\/actions\/setup-rust/);
+  assert.match(steps, /run: npm run check:icons\n\s+- name: Build desktop assets\n\s+run: npm run build/);
   assert.match(steps, /name: Ensure NSIS is installed/);
   assert.match(steps, /name: Create GPUI installer \(Windows\)\n        run: npm run package:gpui/);
   assert.doesNotMatch(steps, /electron-builder|BUILDER_ARGS|NODE_ARCH|CSC_IDENTITY_AUTO_DISCOVERY|check:desktop|Cache Electron downloads/);
@@ -92,7 +105,7 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
   const arm = job("macos-arm64");
   const intel = job("macos-x64");
   for (const [body, arch, runner] of [[arm, "arm64", "macos-15"], [intel, "x64", "macos-15-intel"]]) {
-    assert.ok(body.includes(`name: Test and package (macos-${arch})\n`));
+    assert.ok(body.includes(`name: Package (macos-${arch})\n`));
     assert.ok(body.includes(`PLATFORM: macos-${arch}\n`));
     assert.ok(body.includes(`runs-on: ${runner}\n`));
     assert.ok(body.includes(`ARTIFACT: release/*-mac-${arch}-gpui.dmg\n`));
@@ -105,11 +118,9 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
   assert.match(arm, /steps: &macos-gpui-steps/);
   assert.match(intel, /steps: \*macos-gpui-steps/);
   assert.match(arm, /ref: \$\{\{ github\.sha \}\}/);
-  assert.match(arm, /hashFiles\('server-rs\/Cargo\.lock', 'desktop\/gpui-prototype\/Cargo\.lock'\)/);
-  const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
+  assert.match(arm, /uses: \.\/\.github\/actions\/setup-rust/);
   const packageCommand = 'bash scripts/package-gpui-macos.sh "$RUST_TARGET"';
-  assert.ok(arm.includes(install));
-  assert.ok(arm.indexOf(install) < arm.indexOf(packageCommand));
+  assert.ok(arm.indexOf("uses: ./.github/actions/setup-rust") < arm.indexOf(packageCommand));
   assert.ok(arm.includes(packageCommand));
   assert.ok(arm.indexOf("node scripts/set-build-version.mjs") < arm.indexOf(packageCommand));
   assert.ok(arm.indexOf(packageCommand) < arm.indexOf("name: Upload installer"));
@@ -119,12 +130,12 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
 test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {
   const manifest = readFileSync(new URL("../server-rs/Cargo.toml", import.meta.url), "utf8");
   const [, minimum] = manifest.match(/^rust-version = "([\d.]+)"$/m);
-  const steps = job("windows");
+  const setupRust = readFileSync(new URL("../.github/actions/setup-rust/action.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.ok(workflow.includes(`RUSTUP_TOOLCHAIN: "${minimum}.0"`));
-  const install = 'rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"';
-  assert.ok(steps.includes(install));
-  assert.ok(steps.indexOf(install) < steps.indexOf("run: npm run build"));
-  assert.match(steps, /key: cargo-registry-\$\{\{ runner\.os \}\}-\$\{\{ env\.RUST_TARGET \}\}-\$\{\{ env\.RUSTUP_TOOLCHAIN \}\}-\$\{\{ hashFiles\('server-rs\/Cargo\.lock', 'desktop\/gpui-prototype\/Cargo\.lock'\) \}\}/);
+  assert.ok(setupRust.includes('rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"'));
+  assert.match(setupRust, /Swatinem\/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0/);
+  const steps = job("windows");
+  assert.ok(steps.indexOf("uses: ./.github/actions/setup-rust") < steps.indexOf("npm run build"));
   for (const [name, target] of [
     ["linux", "x86_64-unknown-linux-gnu"],
     ["windows", "x86_64-pc-windows-msvc"],
@@ -133,14 +144,18 @@ test("desktop packaging provisions the crate's Rust version and each installer t
   ]) assert.ok(job(name).includes(`RUST_TARGET: ${target}\n`), name);
 });
 
-test("Linux tests and uploads only the native x64 AppImage with its Rust service", () => {
+test("Linux packages only the native x64 AppImage while release tests run in parallel", () => {
+  const releaseTests = job("release-tests");
+  assert.match(releaseTests, /needs: checks/);
+  assert.match(releaseTests, /npm run check:icons/);
+  assert.match(releaseTests, /--test-shard=1\/2/);
+  assert.match(releaseTests, /--test-shard=2\/2/);
   const linux = job("linux");
   assert.match(linux, /runs-on: ubuntu-22\.04/);
-  assert.match(linux, /- run: npm ci --no-audit --no-fund\n        env:\n          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"\n      - run: npm test/);
   assert.match(linux, /actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false\n          ref: \$\{\{ github\.sha \}\}/);
   assert.match(linux, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(linux, /run: node scripts\/set-build-version\.mjs/);
-  assert.match(linux, /Install Rust toolchain[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo.toml[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo.toml/);
+  assert.match(linux, /uses: \.\/\.github\/actions\/setup-rust[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo\.toml[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo\.toml/);
   assert.match(linux, /appimagetool-x86_64\.AppImage[\s\S]*sha256sum --check --strict[\s\S]*bash scripts\/package-gpui-linux\.sh/);
   assert.match(linux, /--check-startup --user-data-dir "\$RUNNER_TEMP\/emc2-gpui-check"[\s\S]*name: installer-linux-x64\n          path: release\/\*\.AppImage/);
   assert.doesNotMatch(linux, /electron-builder|latest-linux\.yml|check-release-assets\.ts/);
@@ -162,14 +177,20 @@ test("release checks retain pinned actions, Node and checksum-verified actionlin
   const pins = {
     "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
     "actions/setup-node": "949feb2413d6458794dcd2491c4babbbce0c15c1",
-    "actions/cache": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
     "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "Swatinem/rust-cache": "d1527c8f67ef9af357290475d4af4b0fab8f12e0",
   };
-  const actions = [...workflow.matchAll(/uses: ([\w/-]+)@(\S+)/g)];
+  const compositeFiles = [
+    readFileSync(new URL("../.github/actions/setup-node/action.yml", import.meta.url), "utf8"),
+    readFileSync(new URL("../.github/actions/setup-rust/action.yml", import.meta.url), "utf8"),
+    readFileSync(new URL("../.github/actions/ci-changes/action.yml", import.meta.url), "utf8"),
+  ];
+  const combined = [workflow, ...compositeFiles].join("\n");
+  const actions = [...combined.matchAll(/uses: ([\w/-]+)@(\S+)/g)];
   assert.deepEqual([...new Set(actions.map(([, name]) => name))].sort(), Object.keys(pins).sort());
   for (const [, name, sha] of actions) assert.equal(sha, pins[name], name);
-  assert.match(workflow, /node-version-file: \.nvmrc/);
+  assert.match(combined, /node-version-file: \.nvmrc/);
   assert.equal(readFileSync(new URL("../.nvmrc", import.meta.url), "utf8").trim(), "24.22.1");
   const checks = job("checks");
   assert.match(checks, /releases\/download\/v1\.7\.12\/actionlint_1\.7\.12_linux_amd64\.tar\.gz/);
@@ -199,7 +220,7 @@ test("publication needs all four successful builds and validates artifacts befor
   const builds = workflow.slice(0, workflow.indexOf("\n  publish:"));
   assert.match(builds, /permissions:\n  contents: read/);
   assert.doesNotMatch(builds, /contents: write/);
-  assert.match(publish, /needs: \[checks, linux, windows, macos-arm64, macos-x64\]/);
+  assert.match(publish, /needs: \[checks, release-tests, linux, windows, macos-arm64, macos-x64\]/);
   assert.match(publish, /if: github.event_name == 'push' \|\| startsWith\(github.ref, 'refs\/tags\/v'\) \|\| needs.checks.outputs.nightly_version != ''/);
   assert.doesNotMatch(publish, /always\(|continue-on-error/);
   assert.match(publish, /permissions:\n      contents: write/);
