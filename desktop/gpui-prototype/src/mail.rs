@@ -661,7 +661,7 @@ impl MailApi {
 
     pub fn connect(port: u16, token: String) -> Result<Self> {
         if port == 0 || token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("Use the GPUI preview or benchmark launcher.".into());
+            return Err("Use the GPUI preview launcher.".into());
         }
         let client = ureq::Agent::config_builder()
             .proxy(None)
