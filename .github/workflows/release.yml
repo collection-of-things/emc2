@@ -334,7 +334,12 @@ jobs:
         run: node scripts/set-build-version.mjs
       - name: Ensure Metal tools are available
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Ensure Rosetta can run the x64 startup check
+        if: env.RUST_TARGET == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
       - name: Build and smoke-check the GPUI installer
+        env:
+          EMC2_REQUIRE_STARTUP_CHECK: "1"
         run: bash scripts/package-gpui-macos.sh "$RUST_TARGET"
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -350,7 +355,7 @@ jobs:
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
     name: Package (macos-x64)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
     defaults:
       run:

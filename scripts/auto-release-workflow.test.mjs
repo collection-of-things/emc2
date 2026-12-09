@@ -104,7 +104,7 @@ test("the Windows installer ships only the native GPUI + Rust NSIS installer", (
 test("macOS release jobs ship only the native GPUI DMGs", () => {
   const arm = job("macos-arm64");
   const intel = job("macos-x64");
-  for (const [body, arch, runner] of [[arm, "arm64", "macos-15"], [intel, "x64", "macos-15-intel"]]) {
+  for (const [body, arch, runner] of [[arm, "arm64", "macos-15"], [intel, "x64", "macos-15"]]) {
     assert.ok(body.includes(`name: Package (macos-${arch})\n`));
     assert.ok(body.includes(`PLATFORM: macos-${arch}\n`));
     assert.ok(body.includes(`runs-on: ${runner}\n`));
@@ -125,6 +125,10 @@ test("macOS release jobs ship only the native GPUI DMGs", () => {
   assert.ok(arm.indexOf("node scripts/set-build-version.mjs") < arm.indexOf(packageCommand));
   assert.ok(arm.indexOf(packageCommand) < arm.indexOf("name: Upload installer"));
   assert.match(arm, /if-no-files-found: error/);
+  const rosetta = arm.indexOf("name: Ensure Rosetta can run the x64 startup check");
+  assert.ok(rosetta > 0 && rosetta < arm.indexOf(packageCommand));
+  assert.match(arm, /if: env\.RUST_TARGET == 'x86_64-apple-darwin'\n\s+run: arch -x86_64 \/usr\/bin\/true 2>\/dev\/null \|\| sudo softwareupdate --install-rosetta --agree-to-license/);
+  assert.match(arm, /EMC2_REQUIRE_STARTUP_CHECK: "1"\n\s+run: bash scripts\/package-gpui-macos\.sh/);
 });
 
 test("desktop packaging provisions the crate's Rust version and each installer target before building", () => {

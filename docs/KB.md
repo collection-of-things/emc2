@@ -2038,7 +2038,7 @@ No workflow creates a version commit; only the push lane creates a release tag.
 | --- | --- | --- | --- |
 | Windows | x64 | NSIS `.exe` | `windows-2025` |
 | macOS | Apple silicon arm64 | `.dmg` | `macos-15` |
-| macOS | Intel x64 | `.dmg` | `macos-15-intel`, x64 Node |
+| macOS | Intel x64 | `.dmg` | `macos-15`, cross-compiled; startup check under Rosetta ([ADR 0231](adr/0231-macos-x64-cross-build-on-apple-silicon.md)) |
 | Linux | x64 | `.AppImage` | `ubuntu-latest` |
 
 Build jobs read Node 24.22.1 from `.nvmrc`; `package.json` requires
