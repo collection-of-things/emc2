@@ -3951,7 +3951,7 @@ claimed pairing page resumes through its HttpOnly claim cookie. Unopened
 invitations expire in two minutes; claimed setup expires in ten minutes.
 See [ADR 0096](adr/0096-resumable-phone-onboarding.md).
 
-Synthetic regressions: `src/phone-auth.test.ts`, `src/phone-pairing.test.tsx`,
+Synthetic regressions: `scripts/phone-auth.test.mjs`, `src/phone-pairing.test.tsx`,
 `server/phone-passkeys.test.ts` and `server/browser-access.test.ts`. Native
 passkey prompts and live phone acceptance require separate confirmation.
 

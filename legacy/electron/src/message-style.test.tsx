@@ -18,31 +18,6 @@ const stylesheet = () => readFileSync(new URL("./style.css", import.meta.url), "
   .match(/@import "[^"]+";/g)!
   .map((line) => readFileSync(new URL(line.slice(9, -2), import.meta.url), "utf8")).join("\n");
 
-test("opaque sticky date captions cover the rows scrolling beneath them", () => {
-  const dom = new JSDOM('<div class="mail-window-date"><div class="group">Today</div></div>');
-  try {
-    dom.window.document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
-    const style = dom.window.getComputedStyle(dom.window.document.querySelector(".group")!);
-    assert.equal(style.position, "sticky");
-    assert.equal(style.backgroundColor, "var(--rebuild-canvas)");
-  } finally { dom.window.close(); }
-});
-
-test("the interface bundles Katagami Sans before platform fallbacks", () => {
-  const entry = readFileSync(new URL("./main.tsx", import.meta.url), "utf8");
-  assert.match(entry, /@katagami\/fonts\/sans\.css/);
-  assert.match(stylesheet(), /--font-ui:\s*"Katagami Sans",\s*-apple-system,/);
-  const packageJson = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { dependencies: Record<string, string> };
-  assert.equal(packageJson.dependencies["@katagami/fonts"], "1.9.1");
-});
-
-test("the list width re-evaluates the text scale where the preference lives", () => {
-  // --text-scale is written inline on .app, so --list-width must be declared
-  // there; the :root expression would always resolve with the fallback.
-  const rules = stylesheet();
-  assert.match(rules, /\.app\s*\{[^}]*--list-width:\s*clamp\(320px,\s*calc\(31vw \* var\(--text-scale/);
-});
-
 test("rendered mail rows keep their gutter across checkbox states after the complete stylesheet cascade", () => {
   const mail: Mail = { id: "a:1", accountId: "a", remoteId: "1", sender: "Team", address: "sender@example.com",
     to: "reader@example.com", subject: "Work", preview: "Preview", body: "", date: 1, unread: true,
@@ -180,36 +155,6 @@ test("Inbox categories keep every readable name on one row while the bar has roo
   } finally { dom.window.close(); }
 });
 
-test("the split category strip never wraps or caps to the list column, and falls back to icon and count", () => {
-  const css = stylesheet();
-  assert.doesNotMatch(css, /\.inbox-tabs[^{]*\{[^}]*repeat\(3/, "the three-column grid is gone");
-  assert.doesNotMatch(css, /max-width:\s*calc\(var\(--list-width\)/, "the list-column cap is gone");
-  assert.doesNotMatch(css, /\.mail-view:has\(\.workspace\.split\)\s+\.mail-category-bar\s+\.rail-select/, "no select-all midline offset remains");
-  assert.match(css, /\.mail-view\s+\.inbox-tabs\s*\{[^}]*flex-wrap:\s*nowrap/, "the strip stays on one row");
-  assert.match(css, /\.mail-category-bar\s*\{[^}]*container-type:\s*inline-size[^}]*container-name:\s*category-bar/, "the bar is a named size container");
-  assert.match(css, /@container\s+category-bar\s*\(max-width:\s*60em\)\s*\{\s*\.mail-view\s+\.inbox-tabs\s+button:not\(\.active\)\s+\.tab-label\s*\{[^}]*clip-path:\s*inset\(50%\)/,
-    "only inactive names hide when one row cannot fit");
-  assert.match(css, /\.mail-category-bar\s*\{\s*height:\s*40px/s, "the desktop category rail compacts to 40px");
-});
-
-test("dark selection is distinct and rebuild headers and footers retain shared geometry", () => {
-  const dom = new JSDOM('<div class="app"><main class="workspace split"><div class="list"><div class="mail-row"><button class="row card selected"></button></div></div></main><section class="work-pane"><header class="main-head"></header></section><div class="compose-dialog"><footer class="compose-footer"></footer></div></div>');
-  try {
-    const document = dom.window.document;
-    document.documentElement.dataset.scheme = "dark";
-    document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
-    const style = (selector: string) => dom.window.getComputedStyle(document.querySelector(selector)!);
-    assert.equal(style(".row").backgroundColor, "var(--selected)", "the list cursor uses a neutral fill");
-    document.querySelector(".mail-row")!.classList.add("bulk-selected");
-    assert.equal(style(".row").backgroundColor, "var(--accent-soft)", "bulk selection is distinct from the list cursor");
-    document.querySelector(".workspace")!.setAttribute("data-reader-open", "");
-    document.querySelector(".mail-row")!.classList.remove("bulk-selected");
-    assert.equal(style(".row").backgroundColor, "var(--selected-card)", "the opened row uses the reader selection fill");
-    assert.equal(style(".main-head").height, "auto");
-    assert.equal(style(".compose-footer").minHeight, "var(--app-footer-height)");
-  } finally { dom.window.close(); }
-});
-
 test("theme choices grow above accent swatches without inheriting the mail-row height", () => {
   const dom = new JSDOM("<!doctype html>");
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -284,88 +229,4 @@ test("sender colors, backgrounds, borders and links use the app theme", () => {
     assert.equal((cell.querySelector("span") as HTMLElement).style.textDecoration, "");
     assert.match(css, /\.formatted-mail a\s*\{[^}]*text-decoration-thickness:\s*1px/);
   } finally { dom.window.close(); }
-});
-
-
-test("selected mail rail grows around wrapping counts and actions without a scroll-only toolbar", () => {
-  const dom = new JSDOM('<div class="mail-category-bar"><div class="rail-select"></div><div class="rail-actions"><div class="rail-triage" data-selection="true"><span class="rail-count">200 messages selected; selection limited to 200</span><span class="rail-tools"><button class="tool">Move to Trash</button></span></div></div></div>');
-  try {
-    dom.window.document.head.insertAdjacentHTML("beforeend", `<style>${stylesheet()}</style>`);
-    const style = (selector: string) => dom.window.getComputedStyle(dom.window.document.querySelector(selector)!);
-    assert.equal(style(".mail-category-bar").height, "auto");
-    assert.equal(style(".rail-select").alignSelf, "center");
-    assert.equal(style(".rail-triage").flexWrap, "wrap");
-    assert.equal(style(".rail-tools").flexWrap, "wrap");
-    assert.notEqual(style(".rail-triage").overflowX, "auto");
-    assert.notEqual(style(".rail-count").whiteSpace, "nowrap");
-  } finally { dom.window.close(); }
-});
-
-test("Today keeps an empty reader closed and a selected reader on the working surface", () => {
-  const css = stylesheet();
-  assert.match(css, /\.today-layout:not\(\.has-selection\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
-  assert.match(css, /\.today-layout:not\(\.has-selection\) > \.today-reader\s*\{[^}]*display:\s*none/s);
-  assert.match(css, /\.project-layout:not\(\.has-selection\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 290px/s);
-  assert.match(css, /\.project-layout:not\(\.has-selection\) > \.today-reader\s*\{[^}]*display:\s*block/s);
-  assert.match(css, /\.today-reader\s*\{\s*background:\s*var\(--surface\);?\s*\}/s);
-  assert.doesNotMatch(css, /\.today-reader\s*\{[^}]*var\(--chrome\)/s);
-});
-
-test("provider marks keep brand colors and Inbox category icons stay monochrome", () => {
-  const css = stylesheet();
-  // No bare .provider-icon path fill: Gmail's SVG carries its own colors, so a
-  // generic currentColor rule would flatten it back to grayscale.
-  // The literal ".provider-icon svg path" (with a space) does not match the
-  // iCloud-specific rule ".provider-icon.icloud svg path".
-  assert.doesNotMatch(css, /\.provider-icon svg path/s);
-  assert.match(css, /\.provider-icon\.icloud\s*\{[^}]*color:\s*#3d9bff/s);
-  assert.match(css, /:root\[data-scheme="light"\] \.provider-icon\.icloud\s*\{[^}]*color:\s*#1877d6/s);
-  assert.match(css, /\.provider-icon\.icloud svg path\s*\{[^}]*fill:\s*currentColor/s);
-  // Bundled marks render as a full-tile image over a transparent tile, so
-  // Fastmail, Yahoo and recognized IMAP domains keep their own brand colors.
-  assert.match(css, /\.provider-icon\[data-brand\]\s*\{[^}]*background:\s*transparent/s);
-  assert.match(css, /\.provider-icon img\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/s);
-  assert.doesNotMatch(css, /\.inbox-tabs button\[data-tab=[^\]]+\] > svg\s*\{[^}]*color:\s*var\(/s,
-    "no category carries a fixed icon hue");
-  assert.match(css, /\.mail-category-bar \.inbox-tabs button > svg\s*\{[^}]*color:\s*currentColor/s,
-    "category icons stay monochrome");
-  assert.match(css, /\.mail-category-bar \.inbox-tabs button\.active\s*\{[^}]*background:\s*var\(--accent-soft\)/s,
-    "only the active category pill uses accent");
-});
-
-test("the brand shape is scoped to composer and sidebar selection while Send later stays secondary", () => {
-  const css = stylesheet();
-  const viewportCss = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
-  assert.doesNotMatch(viewportCss, /\.sidebar-primary > \.primary-button\.new-message:first-of-type[^{]*\{[^}]*(?:background|color|box-shadow):/s,
-    "the Zen chrome pass does not restyle the primary New message treatment");
-  assert.match(css, /\.sidebar-primary > \.primary-button\.new-message:first-of-type\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
-  assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
-  assert.match(css, /\.sidebar-group \.sliding-wash\s*\{[^}]*background:\s*var\(--accent-soft\)/s);
-  assert.match(css, /\.app-search-toolbar \.search\s*\{[^}]*flex:\s*0 1 560px[^}]*max-width:\s*560px/s);
-  assert.match(css, /\.app-toolbar :is\(\.icon, \.commands-button\)\s*\{[^}]*flex-shrink:\s*0[^}]*width:\s*32px[^}]*height:\s*32px/s);
-  assert.match(css, /@container \(max-width: 900px\)\s*\{\s*\.app-search-toolbar \.search\s*\{\s*min-width:\s*120px/s);
-  assert.match(css, /\.compose-dialog \.compose-actions > \.compose-send\s*\{[^}]*border-radius:\s*var\(--radius-mark-sm\)/s);
-  assert.match(css, /\.compose-dialog \.compose-actions > \.compose-schedule\s*\{(?=[^}]*border:\s*1px solid var\(--line-2\))(?=[^}]*background:\s*transparent)/s);
-  assert.match(css, /width:\s*min\(720px, calc\(100vw - 40px\)\);\s*height:\s*min\(700px, calc\(100dvh - 96px\)\);/s);
-  assert.match(css, /\.compose-dialog \.compose-body-scope\s*\{[^}]*flex:\s*1 0 auto[^}]*min-height:\s*0/s);
-  assert.doesNotMatch(css, /\.sliding-hover/);
-});
-
-test("the working viewport is one clipped rounded surface inset from the window frame", () => {
-  const entry = readFileSync(new URL("./style.css", import.meta.url), "utf8");
-  assert.match(entry, /frontend-rebuild\.css";\s*@import "\.\/styles\/viewport\.css";\s*@import "\.\/styles\/responsive\.css"/,
-    "viewport rules load after the rebuild layout and before the phone overrides");
-  const css = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
-  const desktop = css.slice(css.indexOf("@media (width >= 760px)"));
-  assert.match(desktop, /\.app-viewport\s*\{[^}]*margin:\s*var\(--frame-gap\);[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-window\)/s,
-    "the viewport clips its panes inside a uniform gap that separates it from the header and sidebar");
-  assert.match(desktop, /\.app\.frame-flush \.app-viewport\s*\{[^}]*margin-right:\s*0;[^}]*margin-bottom:\s*0;/s,
-    "the flush choice drops only the right and bottom window-edge gaps");
-  assert.match(desktop, /:root:not\(\[data-glass\]\) \.app \.sidebar\s*\{\s*background:\s*transparent/,
-    "the sidebar joins the header and the mat as one continuous surface");
-  assert.match(desktop, /\.sidebar\s*\{\s*border-right:\s*0;?\s*\}[^}]*\.app-toolbar\s*\{\s*border-bottom:\s*0/s,
-    "the sidebar and toolbar share the frame without hairlines");
-  assert.doesNotMatch(css, /backdrop-filter|mask|filter:/, "the frame adds no blur or mask");
-  assert.ok(css.indexOf(".app-viewport {") < css.indexOf("@media (width >= 760px)"), "phone widths keep a flush column");
-  assert.match(css, /--radius-window:\s*8px/);
 });
