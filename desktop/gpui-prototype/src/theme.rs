@@ -53,7 +53,7 @@ pub const LIGHT: Palette = Palette {
     muted: 0x606771,
     rule: 0xe8eaed,
     selected: 0xe8eef9,
-    nav_selected: 0x20212412,
+    nav_selected: 0x2021240e,
     accent: 0x2459ba,
     accent_wash: 0xe8eef9,
     text_selection: 0xdce6f7,

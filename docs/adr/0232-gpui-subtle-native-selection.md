@@ -12,7 +12,7 @@ for the compact layout.
 ## Decision
 
 - Composite the active navigation fill over its surface: neutral ink at
-  18/255 alpha in light mode and 26/255 in dark mode. Preserve opaque text
+  14/255 alpha in light mode and 26/255 in dark mode. Preserve opaque text
   and icons; the native frame remains visible through the selection.
 - Use a 4px selected-category radius, exactly 2px from the viewport edge,
   inside a 6px outer radius. Include the existing 1px content edge in that
