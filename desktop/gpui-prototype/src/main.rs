@@ -372,7 +372,7 @@ fn header_side(basis: f32, shrink: f32) -> Div {
     side
 }
 
-/// A muted keycap naming the key that activates a sidebar row.
+/// A plain muted hint naming the key that activates a sidebar row.
 fn shortcut_hint(key: gpui::SharedString) -> Div {
     div()
         .flex_none()
@@ -382,9 +382,6 @@ fn shortcut_hint(key: gpui::SharedString) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
-        .border_1()
-        .border_color(rgb(theme::palette().quiet_border))
         .font_family(theme::META_FONT)
         .text_size(px(theme::META_SIZE))
         .text_color(rgb(theme::palette().muted))
@@ -713,9 +710,7 @@ impl Inbox {
             use raw_window_handle::HasWindowHandle;
             if let Ok(handle) = window.window_handle() {
                 emc2_gpui_prototype::windows_ime::install_ime_on_key(handle);
-                if theme::translucent() {
-                    emc2_gpui_prototype::windows_frame::extend_client_area(handle);
-                }
+                emc2_gpui_prototype::windows_frame::extend_client_area(handle);
             }
         }
         let focus = cx.focus_handle().tab_stop(true);
