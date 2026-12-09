@@ -26,28 +26,32 @@ test("ci-changes skips all suites for docs and changelog-only changes", () => {
   );
 });
 
-test("ci-changes scopes UI-only changes to typecheck and UI tests", () => {
+test("ci-changes scopes UI-only changes to typecheck, UI, and server tests (cross-imported helpers)", () => {
   assert.deepEqual(
     classifyChanges(["legacy/electron/src/mail/MailList.tsx"]).gates,
-    { ...allFalse, typecheck: true, test_ui: true },
+    { ...allFalse, typecheck: true, test_ui: true, test_server: true },
   );
 });
 
-test("ci-changes scopes server-only changes to typecheck and server tests, plus Windows when needed", () => {
+test("ci-changes scopes server-only changes to affected suites, plus Windows when needed", () => {
   assert.deepEqual(
     classifyChanges(["legacy/electron/server/sync.ts"]).gates,
-    { ...allFalse, typecheck: true, test_server: true },
+    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true },
   );
   assert.deepEqual(
     classifyChanges(["legacy/electron/server/browser-access.ts"]).gates,
-    { ...allFalse, typecheck: true, test_server: true, test_windows: true },
+    allTrue,
   );
 });
 
-test("ci-changes scopes Rust crate changes to scripts/desktop and Windows tests", () => {
+test("ci-changes scopes Rust crate changes to scripts/desktop, Windows, and UI for GPUI fixtures", () => {
   assert.deepEqual(
-    classifyChanges(["desktop/gpui-prototype/src/main.rs", "server-rs/src/lib.rs"]).gates,
+    classifyChanges(["server-rs/src/lib.rs"]).gates,
     { ...allFalse, test_scripts_desktop: true, test_windows: true },
+  );
+  assert.deepEqual(
+    classifyChanges(["desktop/gpui-prototype/compose-markup-fixtures.json"]).gates,
+    { ...allFalse, test_scripts_desktop: true, test_windows: true, test_ui: true },
   );
 });
 
@@ -68,7 +72,7 @@ test("ci-changes CLI prints key=value outputs suitable for GITHUB_OUTPUT", () =>
   });
   assert.match(out, /^typecheck=true$/m);
   assert.match(out, /^test_ui=true$/m);
-  assert.match(out, /^test_server=false$/m);
+  assert.match(out, /^test_server=true$/m);
   assert.match(out, /^test_scripts_desktop=false$/m);
   assert.match(out, /^test_windows=false$/m);
   assert.match(out, /^reason=matched legacy\/electron\/src$/m);

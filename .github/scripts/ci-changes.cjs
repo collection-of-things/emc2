@@ -47,18 +47,22 @@ function classifyChanges(files, { full = false } = {}) {
       continue;
     }
 
-    // Legacy Electron UI tests
+    // Legacy Electron UI tests (server/history-import.test.ts also imports UI helpers)
     if (/^legacy\/electron\/src\//.test(file) || file === "legacy/electron/index.html" || file === "legacy/electron/vite.config.ts") {
       gates.typecheck = true;
       gates.test_ui = true;
+      gates.test_server = true;
       reasons.add("legacy/electron/src");
       continue;
     }
 
-    // Legacy Electron server tests
+    // Legacy Electron server tests (UI integration tests start the real server and
+    // desktop/main.ts imports server modules)
     if (/^legacy\/electron\/server\//.test(file)) {
       gates.typecheck = true;
       gates.test_server = true;
+      gates.test_ui = true;
+      gates.test_scripts_desktop = true;
       if (WINDOWS_TEST_PATHS.some((re) => re.test(file))) {
         gates.test_windows = true;
       }
@@ -94,11 +98,20 @@ function classifyChanges(files, { full = false } = {}) {
     }
 
     // Native Rust crates (GPUI desktop + Rust mail service):
-    // scripts/auto-release-workflow.test.mjs & gpui-preview.test.mjs inspect Cargo.toml / preview-service.
-    if (/^(desktop\/gpui-prototype|server-rs)\//.test(file)) {
+    // scripts/auto-release-workflow.test.mjs & gpui-preview.test.mjs inspect Cargo.toml / preview-service,
+    // and legacy/electron/src/compose-content.test.tsx reads desktop/gpui-prototype fixtures.
+    if (/^desktop\/gpui-prototype\//.test(file)) {
       gates.test_scripts_desktop = true;
       gates.test_windows = true;
-      reasons.add(file.startsWith("server-rs/") ? "server-rs" : "desktop/gpui-prototype");
+      gates.test_ui = true;
+      reasons.add("desktop/gpui-prototype");
+      continue;
+    }
+
+    if (/^server-rs\//.test(file)) {
+      gates.test_scripts_desktop = true;
+      gates.test_windows = true;
+      reasons.add("server-rs");
       continue;
     }
 
