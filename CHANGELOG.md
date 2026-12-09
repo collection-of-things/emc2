@@ -14,6 +14,39 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-09
+
+### Beta
+
+- **Emc² 0.5.1 is a Beta.** The native GPUI + Rust desktop app now replaces Electron on Windows, macOS and Linux. It is usable day to day but still has rough edges and known issues. Back up your data before updating, and report problems on [GitHub Issues](https://github.com/collection-of-things/emc2/issues).
+
+### Upgrading
+
+- **Windows x64:** v0.4.0 offers this update in the app. Installing it, or running `Emc2-0.5.1-win-x64.exe`, replaces the Electron app in place and keeps your existing profile, accounts and mail.
+- **macOS:** Requires macOS 15 or later. Download the DMG for Apple silicon (`arm64`) or Intel (`x64`) manually; the app does not update itself to this version. The GPUI app starts with its own profile folder (`~/Library/Application Support/Emc2 GPUI`), so add your accounts again.
+- **Linux x64:** Download the AppImage manually; the app does not update itself to this version. The GPUI app starts with its own profile folder (`~/.local/share/emc2-gpui`), so add your accounts again.
+
+### Added
+
+- Add a "Receive nightly updates" toggle and update-check control to Settings → About and storage in the GPUI desktop app so stable installs can opt in to nightly releases and switch back to stable without downgrading.
+- The GPUI app now has a Settings button and `Ctrl+,`/`Cmd+,` shortcut opening native Settings, plus Needs attention and Waiting views, sidebar counts, foldable sidebar groups, an account card and a sidebar toggle (`[`).
+- The GPUI desktop app opens Today, Calendar, Projects, Agent review and Contacts as native views backed by the local mail service.
+
+### Changed
+
+- Show the GPUI mail row selection checkbox only on hover (or when selected) in place of the sender avatar instead of in a permanent column beside it.
+- Bring the native inbox closer to Gmail and Apple Mail with compact rows, sender logos and unread dots, hover actions, provider icons and neutral light/dark surfaces.
+- Manual nightly workflow dispatches now bypass the six-hour cooldown while still requiring new commits on `main` past the last nightly tag.
+
+### Fixed
+
+- The GPUI mail list cleans bot and Markdown previews and ellipsizes long rows, account rows filter the list (`0` to `9`), the reader shows call-to-action buttons, attachments and a light-paper mode, and Add account uses production copy with styled actions.
+- Remove blue pointer-focus halos and shortcut badge borders, use the floating composer for replies, keep Add account visible, soften sidebar selection over native transparency, distinguish Calendar selection from today, and round the outer Windows shell and compact concentric mail pane without a full-window rounded shader.
+
+### Documentation
+
+- Install, storage, security and contributor guides now describe the native GPUI app and Rust mail service that replaced Electron. ([#388](https://github.com/collection-of-things/emc2/pull/388))
+
 ## 0.5.0 - 2026-12-08
 
 ### Beta

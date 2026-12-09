@@ -1,1 +1,0 @@
-The GPUI app now has a Settings button and `Ctrl+,`/`Cmd+,` shortcut opening native Settings, plus Needs attention and Waiting views, sidebar counts, foldable sidebar groups, an account card and a sidebar toggle (`[`).
