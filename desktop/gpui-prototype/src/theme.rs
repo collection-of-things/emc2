@@ -101,6 +101,13 @@ pub const DARK: Palette = Palette {
 // The prototype has one native window; resolving at render time also updates
 // independently rendered text inputs, icons, tooltips and hover callbacks.
 static DARK_MODE: AtomicBool = AtomicBool::new(false);
+// Like appearance, input modality belongs to the single native window. A
+// pointer click (including programmatic focus after it) must not draw a halo.
+static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_keyboard_focus(visible: bool) -> bool {
+    KEYBOARD_FOCUS.swap(visible, Ordering::Relaxed) != visible
+}
 
 pub fn is_dark() -> bool {
     DARK_MODE.load(Ordering::Relaxed)
@@ -175,13 +182,13 @@ pub const FRAME_GAP: f32 = 8.;
 /// Header rows centre between the window top and the mail pane, which sits
 /// one frame gap below the header.
 pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
-pub const VIEWPORT_BORDER: f32 = 1.;
+pub const VIEWPORT_EDGE_INSET: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 12.;
 // Only the mail pane's category rail nests against its rounded outer edge.
-// Include the border when measuring the first tab's equal top/left inset.
+// Include the content edge when measuring the first tab's equal top/left inset.
 // Buttons, search fields and dialogs keep their independent Lumen geometry.
 pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
-pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_BORDER;
+pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
@@ -462,6 +469,41 @@ pub fn toolbar_group() -> Div {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pointer_focus_has_no_outer_halo() {
+        set_keyboard_focus(false);
+        let mut control = focus_ring(gpui::div());
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+
+        set_keyboard_focus(true);
+        let mut control = focus_ring(gpui::div());
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+        assert!(control.style().background.is_none());
+        assert!(control.style().border_color.is_some());
+
+        set_keyboard_focus(false);
+        let mut control = focus_ring(gpui::div());
+        assert!(
+            control
+                .style()
+                .box_shadow
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+    }
+
     fn luminance(color: u32) -> f64 {
         let linear = |shift| {
             let s = f64::from((color >> shift) & 0xffu32) / 255.;
@@ -547,25 +589,55 @@ pub fn hover() -> Hsla {
     rgb(palette().control_hover).into()
 }
 
-/// A two-pixel focus ring separated from a control by a two-pixel surface gap.
-/// Shadows do not change layout or the virtual list's measured row height.
+/// A quiet neutral indicator for keyboard navigation only. Pointer presses
+/// and auto-focused dialog controls do not acquire the old blue outer halo.
+/// Callers reserve a border in their base style, so focus changes only color,
+/// never geometry. Unlike a shadow, a border cannot fill transparent controls.
 pub fn focus_ring<T: Styled>(element: T) -> T {
-    // GPUI 0.2.2's shadow shader divides by the blur radius. A zero-radius
-    // shadow produces no pixels on native renderers, so keep a subpixel blur.
-    element.shadow(vec![
-        BoxShadow {
-            color: rgb(palette().accent).into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.25),
-            spread_radius: px(4.),
+    if !KEYBOARD_FOCUS.load(Ordering::Relaxed) {
+        return element;
+    }
+    element.border_color(rgb(palette().muted))
+}
+
+/// Paint the rounded pane without a window-sized rounded/bordered quad. Only
+/// four 24px corner tiles use the SDF shader's curved-edge work; the two flat
+/// strips and opaque overlaps keep the large mail area on its fast path.
+/// No corner-cover overlays: the real native frame shows through the cutouts.
+pub fn viewport_surface() -> impl gpui::IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        |bounds, (), window, _| {
+            use gpui::{Bounds, fill, size};
+            let r = px(VIEWPORT_RADIUS)
+                .min(bounds.size.width / 2.)
+                .min(bounds.size.height / 2.);
+            let color = rgb(palette().pane);
+            window.paint_quad(fill(
+                Bounds::new(
+                    bounds.origin + point(r, px(0.)),
+                    size(bounds.size.width - r * 2., bounds.size.height),
+                ),
+                color,
+            ));
+            window.paint_quad(fill(
+                Bounds::new(
+                    bounds.origin + point(px(0.), r),
+                    size(bounds.size.width, bounds.size.height - r * 2.),
+                ),
+                color,
+            ));
+            for x in [bounds.left(), bounds.right() - r * 2.] {
+                for y in [bounds.top(), bounds.bottom() - r * 2.] {
+                    window.paint_quad(
+                        fill(Bounds::new(point(x, y), size(r * 2., r * 2.)), color).corner_radii(r),
+                    );
+                }
+            }
         },
-        BoxShadow {
-            color: rgb(palette().pane).into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.25),
-            spread_radius: px(2.),
-        },
-    ])
+    )
+    .absolute()
+    .size_full()
 }
 
 pub fn menu_shadow<T: Styled>(element: T) -> T {

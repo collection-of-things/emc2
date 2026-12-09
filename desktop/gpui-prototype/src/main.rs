@@ -248,6 +248,7 @@ fn switch(id: &'static str, on: bool) -> gpui::Stateful<Div> {
         }))
         .cursor_pointer()
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
         .child(div().size(px(16.)).rounded_full().bg(rgb(0xffffff)))
 }
@@ -263,6 +264,7 @@ fn segment(id: &'static str, label: &'static str, active: bool) -> gpui::Statefu
         .text_size(px(theme::LABEL_SIZE))
         .cursor_pointer()
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
         .when(active, |segment| {
             segment
@@ -2283,7 +2285,7 @@ impl Inbox {
             0.
         };
         window.viewport_size().width
-            - px(sidebar + 2. * (theme::FRAME_GAP + theme::VIEWPORT_BORDER))
+            - px(sidebar + 2. * (theme::FRAME_GAP + theme::VIEWPORT_EDGE_INSET))
     }
 
     fn max_list_width(&self, window: &Window) -> Pixels {
@@ -2321,6 +2323,7 @@ impl Inbox {
             .cursor_pointer()
             .hover(|row| row.text_color(rgb(theme::palette().ink)))
             .tab_index(0)
+            .border_1()
             .focus(theme::focus_ring)
             .child(label)
             .child(
@@ -2342,6 +2345,7 @@ impl Inbox {
         let active = self.mail_page() && self.view == view;
         rail_control(view.label(), icon, view.label())
             .tab_index(0)
+            .border_1()
             .focus(theme::focus_ring)
             .when(active, |row| {
                 row.bg(rgb(theme::palette().nav_selected))
@@ -2387,6 +2391,7 @@ impl Inbox {
                     .children(group.sections().map(|item| {
                         keep_pointer_focus(rail_control(item.label(), item.icon(), item.label()))
                             .tab_index(0)
+                            .border_1()
                             .focus(theme::focus_ring)
                             .when(item == section, |row| {
                                 row.bg(rgb(palette.nav_selected))
@@ -2687,6 +2692,7 @@ impl Inbox {
                     .text_color(rgb(theme::palette().primary_ink))
                     .font_weight(FontWeight::SEMIBOLD)
                     .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                    .border_1()
                     .focus(theme::focus_ring)
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             );
@@ -2704,6 +2710,7 @@ impl Inbox {
                             })
                             .when(ready, |row| {
                                 row.tab_index(0)
+                                    .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(move |inbox, _, window, cx| {
                                         inbox.open_work_page(page, window, cx)
@@ -2735,6 +2742,7 @@ impl Inbox {
                             })
                             .when(self.preview, |row| {
                                 row.tab_index(0)
+                                    .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(|inbox, _, window, cx| {
                                         if inbox.view.inbox_tab().is_none() {
@@ -2760,6 +2768,7 @@ impl Inbox {
                                 })
                                 .when_some(draft_count, |row, count| row.child(count_badge(count)))
                                 .tab_index(0)
+                                .border_1()
                                 .focus(theme::focus_ring)
                                 .on_click(cx.listener(|inbox, _, window, cx| {
                                     inbox.show_drafts(window, cx)
@@ -2794,106 +2803,129 @@ impl Inbox {
                     })
                 }),
         );
-        nav = nav.child(
-            div()
-                .mt_4()
-                .child(self.rail_section(Heading::Accounts, "Accounts", cx))
-                .when(!self.sidebar.folded(Heading::Accounts), |group| {
-                    group
-                        .child(
-                            rail_control("account-all", "accounts", "All accounts")
-                                .when(self.account_filter.is_none(), |row| {
-                                    row.bg(rgb(theme::palette().nav_selected))
-                                        .text_color(rgb(theme::palette().ink))
-                                })
-                                .when(self.preview, |row| {
-                                    row.child(shortcut_hint("0".into()))
-                                        .tab_index(0)
-                                        .focus(theme::focus_ring)
-                                        .on_click(cx.listener(|inbox, event, window, cx| {
-                                            inbox.activate_account_filter(None, event, window, cx);
-                                        }))
-                                }),
-                        )
-                        .children(accounts.iter().enumerate().map(|(index, account)| {
-                            let label = self.account_label(index, account);
-                            let id = account.id.clone();
-                            let active = self.account_filter.as_ref() == Some(&account.id);
-                            div()
-                                .id(("account-filter", index))
-                                .min_h(px(theme::NAV_HEIGHT))
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .rounded(px(theme::CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(gpui::transparent_black())
-                                .text_size(px(theme::LABEL_SIZE))
-                                .text_color(rgb(theme::palette().nav_ink))
-                                .when(active, |row| {
-                                    row.bg(rgb(theme::palette().nav_selected))
-                                        .text_color(rgb(theme::palette().ink))
-                                })
-                                .when(self.preview, |row| {
-                                    row.cursor_pointer()
-                                        .hover(|row| row.bg(rgb(theme::palette().selected)))
-                                        .tab_index(0)
-                                        .focus(theme::focus_ring)
-                                        .on_click(cx.listener(move |inbox, event, window, cx| {
-                                            inbox.activate_account_filter(
-                                                Some(id.clone()),
-                                                event,
-                                                window,
-                                                cx,
-                                            );
-                                        }))
-                                })
-                                .child(sender_visual::provider(account, self.settings.privacy))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .overflow_hidden()
-                                                .child(label),
-                                        )
-                                        .when_some(
-                                            account
-                                                .sync_status
-                                                .as_deref()
-                                                .or(account.error.as_ref().map(|_| "Sync failed")),
-                                            |row, status| {
-                                                row.child(
-                                                    div()
-                                                        .font_family(theme::META_FONT)
-                                                        .text_size(px(theme::META_SIZE))
-                                                        .text_color(rgb(theme::palette().muted))
-                                                        .child(status.to_owned()),
-                                                )
-                                            },
-                                        ),
-                                )
-                                .when(self.preview && index < 9, |row| {
-                                    row.child(shortcut_hint((index + 1).to_string().into()))
-                                })
-                        }))
-                        .when(ready, |group| {
-                            group.child(
-                                rail_control("account-add", "add", "Add account")
-                                    .track_focus(&self.account_buttons[0])
-                                    .focus(theme::focus_ring)
-                                    .on_click(cx.listener(|inbox, _, window, cx| {
-                                        inbox.show_account_form(window, cx)
-                                    })),
+        // Accounts has its own bounded scroller, so its heading and Add
+        // account action cannot be stranded under the fixed footer.
+        let account_group = div()
+            .flex_none()
+            .max_h(relative(0.30))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .px_3()
+            .pt_2()
+            .child(
+                self.rail_section(Heading::Accounts, "Accounts", cx)
+                    .flex_none(),
+            )
+            .when(!self.sidebar.folded(Heading::Accounts), |group| {
+                group
+                    .child(
+                        div()
+                            .id("accounts-scroll")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(
+                                rail_control("account-all", "accounts", "All accounts")
+                                    .when(self.account_filter.is_none(), |row| {
+                                        row.bg(rgb(theme::palette().nav_selected))
+                                            .text_color(rgb(theme::palette().ink))
+                                    })
+                                    .when(self.preview, |row| {
+                                        row.child(shortcut_hint("0".into()))
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus(theme::focus_ring)
+                                            .on_click(cx.listener(|inbox, event, window, cx| {
+                                                inbox.activate_account_filter(
+                                                    None, event, window, cx,
+                                                );
+                                            }))
+                                    }),
                             )
-                        })
-                }),
-        );
+                            .children(accounts.iter().enumerate().map(|(index, account)| {
+                                let label = self.account_label(index, account);
+                                let id = account.id.clone();
+                                let active = self.account_filter.as_ref() == Some(&account.id);
+                                div()
+                                    .id(("account-filter", index))
+                                    .min_h(px(theme::NAV_HEIGHT))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded(px(theme::CONTROL_RADIUS))
+                                    .border_1()
+                                    .border_color(gpui::transparent_black())
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .text_color(rgb(theme::palette().nav_ink))
+                                    .when(active, |row| {
+                                        row.bg(rgb(theme::palette().nav_selected))
+                                            .text_color(rgb(theme::palette().ink))
+                                    })
+                                    .when(self.preview, |row| {
+                                        row.cursor_pointer()
+                                            .hover(|row| row.bg(rgb(theme::palette().selected)))
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus(theme::focus_ring)
+                                            .on_click(cx.listener(
+                                                move |inbox, event, window, cx| {
+                                                    inbox.activate_account_filter(
+                                                        Some(id.clone()),
+                                                        event,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                    })
+                                    .child(sender_visual::provider(account, self.settings.privacy))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .overflow_hidden()
+                                                    .child(label),
+                                            )
+                                            .when_some(
+                                                account.sync_status.as_deref().or(account
+                                                    .error
+                                                    .as_ref()
+                                                    .map(|_| "Sync failed")),
+                                                |row, status| {
+                                                    row.child(
+                                                        div()
+                                                            .font_family(theme::META_FONT)
+                                                            .text_size(px(theme::META_SIZE))
+                                                            .text_color(rgb(theme::palette().muted))
+                                                            .child(status.to_owned()),
+                                                    )
+                                                },
+                                            ),
+                                    )
+                                    .when(self.preview && index < 9, |row| {
+                                        row.child(shortcut_hint((index + 1).to_string().into()))
+                                    })
+                            })),
+                    )
+                    .when(ready, |group| {
+                        group.child(
+                            rail_control("account-add", "add", "Add account")
+                                .flex_none()
+                                .track_focus(&self.account_buttons[0])
+                                .border_1()
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.show_account_form(window, cx)
+                                })),
+                        )
+                    })
+            });
         div()
             .w(px(theme::SIDEBAR_WIDTH))
             .flex_none()
@@ -2916,9 +2948,11 @@ impl Inbox {
                     .child(theme::brand()),
             )
             .child(nav)
+            .child(account_group)
             .when_some(self.status.as_ref(), |rail, status| {
                 rail.child(
                     div()
+                        .flex_none()
                         .px_4()
                         .pb_2()
                         .text_size(px(theme::PREVIEW_SIZE))
@@ -2943,71 +2977,76 @@ impl Inbox {
                     count => format!("{count} connected accounts"),
                 };
                 rail.child(
-                    div().px(px(theme::ROW_INSET - 4.)).pb_1().child(
-                        keep_pointer_focus(div().id("account-card"))
-                            .track_focus(&self.rail_focus[2])
-                            .w_full()
-                            .p_1()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .cursor_pointer()
-                            .hover(|card| card.bg(rgb(theme::palette().selected)))
-                            .focus(theme::focus_ring)
-                            .on_click(cx.listener(|inbox, _, window, cx| {
-                                inbox.settings_page = Some(Section::Accounts);
-                                inbox.work_page = None;
-                                inbox.confirm_trash = None;
-                                inbox.focus.focus(window);
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .size(px(theme::ACCOUNT_CARD_AVATAR))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(theme::CONTROL_RADIUS))
-                                    .border_1()
-                                    .border_color(rgb(theme::palette().rule))
-                                    .bg(rgb(theme::palette().raised))
-                                    .child(match selected {
-                                        Some((index, _)) => div()
-                                            .size(px(10.))
-                                            .rounded_full()
-                                            .bg(rgb(theme::palette().category_ink[index % 6]))
-                                            .into_any_element(),
-                                        None => theme::icon("accounts").into_any_element(),
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_0p5()
-                                    .child(
-                                        div()
-                                            .text_size(px(theme::PREVIEW_SIZE))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(theme::palette().ink))
-                                            .whitespace_nowrap()
-                                            .text_ellipsis()
-                                            .overflow_hidden()
-                                            .child(card_label),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(theme::META_FONT)
-                                            .text_size(px(theme::META_SIZE))
-                                            .text_color(rgb(theme::palette().muted))
-                                            .child(card_detail),
-                                    ),
-                            ),
-                    ),
+                    div()
+                        .flex_none()
+                        .px(px(theme::ROW_INSET - 4.))
+                        .pb_1()
+                        .child(
+                            keep_pointer_focus(div().id("account-card"))
+                                .track_focus(&self.rail_focus[2])
+                                .w_full()
+                                .p_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .rounded(px(theme::CONTROL_RADIUS))
+                                .cursor_pointer()
+                                .hover(|card| card.bg(rgb(theme::palette().selected)))
+                                .border_1()
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.settings_page = Some(Section::Accounts);
+                                    inbox.work_page = None;
+                                    inbox.confirm_trash = None;
+                                    inbox.focus.focus(window);
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(theme::ACCOUNT_CARD_AVATAR))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .border_1()
+                                        .border_color(rgb(theme::palette().rule))
+                                        .bg(rgb(theme::palette().raised))
+                                        .child(match selected {
+                                            Some((index, _)) => div()
+                                                .size(px(10.))
+                                                .rounded_full()
+                                                .bg(rgb(theme::palette().category_ink[index % 6]))
+                                                .into_any_element(),
+                                            None => theme::icon("accounts").into_any_element(),
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(theme::palette().ink))
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .overflow_hidden()
+                                                .child(card_label),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(theme::META_FONT)
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(theme::palette().muted))
+                                                .child(card_detail),
+                                        ),
+                                ),
+                        ),
                 )
             })
             .when(ready, |rail| {
@@ -3338,6 +3377,7 @@ impl Inbox {
                                 tab.tab_index(0)
                                     .cursor_pointer()
                                     .hover(|tab| tab.bg(theme::hover()))
+                                    .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(move |inbox, event, window, cx| {
                                         inbox.activate_mail_view(view, event, window, cx);
@@ -3892,11 +3932,6 @@ impl Inbox {
                 .text_color(rgb(theme::palette().muted))
                 .child("Open a message to read it here."),
         };
-        let inline = self.compose_inline().then(|| self.compose_pane(window, cx));
-        let inline_width = (self.working_width(window)
-            - list_width
-            - px(theme::SPLITTER_WIDTH + 2. * theme::READER_INSET))
-        .clamp(px(0.), px(theme::READER_MEASURE));
         div().flex_1().min_w_0().min_h_0().child(
             div()
                 .id("reader")
@@ -3908,17 +3943,7 @@ impl Inbox {
                 .items_center()
                 .gap_4()
                 .p(px(theme::READER_INSET))
-                .child(content.flex_none())
-                .when_some(inline, |reader, inline| {
-                    reader.child(
-                        div()
-                            .w(inline_width)
-                            .max_w_full()
-                            .min_w_0()
-                            .flex_none()
-                            .child(inline),
-                    )
-                }),
+                .child(content.flex_none()),
         )
     }
 }
@@ -4064,6 +4089,16 @@ impl Render for Inbox {
             .text_size(px(theme::BODY_SIZE))
             .font_family(theme::UI_FONT)
             .line_height(relative(19. / theme::BODY_SIZE))
+            .capture_any_mouse_down(cx.listener(|_, _, _, cx| {
+                if theme::set_keyboard_focus(false) {
+                    cx.refresh_windows();
+                }
+            }))
+            .capture_key_down(cx.listener(|_, _, _, cx| {
+                if theme::set_keyboard_focus(true) {
+                    cx.refresh_windows();
+                }
+            }))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_up(
                 MouseButton::Left,
@@ -4107,16 +4142,16 @@ impl Render for Inbox {
                     .child(
                         div()
                             .id("working-viewport")
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .m(px(theme::FRAME_GAP))
-                            // A flat mail surface avoids a window-sized SDF
-                            // border/rounding pass on software renderers.
-                            .bg(rgb(theme::palette().pane))
+                            .p(px(theme::VIEWPORT_EDGE_INSET))
                             .overflow_hidden()
                             .flex()
                             .flex_col()
+                            .child(theme::viewport_surface())
                             .when_some(self.settings_page, |viewport, section| {
                                 viewport.child(self.settings_view(section, cx))
                             })
@@ -4143,30 +4178,27 @@ impl Render for Inbox {
                                     )
                             }),
                     )
-                    .when(
-                        self.composer.is_some() && !self.compose_inline(),
-                        |workspace| {
-                            workspace.child(
-                                div()
-                                    .id("floating-composer")
-                                    .occlude()
-                                    .absolute()
-                                    .right(px(theme::COMPOSE_MARGIN))
-                                    .bottom(px(theme::COMPOSE_MARGIN))
-                                    .w(relative(theme::COMPOSE_WIDTH_FRACTION))
-                                    .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
-                                    .when(self.compose_expanded(), |card| {
-                                        card.w(relative(0.9)).h(relative(0.9))
-                                    })
-                                    .when(self.compose_minimized(), |card| card.h(px(65.)))
-                                    .when(!self.compose_expanded(), |card| {
-                                        card.max_w(px(theme::COMPOSE_WIDTH))
-                                            .max_h(px(theme::COMPOSE_HEIGHT))
-                                    })
-                                    .child(self.compose_pane(window, cx)),
-                            )
-                        },
-                    ),
+                    .when(self.composer.is_some(), |workspace| {
+                        workspace.child(
+                            div()
+                                .id("floating-composer")
+                                .occlude()
+                                .absolute()
+                                .right(px(theme::COMPOSE_MARGIN))
+                                .bottom(px(theme::COMPOSE_MARGIN))
+                                .w(relative(theme::COMPOSE_WIDTH_FRACTION))
+                                .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
+                                .when(self.compose_expanded(), |card| {
+                                    card.w(relative(0.9)).h(relative(0.9))
+                                })
+                                .when(self.compose_minimized(), |card| card.h(px(65.)))
+                                .when(!self.compose_expanded(), |card| {
+                                    card.max_w(px(theme::COMPOSE_WIDTH))
+                                        .max_h(px(theme::COMPOSE_HEIGHT))
+                                })
+                                .child(self.compose_pane(window, cx)),
+                        )
+                    }),
             )
             .when(self.confirm_trash.is_some() || self.batch_trash(), |root| {
                 root.child(self.trash_modal(cx))

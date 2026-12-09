@@ -137,6 +137,7 @@ fn icon_button(id: &'static str, icon: &'static str, label: &'static str) -> Sta
                 .text_color(rgb(theme::palette().ink))
         })
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
         .child(theme::icon(icon))
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
@@ -149,6 +150,7 @@ fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .text_color(rgb(theme::palette().ink))
         .hover(|button| button.bg(rgb(theme::palette().control_hover)))
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
 }
 
@@ -164,6 +166,7 @@ fn tab(id: &'static str, label: &'static str, count: Option<usize>, active: bool
         .text_size(px(theme::LABEL_SIZE))
         .cursor_pointer()
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
         .when(active, |tab| {
             tab.bg(rgb(palette.raised))
@@ -341,6 +344,7 @@ fn item_row(
         .when(opens, |row| {
             row.cursor_pointer()
                 .tab_index(0)
+                .border_1()
                 .focus(theme::focus_ring)
                 .hover(|row| row.bg(rgb(palette.selected)))
                 .child(theme::icon("chevron-right").text_color(rgb(palette.muted)))
@@ -861,7 +865,10 @@ impl Inbox {
                         .cursor_pointer()
                         .tab_index(0)
                         .focus(theme::focus_ring)
-                        .when(selected, |cell| cell.bg(rgb(palette.accent_wash)))
+                        // Selection drives the agenda, not the current date.
+                        // Reserve blue for today's numbered marker, including
+                        // when month navigation selects its first day.
+                        .when(selected, |cell| cell.bg(rgb(palette.soft)))
                         .when(!selected, |cell| {
                             cell.hover(|cell| cell.bg(rgb(palette.selected)))
                         })
@@ -1128,6 +1135,7 @@ impl Inbox {
                 .rounded(px(theme::CONTROL_RADIUS))
                 .cursor_pointer()
                 .tab_index(0)
+                .border_1()
                 .focus(theme::focus_ring)
                 .when(active, |row| row.bg(rgb(palette.nav_selected)))
                 .when(!active, |row| {

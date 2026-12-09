@@ -30,7 +30,6 @@ pub struct Composer {
     schedule: bool,
     discard: bool,
     reply_to: Option<(String, String)>,
-    reveal_reply_on_load: bool,
     expanded: bool,
 }
 
@@ -48,6 +47,7 @@ fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<
     control_base(id, label)
         .text_color(rgb(theme::palette().nav_ink))
         .tab_index(0)
+        .border_1()
         .focus(theme::focus_ring)
 }
 
@@ -540,22 +540,6 @@ impl Inbox {
         self.composer.as_ref().is_some_and(|form| form.minimized)
     }
 
-    pub fn compose_inline(&self) -> bool {
-        self.mail_page()
-            && self.composer.as_ref().is_some_and(|form| {
-                !form.minimized
-                    && !form.drafts_open
-                    && form.reply_to.as_ref().is_some_and(|(account, id)| {
-                        self.open
-                            .and_then(|row| self.rows.get(row))
-                            .and_then(|&index| self.snapshot.as_ref()?.messages.get(index))
-                            .is_some_and(|message| {
-                                &message.account_id == account && &message.id == id
-                            })
-                    })
-            })
-    }
-
     pub fn compose_expanded(&self) -> bool {
         self.composer.as_ref().is_some_and(|form| form.expanded)
     }
@@ -657,7 +641,6 @@ impl Inbox {
                 account,
                 last_field: 2,
                 reply_to: Some((mail.account_id.clone(), mail.id.clone())),
-                reveal_reply_on_load: true,
                 metadata: Content {
                     in_reply_to: mail.message_id.clone(),
                     thread_id: mail.thread_id.clone(),
@@ -816,12 +799,6 @@ impl Inbox {
                 match outbox {
                     Ok(outbox) => form.outbox = outbox,
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
-                }
-                // Loading hides the footer actions. Reveal only after they
-                // return, so the final card fits with the reader's gutter.
-                let reveal_reply = std::mem::take(&mut form.reveal_reply_on_load);
-                if reveal_reply && inbox.compose_inline() {
-                    inbox.reader_scroll.scroll_to_top_of_item(1);
                 }
                 cx.notify();
             })
@@ -1232,10 +1209,9 @@ impl Inbox {
             .id("compose-pane")
             .w_full()
             .min_w_0()
-            .when(!self.compose_inline(), |panel| {
-                panel.h_full().overflow_y_scroll()
-            })
-            .when(!self.compose_inline() && !form.expanded, |panel| {
+            .h_full()
+            .overflow_y_scroll()
+            .when(!form.expanded, |panel| {
                 panel
                     .max_w(px(theme::COMPOSE_WIDTH))
                     .max_h(px(theme::COMPOSE_HEIGHT))
@@ -1293,8 +1269,7 @@ impl Inbox {
                                 compose_icon("expand-composer", "expand", "Expand to window")
                                     .on_click(cx.listener(|inbox, _, window, cx| {
                                         let form = inbox.composer.as_mut().unwrap();
-                                        form.expanded = !form.expanded || form.reply_to.is_some();
-                                        form.reply_to = None;
+                                        form.expanded = !form.expanded;
                                         form.minimized = false;
                                         if !form.drafts_open {
                                             inbox.compose_inputs[form.last_field]
@@ -1387,6 +1362,7 @@ impl Inbox {
                                                     theme::palette().rule
                                                 }))
                                                 .tab_index(0)
+                                                .border_1()
                                                 .focus(theme::focus_ring)
                                                 .child(label)
                                                 .on_click(cx.listener(
@@ -1510,6 +1486,7 @@ impl Inbox {
                                         div()
                                             .id(("remove-compose-attachment", index))
                                             .tab_index(0)
+                                            .border_1()
                                             .focus(theme::focus_ring)
                                             .child("Remove")
                                             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -1563,6 +1540,7 @@ impl Inbox {
                                     .bg(rgb(theme::palette().primary))
                                     .text_color(rgb(theme::palette().primary_ink))
                                     .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                                    .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(
                                         |inbox, _, window, cx| {
@@ -1682,6 +1660,7 @@ impl Inbox {
                     .id(gpui::SharedString::from(format!("saved-draft-{id}")))
                     .py_1()
                     .tab_index(0)
+                    .border_1()
                     .focus(theme::focus_ring)
                     .cursor_pointer()
                     .child(format!("{label} · {account_label}"))
@@ -1779,6 +1758,7 @@ impl Inbox {
                                 div()
                                     .id(gpui::SharedString::from(format!("reschedule-outbox-{id}")))
                                     .tab_index(0)
+                                    .border_1()
                                     .focus(theme::focus_ring)
                                     .child("Reschedule in 1 hour")
                                     .on_click(cx.listener(move |inbox, _, _, cx| {
