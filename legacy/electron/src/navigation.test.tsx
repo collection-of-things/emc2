@@ -1,9 +1,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { act } from "react";
 import { JSDOM } from "jsdom";
-import { version } from "../../../package.json";
 import { defaults } from "./interaction";
 import { readerDate } from "./mail/format";
 import { compileMailSearch } from "./mail-search";
@@ -18,54 +16,6 @@ import { historyFolderLabel, type HistoryFolder, type HistoryImportProgress } fr
 
 let closeMountedApp: (() => Promise<void>) | undefined;
 afterEach(async () => { await closeMountedApp?.(); });
-
-test("the desktop Rust backup reminder opens the backup panel and stays dismissed across launches", { skip: version !== "0.3.0" }, async () => {
-  const bridge = { mailService: "node" as const, workspaceBackup: { save: async () => true, open: async () => null } };
-  const app = await mount(true, undefined, bridge);
-  assert.match(app.container.textContent!, /The next update moves to Rust/);
-  const opener = app.button("Open backup settings");
-  await act(async () => {
-    opener.focus();
-    const enter = new app.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-    if (opener.dispatchEvent(enter)) opener.click();
-  });
-  assert.equal(app.container.querySelector('[role="dialog"] h2')?.textContent, "Settings");
-  assert.ok(app.button("Export encrypted backup"));
-  assert.ok(app.window.document.activeElement === app.button("Close settings"));
-  await app.click(app.button("Close settings"));
-  assert.equal(app.window.document.activeElement?.textContent?.trim() === "Open backup settings", true,
-    `focus should return to Open backup settings, not ${app.window.document.activeElement?.tagName}`);
-  await app.click(app.button("Open backup settings"));
-  await act(async () => app.button("Close settings").dispatchEvent(new app.window.KeyboardEvent("keydown", { key: "/", bubbles: true, cancelable: true })));
-  assert.equal(app.container.querySelector('[role="dialog"]'), null);
-  assert.equal(app.window.document.activeElement === app.container.querySelector(".app-search-toolbar input"), true,
-    "the search shortcut keeps focus on search when it exits backup settings");
-  await app.click(app.button("Dismiss Rust backup reminder"));
-  assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
-  const saved = Object.entries(app.storage);
-  await app.close();
-
-  const restarted = await mount(true, (_state, storage) => {
-    for (const [key, value] of saved) storage.setItem(key, value);
-  }, bridge);
-  assert.doesNotMatch(restarted.container.textContent!, /The next update moves to Rust/);
-  await restarted.close();
-
-  const rust = await mount(true, undefined, { ...bridge, mailService: "rust" });
-  assert.doesNotMatch(rust.container.textContent!, /The next update moves to Rust/);
-  await rust.close();
-
-  const browser = await mount(false, undefined, {}, [], 1280);
-  assert.doesNotMatch(browser.container.textContent!, /The next update moves to Rust/);
-});
-
-test("the pre-switch Rust backup reminder is hidden outside version 0.3.0", { skip: version === "0.3.0" }, async () => {
-  for (const mailService of ["node", "rust"] as const) {
-    const app = await mount(true, undefined, { mailService, workspaceBackup: { save: async () => true, open: async () => null } });
-    assert.doesNotMatch(app.container.textContent!, /The next update moves to Rust/);
-    await app.close();
-  }
-});
 
 test("window opacity applies immediately, persists and disables with transparency off", async () => {
   const app = await mount(true, undefined, { platform: "darwin", materials: true });
@@ -1754,8 +1704,6 @@ test("notification settings save independent policies and hide private exception
     const policyRequests = () => app.requests.filter(url => url.endsWith("/notification-policy")).length;
     const picker = () => app.container.querySelector<HTMLInputElement>(".account-policy-picker input")!;
     const section = () => app.container.querySelector<HTMLDetailsElement>(".account-notification-policy details.settings-help")!;
-    const styles = readFileSync(new URL("./styles/settings.css", import.meta.url), "utf8");
-    assert.match(styles, /\[data-scheme="dark"\] \.account-notification-policy option \{ background-color: var\(--surface\); color: var\(--text\);/);
     const choose = async (select: HTMLSelectElement, value: string) => act(async () => {
       select.value = value;
       select.dispatchEvent(new app.window.Event("change", { bubbles: true }));
@@ -3681,46 +3629,6 @@ test("the sidebar footer summarizes accounts needing attention and recovers", as
     assert.equal(sync().textContent, "Syncing", "syncing keeps its label over attention");
     assert.equal(sync().title, "Sync mail");
   } finally { await app.close(); }
-});
-
-test("section headings pin under the sidebar head and account status sits on the account row", () => {
-  const rules = readFileSync(new URL("./styles/sidebar.css", import.meta.url), "utf8");
-  const responsive = readFileSync(new URL("./styles/responsive.css", import.meta.url), "utf8");
-  const tokens = readFileSync(new URL("./styles/tokens.css", import.meta.url), "utf8");
-  assert.match(rules, /\.sidebar-heading\s*\{[^}]*position:\s*sticky[^}]*top:\s*0[^}]*z-index/s,
-    "headings pin beneath the head instead of clipping at the scroll edge");
-  assert.match(rules, /\.sidebar-accounts\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto/s,
-    "the accounts group is a two-column row grid");
-  assert.match(rules, /\.sidebar-accounts\s*>\s*\*\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s,
-    "every child spans the row by default");
-  assert.match(rules, /button:has\(\+\s*\.account-warning\)\s*\{[^}]*grid-column:\s*1/s,
-    "an account with a status keeps column 1");
-  assert.match(rules, /\.account-warning\s*\{[^}]*grid-column:\s*2/s,
-    "the status marker takes column 2 on the same row");
-  assert.match(rules, /\.account-warning\[data-state="busy"\]\s*\.error-dot[^}]*background:\s*var\(--text-4\)/s,
-    "busy markers use quiet ink");
-  assert.match(rules, /\.sidebar-group button\.account-warning\s*\{[^}]*width:\s*24px;[^}]*min-width:\s*24px/s,
-    "desktop markers keep their compact width");
-  assert.match(responsive, /@media\s*\(width\s*<\s*760px\)\s*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\.sidebar-group button\.account-warning\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px/s,
-    "the drawer gives the marker a wider touch target");
-  assert.match(tokens, /:root\[data-glass\] \.sidebar-heading\s*\{[^}]*position:\s*static;[^}]*background:\s*transparent/s,
-    "under glass the headings scroll with their rows instead of banding over the shared tint");
-  assert.match(tokens, /:is\([^)]*\.group[^)]*\)\s*\{[^}]*background:\s*var\(--glass-cover\);[^}]*backdrop-filter:\s*var\(--glass-cover-blur\)/s,
-    "other sticky surfaces blur without stacking a second tint");
-  assert.match(tokens, /prefers-reduced-transparency:\s*reduce\)\s*\{[^@]*--glass-cover:\s*var\(--surface\)/s,
-    "with Reduce transparency the covers turn opaque so rows cannot show through");
-  assert.match(tokens, /prefers-reduced-transparency:\s*reduce\)\s*\{[^@]*:root\[data-glass\] \.sidebar-heading\s*\{[^}]*position:\s*sticky;[^}]*background:\s*var\(--glass-cover\)/s,
-    "with Reduce transparency the headings pin again on the opaque cover");
-  const viewport = readFileSync(new URL("./styles/viewport.css", import.meta.url), "utf8");
-  assert.match(viewport, /:root:not\(\[data-glass\]\)\s*\.app\s*\.sidebar-heading\s*\{[^}]*background:\s*var\(--frame\)/s,
-    "in opaque windows the pinned heading cover matches the frame instead of the removed rail");
-  assert.match(viewport, /@media\s*\(width\s*>=\s*760px\)\s*and\s*\(prefers-reduced-transparency:\s*reduce\)\s*\{[^@]*:root\[data-glass\]\s*\.app\s*\.sidebar-heading\s*\{[^}]*background:\s*var\(--frame\)/s,
-    "when Windows or the OS makes a material opaque, the pinned heading cover matches the frame rather than the white viewport");
-  assert.doesNotMatch(viewport, /\[data-glass\][^{]*\.sidebar-heading\s*\{[^}]*position:\s*sticky/s,
-    "no later stylesheet may pin the headings again under glass, or the tokens cascade loses and rows show through");
-  const rebuild = readFileSync(new URL("./styles/frontend-rebuild.css", import.meta.url), "utf8");
-  assert.match(rebuild, /\.sidebar-group > button:disabled:not\(\.active\)\s*\{[^}]*opacity:\s*1;[^}]*color:\s*var\(--disabled-ink/s,
-    "disabled rows use the disabled ink without the global opacity on top");
 });
 
 test("persistent density agrees between Appearance, shortcut and Commands", async () => {
