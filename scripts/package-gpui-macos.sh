@@ -40,9 +40,12 @@ codesign --force --sign - "$bin/emc2-mail-service"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
-# The release runners are native; local cross builds can run this check with Rosetta.
+# Apple silicon runs the x64 startup check under Rosetta; releases require it.
 if [[ "$(uname -m)" == "$shipped_arch" ]] || arch "-$shipped_arch" /usr/bin/true 2>/dev/null; then
   "$bin/Emc2" --check-startup "$stage/synthetic-profile"
+elif [[ "${EMC2_REQUIRE_STARTUP_CHECK:-}" == 1 ]]; then
+  echo "This Mac cannot run $shipped_arch binaries; install Rosetta to run the required startup check." >&2
+  exit 1
 else
   echo "Skipping startup check: this Mac cannot run $shipped_arch binaries." >&2
 fi
