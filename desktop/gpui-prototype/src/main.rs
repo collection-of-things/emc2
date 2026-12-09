@@ -35,6 +35,7 @@ use emc2_gpui_prototype::{
     reader_model::{Reader, ReaderSettings},
     settings_sections::{Group, Section},
     sidebar_layout::{Heading, SidebarLayout},
+    updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
 };
 #[cfg(windows)]
@@ -110,6 +111,10 @@ struct Inbox {
     work_page: Option<WorkPage>,
     work: work_pages::WorkState,
     sidebar: SidebarLayout,
+    update_channel: UpdateChannel,
+    update_status: UpdateStatus,
+    update_request: u64,
+    update_focus: [FocusHandle; 2],
     /// Settings gear, sidebar toggle, and the Settings account actions.
     rail_focus: [FocusHandle; 4],
 }
@@ -285,6 +290,7 @@ fn segment(id: &'static str, label: &'static str, active: bool) -> gpui::Statefu
 fn settings_card(rows: Vec<gpui::AnyElement>) -> Div {
     let palette = theme::palette();
     div()
+        .w_full()
         .flex()
         .flex_col()
         .rounded(px(theme::CONTROL_RADIUS + 2.))
@@ -294,6 +300,7 @@ fn settings_card(rows: Vec<gpui::AnyElement>) -> Div {
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
+                .w_full()
                 .when(index > 0, |row| {
                     row.border_t_1().border_color(rgb(palette.rule))
                 })
@@ -308,6 +315,7 @@ fn setting_row(
 ) -> gpui::AnyElement {
     let palette = theme::palette();
     div()
+        .w_full()
         .min_h(px(52.))
         .px_4()
         .py_2()
@@ -788,6 +796,7 @@ impl Inbox {
             .and_then(|path| fs::read_to_string(sidebar_file(path)).ok())
             .map(|text| SidebarLayout::parse(&text))
             .unwrap_or_default();
+        let update_channel = updates::load_channel(preference.as_deref());
         let worker_api = api.clone();
         let load = cx
             .background_executor()
@@ -871,6 +880,10 @@ impl Inbox {
             work_page: None,
             work: work_pages::WorkState::new(now_millis()),
             sidebar,
+            update_channel,
+            update_status: UpdateStatus::Idle,
+            update_request: 0,
+            update_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             rail_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
         }
     }
@@ -2057,6 +2070,42 @@ impl Inbox {
         }
     }
 
+    fn check_updates(&mut self, cx: &mut Context<Self>) {
+        self.update_request = self.update_request.wrapping_add(1);
+        let request = self.update_request;
+        let channel = self.update_channel;
+        self.update_status = UpdateStatus::Checking;
+        cx.notify();
+        let work = cx
+            .background_executor()
+            .spawn(async move { updates::check_updates(channel) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                if inbox.update_request != request {
+                    return;
+                }
+                inbox.update_status = match result {
+                    Ok(UpdateCheck::Current) => UpdateStatus::Current,
+                    Ok(UpdateCheck::Available(update)) => UpdateStatus::Available(update),
+                    Err(_) => UpdateStatus::Error,
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_update_channel(&mut self, cx: &mut Context<Self>) {
+        let next = self.update_channel.toggled();
+        self.update_channel = next;
+        if let Some(path) = &self.preference {
+            self.preference_error = updates::save_channel(path, next).is_err();
+        }
+        self.check_updates(cx);
+    }
+
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirm_trash.is_some() || self.batch_trash() {
@@ -2592,18 +2641,80 @@ impl Inbox {
                     ),
                 ]
             }
-            Section::About => vec![
-                setting_row("Version", None, value(env!("CARGO_PKG_VERSION").to_owned())),
-                setting_row(
-                    "Storage",
-                    Some("Mail, accounts and settings stay encrypted on this computer.".into()),
-                    value(format!(
-                        "{} account{}",
-                        accounts.len(),
-                        if accounts.len() == 1 { "" } else { "s" }
-                    )),
-                ),
-            ],
+            Section::About => {
+                let update_control = match &self.update_status {
+                    UpdateStatus::Available(update) => {
+                        let url = update.download_url.clone();
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                account_action(
+                                    "settings-download-update",
+                                    "Download",
+                                    &self.update_focus[0],
+                                    ActionKind::Primary,
+                                    true,
+                                )
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                            )
+                            .child(
+                                account_action(
+                                    "settings-check-updates",
+                                    "Check again",
+                                    &self.update_focus[1],
+                                    ActionKind::Secondary,
+                                    true,
+                                )
+                                .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx))),
+                            )
+                            .into_any_element()
+                    }
+                    _ => account_action(
+                        "settings-check-updates",
+                        "Check for updates",
+                        &self.update_focus[1],
+                        ActionKind::Secondary,
+                        !self.update_status.is_checking(),
+                    )
+                    .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx)))
+                    .into_any_element(),
+                };
+                vec![
+                    setting_row(
+                        "Version",
+                        None,
+                        value(format!("Emc² {}", updates::app_version())),
+                    ),
+                    setting_row(
+                        "Updates",
+                        Some(self.update_status.description(self.update_channel).into()),
+                        update_control,
+                    ),
+                    setting_row(
+                        "Receive nightly updates",
+                        Some(
+                            "Nightlies can be less reliable and use the same local data. Back up first. Switching back to stable does not downgrade the app."
+                                .into(),
+                        ),
+                        switch(
+                            "settings-nightly-channel",
+                            self.update_channel.is_nightly(),
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_update_channel(cx))),
+                    ),
+                    setting_row(
+                        "Storage",
+                        Some("Mail, accounts and settings stay encrypted on this computer.".into()),
+                        value(format!(
+                            "{} account{}",
+                            accounts.len(),
+                            if accounts.len() == 1 { "" } else { "s" }
+                        )),
+                    ),
+                ]
+            }
             _ => vec![setting_row(
                 "Saved by the mail service",
                 Some(
