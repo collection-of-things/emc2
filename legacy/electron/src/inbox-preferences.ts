@@ -12,7 +12,6 @@ const inboxPreferences = z.object({
   pinned: z.array(savedViewId),
   excludedAccounts: z.array(z.string()),
 });
-export type StartupView = z.infer<typeof startupView>;
 export type InboxPreferences = z.infer<typeof inboxPreferences>;
 export type InboxPreferencesChange = (current: InboxPreferences) => Partial<InboxPreferences>;
 export const inboxPreferencesKey = "emc2.inbox-preferences.v1";

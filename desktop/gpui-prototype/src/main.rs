@@ -78,9 +78,6 @@ struct Inbox {
     list_width: Option<Pixels>,
     drag_start: Option<(Pixels, Pixels)>,
     body_request: u64,
-    reported_ready: bool,
-    reported_body: Option<u64>,
-    automated: bool,
     preview: bool,
     refresh_busy: bool,
     sync_pending: bool,
@@ -736,7 +733,6 @@ impl Inbox {
             compose_subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
             input
         });
-        let automated = env::var_os("EMC2_PROTOTYPE_AUTOMATED").is_some();
         let search_focus = cx.focus_handle().tab_stop(true);
         let owner = cx.weak_entity();
         let search_input = cx.new(|_| {
@@ -795,18 +791,6 @@ impl Inbox {
             .and_then(|path| fs::read_to_string(sidebar_file(path)).ok())
             .map(|text| SidebarLayout::parse(&text))
             .unwrap_or_default();
-        if automated {
-            let command = cx.background_executor().spawn(async {
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line).is_ok() && line.trim() == "open"
-            });
-            cx.spawn(async move |this, cx| {
-                if command.await {
-                    this.update(cx, |inbox, cx| inbox.open_row(0, cx)).ok();
-                }
-            })
-            .detach();
-        }
         let worker_api = api.clone();
         let load = cx
             .background_executor()
@@ -862,9 +846,6 @@ impl Inbox {
             list_width: None,
             drag_start: None,
             body_request: 0,
-            reported_ready: false,
-            reported_body: None,
-            automated,
             preview,
             refresh_busy: false,
             sync_pending: false,
@@ -2081,9 +2062,6 @@ impl Inbox {
 
     /// Keeps keyboard selection in the visible range and opens or closes the reader.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.automated {
-            return;
-        }
         if self.confirm_trash.is_some() || self.batch_trash() {
             match event.keystroke.key.as_str() {
                 "escape" => self.dismiss_trash(window, cx),
@@ -3199,56 +3177,52 @@ impl Inbox {
                     .into_any_element(),
             );
         }
-        if !self.automated {
-            items.push(
-                theme::toolbar_group()
-                    .child(
-                        icon_control(
-                            "appearance-toggle",
-                            if theme::is_dark() { "sun" } else { "moon" },
-                            if theme::is_dark() {
-                                "Switch to Lumen light"
-                            } else {
-                                "Switch to Lumen dark"
-                            },
-                            &self.appearance_focus,
+        items.push(
+            theme::toolbar_group()
+                .child(
+                    icon_control(
+                        "appearance-toggle",
+                        if theme::is_dark() { "sun" } else { "moon" },
+                        if theme::is_dark() {
+                            "Switch to Lumen light"
+                        } else {
+                            "Switch to Lumen dark"
+                        },
+                        &self.appearance_focus,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        theme::set_dark(!theme::is_dark());
+                        cx.refresh_windows();
+                    })),
+                )
+                .children(
+                    [
+                        ("privacy-toggle", "eye", self.settings.privacy),
+                        ("image-toggle", "image", self.settings.images()),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, icon, enabled))| {
+                        let label = match (index, enabled) {
+                            (0, true) => "Privacy: on",
+                            (0, false) => "Privacy: off",
+                            (_, true) => "Images: on",
+                            (_, false) => "Images: off",
+                        };
+                        toolbar_toggle(
+                            id,
+                            icon,
+                            label,
+                            &self.reader_toggles[index],
+                            if index == 0 { enabled } else { !enabled },
                         )
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            theme::set_dark(!theme::is_dark());
-                            cx.refresh_windows();
-                        })),
-                    )
-                    .children(
-                        [
-                            ("privacy-toggle", "eye", self.settings.privacy),
-                            ("image-toggle", "image", self.settings.images()),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, (id, icon, enabled))| {
-                            let label = match (index, enabled) {
-                                (0, true) => "Privacy: on",
-                                (0, false) => "Privacy: off",
-                                (_, true) => "Images: on",
-                                (_, false) => "Images: off",
-                            };
-                            toolbar_toggle(
-                                id,
-                                icon,
-                                label,
-                                &self.reader_toggles[index],
-                                if index == 0 { enabled } else { !enabled },
-                            )
-                            .on_click(cx.listener(
-                                move |inbox, _, _, cx| {
-                                    inbox.update_reader_settings(index == 0, cx);
-                                },
-                            ))
-                        }),
-                    )
-                    .into_any_element(),
-            );
-        }
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            inbox.update_reader_settings(index == 0, cx);
+                        }))
+                    }),
+                )
+                .into_any_element(),
+        );
         items
     }
 
@@ -3622,9 +3596,6 @@ impl Inbox {
                 }
             }))
             .on_click(cx.listener(move |inbox, event: &ClickEvent, window, cx| {
-                if inbox.automated {
-                    return;
-                }
                 inbox.focus.focus(window);
                 inbox.confirm_trash = None;
                 inbox.selected = row;
@@ -3762,15 +3733,6 @@ impl Inbox {
                         },
                     )
                 });
-                if let Some((_, formatted)) = &content {
-                    if self.reported_body != Some(self.body_request) {
-                        self.reported_body = Some(self.body_request);
-                        let id = message.id.clone();
-                        let formatted = *formatted;
-                        window
-                            .on_next_frame(move |_, _| eprintln!("READER_READY {id} {formatted}"));
-                    }
-                }
                 div()
                     .w_full()
                     .max_w(px(theme::READER_MEASURE))
@@ -3964,20 +3926,6 @@ impl Inbox {
 impl Render for Inbox {
     /// Lays out the source rail, virtual inbox, and resizable reading pane.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(snapshot) = &self.snapshot
-            && !self.reported_ready
-        {
-            self.reported_ready = true;
-            let (messages, rows) = (snapshot.messages.len(), self.rows.len());
-            window.on_next_frame(move |window, _| {
-                let viewport = window.viewport_size();
-                eprintln!(
-                    "INBOX_READY {messages} {rows} {} {}",
-                    f32::from(viewport.width),
-                    f32::from(viewport.height)
-                );
-            });
-        }
         let split = self.has_detail_pane();
         let list_focused = self.focus.is_focused(window);
         let list_width = self.split_list_width(window);

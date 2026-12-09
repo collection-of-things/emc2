@@ -13,7 +13,6 @@ export type HistoryImportProgress = {
   explanation?: string;
 };
 export type HistoryImportAction = "start" | "stop" | "resume";
-export type HistoryImportStatusResponse = { folders: HistoryImportProgress[] };
 export type HistoryImportActionResponse = { progress: HistoryImportProgress };
 
 export function historyImportUnsupported(provider: string): string | undefined {

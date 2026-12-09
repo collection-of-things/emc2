@@ -73,8 +73,6 @@ export type OutboxStatus = {
   warning?: string;
 };
 export type DraftSummary = Pick<Draft, "id" | "accountId" | "revision" | "updatedAt" | "to" | "cc" | "subject" | "sendUnknown"> & { preview?: string; attachmentCount?: number };
-export type DraftSave = DraftContent & { revision: number };
-export type DraftDelete = { revision: number; confirmUnknown?: boolean };
 // Every System One style decision provider speaks the same request and answer
 // shapes; only the URL, the model id and the key differ.
 export type JevProvider = "typesafe" | "vercel" | "openrouter";

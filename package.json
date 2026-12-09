@@ -28,7 +28,6 @@
   "dependencies": {
     "@anthropic-ai/sdk": "1.10.0",
     "@fontsource-variable/geist-mono": "5.3.0",
-    "@fontsource-variable/host-grotesk": "5.3.0",
     "@fontsource/instrument-serif": "5.3.0",
     "@katagami/fonts": "1.9.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -53,7 +52,6 @@
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/jsdom": "^30.0.0",
-    "@types/mailparser": "^3.4.0",
     "@types/node": "^24.19.2",
     "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "1.5.6",
