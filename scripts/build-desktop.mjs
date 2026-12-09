@@ -15,9 +15,11 @@ if (!target) throw new Error("No Rust mail service target for this desktop platf
 const host = /^host: (.*)$/m.exec(execFileSync("rustc", ["-vV"], { encoding: "utf8" }))?.[1]?.trim();
 const cross = target !== host;
 const binary = process.platform === "win32" ? "emc2-mail-service.exe" : "emc2-mail-service";
+const parsedCargoJobs = Number.parseInt(process.env.EMC2_CARGO_JOBS ?? "1", 10);
+const cargoJobs = Number.isInteger(parsedCargoJobs) && parsedCargoJobs > 0 ? String(parsedCargoJobs) : "1";
 execFileSync("cargo", [
   "build", "--manifest-path", "server-rs/Cargo.toml", "--locked", "--release",
-  ...(cross ? ["--target", target] : []), "--target-dir", "server-rs/target", "-j", "1",
+  ...(cross ? ["--target", target] : []), "--target-dir", "server-rs/target", "-j", cargoJobs,
 ], { stdio: "inherit" });
 
 await build({

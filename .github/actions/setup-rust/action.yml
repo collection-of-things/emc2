@@ -1,0 +1,32 @@
+name: Setup Rust
+description: Install the pinned Rust toolchain target and cache compiled Cargo dependencies.
+inputs:
+  toolchain:
+    description: Rustup toolchain version (for example 1.99.0)
+    required: true
+  target:
+    description: Rust target triple to install
+    required: true
+  workspaces:
+    description: Newline-separated Cargo workspace paths for Swatinem/rust-cache
+    required: true
+  cache-key-suffix:
+    description: Extra key suffix to keep per-platform caches isolated
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install Rust toolchain
+      shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
+        RUST_TARGET: ${{ inputs.target }}
+      run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"
+
+    - name: Cache Rust build artifacts
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        key: ${{ inputs.target }}-${{ inputs.toolchain }}-${{ inputs.cache-key-suffix }}
+        save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}

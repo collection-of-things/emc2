@@ -1,0 +1,33 @@
+name: Setup Node
+description: Install the pinned Node.js version and optionally restore npm dependencies without downloading Electron.
+inputs:
+  install:
+    description: Set to "false" to install Node.js without running npm ci
+    required: false
+    default: "true"
+  cache:
+    description: Set to "false" to skip actions/setup-node npm caching
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js
+      if: inputs.cache == 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+
+    - name: Setup Node.js (no cache)
+      if: inputs.cache != 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version-file: .nvmrc
+
+    - name: Install npm dependencies
+      if: inputs.install == 'true'
+      shell: bash
+      env:
+        ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      run: npm ci --no-audit --no-fund

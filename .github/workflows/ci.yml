@@ -4,15 +4,23 @@ name: CI
 # pushes, plus manual dispatch. Documentation-only changes are skipped and a
 # newer push cancels the older run.
 #
+# Pipeline shape:
+#   1. Plan & budget  — enforces the private-repo monthly budget gate and
+#                       detects which test suites the PR actually affects
+#                       (.github/scripts/ci-changes.cjs, fail-open).
+#   2. Parallel jobs  — runs Typecheck, sharded Linux tests (Scripts & Desktop,
+#                       Server, UI 1/2, UI 2/2) and Windows tests side by side.
+#   3. Check          — single rollup gate that verifies every job passed or
+#                       was legitimately skipped by Plan & budget, and writes a
+#                       scannable status table to the workflow summary.
+#
 # Budget: every job runs on GitHub-hosted standard runners, which GitHub does
 # not bill for public repositories. The gate checks visibility on every run:
 # while the repository is public it always passes. If the repository becomes
-# private, or its visibility cannot be read, the cap applies: the budget gate,
-# typecheck, test and Windows test jobs are capped at 2, 8, 15 and 15 minutes,
-# and after MAX_RUNS executed runs in a calendar month CI jobs are skipped.
-# Windows minutes bill at twice the Linux rate, so a month stays under about
-# 8250 billed minutes. A private repository also disables this workflow; re-enable it in
-# the Actions tab the next month.
+# private, or its visibility cannot be read, the cap applies: after MAX_RUNS
+# executed runs in a calendar month CI jobs are skipped, and a private
+# repository also disables this workflow; re-enable it in the Actions tab the
+# next month.
 on:
   pull_request:
     branches: [main]
@@ -30,21 +38,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  budget:
-    name: Budget gate
+  # ── Stage 1: Plan & budget ─────────────────────────────────────────────────
+  plan:
+    name: Plan & budget
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       actions: write
+      contents: read
     env:
       MAX_RUNS: 150
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     outputs:
-      ok: ${{ steps.count.outputs.ok }}
+      ok: ${{ steps.budget.outputs.ok }}
+      typecheck: ${{ steps.changes.outputs.typecheck }}
+      test_scripts_desktop: ${{ steps.changes.outputs.test_scripts_desktop }}
+      test_server: ${{ steps.changes.outputs.test_server }}
+      test_ui: ${{ steps.changes.outputs.test_ui }}
+      test_windows: ${{ steps.changes.outputs.test_windows }}
+      reason: ${{ steps.changes.outputs.reason }}
     steps:
-      - id: count
+      - name: Check monthly CI budget
+        id: budget
         run: |
           visibility="$(gh api "repos/$REPO" --jq .visibility || echo unknown)"
           if [ "$visibility" = public ]; then
@@ -69,56 +86,156 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # Sparse checkout fetches only the change-detection script and composite
+      # action; depth 2 brings HEAD^1 (base branch) for PR diffing.
+      - name: Checkout change detector
+        if: steps.budget.outputs.ok == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/actions/ci-changes/
+            /.github/scripts/ci-changes.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Detect affected jobs
+        id: changes
+        if: steps.budget.outputs.ok == 'true'
+        uses: ./.github/actions/ci-changes
+
+  # ── Stage 2: Parallel checks ───────────────────────────────────────────────
   typecheck:
-    name: Typecheck (GitHub)
-    needs: budget
-    if: needs.budget.outputs.ok == 'true'
+    name: Typecheck
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.typecheck == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npx tsc --noEmit
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Run TypeScript typecheck
+        run: npx tsc --noEmit
 
-  test:
-    name: Test (GitHub)
-    needs: budget
-    if: needs.budget.outputs.ok == 'true'
+  test-scripts-desktop:
+    name: Test (Scripts & Desktop)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_scripts_desktop == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Run scripts and desktop tests
+        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 scripts/*.test.mjs legacy/electron/desktop/*.test.ts
+
+  test-server:
+    name: Test (Server)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
+          persist-credentials: false
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Run server tests
+        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/server/*.test.ts
+
+  test-ui:
+    name: Test (UI ${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/2", "2/2"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Run UI tests (shard ${{ matrix.shard }})
+        run: npx tsx --test --test-shard=${{ matrix.shard }} --test-concurrency=1 --test-timeout=120000 legacy/electron/src/*.test.tsx
 
   # Contributors also run the suite on Windows. These files previously failed
   # there on line endings, link permissions and disk allocation; Linux-only
   # deployment tests skip themselves on Windows with a stated reason.
   windows:
-    name: Windows tests (GitHub)
-    needs: budget
-    if: needs.budget.outputs.ok == 'true'
+    name: Test (Windows)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs legacy/electron/server/browser-access.test.ts
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Run Windows compatibility tests
+        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs legacy/electron/server/browser-access.test.ts
+
+  # ── Stage 3: Summary gate ──────────────────────────────────────────────────
+  # Single rollup check for branch protection and PR navigation. Fails if any
+  # job failed, was cancelled, or was skipped without Plan & budget saying so.
+  check:
+    name: Check
+    if: always() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
+    needs: [plan, typecheck, test-scripts-desktop, test-server, test-ui, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Summarize and verify CI results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "### CI Summary"
+            echo ""
+            echo "Routing: \`$(echo "$RESULTS" | jq -r '.plan.outputs.reason // "budget skipped"')\`"
+            echo ""
+            echo "| Job | Result |"
+            echo "| --- | --- |"
+            echo "$RESULTS" | jq -r 'to_entries[] | "| `\(.key)` | \(.value.result) |"'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '
+            .plan.outputs as $plan
+            | {
+                "typecheck": "typecheck",
+                "test-scripts-desktop": "test_scripts_desktop",
+                "test-server": "test_server",
+                "test-ui": "test_ui",
+                "windows": "test_windows"
+              } as $gate
+            | (.plan.result == "success")
+            and (
+              ($plan.ok != "true")
+              or (
+                to_entries
+                | map(select(.key != "plan"))
+                | all(
+                    .value.result == "success"
+                    or (.value.result == "skipped" and $plan[$gate[.key]] == "false")
+                  )
+              )
+            )
+          ' > /dev/null
