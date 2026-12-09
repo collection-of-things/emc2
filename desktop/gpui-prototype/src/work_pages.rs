@@ -12,7 +12,7 @@ use emc2_gpui_prototype::{
     },
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
 };
 use time::Date;
 
@@ -1137,7 +1137,7 @@ impl Inbox {
                 .tab_index(0)
                 .border_1()
                 .focus(theme::focus_ring)
-                .when(active, |row| row.bg(rgb(palette.nav_selected)))
+                .when(active, |row| row.bg(rgba(palette.nav_selected)))
                 .when(!active, |row| {
                     row.hover(|row| row.bg(rgb(palette.selected)))
                 })

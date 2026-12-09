@@ -1,1 +1,1 @@
-Remove blue pointer-focus halos, use the floating composer for replies, keep Add account visible, distinguish Calendar selection from today, and restore concentric native mail-pane corners without a full-window rounded shader.
+Remove blue pointer-focus halos, use the floating composer for replies, keep Add account visible, soften sidebar selection over native transparency, distinguish Calendar selection from today, and use compact concentric mail-pane corners without a full-window rounded shader.

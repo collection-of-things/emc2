@@ -43,7 +43,7 @@ use gpui::{
     App, Application, Bounds, ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight,
     HighlightStyle, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollStrategy, Styled, StyledText,
     TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, prelude::*,
-    px, relative, rgb, size, uniform_list,
+    px, relative, rgb, rgba, size, uniform_list,
 };
 
 /// Owns one read-only inbox, its cursor, and at most one open message.
@@ -392,7 +392,7 @@ fn shortcut_hint(key: gpui::SharedString) -> Div {
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    rail_row(id, icon, label).hover(|row| row.bg(rgb(theme::palette().selected)))
+    rail_row(id, icon, label).hover(|row| row.bg(rgba(theme::palette().nav_selected)))
 }
 
 fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -2348,7 +2348,7 @@ impl Inbox {
             .border_1()
             .focus(theme::focus_ring)
             .when(active, |row| {
-                row.bg(rgb(theme::palette().nav_selected))
+                row.bg(rgba(theme::palette().nav_selected))
                     .text_color(rgb(theme::palette().ink))
             })
             .when(count > 0 || active && view.counted(), |row| {
@@ -2394,7 +2394,7 @@ impl Inbox {
                             .border_1()
                             .focus(theme::focus_ring)
                             .when(item == section, |row| {
-                                row.bg(rgb(palette.nav_selected))
+                                row.bg(rgba(palette.nav_selected))
                                     .text_color(rgb(palette.ink))
                             })
                             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -2705,7 +2705,7 @@ impl Inbox {
                     group.children(WorkPage::ALL.into_iter().map(|page| {
                         rail_control(page.icon(), page.icon(), page.label())
                             .when(self.work_page == Some(page), |row| {
-                                row.bg(rgb(theme::palette().nav_selected))
+                                row.bg(rgba(theme::palette().nav_selected))
                                     .text_color(rgb(theme::palette().ink))
                             })
                             .when(ready, |row| {
@@ -2737,7 +2737,7 @@ impl Inbox {
                         rail_control("inbox-view", "inbox", "Inbox")
                             .when_some(inbox_count, |row, count| row.child(count_badge(count)))
                             .when(current && self.view.inbox_tab().is_some(), |row| {
-                                row.bg(rgb(theme::palette().nav_selected))
+                                row.bg(rgba(theme::palette().nav_selected))
                                     .text_color(rgb(theme::palette().ink))
                             })
                             .when(self.preview, |row| {
@@ -2763,7 +2763,7 @@ impl Inbox {
                         mail.child(
                             rail_control("drafts-outbox", "drafts", "Drafts")
                                 .when(self.drafts_visible(), |row| {
-                                    row.bg(rgb(theme::palette().nav_selected))
+                                    row.bg(rgba(theme::palette().nav_selected))
                                         .text_color(rgb(theme::palette().ink))
                                 })
                                 .when_some(draft_count, |row, count| row.child(count_badge(count)))
@@ -2827,7 +2827,7 @@ impl Inbox {
                             .child(
                                 rail_control("account-all", "accounts", "All accounts")
                                     .when(self.account_filter.is_none(), |row| {
-                                        row.bg(rgb(theme::palette().nav_selected))
+                                        row.bg(rgba(theme::palette().nav_selected))
                                             .text_color(rgb(theme::palette().ink))
                                     })
                                     .when(self.preview, |row| {
@@ -2859,12 +2859,12 @@ impl Inbox {
                                     .text_size(px(theme::LABEL_SIZE))
                                     .text_color(rgb(theme::palette().nav_ink))
                                     .when(active, |row| {
-                                        row.bg(rgb(theme::palette().nav_selected))
+                                        row.bg(rgba(theme::palette().nav_selected))
                                             .text_color(rgb(theme::palette().ink))
                                     })
                                     .when(self.preview, |row| {
                                         row.cursor_pointer()
-                                            .hover(|row| row.bg(rgb(theme::palette().selected)))
+                                            .hover(|row| row.bg(rgba(theme::palette().nav_selected)))
                                             .tab_index(0)
                                             .border_1()
                                             .focus(theme::focus_ring)
@@ -3106,7 +3106,7 @@ impl Inbox {
                                 &self.rail_focus[0],
                             )
                             .when(self.settings_page.is_some(), |button| {
-                                button.bg(rgb(theme::palette().nav_selected))
+                                button.bg(rgba(theme::palette().nav_selected))
                             })
                             .on_click(
                                 cx.listener(|inbox, _, window, cx| {
