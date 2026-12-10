@@ -219,10 +219,22 @@ impl Store {
         if policy["mode"] == "off" {
             return Ok(Vec::new());
         }
-        let rules = if policy["mode"] == "attention" {
-            all(&self.cipher, &db, "rule")?
+        let (rules, known) = if policy["mode"] == "attention" {
+            let rules = all(&self.cipher, &db, "rule")?;
+            let mut known = std::collections::HashSet::new();
+            let mut stmt = db.prepare_cached("SELECT value FROM records WHERE kind = 'mail'")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let mail = decrypt(&self.cipher, row.get_ref(0)?.as_str()?)?;
+                if mail["accountId"] == account["id"] && mail["direction"] == "sent" {
+                    let to = mail["to"].as_str().unwrap_or("");
+                    let cc = mail["cc"].as_str().unwrap_or("");
+                    mail_summary::collect_correspondent_addresses(to, cc, &mut known);
+                }
+            }
+            (rules, known)
         } else {
-            Vec::new()
+            (Vec::new(), std::collections::HashSet::new())
         };
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -235,7 +247,7 @@ impl Store {
                 && mail["unread"] == true
                 && mail["handled"].is_null()
                 && crate::notification_policy::is_eligible(&policy, &mail, now_ms, || {
-                    mail_summary::is_primary_inbox(&mail, &rules)
+                    mail_summary::is_primary_attention(&mail, &rules, &known)
                 })
             {
                 result.push(crate::events::notification(&mail));

@@ -244,5 +244,78 @@ mod tests {
                 .unwrap(),
             vec!["acc-1:1".to_owned()]
         );
+
+        // In attention mode, known correspondents (previously written to) still trigger alerts
+        // even when classified outside Primary, unless a user Teach rule moves them.
+        let attention = parse_full_policy(&json!({
+            "mode": "attention",
+            "quietHours": Value::Null,
+            "senders": [],
+            "threads": [],
+        }))
+        .unwrap();
+        store.put_notification_policy("acc-1", &attention).unwrap();
+        seed(
+            &store,
+            "mail",
+            "acc-1:sent",
+            json!({
+                "id": "acc-1:sent",
+                "accountId": "acc-1",
+                "direction": "sent",
+                "to": "Known Person <known@example.test>",
+                "cc": "",
+                "subject": "Hi",
+                "preview": "Hello",
+                "date": "2026-01-04T11:00:00.000Z",
+                "unread": false,
+                "handled": Value::Null,
+            }),
+        );
+        seed(
+            &store,
+            "mail",
+            "acc-1:promo-known",
+            json!({
+                "id": "acc-1:promo-known",
+                "accountId": "acc-1",
+                "from": "Known Person",
+                "address": "known@example.test",
+                "subject": "Winter sale 50% off",
+                "preview": "Exclusive deal",
+                "labelIds": ["CATEGORY_PROMOTIONS"],
+                "date": "2026-01-04T12:00:00.000Z",
+                "unread": true,
+                "handled": Value::Null,
+            }),
+        );
+        seed(
+            &store,
+            "mail",
+            "acc-1:promo-unknown",
+            json!({
+                "id": "acc-1:promo-unknown",
+                "accountId": "acc-1",
+                "from": "Shop",
+                "address": "promo@example.test",
+                "subject": "Winter sale 50% off",
+                "preview": "Exclusive deal",
+                "labelIds": ["CATEGORY_PROMOTIONS"],
+                "date": "2026-01-04T12:00:00.000Z",
+                "unread": true,
+                "handled": Value::Null,
+            }),
+        );
+        let attention_arrivals = store
+            .arrival_notifications(
+                &account,
+                &[
+                    "acc-1:promo-known".to_owned(),
+                    "acc-1:promo-unknown".to_owned(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(attention_arrivals.len(), 1);
+        assert_eq!(attention_arrivals[0]["id"], "acc-1:promo-known");
     }
 }
