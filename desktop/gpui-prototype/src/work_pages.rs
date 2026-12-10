@@ -20,8 +20,8 @@ use time::Date;
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        card, icon_button, keep_pointer_focus, segment_tab as tab, segmented_group as tabs,
-        text_button, text_line,
+        ActionKind, card, compact_button, feedback_banner, icon_button, keep_pointer_focus,
+        segment_tab as tab, segmented_group as tabs, text_button, text_line,
     },
 };
 
@@ -1427,25 +1427,12 @@ impl Inbox {
                         .items_center()
                         .gap_2()
                         .child(
-                            keep_pointer_focus(
-                                div().id(SharedString::from(format!("proposal-approve-{index}"))),
+                            compact_button(
+                                SharedString::from(format!("proposal-approve-{index}")),
+                                if this_busy { "Working…" } else { "Approve" },
+                                ActionKind::Primary,
+                                can_approve,
                             )
-                            .h(px(28.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(palette.primary))
-                            .bg(rgb(palette.primary))
-                            .text_size(px(theme::PREVIEW_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(palette.primary_ink))
-                            .tab_index(0)
-                            .focus(theme::focus_ring)
-                            .when(can_approve, |btn| btn.cursor_pointer())
-                            .when(!can_approve, |btn| btn.opacity(0.55))
-                            .child(if this_busy { "Working…" } else { "Approve" })
                             .on_click(cx.listener(
                                 move |inbox, _, _, cx| {
                                     if can_approve {
@@ -1460,28 +1447,12 @@ impl Inbox {
                             )),
                         )
                         .child(
-                            keep_pointer_focus(
-                                div().id(SharedString::from(format!("proposal-reject-{index}"))),
+                            compact_button(
+                                SharedString::from(format!("proposal-reject-{index}")),
+                                "Reject",
+                                ActionKind::Secondary,
+                                can_act,
                             )
-                            .h(px(28.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(palette.control_border))
-                            .bg(rgb(palette.raised))
-                            .text_size(px(theme::PREVIEW_SIZE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(palette.ink))
-                            .tab_index(0)
-                            .focus(theme::focus_ring)
-                            .when(can_act, |btn| {
-                                btn.cursor_pointer()
-                                    .hover(|btn| btn.bg(rgb(palette.selected)))
-                            })
-                            .when(!can_act, |btn| btn.opacity(0.55))
-                            .child("Reject")
                             .on_click(cx.listener(
                                 move |inbox, _, _, cx| {
                                     if can_act {
@@ -1571,24 +1542,12 @@ impl Inbox {
                 )
             }
         } else {
-            let palette = theme::palette();
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .when_some(self.work.proposal_error.as_ref(), |list, err| {
-                    list.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(palette.danger))
-                            .bg(rgb(palette.raised))
-                            .text_size(px(theme::PREVIEW_SIZE))
-                            .text_color(rgb(palette.danger))
-                            .child(err.clone()),
-                    )
+                    list.child(feedback_banner(err.clone(), true))
                 })
                 .children(
                     proposals

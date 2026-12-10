@@ -1,0 +1,449 @@
+//! Native GPUI Settings editors backed by the Rust mail service.
+
+mod agents;
+mod compose;
+mod connections;
+mod inbox;
+mod logos;
+mod notifications;
+mod phone;
+mod sorting;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use emc2_gpui_prototype::{
+    mail::{AgentGrant, LogoSyncResult, McpSettings, PhoneAccessStatus, SavedView},
+    settings_sections::Section,
+};
+use gpui::{Context, Div, ElementId, KeyDownEvent, div, prelude::*, px, rgb};
+
+use crate::{
+    Inbox, theme,
+    ui::{
+        ActionKind, card as settings_card, compact_button, feedback_banner, keep_pointer_focus,
+        section_heading, segment_tab, segmented_group, setting_row, status_pill, switch,
+        toggle_chip,
+    },
+};
+
+const AUTOPILOT_TABS: [(&str, &str); 5] = [
+    ("social", "Social"),
+    ("promotions", "Promotions"),
+    ("newsletters", "Newsletters"),
+    ("transactions", "Transactions"),
+    ("updates", "Updates"),
+];
+
+const RULE_OTHER_TABS: [(&str, &str); 5] = [
+    ("promotions", "Promotions"),
+    ("newsletters", "Newsletters"),
+    ("updates", "Updates"),
+    ("social", "Social"),
+    ("transactions", "Transactions"),
+];
+
+const JEV_PROVIDERS: [(&str, &str); 3] = [
+    ("typesafe", "Typesafe"),
+    ("vercel", "Vercel"),
+    ("openrouter", "OpenRouter"),
+];
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum SettingsField {
+    Signature(String),
+    TemplateName,
+    TemplateSubject,
+    TemplateBody,
+    SavedViewRename,
+    RuleSender,
+    RuleInstruction,
+    AgentName,
+    GoogleClientId,
+    GoogleClientSecret,
+    JevApiKey,
+}
+
+impl SettingsField {
+    fn multiline(&self) -> bool {
+        matches!(self, Self::Signature(_) | Self::TemplateBody)
+    }
+
+    fn max_chars(&self) -> usize {
+        match self {
+            Self::TemplateBody => 50_000,
+            Self::Signature(_) => 10_000,
+            Self::GoogleClientId | Self::GoogleClientSecret | Self::JevApiKey => 2_000,
+            Self::TemplateSubject => 998,
+            Self::RuleInstruction => 500,
+            Self::RuleSender => 320,
+            Self::TemplateName | Self::SavedViewRename | Self::AgentName => 80,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum ComposeSaveKind {
+    UndoDelay,
+    Signature(String),
+    Template,
+    DeleteTemplate(String),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TemplateDraft {
+    pub id: Option<String>,
+    pub name: String,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SavedViewRename {
+    pub id: String,
+    pub revision: u64,
+    pub name: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RuleDraft {
+    pub account_id: Option<String>,
+    pub sender: String,
+    pub instruction: String,
+    pub important: bool,
+    pub tab: &'static str,
+    pub relevance: u8,
+    pub apply_existing: bool,
+}
+
+impl Default for RuleDraft {
+    fn default() -> Self {
+        Self {
+            account_id: None,
+            sender: String::new(),
+            instruction: String::new(),
+            important: true,
+            tab: "promotions",
+            relevance: 2,
+            apply_existing: false,
+        }
+    }
+}
+
+pub(crate) struct SettingsState {
+    pub active_field: Option<SettingsField>,
+    pub busy: bool,
+    pub status: Option<String>,
+    pub error: Option<String>,
+    // Templates & signatures
+    pub signature_drafts: BTreeMap<String, String>,
+    pub editing_template: Option<TemplateDraft>,
+    // Inbox saved views
+    pub saved_views: Option<Vec<SavedView>>,
+    pub saved_views_loading: bool,
+    pub renaming_view: Option<SavedViewRename>,
+    // Sorting rules
+    pub rule_draft: RuleDraft,
+    // Sender logos
+    pub logo_sync: Option<LogoSyncResult>,
+    // AI & agents
+    pub mcp: Option<McpSettings>,
+    pub mcp_loading: bool,
+    pub grants: Option<Vec<AgentGrant>>,
+    pub grants_loading: bool,
+    pub new_agent_name: String,
+    pub new_agent_accounts: BTreeSet<String>,
+    // Google & connections
+    pub google_client_id: String,
+    pub google_client_id_seeded: bool,
+    pub google_client_secret: String,
+    pub jev_provider: String,
+    pub jev_provider_seeded: bool,
+    pub jev_api_key: String,
+    // Phone access
+    pub phone_access: Option<PhoneAccessStatus>,
+    pub phone_loading: bool,
+}
+
+impl SettingsState {
+    pub(crate) fn new() -> Self {
+        Self {
+            active_field: None,
+            busy: false,
+            status: None,
+            error: None,
+            signature_drafts: BTreeMap::new(),
+            editing_template: None,
+            saved_views: None,
+            saved_views_loading: false,
+            renaming_view: None,
+            rule_draft: RuleDraft::default(),
+            logo_sync: None,
+            mcp: None,
+            mcp_loading: false,
+            grants: None,
+            grants_loading: false,
+            new_agent_name: String::new(),
+            new_agent_accounts: BTreeSet::new(),
+            google_client_id: String::new(),
+            google_client_id_seeded: false,
+            google_client_secret: String::new(),
+            jev_provider: "typesafe".to_owned(),
+            jev_provider_seeded: false,
+            jev_api_key: String::new(),
+            phone_access: None,
+            phone_loading: false,
+        }
+    }
+
+    pub(crate) fn clear_feedback(&mut self) {
+        self.status = None;
+        self.error = None;
+        self.active_field = None;
+    }
+}
+
+fn mask_secret(value: &str) -> String {
+    let count = value.chars().count();
+    if count == 0 {
+        String::new()
+    } else {
+        "•".repeat(count.min(24))
+    }
+}
+
+
+impl Inbox {
+    pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.settings_page = Some(section);
+        self.settings_pages.clear_feedback();
+        self.load_settings_section(section, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn load_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if !self.preview {
+            return;
+        }
+        match section {
+            Section::Templates => {
+                if let Some(snapshot) = &self.snapshot {
+                    for account in &snapshot.accounts {
+                        self.settings_pages
+                            .signature_drafts
+                            .entry(account.id.clone())
+                            .or_insert_with(|| {
+                                snapshot
+                                    .compose_preferences
+                                    .signatures
+                                    .get(&account.id)
+                                    .cloned()
+                                    .unwrap_or_default()
+                            });
+                    }
+                }
+            }
+            Section::Inbox => {
+                self.fetch_saved_views(cx);
+            }
+            Section::Agents => {
+                self.fetch_mcp_settings(cx);
+                self.fetch_agent_grants(cx);
+            }
+            Section::Connections => {
+                if let Some(snapshot) = &self.snapshot {
+                    if !self.settings_pages.google_client_id_seeded {
+                        self.settings_pages.google_client_id =
+                            snapshot.google_client_id.clone().unwrap_or_default();
+                        self.settings_pages.google_client_id_seeded = true;
+                    }
+                    if !self.settings_pages.jev_provider_seeded {
+                        if !snapshot.jev_provider.is_empty() {
+                            self.settings_pages.jev_provider = snapshot.jev_provider.clone();
+                        }
+                        self.settings_pages.jev_provider_seeded = true;
+                    }
+                }
+            }
+            Section::PhoneAccess => {
+                self.fetch_phone_access(cx);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn settings_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.settings_page.is_none() {
+            return false;
+        }
+        let Some(field) = self.settings_pages.active_field.clone() else {
+            return false;
+        };
+        let key = &event.keystroke;
+        if key.key == "escape" {
+            self.settings_pages.active_field = None;
+            cx.stop_propagation();
+            cx.notify();
+            return true;
+        }
+        if key.key == "tab" {
+            self.settings_pages.active_field = None;
+            cx.notify();
+            return false;
+        }
+        let multiline = field.multiline();
+        let max_chars = field.max_chars();
+        let Some(target) = self.settings_field_mut(&field) else {
+            return false;
+        };
+        if key.key == "backspace" {
+            target.pop();
+        } else if key.key == "enter" {
+            if multiline && target.chars().count() < max_chars {
+                target.push('\n');
+            } else {
+                self.settings_pages.active_field = None;
+            }
+        } else if key.modifiers.secondary() && key.key == "a" {
+            target.clear();
+        } else if key.modifiers.secondary() && key.key == "v" {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let remaining = max_chars.saturating_sub(target.chars().count());
+                target.extend(
+                    text.chars()
+                        .filter(|c| !c.is_control() || (multiline && *c == '\n'))
+                        .take(remaining),
+                );
+            }
+        } else if !key.modifiers.control && !key.modifiers.platform && !key.modifiers.alt {
+            if let Some(text) = &key.key_char {
+                let remaining = max_chars.saturating_sub(target.chars().count());
+                target.extend(
+                    text.chars()
+                        .filter(|c| !c.is_control() || (multiline && *c == '\n'))
+                        .take(remaining),
+                );
+            }
+        } else {
+            return false;
+        }
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
+
+    fn settings_field_mut(&mut self, field: &SettingsField) -> Option<&mut String> {
+        match field {
+            SettingsField::Signature(account_id) => Some(
+                self.settings_pages
+                    .signature_drafts
+                    .entry(account_id.clone())
+                    .or_default(),
+            ),
+            SettingsField::TemplateName => self
+                .settings_pages
+                .editing_template
+                .as_mut()
+                .map(|t| &mut t.name),
+            SettingsField::TemplateSubject => self
+                .settings_pages
+                .editing_template
+                .as_mut()
+                .map(|t| &mut t.subject),
+            SettingsField::TemplateBody => self
+                .settings_pages
+                .editing_template
+                .as_mut()
+                .map(|t| &mut t.body),
+            SettingsField::SavedViewRename => self
+                .settings_pages
+                .renaming_view
+                .as_mut()
+                .map(|v| &mut v.name),
+            SettingsField::RuleSender => Some(&mut self.settings_pages.rule_draft.sender),
+            SettingsField::RuleInstruction => Some(&mut self.settings_pages.rule_draft.instruction),
+            SettingsField::AgentName => Some(&mut self.settings_pages.new_agent_name),
+            SettingsField::GoogleClientId => Some(&mut self.settings_pages.google_client_id),
+            SettingsField::GoogleClientSecret => {
+                Some(&mut self.settings_pages.google_client_secret)
+            }
+            SettingsField::JevApiKey => Some(&mut self.settings_pages.jev_api_key),
+        }
+    }
+
+    fn settings_text_box(
+        &self,
+        id: impl Into<ElementId>,
+        field: SettingsField,
+        value: &str,
+        placeholder: &'static str,
+        masked: bool,
+        multiline: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = theme::palette();
+        let active = self.settings_pages.active_field.as_ref() == Some(&field);
+        let privacy_hidden = self.settings.privacy && !active && !masked && !value.is_empty();
+        let shown = if masked {
+            mask_secret(value)
+        } else if privacy_hidden {
+            "Hidden in privacy mode".to_owned()
+        } else {
+            value.to_owned()
+        };
+        let empty = value.is_empty();
+        let text = if empty {
+            if active {
+                "|".to_owned()
+            } else {
+                placeholder.to_owned()
+            }
+        } else if active {
+            format!("{shown}|")
+        } else {
+            shown
+        };
+        keep_pointer_focus(div().id(id.into()))
+            .w_full()
+            .when(multiline, |box_| box_.min_h(px(76.)).items_start().py_2())
+            .when(!multiline, |box_| box_.h(px(34.)).items_center())
+            .px_3()
+            .flex()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(rgb(if active {
+                palette.accent
+            } else {
+                palette.control_border
+            }))
+            .bg(rgb(palette.pane))
+            .text_size(px(theme::LABEL_SIZE))
+            .text_color(rgb(if empty && !active {
+                palette.muted
+            } else {
+                palette.ink
+            }))
+            .cursor_text()
+            .tab_index(0)
+            .focus(theme::focus_ring)
+            .on_click(cx.listener(move |inbox, _, _, cx| {
+                inbox.settings_pages.active_field = Some(field.clone());
+                cx.notify();
+            }))
+            .child(div().w_full().min_w_0().child(text))
+    }
+
+    fn csrf(&self) -> Option<String> {
+        self.snapshot.as_ref().map(|s| s.csrf.clone())
+    }
+
+
+    pub(crate) fn settings_feedback_banner(&self) -> Option<Div> {
+        if let Some(err) = self.settings_pages.error.as_ref() {
+            return Some(feedback_banner(err.clone(), true));
+        }
+        self.settings_pages
+            .status
+            .as_ref()
+            .map(|msg| feedback_banner(msg.clone(), false))
+    }
+}

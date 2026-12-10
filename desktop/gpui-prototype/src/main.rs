@@ -11,7 +11,7 @@ mod linux_icon;
 mod macos_service;
 mod reader;
 mod sender_visual;
-mod settings_pages;
+mod settings;
 mod theme;
 mod ui;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -115,7 +115,7 @@ struct Inbox {
     attachments: HashMap<String, AttachmentState>,
     /// The open Settings section; the working viewport shows Settings while set.
     settings_page: Option<Section>,
-    settings_pages: settings_pages::SettingsState,
+    settings_pages: settings::SettingsState,
     /// The open workspace page; the working viewport shows it while set.
     work_page: Option<WorkPage>,
     work: work_pages::WorkState,
@@ -627,7 +627,7 @@ impl Inbox {
             paper_focus: cx.focus_handle().tab_stop(true),
             attachments: HashMap::new(),
             settings_page: None,
-            settings_pages: settings_pages::SettingsState::new(),
+            settings_pages: settings::SettingsState::new(),
             work_page: None,
             work: work_pages::WorkState::new(now_millis()),
             sidebar,

@@ -5,8 +5,8 @@
 //! this module so spacing, radii and focus behavior stay uniform.
 
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, FontWeight, IntoElement, MouseButton, SharedString,
-    Stateful, Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
+    SharedString, Stateful, Window, div, prelude::*, px, rgb,
 };
 
 use crate::theme;
@@ -168,6 +168,165 @@ pub(crate) fn action_button(
         })
 }
 
+/// Compact inline action button for Settings cards, editors and Agent review.
+/// Uses tonal secondary fill with no resting border and `PRIMARY_RADIUS` for primary actions.
+pub(crate) fn compact_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: ActionKind,
+    enabled: bool,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    let (bg, ink, hover, radius) = match kind {
+        ActionKind::Primary => (
+            Some(palette.primary),
+            palette.primary_ink,
+            palette.primary_hover,
+            theme::PRIMARY_RADIUS,
+        ),
+        ActionKind::Secondary => (
+            Some(palette.soft),
+            palette.ink,
+            palette.control_hover,
+            theme::CONTROL_RADIUS,
+        ),
+        ActionKind::Ghost => (None, palette.nav_ink, palette.selected, theme::CONTROL_RADIUS),
+    };
+    div()
+        .id(id.into())
+        .h(px(theme::CONTROL_HEIGHT))
+        .px_3()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(px(theme::PREVIEW_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(ink))
+        .when_some(bg, |button, bg| button.bg(rgb(bg)))
+        .tab_index(0)
+        .focus(theme::focus_ring)
+        .child(label.into())
+        .map(|button| {
+            if enabled {
+                keep_pointer_focus(button)
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(rgb(hover)))
+            } else {
+                button.opacity(0.55).cursor_default()
+            }
+        })
+}
+
+/// Compact pill badge for status labels and scopes.
+pub(crate) fn status_pill(label: impl Into<SharedString>, active: bool) -> Div {
+    let palette = theme::palette();
+    div()
+        .h(px(22.))
+        .px_2()
+        .flex_none()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .bg(rgb(if active {
+            palette.selected
+        } else {
+            palette.soft
+        }))
+        .text_size(px(theme::META_SIZE + 1.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(if active {
+            palette.accent
+        } else {
+            palette.muted
+        }))
+        .child(label.into())
+}
+
+/// Selectable chip for multi-select category/scope filters in Settings.
+pub(crate) fn toggle_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    keep_pointer_focus(div().id(id.into()))
+        .h(px(theme::CONTROL_HEIGHT))
+        .px_3()
+        .flex()
+        .items_center()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(if selected {
+            rgb(palette.accent).into()
+        } else {
+            gpui::transparent_black()
+        })
+        .bg(rgb(if selected {
+            palette.selected
+        } else {
+            palette.soft
+        }))
+        .text_size(px(theme::PREVIEW_SIZE))
+        .font_weight(if selected {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
+        .text_color(rgb(if selected { palette.ink } else { palette.muted }))
+        .hover(move |chip| {
+            if selected {
+                chip
+            } else {
+                chip.bg(rgb(palette.control_hover))
+                    .text_color(rgb(palette.ink))
+            }
+        })
+        .cursor_pointer()
+        .tab_index(0)
+        .focus(theme::focus_ring)
+        .child(label.into())
+}
+
+/// Sub-section heading inside Settings pages.
+pub(crate) fn section_heading(title: &'static str) -> Div {
+    let palette = theme::palette();
+    div()
+        .pt_2()
+        .text_size(px(theme::PREVIEW_SIZE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(palette.muted))
+        .child(title)
+}
+
+/// Inline status or error feedback banner for Settings and Agent review.
+pub(crate) fn feedback_banner(message: impl Into<SharedString>, is_error: bool) -> Div {
+    let palette = theme::palette();
+    let ink = if is_error {
+        palette.danger
+    } else {
+        palette.accent
+    };
+    div()
+        .w_full()
+        .px_3()
+        .py_2()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(rgb(if is_error {
+            palette.danger
+        } else {
+            palette.rule
+        }))
+        .bg(rgb(palette.raised))
+        .text_size(px(theme::PREVIEW_SIZE))
+        .text_color(rgb(ink))
+        .child(message.into())
+}
+
 /// Compact mono count label for sidebar rows, tabs and section headings.
 pub(crate) fn count_badge(count: usize) -> Div {
     div()
@@ -233,13 +392,13 @@ pub(crate) fn segmented_group(children: impl IntoIterator<Item = Stateful<Div>>)
 
 /// One option inside `segmented_group`, with optional trailing mono count.
 pub(crate) fn segment_tab(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     count: Option<usize>,
     active: bool,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    keep_pointer_focus(div().id(id))
+    keep_pointer_focus(div().id(id.into()))
         .h(px(theme::TAB_HEIGHT))
         .px_3()
         .flex()
@@ -262,7 +421,7 @@ pub(crate) fn segment_tab(
             tab.text_color(rgb(palette.muted))
                 .hover(|tab| tab.text_color(rgb(palette.ink)))
         })
-        .child(label)
+        .child(label.into())
         .when_some(count, |tab, count| tab.child(count_badge(count)))
 }
 
