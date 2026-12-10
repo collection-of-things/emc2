@@ -75,6 +75,14 @@ impl SettingsField {
 }
 
 #[derive(Clone, Debug)]
+enum ComposeSaveKind {
+    UndoDelay,
+    Signature(String),
+    Template,
+    DeleteTemplate,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct TemplateDraft {
     pub id: Option<String>,
     pub name: String,
@@ -520,9 +528,13 @@ impl Inbox {
     fn save_compose_preferences(
         &mut self,
         next: ComposePreferences,
+        kind: ComposeSaveKind,
         success_note: &'static str,
         cx: &mut Context<Self>,
     ) {
+        if self.settings_pages.busy {
+            return;
+        }
         let Some(csrf) = self.csrf() else { return };
         self.settings_pages.busy = true;
         self.settings_pages.error = None;
@@ -541,13 +553,23 @@ impl Inbox {
                         if let Some(snapshot) = &mut inbox.snapshot {
                             snapshot.compose_preferences = saved.clone();
                         }
-                        for (id, sig) in &saved.signatures {
-                            inbox
-                                .settings_pages
-                                .signature_drafts
-                                .insert(id.clone(), sig.clone());
+                        match kind {
+                            ComposeSaveKind::Signature(account_id) => {
+                                let sig = saved
+                                    .signatures
+                                    .get(&account_id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                inbox
+                                    .settings_pages
+                                    .signature_drafts
+                                    .insert(account_id, sig);
+                            }
+                            ComposeSaveKind::Template => {
+                                inbox.settings_pages.editing_template = None;
+                            }
+                            ComposeSaveKind::UndoDelay | ComposeSaveKind::DeleteTemplate => {}
                         }
-                        inbox.settings_pages.editing_template = None;
                         inbox.settings_pages.status = Some(success_note.to_owned());
                     }
                     Err(err) => {
@@ -1190,12 +1212,20 @@ impl Inbox {
                                 10 => "undo-send-10",
                                 _ => "undo-send-30",
                             };
-                            let mut next = prefs.clone();
-                            next.undo_send_seconds = Some(secs);
                             segment(id, label, undo_secs == secs).on_click(cx.listener(
                                 move |inbox, _, _, cx| {
+                                    if inbox.settings_pages.busy {
+                                        return;
+                                    }
+                                    let mut next = inbox
+                                        .snapshot
+                                        .as_ref()
+                                        .map(|s| s.compose_preferences.clone())
+                                        .unwrap_or_default();
+                                    next.undo_send_seconds = Some(secs);
                                     inbox.save_compose_preferences(
-                                        next.clone(),
+                                        next,
+                                        ComposeSaveKind::UndoDelay,
                                         "Undo send delay saved.",
                                         cx,
                                     );
@@ -1276,6 +1306,7 @@ impl Inbox {
                                             }
                                             inbox.save_compose_preferences(
                                                 next,
+                                                ComposeSaveKind::Signature(save_id.clone()),
                                                 "Signature saved.",
                                                 cx,
                                             );
@@ -1395,7 +1426,12 @@ impl Inbox {
                                         } else {
                                             next.templates.push(item);
                                         }
-                                        inbox.save_compose_preferences(next, "Template saved.", cx);
+                                        inbox.save_compose_preferences(
+                                            next,
+                                            ComposeSaveKind::Template,
+                                            "Template saved.",
+                                            cx,
+                                        );
                                     })),
                             )
                             .child(
@@ -1481,7 +1517,12 @@ impl Inbox {
                                         .map(|s| s.compose_preferences.clone())
                                         .unwrap_or_default();
                                     next.templates.retain(|t| t.id != del_id);
-                                    inbox.save_compose_preferences(next, "Template deleted.", cx);
+                                    inbox.save_compose_preferences(
+                                        next,
+                                        ComposeSaveKind::DeleteTemplate,
+                                        "Template deleted.",
+                                        cx,
+                                    );
                                 },
                             )),
                         ),
