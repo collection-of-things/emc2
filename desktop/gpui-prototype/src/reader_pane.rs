@@ -26,8 +26,6 @@ pub(crate) fn reader_icon(
     toolbar_icon(id, icon, label, focus, true)
 }
 
-#[cfg(windows)]
-
 impl Inbox {
     pub(crate) fn mail_controls(&self, reader: bool, cx: &mut Context<Self>) -> Div {
         let action_icon = if reader { reader_icon } else { icon_control };

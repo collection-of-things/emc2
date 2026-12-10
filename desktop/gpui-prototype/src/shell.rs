@@ -136,6 +136,7 @@ pub(crate) fn toolbar_icon_with_color(
 }
 
 
+#[cfg(windows)]
 pub(crate) fn caption_button(
     id: &'static str,
     icon: &'static str,
