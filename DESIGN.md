@@ -40,7 +40,7 @@ colors:
     primary-hover: "#96b6ff"
     primary-ink: "#0b0c0e"
     control-border: "#737a87"
-    control-hover: "#1e2128"
+    control-hover: "#262933"
     danger: "#f28b9c"
     success: "#7fd4a8"
     warning: "#e8b974"
