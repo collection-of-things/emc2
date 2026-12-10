@@ -465,12 +465,15 @@ impl Inbox {
     ) -> gpui::Stateful<Div> {
         let palette = theme::palette();
         let active = self.settings_pages.active_field.as_ref() == Some(&field);
+        let privacy_hidden = self.settings.privacy && !active && !masked && !value.is_empty();
         let shown = if masked {
             mask_secret(value)
+        } else if privacy_hidden {
+            "Hidden in privacy mode".to_owned()
         } else {
             value.to_owned()
         };
-        let empty = shown.is_empty();
+        let empty = value.is_empty();
         let text = if empty {
             if active {
                 "|".to_owned()
@@ -1419,14 +1422,22 @@ impl Inbox {
             for (index, tpl) in prefs.templates.iter().enumerate() {
                 let edit_tpl = tpl.clone();
                 let del_id = tpl.id.clone();
-                let preview = if !tpl.subject.is_empty() {
-                    tpl.subject.clone()
+                let (title, detail) = if self.settings.privacy {
+                    (format!("Template {}", index + 1), None)
                 } else {
-                    tpl.body.lines().next().unwrap_or_default().to_owned()
+                    let preview = if !tpl.subject.is_empty() {
+                        tpl.subject.clone()
+                    } else {
+                        tpl.body.lines().next().unwrap_or_default().to_owned()
+                    };
+                    (
+                        tpl.name.clone(),
+                        (!preview.is_empty()).then(|| SharedString::from(preview)),
+                    )
                 };
                 template_rows.push(setting_row(
-                    tpl.name.clone(),
-                    (!preview.is_empty()).then(|| SharedString::from(preview)),
+                    title,
+                    detail,
                     div()
                         .flex()
                         .items_center()
@@ -1725,9 +1736,19 @@ impl Inbox {
                         } else {
                             "other"
                         });
-                    let detail = format!("{} · {} · P{}", rule.instruction, target, rule.relevance);
+                    let (title, detail) = if self.settings.privacy {
+                        (
+                            format!("Sender rule {}", index + 1),
+                            format!("{target} · P{}", rule.relevance),
+                        )
+                    } else {
+                        (
+                            rule.sender.clone(),
+                            format!("{} · {} · P{}", rule.instruction, target, rule.relevance),
+                        )
+                    };
                     setting_row(
-                        rule.sender.clone(),
+                        title,
                         Some(SharedString::from(detail)),
                         action_button(
                             SharedString::from(format!("delete-rule-{index}")),
