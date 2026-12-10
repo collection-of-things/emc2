@@ -91,7 +91,7 @@ pub const DARK: Palette = Palette {
     control_border: 0x737a87,
     quiet_border: 0x262932,
     control_disabled: 0x8d93a1,
-    control_hover: 0x1e2128,
+    control_hover: 0x262933,
     category_ink: [0x7aa2ff, 0xa899ff, 0xe8b974, 0x7fd4a8, 0x6ec9d8, 0xf28b9c],
     danger: 0xf28b9c,
     success: 0x7fd4a8,
@@ -799,7 +799,7 @@ pub fn viewport_surface() -> impl gpui::IntoElement {
 
 pub fn menu_shadow<T: Styled>(element: T) -> T {
     element.shadow(vec![BoxShadow {
-        color: rgba(0x15051024).into(),
+        color: rgba(if is_dark() { 0x00000080 } else { 0x15051024 }).into(),
         offset: point(px(0.), px(8.)),
         blur_radius: px(28.),
         spread_radius: px(0.),
