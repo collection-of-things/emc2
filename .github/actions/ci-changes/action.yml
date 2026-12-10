@@ -16,6 +16,12 @@ outputs:
   test_windows:
     description: Whether Windows tests should run
     value: ${{ steps.detect.outputs.test_windows }}
+  test_rust_server:
+    description: Whether Rust mail service (server-rs) tests should run
+    value: ${{ steps.detect.outputs.test_rust_server }}
+  test_gpui:
+    description: Whether GPUI desktop app tests should run
+    value: ${{ steps.detect.outputs.test_gpui }}
   reason:
     description: Summary of why the selected gates are running
     value: ${{ steps.detect.outputs.reason }}

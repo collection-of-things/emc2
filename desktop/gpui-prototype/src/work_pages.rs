@@ -16,7 +16,13 @@ use gpui::{
 };
 use time::Date;
 
-use crate::{ControlTooltip, Inbox, control_base, keep_pointer_focus, now_millis, theme};
+use crate::{
+    Inbox, now_millis, theme,
+    ui::{
+        card, icon_button, keep_pointer_focus, segment_tab as tab, segmented_group as tabs,
+        text_button, text_line,
+    },
+};
 
 const HIDDEN: &str = "••••••••";
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -108,116 +114,6 @@ fn dot(color: u32, size: f32) -> Div {
         .flex_none()
         .rounded_full()
         .bg(rgb(color))
-}
-
-/// One line of text, ellipsized. GPUI caches a `nowrap` text measure from its first layout
-/// probe, so a single clamped line keeps the ellipsis at the real width.
-fn text_line(text: impl Into<SharedString>, size: f32, color: u32) -> Div {
-    div()
-        .w_full()
-        .min_w_0()
-        .overflow_hidden()
-        .text_ellipsis()
-        .line_clamp(1)
-        .text_size(px(size))
-        .text_color(rgb(color))
-        .child(text.into())
-}
-
-fn icon_button(id: &'static str, icon: &'static str, label: &'static str) -> Stateful<Div> {
-    keep_pointer_focus(control_base(id, ""))
-        .p_0()
-        .size(px(theme::CONTROL_HEIGHT))
-        .flex_none()
-        .justify_center()
-        .text_color(rgb(theme::palette().muted))
-        .hover(|button| {
-            button
-                .bg(rgb(theme::palette().control_hover))
-                .text_color(rgb(theme::palette().ink))
-        })
-        .tab_index(0)
-        .border_1()
-        .focus(theme::focus_ring)
-        .child(theme::icon(icon))
-        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
-}
-
-fn text_button(id: &'static str, label: &'static str) -> Stateful<Div> {
-    keep_pointer_focus(control_base(id, label))
-        .px_3()
-        .border_color(rgb(theme::palette().control_border))
-        .text_color(rgb(theme::palette().ink))
-        .hover(|button| button.bg(rgb(theme::palette().control_hover)))
-        .tab_index(0)
-        .border_1()
-        .focus(theme::focus_ring)
-}
-
-fn tab(id: &'static str, label: &'static str, count: Option<usize>, active: bool) -> Stateful<Div> {
-    let palette = theme::palette();
-    keep_pointer_focus(div().id(id))
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .rounded(px(theme::CONTROL_RADIUS - 3.))
-        .text_size(px(theme::LABEL_SIZE))
-        .cursor_pointer()
-        .tab_index(0)
-        .border_1()
-        .focus(theme::focus_ring)
-        .when(active, |tab| {
-            tab.bg(rgb(palette.raised))
-                .text_color(rgb(palette.ink))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_sm()
-        })
-        .when(!active, |tab| {
-            tab.text_color(rgb(palette.muted))
-                .hover(|tab| tab.text_color(rgb(palette.ink)))
-        })
-        .child(label)
-        .when_some(count, |tab, count| {
-            tab.child(
-                div()
-                    .font_family(theme::META_FONT)
-                    .text_size(px(theme::META_SIZE))
-                    .text_color(rgb(palette.muted))
-                    .child(count.to_string()),
-            )
-        })
-}
-
-fn tabs(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .p(px(3.))
-        .gap_0p5()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .bg(rgb(theme::palette().selected))
-        .children(children)
-}
-
-fn card(rows: Vec<gpui::AnyElement>) -> Div {
-    let palette = theme::palette();
-    div()
-        .flex()
-        .flex_col()
-        .rounded(px(theme::CONTROL_RADIUS + 2.))
-        .border_1()
-        .border_color(rgb(palette.rule))
-        .bg(rgb(palette.raised))
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .when(index > 0, |row| {
-                    row.border_t_1().border_color(rgb(palette.rule))
-                })
-                .child(row)
-        }))
 }
 
 fn section(title: impl Into<SharedString>, count: usize, rows: Vec<gpui::AnyElement>) -> Div {
@@ -1387,7 +1283,7 @@ impl Inbox {
             .flex()
             .flex_col()
             .gap_2()
-            .rounded(px(theme::CONTROL_RADIUS + 2.))
+            .rounded(px(theme::CARD_RADIUS))
             .border_1()
             .border_color(rgb(palette.rule))
             .bg(rgb(palette.raised))

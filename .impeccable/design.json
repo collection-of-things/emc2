@@ -1,70 +1,71 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "name": "Emc²",
   "mode": "operate",
-  "source": "DESIGN.md; src/styles/tokens.css; src/styles/frontend-rebuild.css; src/styles/responsive.css",
+  "source": "DESIGN.md; desktop/gpui-prototype/src/theme.rs; desktop/gpui-prototype/src/ui.rs",
   "colors": {
-    "background": "#0c0c0e",
-    "text": "#f5f5f7",
-    "textSecondary": "#a1a1aa",
-    "textMuted": "#9a9aa3",
-    "textFaint": "#8e8e99",
-    "separator": "rgba(255,255,255,0.10)",
-    "controlBorder": "rgba(255,255,255,0.14)",
-    "selectedRow": "rgba(255,255,255,0.08)",
-    "tabUnderline": "#7aa2ff",
-    "link": "#7aa2ff",
-    "reason": "#fcaec2"
+    "light": {
+      "frame": "#f1f2f4",
+      "pane": "#ffffff",
+      "raised": "#ffffff",
+      "soft": "#f3f4f6",
+      "text": "#18191c",
+      "bodyText": "#2d3036",
+      "textMuted": "#5c6370",
+      "separator": "#e6e8ec",
+      "selectedRow": "#e8eef9",
+      "accent": "#2459ba",
+      "controlBorder": "#7a828f",
+      "controlHover": "#edf0f4"
+    },
+    "dark": {
+      "frame": "#0b0c0e",
+      "pane": "#111215",
+      "raised": "#181a1f",
+      "soft": "#1e2027",
+      "text": "#f5f5f7",
+      "bodyText": "#dcdde2",
+      "textMuted": "#9aa0ad",
+      "separator": "#23262d",
+      "selectedRow": "#1a263b",
+      "accent": "#7aa2ff",
+      "controlBorder": "#737a87",
+      "controlHover": "#1e2128"
+    }
   },
   "typography": {
-    "body": {
-      "fontFamily": "Katagami Sans, -apple-system, BlinkMacSystemFont, SF Pro Text, Segoe UI Variable Text, Segoe UI, system-ui, sans-serif",
-      "fontSize": "14px",
-      "lineHeight": 1.45
-    },
-    "rowSender": "13px/500; unread 600",
-    "rowSubject": "13px",
-    "rowPreview": "12px",
-    "lowRow": "11px",
+    "uiWindowsLinux": "Inter",
+    "uiMacOS": ".SystemUIFont (SF Pro)",
+    "mono": "Geist Mono",
+    "body": "13px",
+    "mailBody": "15px",
+    "preview": "12px",
     "meta": "11px",
-    "senderName": "13px/600",
-    "settingsHeading": "20px/600",
-    "settingsGroupHeading": "12px/600",
-    "readerSubject": "20px/600"
+    "readerSubject": "20px/600",
+    "formTitle": "18px/600"
   },
   "layout": {
-    "topbar": 40,
-    "captionControls": 146,
+    "sidebar": 208,
+    "header": 40,
+    "frameGap": 8,
     "footer": 42,
-    "contextPanel": 226,
-    "settingsColumn": 780,
+    "navRow": 30,
+    "listToolbar": 38,
+    "compactMailRow": 38,
+    "splitMailRow": 54,
     "readerMeasure": 620,
-    "rows": {
-      "cardBase": 54,
-      "cardMetadata": 18,
-      "cardPreview": 20,
-      "compact": 32
-    },
-    "avatars": {
-      "low": 14,
-      "medium": 20,
-      "high": 24,
-      "context": 30,
-      "card": 30
-    },
-    "mobileBreakpoint": 760,
-    "readingPaneBreakpoint": 1200,
-    "categoryPickerBreakpoint": 1200,
-    "sidebar": 200,
-    "desktopTopbar": 38,
-    "calendarMonth": 296,
-    "calendarDayMinHeight": 48,
-    "calendarEntryMinHeight": 76
+    "settingsRail": 232,
+    "settingsColumn": 640
   },
   "radii": {
-    "control": 8,
-    "dialog": 14,
-    "primary": 11
+    "viewport": 6,
+    "viewportTab": 4,
+    "control": 6,
+    "segment": 4,
+    "card": 8,
+    "primary": 8,
+    "dialog": 10,
+    "tooltip": 6
   },
   "motion": {
     "continuous": false

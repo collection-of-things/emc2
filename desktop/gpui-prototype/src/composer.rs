@@ -1510,11 +1510,13 @@ impl Inbox {
                             .when(composing, |row| {
                                 row.children(["Save draft", "Send"].map(|label| {
                                     div()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .border_1()
-                                        .border_color(rgb(theme::palette().control_border))
+                                        .px_3()
+                                        .h(px(theme::CONTROL_HEIGHT))
+                                        .flex()
+                                        .items_center()
+                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .bg(rgb(theme::palette().soft))
+                                        .text_size(px(theme::LABEL_SIZE))
                                         .text_color(rgb(theme::palette().control_disabled))
                                         .child(label)
                                 }))

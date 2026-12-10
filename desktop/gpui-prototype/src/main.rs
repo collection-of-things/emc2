@@ -12,9 +12,16 @@ mod macos_service;
 mod reader;
 mod sender_visual;
 mod theme;
+mod ui;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod window_close;
 mod work_pages;
+
+use ui::{
+    ActionKind, ControlTooltip, action_button as account_action, card as settings_card, control,
+    control_base, count_badge, focused_control, keep_pointer_focus, segment_tab, segmented_group,
+    setting_row, shortcut_hint, switch,
+};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -135,29 +142,6 @@ struct AccountForm {
     last_field: usize,
 }
 
-fn control(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control_base(id, label).hover(|button| {
-        button
-            .bg(rgb(theme::palette().selected))
-            .text_color(rgb(theme::palette().ink))
-    })
-}
-
-fn control_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .px_2()
-        .h(px(theme::CONTROL_HEIGHT))
-        .flex()
-        .items_center()
-        .text_size(px(theme::LABEL_SIZE))
-        .rounded(px(theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .cursor_pointer()
-        .child(label)
-}
-
 fn download_dir() -> PathBuf {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|home| PathBuf::from(home).join("Downloads"))
@@ -225,145 +209,11 @@ const SETTINGS_SHORTCUT: &str = if cfg!(target_os = "macos") {
     "Ctrl+,"
 };
 
-fn count_badge(count: usize) -> Div {
-    div()
-        .flex_none()
-        .font_family(theme::META_FONT)
-        .text_size(px(theme::META_SIZE))
-        .text_color(rgb(theme::palette().muted))
-        .child(count.to_string())
-}
-
-/// An on/off switch; the knob sits right and the track fills with the accent when on.
-fn switch(id: &'static str, on: bool) -> gpui::Stateful<Div> {
-    let palette = theme::palette();
-    keep_pointer_focus(div().id(id))
-        .flex_none()
-        .w(px(theme::SWITCH_WIDTH))
-        .h(px(theme::SWITCH_HEIGHT))
-        .p(px(2.))
-        .flex()
-        .items_center()
-        .when(on, |track| track.justify_end())
-        .rounded_full()
-        .bg(rgb(if on {
-            palette.accent
-        } else {
-            palette.control_border
-        }))
-        .cursor_pointer()
-        .tab_index(0)
-        .border_1()
-        .focus(theme::focus_ring)
-        .child(div().size(px(16.)).rounded_full().bg(rgb(0xffffff)))
-}
-
-fn segment(id: &'static str, label: &'static str, active: bool) -> gpui::Stateful<Div> {
-    let palette = theme::palette();
-    keep_pointer_focus(div().id(id))
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .items_center()
-        .rounded(px(theme::CONTROL_RADIUS - 3.))
-        .text_size(px(theme::LABEL_SIZE))
-        .cursor_pointer()
-        .tab_index(0)
-        .border_1()
-        .focus(theme::focus_ring)
-        .when(active, |segment| {
-            segment
-                .bg(rgb(palette.raised))
-                .text_color(rgb(palette.ink))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_sm()
-        })
-        .when(!active, |segment| {
-            segment
-                .text_color(rgb(palette.muted))
-                .hover(|segment| segment.text_color(rgb(palette.ink)))
-        })
-        .child(label)
-}
-
-/// A bordered Settings card whose rows are separated by hairlines.
-fn settings_card(rows: Vec<gpui::AnyElement>) -> Div {
-    let palette = theme::palette();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .rounded(px(theme::CONTROL_RADIUS + 2.))
-        .border_1()
-        .border_color(rgb(palette.rule))
-        .bg(rgb(palette.raised))
-        .overflow_hidden()
-        .children(rows.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .w_full()
-                .when(index > 0, |row| {
-                    row.border_t_1().border_color(rgb(palette.rule))
-                })
-                .child(row)
-        }))
-}
-
-fn setting_row(
-    label: impl Into<gpui::SharedString>,
-    detail: Option<gpui::SharedString>,
-    control: impl IntoElement,
-) -> gpui::AnyElement {
-    let palette = theme::palette();
-    div()
-        .w_full()
-        .min_h(px(52.))
-        .px_4()
-        .py_2()
-        .flex()
-        .items_center()
-        .gap_4()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(theme::LABEL_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(palette.ink))
-                        .child(label.into()),
-                )
-                .when_some(detail, |text, detail| {
-                    text.child(
-                        div()
-                            .text_size(px(theme::PREVIEW_SIZE))
-                            .text_color(rgb(palette.muted))
-                            .child(detail),
-                    )
-                }),
-        )
-        .child(control)
-        .into_any_element()
-}
-
 fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-fn focused_control(
-    id: &'static str,
-    label: &'static str,
-    focus: &FocusHandle,
-) -> gpui::Stateful<Div> {
-    control(id, label)
-        .track_focus(focus)
-        .focus(theme::focus_ring)
 }
 
 // Both sides grow together, so search stays centred on the window. Only the
@@ -378,22 +228,6 @@ fn header_side(basis: f32, shrink: f32) -> Div {
         .items_center();
     side.style().flex_shrink = Some(shrink);
     side
-}
-
-/// A plain muted hint naming the key that activates a sidebar row.
-fn shortcut_hint(key: gpui::SharedString) -> Div {
-    div()
-        .flex_none()
-        .min_w(px(18.))
-        .h(px(18.))
-        .px(px(4.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .font_family(theme::META_FONT)
-        .text_size(px(theme::META_SIZE))
-        .text_color(rgb(theme::palette().muted))
-        .child(key)
 }
 
 fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -412,92 +246,6 @@ fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::
             theme::palette().muted
         })))
         .child(div().flex_1().child(label))
-}
-
-#[derive(Clone, Copy)]
-enum ActionKind {
-    Primary,
-    Secondary,
-    Ghost,
-}
-
-/// A labelled form button: filled primary, outlined secondary or borderless ghost.
-fn account_action(
-    id: &'static str,
-    label: &'static str,
-    focus: &FocusHandle,
-    kind: ActionKind,
-    enabled: bool,
-) -> gpui::Stateful<Div> {
-    let palette = theme::palette();
-    let (bg, ink, border, hover) = match kind {
-        ActionKind::Primary => (
-            Some(palette.primary),
-            palette.primary_ink,
-            None,
-            palette.primary_hover,
-        ),
-        ActionKind::Secondary => (
-            Some(palette.raised),
-            palette.ink,
-            Some(palette.control_border),
-            palette.selected,
-        ),
-        ActionKind::Ghost => (None, palette.nav_ink, None, palette.selected),
-    };
-    div()
-        .id(id)
-        .h(px(theme::FIELD_HEIGHT))
-        .px_4()
-        .flex()
-        .items_center()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(border.map_or(gpui::transparent_black(), |color| rgb(color).into()))
-        .text_size(px(theme::LABEL_SIZE))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(rgb(ink))
-        .when_some(bg, |button, bg| button.bg(rgb(bg)))
-        .track_focus(focus)
-        .focus(theme::focus_ring)
-        .child(label)
-        .map(|button| {
-            if enabled {
-                keep_pointer_focus(button)
-                    .cursor_pointer()
-                    .hover(move |button| button.bg(rgb(hover)))
-            } else {
-                button.opacity(0.55).cursor_default()
-            }
-        })
-}
-
-struct ControlTooltip(&'static str);
-
-impl Render for ControlTooltip {
-    /// GPUI places a tooltip's corner at the pointer, so the bubble is inset
-    /// below it and clears the hovered control and its neighbours.
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().pt(px(theme::TOOLTIP_OFFSET)).child(
-            theme::menu_shadow(div())
-                .px_2()
-                .py_1()
-                .rounded(px(theme::TOOLTIP_RADIUS))
-                .bg(rgb(theme::palette().raised))
-                .text_color(rgb(theme::palette().ink))
-                .text_size(px(theme::PREVIEW_SIZE))
-                .whitespace_nowrap()
-                .border_1()
-                .border_color(rgb(theme::palette().quiet_border))
-                .child(self.0),
-        )
-    }
-}
-
-/// Keeps keyboard focus where it was when a pointer presses the control, so a
-/// mouse click does not leave the keyboard focus ring on it.
-fn keep_pointer_focus<T: InteractiveElement>(element: T) -> T {
-    element.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 fn icon_control(
@@ -2549,25 +2297,21 @@ impl Inbox {
             Section::Appearance => vec![
                 setting_row(
                     "Theme",
-                    Some("Lumen light or Lumen dark for this session.".into()),
-                    div()
-                        .flex()
-                        .p(px(3.))
-                        .gap_0p5()
-                        .rounded(px(theme::CONTROL_RADIUS))
-                        .bg(rgb(palette.selected))
-                        .child(segment("theme-light", "Light", !theme::is_dark()).on_click(
+                    Some("Light or dark appearance for this session.".into()),
+                    segmented_group([
+                        segment_tab("theme-light", "Light", None, !theme::is_dark()).on_click(
                             |_, _, cx| {
                                 theme::set_dark(false);
                                 cx.refresh_windows();
                             },
-                        ))
-                        .child(segment("theme-dark", "Dark", theme::is_dark()).on_click(
+                        ),
+                        segment_tab("theme-dark", "Dark", None, theme::is_dark()).on_click(
                             |_, _, cx| {
                                 theme::set_dark(true);
                                 cx.refresh_windows();
                             },
-                        )),
+                        ),
+                    ]),
                 ),
                 setting_row(
                     "Show sidebar",
@@ -3330,9 +3074,9 @@ impl Inbox {
                         "appearance-toggle",
                         if theme::is_dark() { "sun" } else { "moon" },
                         if theme::is_dark() {
-                            "Switch to Lumen light"
+                            "Switch to light mode"
                         } else {
-                            "Switch to Lumen dark"
+                            "Switch to dark mode"
                         },
                         &self.appearance_focus,
                     )
@@ -4375,12 +4119,27 @@ fn main() {
         }
     }
     #[cfg(target_os = "macos")]
-    let (sidecar, api, preference) = match macos_service::launch() {
-        Ok(Some((sidecar, api, preference))) => (sidecar, api, Some(preference)),
-        Ok(None) => return,
-        Err(error) => {
-            eprintln!("Could not start Emc²: {error}");
-            std::process::exit(1);
+    let (sidecar, api, preference) = if env::var_os("EMC2_PROTOTYPE_PORT").is_some() {
+        let api = match MailApi::from_launcher() {
+            Ok(api) => api,
+            Err(error) => {
+                eprintln!("Start the GPUI window with its launcher. {error}");
+                std::process::exit(1);
+            }
+        };
+        (
+            None,
+            api,
+            env::var_os("EMC2_PREVIEW_IMAGE_PREF").map(PathBuf::from),
+        )
+    } else {
+        match macos_service::launch() {
+            Ok(Some((sidecar, api, preference))) => (Some(sidecar), api, Some(preference)),
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Could not start Emc²: {error}");
+                std::process::exit(1);
+            }
         }
     };
     #[cfg(not(target_os = "macos"))]
@@ -4403,7 +4162,7 @@ fn run_window(
     api: MailApi,
     preference: Option<PathBuf>,
     warning: Option<&'static str>,
-    #[cfg(target_os = "macos")] sidecar: macos_service::Sidecar,
+    #[cfg(target_os = "macos")] sidecar: Option<macos_service::Sidecar>,
 ) {
     let title = env::var("EMC2_PROTOTYPE_TITLE").unwrap_or_else(|_| "Emc²".into());
     #[cfg(target_os = "macos")]
@@ -4413,14 +4172,14 @@ fn run_window(
         .run(move |cx: &mut App| {
             #[cfg(target_os = "macos")]
             {
-                let mut sidecar = Some(sidecar);
+                let mut sidecar = sidecar;
                 cx.on_app_quit(move |_| {
                     drop(sidecar.take());
                     std::future::ready(())
                 })
                 .detach();
             }
-            theme::load_fonts(cx).expect("load bundled Lumen typefaces");
+            theme::load_fonts(cx).expect("load bundled typefaces");
             compose_input::bind_keys(cx);
             #[cfg(not(target_os = "linux"))]
             cx.on_window_closed(|cx| {

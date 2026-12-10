@@ -23,7 +23,13 @@ test("only the budgeted CI and unified release workflows remain", () => {
     "runs-on: ubuntu-latest",
     "runs-on: windows-latest",
     "runs-on: ubuntu-latest",
+    "runs-on: ubuntu-latest",
+    "runs-on: windows-latest",
+    "runs-on: ubuntu-latest",
   ]);
+  assert.match(ci, /name: Test \(Rust mail service\)[\s\S]*cargo test --locked --manifest-path server-rs\/Cargo\.toml -j 4/);
+  assert.match(ci, /name: Test \(GPUI Linux\)[\s\S]*cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
+  assert.match(ci, /name: Test \(GPUI Windows\)[\s\S]*cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
   const windows = ci.split("\n  windows:\n")[1].split("\n  # ── Stage 3:")[0];
   assert.match(windows, /needs: plan\n    if: needs\.plan\.outputs\.ok == 'true' && needs\.plan\.outputs\.test_windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15\n/);
   assert.match(windows, /run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy\/electron\/desktop\/mac-source-update\.test\.ts scripts\/auto-release-workflow\.test\.mjs scripts\/web-deploy\.test\.mjs scripts\/web-startup\.test\.mjs legacy\/electron\/server\/browser-access\.test\.ts\n/);

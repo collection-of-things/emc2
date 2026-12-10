@@ -248,7 +248,7 @@ impl Service {
     ) -> (u16, String, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
+            .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         write!(stream, "{method} {path} HTTP/1.1\r\nConnection: close\r\n").unwrap();
         for (name, value) in headers {

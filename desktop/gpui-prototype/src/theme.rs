@@ -8,7 +8,7 @@ use gpui::{
     svg,
 };
 
-/// Semantic Lumen roles. Both appearances share geometry and interaction styles.
+/// Semantic interface palette. Both appearances share geometry and interaction styles.
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub frame: u32,
@@ -45,58 +45,57 @@ pub const LIGHT: Palette = Palette {
     pane: 0xffffff,
     raised: 0xffffff,
     soft: 0xf3f4f6,
-    ink: 0x202124,
-    body_ink: 0x3c4043,
-    nav_ink: 0x30343b,
-    read_ink: 0x454b54,
-    // Slightly deeper than the mockup to keep small metadata AA on active fills.
-    muted: 0x606771,
-    rule: 0xe8eaed,
+    ink: 0x18191c,
+    body_ink: 0x2d3036,
+    nav_ink: 0x26292e,
+    read_ink: 0x454a54,
+    muted: 0x5c6370,
+    rule: 0xe6e8ec,
     selected: 0xe8eef9,
-    nav_selected: 0x2021240e,
+    nav_selected: 0x18191c0e,
     accent: 0x2459ba,
     accent_wash: 0xe8eef9,
     text_selection: 0xdce6f7,
     primary: 0x2459ba,
-    primary_hover: 0x19499e,
+    primary_hover: 0x1c499c,
     primary_ink: 0xffffff,
-    control_border: 0x808791,
-    quiet_border: 0xe8eaed,
-    control_disabled: 0x6b727c,
-    control_hover: 0xedeff2,
-    category_ink: [0xa50685, 0x63537e, 0x825a20, 0x526443, 0x2e6952, 0xa92b4a],
-    danger: 0xa92b4a,
-    success: 0x2e6952,
-    warning: 0x825a20,
+    control_border: 0x7a828f,
+    quiet_border: 0xe6e8ec,
+    control_disabled: 0x676e7a,
+    control_hover: 0xedf0f4,
+    category_ink: [0x2459ba, 0x5b4db7, 0x8a5812, 0x2f6b55, 0x1d6878, 0xa8324a],
+    danger: 0xb4233c,
+    success: 0x216a4c,
+    warning: 0x8a5812,
 };
 
 pub const DARK: Palette = Palette {
-    frame: 0x202124,
-    pane: 0x26282c,
-    raised: 0x303238,
-    soft: 0x34373d,
-    ink: 0xf1f3f4,
-    body_ink: 0xd9dce1,
-    nav_ink: 0xd9dce1,
-    read_ink: 0xd9dce1,
-    muted: 0xb5bcc7,
-    rule: 0x3c4047,
-    selected: 0x303f56,
-    nav_selected: 0xf1f3f41a,
-    accent: 0xa8c7fa,
-    accent_wash: 0x303f56,
-    text_selection: 0x405876,
-    primary: 0xa8c7fa,
-    primary_hover: 0xc2d7fc,
-    primary_ink: 0x202124,
-    control_border: 0x929aa6,
-    quiet_border: 0x44474d,
-    control_disabled: 0xb5bcc7,
-    control_hover: 0x383c43,
-    category_ink: [0xfcaec2, 0xc6b4e6, 0xe6c493, 0xc5d8b4, 0xa7d8bc, 0xffafbb],
-    danger: 0xffafbb,
-    success: 0xa7d8bc,
-    warning: 0xe6c493,
+    frame: 0x0b0c0e,
+    pane: 0x111215,
+    raised: 0x181a1f,
+    soft: 0x1e2027,
+    ink: 0xf5f5f7,
+    body_ink: 0xdcdde2,
+    nav_ink: 0xe2e3e8,
+    read_ink: 0xbec2cc,
+    muted: 0x9aa0ad,
+    rule: 0x23262d,
+    selected: 0x1a263b,
+    nav_selected: 0xf5f5f714,
+    accent: 0x7aa2ff,
+    accent_wash: 0x1a263b,
+    text_selection: 0x283e63,
+    primary: 0x7aa2ff,
+    primary_hover: 0x96b6ff,
+    primary_ink: 0x0b0c0e,
+    control_border: 0x737a87,
+    quiet_border: 0x262932,
+    control_disabled: 0x8d93a1,
+    control_hover: 0x1e2128,
+    category_ink: [0x7aa2ff, 0xa899ff, 0xe8b974, 0x7fd4a8, 0x6ec9d8, 0xf28b9c],
+    danger: 0xf28b9c,
+    success: 0x7fd4a8,
+    warning: 0xe8b974,
 };
 
 // The prototype has one native window; resolving at render time also updates
@@ -184,14 +183,20 @@ pub fn frame_fill() -> gpui::Rgba {
     }
 }
 
-pub const UI_FONT: &str = "Host Grotesk";
+/// Native macOS builds use SF Pro (`.SystemUIFont` -> `.AppleSystemUIFont`);
+/// Windows and Linux embed the variable Inter typeface.
+#[cfg(target_os = "macos")]
+pub const UI_FONT: &str = ".SystemUIFont";
+#[cfg(not(target_os = "macos"))]
+pub const UI_FONT: &str = "Inter";
 pub const META_FONT: &str = "Geist Mono";
 
 pub fn load_fonts(cx: &gpui::App) -> gpui::Result<()> {
-    cx.text_system().add_fonts(vec![
-        Cow::Borrowed(include_bytes!("../fonts/HostGrotesk.ttf")),
-        Cow::Borrowed(include_bytes!("../fonts/GeistMono.ttf")),
-    ])
+    let mut fonts: Vec<Cow<'static, [u8]>> =
+        vec![Cow::Borrowed(include_bytes!("../fonts/GeistMono.ttf"))];
+    #[cfg(not(target_os = "macos"))]
+    fonts.push(Cow::Borrowed(include_bytes!("../fonts/Inter.ttf")));
+    cx.text_system().add_fonts(fonts)
 }
 
 pub const SIDEBAR_WIDTH: f32 = 208.;
@@ -201,10 +206,8 @@ pub const FRAME_GAP: f32 = 8.;
 /// one frame gap below the header.
 pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
 pub const VIEWPORT_EDGE_INSET: f32 = 1.;
+/// Approved pane outer radius; the inner category tab derives its 4px radius concentrically.
 pub const VIEWPORT_RADIUS: f32 = 6.;
-// Only the mail pane's category rail nests against its rounded outer edge.
-// Include the content edge when measuring the first tab's equal top/left inset.
-// Buttons, search fields and dialogs keep their independent Lumen geometry.
 pub const VIEWPORT_CONTENT_INSET: f32 = 2.;
 pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
@@ -239,14 +242,16 @@ pub const CAPTION_RESIZE_INSET: f32 = 8.;
 pub const CAPTION_CLOSE_HOVER: u32 = 0xc42b1c;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
 pub const ROW_MARK_WIDTH: f32 = 2.;
-pub const CONTROL_RADIUS: f32 = 10.;
-pub const PRIMARY_RADIUS: f32 = 12.;
+pub const CONTROL_RADIUS: f32 = 6.;
+pub const SEGMENT_RADIUS: f32 = inner_radius(CONTROL_RADIUS, 2.);
+pub const CARD_RADIUS: f32 = 8.;
+pub const PRIMARY_RADIUS: f32 = 8.;
 pub const BODY_SIZE: f32 = 13.;
 pub const MAIL_BODY_SIZE: f32 = 15.;
 pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
-pub const META_SIZE: f32 = 10.;
-pub const SUBJECT_SIZE: f32 = 28.;
+pub const META_SIZE: f32 = 11.;
+pub const SUBJECT_SIZE: f32 = 20.;
 pub const ROW_HEIGHT: f32 = 54.;
 pub const COMPACT_ROW_HEIGHT: f32 = 38.;
 pub const COMPACT_SENDER_WIDTH: f32 = 184.;
@@ -271,18 +276,18 @@ pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
 pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;
 pub const COMPOSE_HEIGHT: f32 = 700.;
 pub const COMPOSE_MARGIN: f32 = 20.;
-pub const DIALOG_RADIUS: f32 = 20.;
+pub const DIALOG_RADIUS: f32 = 10.;
 pub const TRASH_DIALOG_WIDTH: f32 = 520.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_CELL: f32 = 32.;
 pub const TOOLTIP_OFFSET: f32 = 20.;
 pub const FIELD_HEIGHT: f32 = 36.;
-pub const FORM_TITLE_SIZE: f32 = 20.;
+pub const FORM_TITLE_SIZE: f32 = 18.;
 pub const ATTACHMENT_NAME_WIDTH: f32 = 220.;
 pub const PAPER_INSET: f32 = 28.;
 pub const PORT_FIELD_WIDTH: f32 = 96.;
 pub const ACCOUNT_FORM_WIDTH: f32 = 440.;
-pub const TOOLTIP_RADIUS: f32 = 8.;
+pub const TOOLTIP_RADIUS: f32 = 6.;
 pub const SETTINGS_RAIL_WIDTH: f32 = 232.;
 pub const SETTINGS_MEASURE: f32 = 640.;
 pub const SWITCH_WIDTH: f32 = 34.;
@@ -540,12 +545,92 @@ mod tests {
     }
 
     #[test]
-    fn lumen_controls_meet_aa_in_both_appearances() {
+    fn canonical_geometry_and_platform_fonts_stay_locked() {
+        assert_eq!(VIEWPORT_RADIUS, 6.);
+        assert_eq!(VIEWPORT_CONTENT_INSET, 2.);
+        assert_eq!(VIEWPORT_TAB_RADIUS, 4.);
+        assert_eq!(CONTROL_RADIUS, 6.);
+        assert_eq!(SEGMENT_RADIUS, 4.);
+        assert_eq!(CARD_RADIUS, 8.);
+        assert_eq!(PRIMARY_RADIUS, 8.);
+        assert_eq!(DIALOG_RADIUS, 10.);
+        assert_eq!(TOOLTIP_RADIUS, 6.);
+        assert_eq!(SUBJECT_SIZE, 20.);
+        #[cfg(target_os = "macos")]
+        assert_eq!(UI_FONT, ".SystemUIFont");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(UI_FONT, "Inter");
+
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../../../.impeccable/design.json")).unwrap();
+        let radii = &spec["radii"];
+        assert_eq!(radii["viewport"].as_f64(), Some(VIEWPORT_RADIUS as f64));
+        assert_eq!(
+            radii["viewportTab"].as_f64(),
+            Some(VIEWPORT_TAB_RADIUS as f64)
+        );
+        assert_eq!(radii["control"].as_f64(), Some(CONTROL_RADIUS as f64));
+        assert_eq!(radii["segment"].as_f64(), Some(SEGMENT_RADIUS as f64));
+        assert_eq!(radii["card"].as_f64(), Some(CARD_RADIUS as f64));
+        assert_eq!(radii["primary"].as_f64(), Some(PRIMARY_RADIUS as f64));
+        assert_eq!(radii["dialog"].as_f64(), Some(DIALOG_RADIUS as f64));
+        assert_eq!(radii["tooltip"].as_f64(), Some(TOOLTIP_RADIUS as f64));
+
+        assert_eq!(spec["typography"]["uiWindowsLinux"].as_str(), Some("Inter"));
+        assert_eq!(spec["typography"]["mono"].as_str(), Some(META_FONT));
+
+        let hex = |c: u32| format!("#{c:06x}");
+        for (name, p) in [("light", LIGHT), ("dark", DARK)] {
+            let colors = &spec["colors"][name];
+            assert_eq!(colors["frame"].as_str(), Some(hex(p.frame).as_str()));
+            assert_eq!(colors["pane"].as_str(), Some(hex(p.pane).as_str()));
+            assert_eq!(colors["raised"].as_str(), Some(hex(p.raised).as_str()));
+            assert_eq!(colors["soft"].as_str(), Some(hex(p.soft).as_str()));
+            assert_eq!(colors["text"].as_str(), Some(hex(p.ink).as_str()));
+            assert_eq!(colors["bodyText"].as_str(), Some(hex(p.body_ink).as_str()));
+            assert_eq!(colors["textMuted"].as_str(), Some(hex(p.muted).as_str()));
+            assert_eq!(colors["separator"].as_str(), Some(hex(p.rule).as_str()));
+            assert_eq!(colors["selectedRow"].as_str(), Some(hex(p.selected).as_str()));
+            assert_eq!(colors["accent"].as_str(), Some(hex(p.accent).as_str()));
+            assert_eq!(
+                colors["controlBorder"].as_str(),
+                Some(hex(p.control_border).as_str())
+            );
+            assert_eq!(
+                colors["controlHover"].as_str(),
+                Some(hex(p.control_hover).as_str())
+            );
+        }
+
+        let design_md = include_str!("../../../DESIGN.md");
+        for token in [
+            "#f1f2f4",
+            "#0b0c0e",
+            "#111215",
+            "#2459ba",
+            "#7aa2ff",
+            "Inter",
+            "Geist Mono",
+            ".SystemUIFont",
+        ] {
+            assert!(
+                design_md.contains(token),
+                "DESIGN.md missing canonical token {token}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_controls_meet_aa_in_both_appearances() {
         let contrast = |fg, bg| {
             let (fg, bg) = (luminance(fg), luminance(bg));
             (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
         };
         for p in [LIGHT, DARK] {
+            for ink in p.category_ink {
+                assert!(contrast(ink, p.pane) >= 4.5, "category {ink:06x} on {:06x}", p.pane);
+                assert!(contrast(ink, p.soft) >= 4.5, "category {ink:06x} on {:06x}", p.soft);
+            }
             // Selection and its opaque ink must work over the native frame,
             // not just over an opaque copy of the palette's background.
             for backdrop in [0xe52470, 0x133d8d, 0x113c32, 0xffe347] {

@@ -3083,7 +3083,7 @@ impl Store {
                 .map(|summary| decrypt(&self.cipher, summary))
                 .transpose()?;
             let trusted = summary.as_ref().filter(|entry| {
-                entry["version"].as_f64() == Some(1.0)
+                entry["version"].as_f64() == Some(4.0)
                     && entry["rulesDigest"] == rules_digest
                     && entry["summary"]["id"] == wire_json::literal(id)
                     && entry["sourceDigest"] == digest(source.as_bytes())

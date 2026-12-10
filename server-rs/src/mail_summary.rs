@@ -36,6 +36,33 @@ pub fn project(mail: &Value, rules: &[Value], content_version: String) -> Value 
     if mail["handled"].is_object() {
         summary.insert("handled".into(), mail["handled"].clone());
     }
+    if !mail["inboxTabOverride"].is_null() {
+        summary.insert("inboxTabOverride".into(), mail["inboxTabOverride"].clone());
+    }
+    if mail["autoLabels"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        summary.insert("autoLabels".into(), mail["autoLabels"].clone());
+    }
+    if mail["autoLabelsPending"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        summary.insert(
+            "autoLabelsPending".into(),
+            mail["autoLabelsPending"].clone(),
+        );
+    }
+    if mail["autoLabelExceptions"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+    {
+        summary.insert(
+            "autoLabelExceptions".into(),
+            mail["autoLabelExceptions"].clone(),
+        );
+    }
     summary.extend(select(
         mail,
         &[
@@ -75,7 +102,9 @@ pub fn project(mail: &Value, rules: &[Value], content_version: String) -> Value 
         );
     }
     summary.insert("contentVersion".into(), content_version.into());
-    summary.insert("inboxTab".into(), inbox_tab(mail, rules).into());
+    let decision = inbox_decision(mail, rules);
+    summary.insert("inboxTab".into(), decision["tab"].clone());
+    summary.insert("inboxDecision".into(), decision);
     Value::Object(summary)
 }
 
@@ -288,12 +317,55 @@ fn code_near_digits(text: &str) -> bool {
     })
 }
 
-fn inbox_tab(mail: &Value, rules: &[Value]) -> &'static str {
+fn make_decision(
+    tab: &str,
+    source: &str,
+    detail: Option<&str>,
+    matched_user_teach_id: Option<&str>,
+) -> Value {
+    let mut map = Map::new();
+    map.insert("tab".into(), tab.into());
+    map.insert("source".into(), source.into());
+    if let Some(detail) = detail {
+        map.insert("detail".into(), detail.into());
+    }
+    if let Some(teach_id) = matched_user_teach_id {
+        map.insert("matchedUserTeachId".into(), teach_id.into());
+    }
+    Value::Object(map)
+}
+
+fn inbox_decision(mail: &Value, rules: &[Value]) -> Value {
     let Some(address) = mail["address"].as_str() else {
-        return "primary";
+        return make_decision("primary", "default", None, None);
     };
+    if let Some(override_tab) = mail["inboxTabOverride"].as_str().filter(|s| !s.is_empty()) {
+        return make_decision(override_tab, "manual", None, None);
+    }
     let address = address.to_lowercase();
-    if let Some(rule) = matching_rule(mail, rules, &address) {
+    let rule = matching_rule(mail, rules, &address);
+    let (tab, source, detail) = classify_inbox(mail, rule, &address);
+    let teach_id = if tab != "primary" {
+        rule.and_then(|r| {
+            let id = r["id"].as_str().filter(|s| !s.is_empty())?;
+            if string(r, "agentId").is_empty() {
+                Some(id)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    make_decision(tab, source, detail, teach_id)
+}
+
+fn classify_inbox<'a>(
+    mail: &'a Value,
+    rule: Option<&'a Value>,
+    address: &str,
+) -> (&'a str, &'static str, Option<&'a str>) {
+    if let Some(rule) = rule {
         for tab in [
             "primary",
             "social",
@@ -303,11 +375,11 @@ fn inbox_tab(mail: &Value, rules: &[Value]) -> &'static str {
             "updates",
         ] {
             if rule["tab"] == tab {
-                return tab;
+                return (tab, "teach", rule["id"].as_str());
             }
         }
         if rule["category"] == "important" {
-            return "primary";
+            return ("primary", "teach", rule["id"].as_str());
         }
     }
     let subject_units: Vec<_> = wire_json::units(string(mail, "subject"))
@@ -328,40 +400,61 @@ fn inbox_tab(mail: &Value, rules: &[Value]) -> &'static str {
         .into_iter()
         .any(|s| PERSONAL.is_match(s) || password_notice(s) || code_near_digits(s))
     {
-        return "primary";
+        return ("primary", "protected", None);
+    }
+    if rule.is_none() {
+        if let Some(labels) = mail["autoLabels"].as_array() {
+            if let Some(routed) = labels
+                .iter()
+                .find(|label| label["tab"].as_str().is_some_and(|s| !s.is_empty()))
+            {
+                if let Some(tab) = routed["tab"].as_str() {
+                    return (tab, "auto-label", routed["id"].as_str());
+                }
+            }
+        }
     }
     if let Some(ids) = mail["labelIds"].as_array() {
         for id in ids {
-            match id.as_str().unwrap_or_default() {
-                "CATEGORY_PERSONAL" => return "primary",
-                "CATEGORY_SOCIAL" => return "social",
-                "CATEGORY_PROMOTIONS" => return "promotions",
-                "CATEGORY_FORUMS" => return "newsletters",
-                "CATEGORY_UPDATES" => return "updates",
+            let raw = id.as_str().unwrap_or_default();
+            match raw {
+                "CATEGORY_PERSONAL" => return ("primary", "gmail", Some("CATEGORY_PERSONAL")),
+                "CATEGORY_SOCIAL" => return ("social", "gmail", Some("CATEGORY_SOCIAL")),
+                "CATEGORY_PROMOTIONS" => {
+                    return ("promotions", "gmail", Some("CATEGORY_PROMOTIONS"))
+                }
+                "CATEGORY_FORUMS" => return ("newsletters", "gmail", Some("CATEGORY_FORUMS")),
+                "CATEGORY_UPDATES" => return ("updates", "gmail", Some("CATEGORY_UPDATES")),
                 _ => {}
             }
         }
     }
     let reason = string(mail, "reason");
     match reason {
-        "Receipt" => "transactions",
-        "Promotion" => "promotions",
-        "Newsletter" => "newsletters",
-        "Notification" => "updates",
-        "Security alert" | "Needs a reply" | "Action needed" | "Scheduling" => "primary",
-        _ if TRANSACTIONS.is_match(&text) => "transactions",
-        _ if SOCIAL_SENDERS.is_match(&address) || SOCIAL.is_match(&text) => "social",
-        _ if NEWSLETTER_SENDERS.is_match(&address) || NEWSLETTERS.is_match(&subject) => {
-            "newsletters"
+        "Receipt" => ("transactions", "sorting", Some("Receipt")),
+        "Promotion" => ("promotions", "sorting", Some("Promotion")),
+        "Newsletter" => ("newsletters", "sorting", Some("Newsletter")),
+        "Notification" => ("updates", "sorting", Some("Notification")),
+        "Security alert" | "Needs a reply" | "Action needed" | "Scheduling" => {
+            ("primary", "sorting", Some(reason))
         }
-        _ if PROMOTIONS.is_match(&text) => "promotions",
-        _ if AUTOMATED_SENDERS.is_match(&address) || UPDATES.is_match(&subject) => "updates",
+        _ if TRANSACTIONS.is_match(&text) => ("transactions", "pattern", None),
+        _ if SOCIAL_SENDERS.is_match(address) || SOCIAL.is_match(&text) => {
+            ("social", "pattern", None)
+        }
+        _ if NEWSLETTER_SENDERS.is_match(address) || NEWSLETTERS.is_match(&subject) => {
+            ("newsletters", "pattern", None)
+        }
+        _ if PROMOTIONS.is_match(&text) => ("promotions", "pattern", None),
+        _ if AUTOMATED_SENDERS.is_match(address) || UPDATES.is_match(&subject) => {
+            ("updates", "pattern", None)
+        }
         _ if reason
             .to_ascii_lowercase()
             .contains("newsletter or promotion") =>
         {
-            "newsletters"
+            ("newsletters", "sorting", Some("Newsletter or promotion"))
         }
-        _ => "primary",
+        _ => ("primary", "default", None),
     }
 }

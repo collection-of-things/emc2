@@ -39,7 +39,7 @@ async fn phone_status() -> Response {
         "supported":false,
         "state":"unavailable",
         "canManage":false,
-        "message":"Phone access is configured in the browser web app running on a Tailscale host."
+        "message":"This Emc² host does not support phone access."
     }).to_string())
 }
 
