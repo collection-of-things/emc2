@@ -1,0 +1,601 @@
+//! Navigation sidebar (Workspace, Mail, and Accounts sections).
+
+use emc2_gpui_prototype::{
+    mail::MailView,
+    settings_sections::Section,
+    sidebar_layout::Heading,
+    workspace::WorkPage,
+};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, relative, rgb, rgba};
+
+use crate::{
+    Inbox, now_millis, sender_visual,
+    shell::icon_control,
+    theme,
+    ui::{control_base, count_badge, keep_pointer_focus, shortcut_hint},
+};
+
+pub(crate) fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    rail_row(id, icon, label).hover(|row| row.bg(rgba(theme::palette().nav_selected)))
+}
+
+fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    control_base(id, "")
+        .w_full()
+        .h(px(theme::NAV_HEIGHT))
+        .text_color(rgb(theme::palette().nav_ink))
+        .gap_2()
+        .child(theme::icon(icon).text_color(rgb(if id == "compose" {
+            theme::palette().primary_ink
+        } else {
+            theme::palette().muted
+        })))
+        .child(div().flex_1().child(label))
+}
+
+
+impl Inbox {
+    fn rail_section(
+        &self,
+        heading: Heading,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let folded = self.sidebar.folded(heading);
+        keep_pointer_focus(div().id(label))
+            .h(px(theme::NAV_HEADING_HEIGHT))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .text_size(px(theme::PREVIEW_SIZE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme::palette().muted))
+            .cursor_pointer()
+            .hover(|row| row.text_color(rgb(theme::palette().ink)))
+            .tab_index(0)
+            .border_1()
+            .focus(theme::focus_ring)
+            .child(label)
+            .child(
+                theme::icon(if folded { "chevron-right" } else { "chevron" })
+                    .size(px(12.))
+                    .text_color(rgb(theme::palette().muted)),
+            )
+            .on_click(cx.listener(move |inbox, _, _, cx| inbox.toggle_fold(heading, cx)))
+    }
+
+    /// A mail view row; its count shows only when non-zero or while the view is open.
+    fn mail_view_row(
+        &self,
+        view: MailView,
+        icon: &'static str,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active = self.mail_page() && self.view == view;
+        rail_control(view.label(), icon, view.label())
+            .tab_index(0)
+            .border_1()
+            .focus(theme::focus_ring)
+            .when(active, |row| {
+                row.bg(rgba(theme::palette().nav_selected))
+                    .text_color(rgb(theme::palette().ink))
+            })
+            .when(count > 0 || active && view.counted(), |row| {
+                row.child(count_badge(count))
+            })
+            .on_click(cx.listener(move |inbox, event, window, cx| {
+                inbox.activate_mail_view(view, event, window, cx);
+            }))
+    }
+
+
+    pub(crate) fn source_rail(&self, cx: &mut Context<Self>) -> Div {
+        let ready = self.preview && self.snapshot.is_some();
+        let running =
+            self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
+        let accounts = self.rail_accounts();
+        let inbox_count = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                let now = now_millis();
+                snapshot
+                    .messages
+                    .iter()
+                    .filter(|message| {
+                        self.in_account_scope(message)
+                            && MailView::INBOX
+                                .iter()
+                                .any(|view| view.includes(message, now))
+                    })
+                    .count()
+            })
+            .filter(|&count| count > 0);
+        let draft_count = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.draft_count)
+            .filter(|&count| count > 0);
+        let now = now_millis();
+        let count = |view: MailView| {
+            self.snapshot.as_ref().map_or(0, |snapshot| {
+                snapshot
+                    .messages
+                    .iter()
+                    .filter(|mail| self.in_account_scope(mail) && view.includes(mail, now))
+                    .count()
+            })
+        };
+        let waiting_due = self.snapshot.as_ref().map_or(0, |snapshot| {
+            snapshot
+                .reply_reminders
+                .iter()
+                .filter(|reminder| reminder.due(now))
+                .count()
+        });
+        // Settings and workspace pages replace the mail views, so none of them reads as current.
+        let current = self.mail_page();
+        let mut nav = div()
+            .id("source-rail-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_3()
+            .pt_1()
+            .pb_4();
+        if ready {
+            nav = nav.child(
+                rail_row("compose", "add", "New message")
+                    .tab_index(0)
+                    .h(px(40.))
+                    .rounded(px(theme::PRIMARY_RADIUS))
+                    .bg(rgb(theme::palette().primary))
+                    .text_color(rgb(theme::palette().primary_ink))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                    .border_1()
+                    .focus(theme::focus_ring)
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
+            );
+        }
+        nav = nav.child(
+            div()
+                .mt_4()
+                .child(self.rail_section(Heading::Workspace, "Workspace", cx))
+                .when(!self.sidebar.folded(Heading::Workspace), |group| {
+                    group.children(WorkPage::ALL.into_iter().map(|page| {
+                        rail_control(page.icon(), page.icon(), page.label())
+                            .when(self.work_page == Some(page), |row| {
+                                row.bg(rgba(theme::palette().nav_selected))
+                                    .text_color(rgb(theme::palette().ink))
+                            })
+                            .when(ready, |row| {
+                                row.tab_index(0)
+                                    .border_1()
+                                    .focus(theme::focus_ring)
+                                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                                        inbox.open_work_page(page, window, cx)
+                                    }))
+                            })
+                            .when(!ready, |row| row.cursor_default())
+                    }))
+                }),
+        );
+        nav = nav.child(
+            div()
+                .mt_4()
+                .child(self.rail_section(Heading::Mail, "Mail", cx))
+                .when(!self.sidebar.folded(Heading::Mail), |mail| {
+                    mail.when(ready, |mail| {
+                        mail.child(self.mail_view_row(
+                            MailView::Attention,
+                            "star",
+                            count(MailView::Attention),
+                            cx,
+                        ))
+                    })
+                    .child(
+                        rail_control("inbox-view", "inbox", "Inbox")
+                            .when_some(inbox_count, |row, count| row.child(count_badge(count)))
+                            .when(current && self.view.inbox_tab().is_some(), |row| {
+                                row.bg(rgba(theme::palette().nav_selected))
+                                    .text_color(rgb(theme::palette().ink))
+                            })
+                            .when(self.preview, |row| {
+                                row.tab_index(0)
+                                    .border_1()
+                                    .focus(theme::focus_ring)
+                                    .on_click(cx.listener(|inbox, _, window, cx| {
+                                        if inbox.view.inbox_tab().is_none() {
+                                            inbox.switch_view(MailView::Primary, cx);
+                                        } else if !inbox.mail_page() {
+                                            inbox.settings_page = None;
+                                            inbox.work_page = None;
+                                            cx.notify();
+                                        }
+                                        if inbox.composer.is_none() && inbox.setup.is_none() {
+                                            inbox.focus.focus(window);
+                                        }
+                                    }))
+                            }),
+                    )
+                    .when(ready, |mail| {
+                        let snoozed = count(MailView::Snoozed);
+                        mail.child(
+                            rail_control("drafts-outbox", "drafts", "Drafts")
+                                .when(self.drafts_visible(), |row| {
+                                    row.bg(rgba(theme::palette().nav_selected))
+                                        .text_color(rgb(theme::palette().ink))
+                                })
+                                .when_some(draft_count, |row, count| row.child(count_badge(count)))
+                                .tab_index(0)
+                                .border_1()
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.show_drafts(window, cx)
+                                })),
+                        )
+                        .when(
+                            snoozed > 0 || current && self.view == MailView::Snoozed,
+                            |mail| {
+                                mail.child(self.mail_view_row(
+                                    MailView::Snoozed,
+                                    "snooze",
+                                    snoozed,
+                                    cx,
+                                ))
+                            },
+                        )
+                        .child(self.mail_view_row(
+                            MailView::Handled,
+                            "done",
+                            count(MailView::Handled),
+                            cx,
+                        ))
+                        .child(self.mail_view_row(MailView::Done, "archive", 0, cx))
+                        .child(self.mail_view_row(MailView::Sent, "sent", 0, cx))
+                        .child(self.mail_view_row(MailView::Waiting, "reply", waiting_due, cx))
+                        .child(self.mail_view_row(
+                            MailView::Cached,
+                            "cached",
+                            0,
+                            cx,
+                        ))
+                    })
+                }),
+        );
+        // Accounts has its own bounded scroller, so its heading and Add
+        // account action cannot be stranded under the fixed footer.
+        let account_group = div()
+            .flex_none()
+            .max_h(relative(0.30))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .px_3()
+            .pt_2()
+            .child(
+                self.rail_section(Heading::Accounts, "Accounts", cx)
+                    .flex_none(),
+            )
+            .when(!self.sidebar.folded(Heading::Accounts), |group| {
+                group
+                    .child(
+                        div()
+                            .id("accounts-scroll")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(
+                                rail_control("account-all", "accounts", "All accounts")
+                                    .when(self.account_filter.is_none(), |row| {
+                                        row.bg(rgba(theme::palette().nav_selected))
+                                            .text_color(rgb(theme::palette().ink))
+                                    })
+                                    .when(self.preview, |row| {
+                                        row.child(shortcut_hint("0".into()))
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus(theme::focus_ring)
+                                            .on_click(cx.listener(|inbox, event, window, cx| {
+                                                inbox.activate_account_filter(
+                                                    None, event, window, cx,
+                                                );
+                                            }))
+                                    }),
+                            )
+                            .children(accounts.iter().enumerate().map(|(index, account)| {
+                                let label = self.account_label(index, account);
+                                let id = account.id.clone();
+                                let active = self.account_filter.as_ref() == Some(&account.id);
+                                div()
+                                    .id(("account-filter", index))
+                                    .min_h(px(theme::NAV_HEIGHT))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded(px(theme::CONTROL_RADIUS))
+                                    .border_1()
+                                    .border_color(gpui::transparent_black())
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .text_color(rgb(theme::palette().nav_ink))
+                                    .when(active, |row| {
+                                        row.bg(rgba(theme::palette().nav_selected))
+                                            .text_color(rgb(theme::palette().ink))
+                                    })
+                                    .when(self.preview, |row| {
+                                        row.cursor_pointer()
+                                            .hover(|row| {
+                                                row.bg(rgba(theme::palette().nav_selected))
+                                            })
+                                            .tab_index(0)
+                                            .border_1()
+                                            .focus(theme::focus_ring)
+                                            .on_click(cx.listener(
+                                                move |inbox, event, window, cx| {
+                                                    inbox.activate_account_filter(
+                                                        Some(id.clone()),
+                                                        event,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                    })
+                                    .child(sender_visual::provider(account, self.settings.privacy))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .overflow_hidden()
+                                                    .child(label),
+                                            )
+                                            .when_some(
+                                                account.sync_status.as_deref().or(account
+                                                    .error
+                                                    .as_ref()
+                                                    .map(|_| "Sync failed")),
+                                                |row, status| {
+                                                    row.child(
+                                                        div()
+                                                            .font_family(theme::META_FONT)
+                                                            .text_size(px(theme::META_SIZE))
+                                                            .text_color(rgb(theme::palette().muted))
+                                                            .child(status.to_owned()),
+                                                    )
+                                                },
+                                            ),
+                                    )
+                                    .when(self.preview && index < 9, |row| {
+                                        row.child(shortcut_hint((index + 1).to_string().into()))
+                                    })
+                            })),
+                    )
+                    .when(ready, |group| {
+                        group.child(
+                            rail_control("account-add", "add", "Add account")
+                                .flex_none()
+                                .track_focus(&self.account_buttons[0])
+                                .border_1()
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.show_account_form(window, cx)
+                                })),
+                        )
+                    })
+            });
+        div()
+            .w(px(theme::SIDEBAR_WIDTH))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(px(theme::HEADER_HEIGHT))
+                    .flex_none()
+                    .pt(px(theme::HEADER_TOP_INSET))
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .when(cfg!(windows), |brand| {
+                        brand
+                            .occlude()
+                            .window_control_area(gpui::WindowControlArea::Drag)
+                    })
+                    .child(theme::brand()),
+            )
+            .child(nav)
+            .child(account_group)
+            .when_some(self.status.as_ref(), |rail, status| {
+                rail.child(
+                    div()
+                        .flex_none()
+                        .px_4()
+                        .pb_2()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(theme::palette().muted))
+                        .child(status.clone()),
+                )
+            })
+            .when(ready, |rail| {
+                let selected = self.account_filter.as_ref().and_then(|filter| {
+                    accounts
+                        .iter()
+                        .position(|account| &account.id == filter)
+                        .map(|index| (index, accounts[index]))
+                });
+                let card_label = selected.map_or_else(
+                    || "Accounts".to_owned(),
+                    |(index, account)| self.account_label(index, account),
+                );
+                let card_detail = match accounts.len() {
+                    0 => "Connect an account".to_owned(),
+                    1 => "1 connected account".to_owned(),
+                    count => format!("{count} connected accounts"),
+                };
+                rail.child(
+                    div()
+                        .flex_none()
+                        .px(px(theme::ROW_INSET - 4.))
+                        .pb_1()
+                        .child(
+                            keep_pointer_focus(div().id("account-card"))
+                                .track_focus(&self.rail_focus[2])
+                                .w_full()
+                                .p_1()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .rounded(px(theme::CONTROL_RADIUS))
+                                .cursor_pointer()
+                                .hover(|card| card.bg(rgb(theme::palette().selected)))
+                                .border_1()
+                                .focus(theme::focus_ring)
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.settings_page = Some(Section::Accounts);
+                                    inbox.work_page = None;
+                                    inbox.confirm_trash = None;
+                                    inbox.focus.focus(window);
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .size(px(theme::ACCOUNT_CARD_AVATAR))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .border_1()
+                                        .border_color(rgb(theme::palette().rule))
+                                        .bg(rgb(theme::palette().raised))
+                                        .child(match selected {
+                                            Some((index, _)) => div()
+                                                .size(px(10.))
+                                                .rounded_full()
+                                                .bg(rgb(theme::palette().category_ink[index % 6]))
+                                                .into_any_element(),
+                                            None => theme::icon("accounts").into_any_element(),
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(theme::palette().ink))
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .overflow_hidden()
+                                                .child(card_label),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(theme::META_FONT)
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(theme::palette().muted))
+                                                .child(card_detail),
+                                        ),
+                                ),
+                        ),
+                )
+            })
+            .when(ready, |rail| {
+                let last_sync = self
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.last_sync);
+                let synced = !running && last_sync.is_some();
+                let sync_status = if running {
+                    "Syncing…".into()
+                } else if let Some(last_sync) = last_sync {
+                    format!("Synced {}", theme::relative_date(last_sync, now_millis()))
+                } else {
+                    "Not synced".into()
+                };
+                rail.child(
+                    div()
+                        .min_h(px(theme::FOOTER_HEIGHT))
+                        .py_2()
+                        .flex_none()
+                        .px(px(theme::ROW_INSET))
+                        .border_t_1()
+                        .border_color(rgb(theme::palette().rule))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(rgb(if synced {
+                                    theme::palette().success
+                                } else {
+                                    theme::palette().muted
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(theme::palette().muted))
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(sync_status),
+                        )
+                        .child(
+                            icon_control(
+                                "settings",
+                                "settings",
+                                if self.settings_page.is_some() {
+                                    "Close settings"
+                                } else {
+                                    "Settings"
+                                },
+                                &self.rail_focus[0],
+                            )
+                            .when(self.settings_page.is_some(), |button| {
+                                button.bg(rgba(theme::palette().nav_selected))
+                            })
+                            .on_click(
+                                cx.listener(|inbox, _, window, cx| {
+                                    inbox.toggle_settings(window, cx)
+                                }),
+                            ),
+                        )
+                        .child(
+                            icon_control(
+                                "sync",
+                                "sync",
+                                if running { "Syncing…" } else { "Sync" },
+                                &self.account_buttons[1],
+                            )
+                            .on_click(cx.listener(
+                                |inbox, _, window, cx| {
+                                    inbox.account_buttons[1].focus(window);
+                                    inbox.start_sync(cx);
+                                },
+                            )),
+                        ),
+                )
+            })
+    }
+
+}
