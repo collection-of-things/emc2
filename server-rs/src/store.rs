@@ -27,6 +27,7 @@ pub mod maintenance;
 mod mcp;
 mod messages;
 mod offers;
+mod reply_reminders;
 mod rules;
 mod workspace_backup;
 mod workspace_edits;
@@ -66,6 +67,7 @@ pub struct Bootstrap {
     pub compose: Option<Value>,
     pub privacy: Option<Value>,
     pub autopilot: Option<Value>,
+    pub reply_reminder_preferences: Option<Value>,
     pub config: Value,
     pub draft_count: i64,
     pub draft_token: Uuid,
@@ -3054,6 +3056,12 @@ impl Store {
             compose: first(&self.cipher, db, "compose")?,
             privacy: get(&self.cipher, db, "privacyWords", "words")?,
             autopilot: first(&self.cipher, db, "inboxAutopilot")?,
+            reply_reminder_preferences: get(
+                &self.cipher,
+                db,
+                "replyReminderPreferences",
+                "preferences",
+            )?,
             config: get(&self.cipher, db, "config", "connection")?.unwrap_or_else(|| json!({})),
             draft_count,
             draft_token,

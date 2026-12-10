@@ -147,7 +147,7 @@ impl Settings {
         let google_secret = setting(&self.google_client_secret, saved, "GOOGLE_CLIENT_SECRET");
         let jev_key = setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY");
         let provider = self.checked_jev_provider(saved)?;
-        Ok(json!({
+        let mut status = json!({
             "draftCount": rows.draft_count,
             "draftToken": rows.draft_token.to_string(),
             "composePreferences": rows.compose.filter(|value| !value.is_null()).unwrap_or_else(crate::http::settings::empty_compose),
@@ -169,7 +169,14 @@ impl Settings {
             "inboxAutopilot": inbox_autopilot(rows.autopilot),
             "lastSync": rows.last_sync,
             "syncing": false,
-        }))
+        });
+        if let Some(prefs) = rows
+            .reply_reminder_preferences
+            .filter(|value| !value.is_null())
+        {
+            status["replyReminderPreferences"] = prefs;
+        }
+        Ok(status)
     }
 
     fn checked_jev_provider(&self, saved: &Value) -> Result<&'static str> {
