@@ -1281,13 +1281,47 @@ impl Inbox {
                 })
             })
             .collect();
-        let body = proposal.body().map(preview_text).map(|text| {
-            if text.chars().count() > 280 {
-                format!("{}…", text.chars().take(280).collect::<String>().trim_end())
+        let body = proposal.body().map(|raw| {
+            if proposal.pending() {
+                raw.trim().to_owned()
             } else {
-                text
+                let text = preview_text(raw);
+                if text.chars().count() > 280 {
+                    format!("{}…", text.chars().take(280).collect::<String>().trim_end())
+                } else {
+                    text
+                }
             }
         });
+        let extra_fields: Vec<String> = if proposal.pending() {
+            proposal
+                .payload
+                .as_object()
+                .map(|map| {
+                    map.iter()
+                        .filter(|(k, v)| {
+                            !matches!(
+                                k.as_str(),
+                                "subject" | "body" | "text" | "to" | "cc" | "bcc"
+                            ) && !v.is_null()
+                                && v.as_str().map(|s| !s.is_empty()).unwrap_or(true)
+                        })
+                        .map(|(k, v)| {
+                            let val = if self.settings.privacy {
+                                HIDDEN.to_owned()
+                            } else if let Some(s) = v.as_str() {
+                                s.to_owned()
+                            } else {
+                                v.to_string()
+                            };
+                            format!("{k}: {val}")
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         div()
             .px_4()
             .py_3()
@@ -1341,12 +1375,25 @@ impl Inbox {
                     .into_iter()
                     .map(|line| text_line(line, theme::PREVIEW_SIZE, palette.muted)),
             )
+            .children(
+                extra_fields
+                    .into_iter()
+                    .map(|line| text_line(line, theme::PREVIEW_SIZE, palette.muted)),
+            )
             .when_some(body.filter(|_| !self.settings.privacy), |card, body| {
                 card.child(
                     div()
                         .text_size(px(theme::LABEL_SIZE))
                         .text_color(rgb(palette.body_ink))
                         .child(body),
+                )
+            })
+            .when(proposal.pending() && self.settings.privacy, |card| {
+                card.child(
+                    div()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(palette.warning))
+                        .child("Turn off Privacy mode to inspect and approve this action."),
                 )
             })
             .when(proposal.source_changed && proposal.pending(), |card| {
@@ -1368,6 +1415,7 @@ impl Inbox {
                 let busy = self.work.proposal_pending.is_some();
                 let this_busy = self.work.proposal_pending.as_deref() == Some(proposal.id.as_str());
                 let can_act = !busy && !proposal.digest.is_empty();
+                let can_approve = can_act && !self.settings.privacy;
                 let approve_id = proposal.id.clone();
                 let approve_digest = proposal.digest.clone();
                 let reject_id = proposal.id.clone();
@@ -1395,12 +1443,12 @@ impl Inbox {
                             .text_color(rgb(palette.primary_ink))
                             .tab_index(0)
                             .focus(theme::focus_ring)
-                            .when(can_act, |btn| btn.cursor_pointer())
-                            .when(!can_act, |btn| btn.opacity(0.55))
+                            .when(can_approve, |btn| btn.cursor_pointer())
+                            .when(!can_approve, |btn| btn.opacity(0.55))
                             .child(if this_busy { "Working…" } else { "Approve" })
                             .on_click(cx.listener(
                                 move |inbox, _, _, cx| {
-                                    if can_act {
+                                    if can_approve {
                                         inbox.act_on_proposal(
                                             approve_id.clone(),
                                             approve_digest.clone(),
