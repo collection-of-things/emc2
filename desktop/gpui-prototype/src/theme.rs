@@ -81,7 +81,7 @@ pub const DARK: Palette = Palette {
     muted: 0x9aa0ad,
     rule: 0x23262d,
     selected: 0x1a263b,
-    nav_selected: 0xf5f5f714,
+    nav_selected: 0xf5f5f724,
     accent: 0x7aa2ff,
     accent_wash: 0x1a263b,
     text_selection: 0x283e63,
@@ -137,7 +137,9 @@ pub fn palette() -> &'static Palette {
 }
 
 // The frame tint over the Windows acrylic blur; panes stay opaque for reading.
+// Dark mode uses a higher alpha so near-black chrome does not wash out over bright windows behind it.
 pub const FRAME_ALPHA: u32 = 0xcc;
+pub const DARK_FRAME_ALPHA: u32 = 0xeb;
 
 pub fn translucent() -> bool {
     #[cfg(windows)]
@@ -177,7 +179,12 @@ fn windows_transparency_enabled() -> bool {
 pub fn frame_fill() -> gpui::Rgba {
     let frame = palette().frame;
     if translucent() {
-        rgba(frame << 8 | FRAME_ALPHA)
+        let alpha = if is_dark() {
+            DARK_FRAME_ALPHA
+        } else {
+            FRAME_ALPHA
+        };
+        rgba(frame << 8 | alpha)
     } else {
         rgb(frame)
     }
@@ -698,9 +705,20 @@ mod tests {
                 (p.accent, p.raised),
                 (p.accent, p.pane),
                 (p.accent, p.selected),
+                (p.primary_ink, p.primary),
+                (p.pane, p.control_border),
             ] {
                 assert!(contrast(fg, bg) >= 3., "{fg:06x} on {bg:06x}");
             }
+            // Segmented control active pill must stay lighter than its track in both themes.
+            assert!(
+                luminance(LIGHT.raised) > luminance(LIGHT.soft),
+                "light active segment must lift above soft track"
+            );
+            assert!(
+                luminance(DARK.soft) > luminance(DARK.pane),
+                "dark active segment must lift above recessed pane track"
+            );
         }
     }
 }

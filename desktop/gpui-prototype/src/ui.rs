@@ -366,7 +366,7 @@ pub(crate) fn switch(id: &'static str, on: bool) -> Stateful<Div> {
         .when(on, |track| track.justify_end())
         .rounded_full()
         .bg(rgb(if on {
-            palette.accent
+            palette.primary
         } else {
             palette.control_border
         }))
@@ -375,18 +375,34 @@ pub(crate) fn switch(id: &'static str, on: bool) -> Stateful<Div> {
         .border_1()
         .border_color(gpui::transparent_black())
         .focus(theme::focus_ring)
-        .child(div().size(px(14.)).rounded_full().bg(rgb(0xffffff)))
+        .child(
+            div()
+                .size(px(14.))
+                .rounded_full()
+                .bg(rgb(if on {
+                    palette.primary_ink
+                } else {
+                    palette.pane
+                })),
+        )
 }
 
 /// Container for mutually exclusive segmented options (Settings and work pages).
 pub(crate) fn segmented_group(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    let palette = theme::palette();
     div()
         .flex()
         .flex_none()
         .p(px(2.))
         .gap_0p5()
         .rounded(px(theme::CONTROL_RADIUS))
-        .bg(rgb(theme::palette().soft))
+        .border_1()
+        .border_color(rgb(palette.rule))
+        .bg(rgb(if theme::is_dark() {
+            palette.pane
+        } else {
+            palette.soft
+        }))
         .children(children)
 }
 
@@ -412,10 +428,19 @@ pub(crate) fn segment_tab(
         .border_color(gpui::transparent_black())
         .focus(theme::focus_ring)
         .when(active, |tab| {
-            tab.bg(rgb(palette.raised))
-                .text_color(rgb(palette.ink))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_sm()
+            tab.bg(rgb(if theme::is_dark() {
+                palette.soft
+            } else {
+                palette.raised
+            }))
+            .border_color(rgb(if theme::is_dark() {
+                palette.quiet_border
+            } else {
+                palette.rule
+            }))
+            .text_color(rgb(palette.ink))
+            .font_weight(FontWeight::MEDIUM)
+            .shadow_sm()
         })
         .when(!active, |tab| {
             tab.text_color(rgb(palette.muted))
