@@ -2060,7 +2060,10 @@ impl Inbox {
         div().flex().flex_col().gap_3().child(settings_card(vec![
             setting_row(
                 "Desktop notifications",
-                Some("Show an alert when new mail arrives while Emc² is open.".into()),
+                Some(
+                    "Preferences are saved locally; native GPUI alert delivery is not wired up yet."
+                        .into(),
+                ),
                 switch("settings-notif-enabled", prefs.enabled).on_click(cx.listener(
                     |inbox, _, _, cx| {
                         inbox.sidebar.notifications.enabled ^= true;
