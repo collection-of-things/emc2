@@ -196,6 +196,8 @@ pub struct Proposal {
     pub origin: Option<String>,
     #[serde(default)]
     pub source_changed: bool,
+    #[serde(default)]
+    pub digest: String,
     pub receipt: Option<Receipt>,
 }
 

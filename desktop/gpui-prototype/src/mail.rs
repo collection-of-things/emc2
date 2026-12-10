@@ -1,5 +1,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::HashSet, env, error::Error, fmt::Write, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env,
+    error::Error,
+    fmt::Write,
+    time::Duration,
+};
 
 use crate::reader_model::Reader;
 
@@ -31,7 +37,133 @@ pub struct Snapshot {
     pub draft_count: Option<usize>,
     pub google_configured: bool,
     #[serde(default)]
+    pub google_client_id: Option<String>,
+    #[serde(default)]
+    pub jev_configured: bool,
+    #[serde(default)]
+    pub jev_provider: String,
+    #[serde(default)]
+    pub compose_preferences: ComposePreferences,
+    #[serde(default)]
+    pub inbox_autopilot: InboxAutopilot,
+    #[serde(default)]
+    pub rules: Vec<SenderRule>,
+    #[serde(default)]
+    pub privacy_words: PrivacyWords,
+    #[serde(default)]
     pub reply_reminders: Vec<ReplyReminder>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ComposePreferences {
+    #[serde(default)]
+    pub templates: Vec<MessageTemplate>,
+    #[serde(default)]
+    pub signatures: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_send_seconds: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct MessageTemplate {
+    pub id: String,
+    pub name: String,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxAutopilot {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub tabs: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SenderRule {
+    pub id: String,
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub sender: String,
+    #[serde(default)]
+    pub instruction: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub tab: Option<String>,
+    #[serde(default)]
+    pub relevance: u8,
+}
+
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq, Eq)]
+pub struct PrivacyWords {
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    #[serde(default)]
+    pub visible: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedView {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub revision: u64,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct LogoSyncResult {
+    pub total: usize,
+    pub found: usize,
+    pub missing: usize,
+    pub failed: usize,
+}
+
+#[derive(Deserialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub allow_sending: bool,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub endpoint: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentGrant {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub account_ids: Vec<String>,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneAccessStatus {
+    #[serde(default)]
+    pub supported: bool,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub can_manage: bool,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 /// A no-reply reminder on a sent message; `reply` is set once someone answers.
@@ -708,6 +840,212 @@ impl MailApi {
         self.get("contacts", &[])
     }
 
+    pub fn save_compose_preferences(
+        &self,
+        csrf: &str,
+        prefs: &ComposePreferences,
+    ) -> Result<ComposePreferences> {
+        self.write("PUT", "compose-preferences", csrf, prefs)
+    }
+
+    pub fn save_inbox_autopilot(
+        &self,
+        csrf: &str,
+        autopilot: &InboxAutopilot,
+    ) -> Result<InboxAutopilot> {
+        self.write("PUT", "inbox-autopilot", csrf, autopilot)
+    }
+
+    pub fn saved_views(&self) -> Result<Vec<SavedView>> {
+        self.get("saved-views", &[])
+    }
+
+    pub fn rename_saved_view(
+        &self,
+        csrf: &str,
+        id: &str,
+        revision: u64,
+        name: &str,
+    ) -> Result<SavedView> {
+        let route = format!("saved-views/{}", segment(id)?);
+        self.write(
+            "PATCH",
+            &route,
+            csrf,
+            &serde_json::json!({ "revision": revision, "name": name }),
+        )
+    }
+
+    pub fn delete_saved_view(&self, csrf: &str, id: &str, revision: u64) -> Result<()> {
+        let route = format!("saved-views/{}", segment(id)?);
+        let _: serde::de::IgnoredAny = self.write(
+            "DELETE",
+            &route,
+            csrf,
+            &serde_json::json!({ "revision": revision }),
+        )?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_rule(
+        &self,
+        csrf: &str,
+        account_id: &str,
+        sender: &str,
+        instruction: &str,
+        category: &str,
+        tab: Option<&str>,
+        relevance: u8,
+        apply_existing: bool,
+    ) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Preview {
+            digest: String,
+        }
+        let mut payload = serde_json::json!({
+            "accountId": account_id,
+            "sender": sender,
+            "instruction": instruction,
+            "category": category,
+            "relevance": relevance,
+        });
+        if let Some(tab) = tab {
+            payload["tab"] = serde_json::json!(tab);
+        }
+        let preview: Preview = self.write("POST", "rules/preview", csrf, &payload)?;
+        payload["previewDigest"] = serde_json::json!(preview.digest);
+        payload["applyExisting"] = serde_json::json!(apply_existing);
+        let _: serde::de::IgnoredAny = self.write("POST", "rules", csrf, &payload)?;
+        Ok(())
+    }
+
+    pub fn delete_rule(&self, csrf: &str, id: &str) -> Result<()> {
+        let route = format!("rules/{}", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("DELETE", &route, csrf, &BTreeMap::<String, String>::new())?;
+        Ok(())
+    }
+
+    pub fn sync_logos(&self, csrf: &str) -> Result<LogoSyncResult> {
+        self.write(
+            "POST",
+            "logos/sync",
+            csrf,
+            &BTreeMap::<String, String>::new(),
+        )
+    }
+
+    pub fn mcp_settings(&self) -> Result<McpSettings> {
+        self.get("mcp", &[])
+    }
+
+    pub fn update_mcp_settings(
+        &self,
+        csrf: &str,
+        enabled: Option<bool>,
+        allow_sending: Option<bool>,
+        regenerate_token: bool,
+    ) -> Result<McpSettings> {
+        let mut body = serde_json::Map::new();
+        if let Some(v) = enabled {
+            body.insert("enabled".into(), v.into());
+        }
+        if let Some(v) = allow_sending {
+            body.insert("allowSending".into(), v.into());
+        }
+        if regenerate_token {
+            body.insert("regenerateToken".into(), true.into());
+        }
+        self.write("PATCH", "mcp", csrf, &serde_json::Value::Object(body))
+    }
+
+    pub fn agent_grants(&self) -> Result<Vec<AgentGrant>> {
+        self.get("agent/grants", &[])
+    }
+
+    pub fn create_agent_grant(
+        &self,
+        csrf: &str,
+        name: &str,
+        account_ids: &[String],
+    ) -> Result<AgentGrant> {
+        self.write(
+            "POST",
+            "agent/grants",
+            csrf,
+            &serde_json::json!({ "name": name, "accountIds": account_ids }),
+        )
+    }
+
+    pub fn delete_agent_grant(&self, csrf: &str, id: &str) -> Result<()> {
+        let route = format!("agent/grants/{}", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("DELETE", &route, csrf, &BTreeMap::<String, String>::new())?;
+        Ok(())
+    }
+
+    pub fn save_config(
+        &self,
+        csrf: &str,
+        google_client_id: Option<&str>,
+        google_client_secret: Option<&str>,
+        jev_provider: Option<&str>,
+        jev_api_key: Option<&str>,
+    ) -> Result<()> {
+        let mut body = serde_json::Map::new();
+        if let Some(v) = google_client_id.filter(|s| !s.trim().is_empty()) {
+            body.insert("googleClientId".into(), v.trim().into());
+        }
+        if let Some(v) = google_client_secret.filter(|s| !s.trim().is_empty()) {
+            body.insert("googleClientSecret".into(), v.trim().into());
+        }
+        if let Some(v) = jev_provider.filter(|s| !s.trim().is_empty()) {
+            body.insert("jevProvider".into(), v.trim().into());
+        }
+        if let Some(v) = jev_api_key.filter(|s| !s.trim().is_empty()) {
+            body.insert("jevApiKey".into(), v.trim().into());
+        }
+        let _: serde::de::IgnoredAny =
+            self.write("POST", "config", csrf, &serde_json::Value::Object(body))?;
+        Ok(())
+    }
+
+    pub fn phone_access(&self) -> Result<PhoneAccessStatus> {
+        self.get("phone-access", &[])
+    }
+
+    pub fn set_phone_access(&self, csrf: &str, enable: bool) -> Result<PhoneAccessStatus> {
+        let route = if enable {
+            "phone-access/enable"
+        } else {
+            "phone-access/disable"
+        };
+        self.write("POST", route, csrf, &BTreeMap::<String, String>::new())
+    }
+
+    pub fn approve_proposal(&self, csrf: &str, id: &str, digest: &str) -> Result<()> {
+        let route = format!("agent/proposals/{}/approve", segment(id)?);
+        let _: serde::de::IgnoredAny = self.write(
+            "POST",
+            &route,
+            csrf,
+            &serde_json::json!({ "digest": digest }),
+        )?;
+        Ok(())
+    }
+
+    pub fn reject_proposal(&self, csrf: &str, id: &str, digest: &str) -> Result<()> {
+        let route = format!("agent/proposals/{}/reject", segment(id)?);
+        let _: serde::de::IgnoredAny = self.write(
+            "POST",
+            &route,
+            csrf,
+            &serde_json::json!({ "digest": digest }),
+        )?;
+        Ok(())
+    }
+
     pub fn sync(&self, csrf: &str) -> Result<SyncResult> {
         self.write(
             "POST",
@@ -1266,5 +1604,52 @@ mod tests {
             Some(0),
             "a Gmail send labelled SENT and INBOX arrives as received"
         );
+    }
+
+    #[test]
+    fn settings_payloads_deserialize_service_shapes() {
+        let compose: super::ComposePreferences = serde_json::from_value(serde_json::json!({
+            "templates": [{ "id": "tpl-1", "name": "Intro", "subject": "Hi", "body": "Hello" }],
+            "signatures": { "acc-1": "Best,\nAda" },
+            "undoSendSeconds": 10
+        }))
+        .unwrap();
+        assert_eq!(compose.templates.len(), 1);
+        assert_eq!(
+            compose.signatures.get("acc-1").map(String::as_str),
+            Some("Best,\nAda")
+        );
+        assert_eq!(compose.undo_send_seconds, Some(10));
+
+        let autopilot: super::InboxAutopilot = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "tabs": ["promotions", "newsletters"]
+        }))
+        .unwrap();
+        assert!(autopilot.enabled);
+        assert_eq!(autopilot.tabs, vec!["promotions", "newsletters"]);
+
+        let mcp: super::McpSettings = serde_json::from_value(serde_json::json!({
+            "enabled": true,
+            "allowSending": false,
+            "token": "secret-token",
+            "endpoint": "http://127.0.0.1:32145/mcp"
+        }))
+        .unwrap();
+        assert!(mcp.enabled);
+        assert!(!mcp.allow_sending);
+        assert_eq!(mcp.endpoint.as_deref(), Some("http://127.0.0.1:32145/mcp"));
+
+        let phone: super::PhoneAccessStatus = serde_json::from_value(serde_json::json!({
+            "supported": true,
+            "state": "ready",
+            "canManage": true,
+            "url": "https://example.ts.net"
+        }))
+        .unwrap();
+        assert!(phone.supported);
+        assert_eq!(phone.state, "ready");
+        assert!(phone.can_manage);
+        assert_eq!(phone.url.as_deref(), Some("https://example.ts.net"));
     }
 }

@@ -12,7 +12,8 @@ use emc2_gpui_prototype::{
     },
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
+    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    rgba,
 };
 use time::Date;
 
@@ -68,6 +69,8 @@ pub(crate) struct WorkState {
     agent_history: bool,
     recent_contacts: bool,
     project: Option<String>,
+    proposal_pending: Option<String>,
+    proposal_error: Option<String>,
 }
 
 impl WorkState {
@@ -83,6 +86,8 @@ impl WorkState {
             agent_history: false,
             recent_contacts: false,
             project: None,
+            proposal_pending: None,
+            proposal_error: None,
         }
     }
 }
@@ -1234,7 +1239,13 @@ impl Inbox {
         ])
     }
 
-    fn proposal_card(&self, proposal: &Proposal, now: u64) -> Div {
+    fn proposal_card(
+        &self,
+        index: usize,
+        proposal: &Proposal,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = theme::palette();
         let (pill_bg, pill_ink) = match proposal.status.as_str() {
             "pending" => (palette.accent_wash, palette.accent),
@@ -1353,9 +1364,135 @@ impl Inbox {
                     palette.muted,
                 ))
             })
+            .when(proposal.pending(), |card| {
+                let busy = self.work.proposal_pending.is_some();
+                let this_busy = self.work.proposal_pending.as_deref() == Some(proposal.id.as_str());
+                let can_act = !busy && !proposal.digest.is_empty();
+                let approve_id = proposal.id.clone();
+                let approve_digest = proposal.digest.clone();
+                let reject_id = proposal.id.clone();
+                let reject_digest = proposal.digest.clone();
+                card.child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            keep_pointer_focus(
+                                div().id(SharedString::from(format!("proposal-approve-{index}"))),
+                            )
+                            .h(px(28.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(rgb(palette.primary))
+                            .bg(rgb(palette.primary))
+                            .text_size(px(theme::PREVIEW_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.primary_ink))
+                            .tab_index(0)
+                            .focus(theme::focus_ring)
+                            .when(can_act, |btn| btn.cursor_pointer())
+                            .when(!can_act, |btn| btn.opacity(0.55))
+                            .child(if this_busy { "Working…" } else { "Approve" })
+                            .on_click(cx.listener(
+                                move |inbox, _, _, cx| {
+                                    if can_act {
+                                        inbox.act_on_proposal(
+                                            approve_id.clone(),
+                                            approve_digest.clone(),
+                                            true,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )),
+                        )
+                        .child(
+                            keep_pointer_focus(
+                                div().id(SharedString::from(format!("proposal-reject-{index}"))),
+                            )
+                            .h(px(28.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(rgb(palette.control_border))
+                            .bg(rgb(palette.raised))
+                            .text_size(px(theme::PREVIEW_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.ink))
+                            .tab_index(0)
+                            .focus(theme::focus_ring)
+                            .when(can_act, |btn| {
+                                btn.cursor_pointer()
+                                    .hover(|btn| btn.bg(rgb(palette.selected)))
+                            })
+                            .when(!can_act, |btn| btn.opacity(0.55))
+                            .child("Reject")
+                            .on_click(cx.listener(
+                                move |inbox, _, _, cx| {
+                                    if can_act {
+                                        inbox.act_on_proposal(
+                                            reject_id.clone(),
+                                            reject_digest.clone(),
+                                            false,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
     }
 
-    fn agents_body(&self, _: &mut Context<Self>) -> Div {
+    fn act_on_proposal(
+        &mut self,
+        id: String,
+        digest: String,
+        approve: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(csrf) = self.snapshot.as_ref().map(|s| s.csrf.clone()) else {
+            return;
+        };
+        self.work.proposal_pending = Some(id.clone());
+        self.work.proposal_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let work = cx.background_executor().spawn(async move {
+            if approve {
+                api.approve_proposal(&csrf, &id, &digest)
+            } else {
+                api.reject_proposal(&csrf, &id, &digest)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.work.proposal_pending = None;
+                match result {
+                    Ok(()) => {
+                        inbox.load_workspace(cx);
+                        inbox.refresh(cx);
+                    }
+                    Err(err) => {
+                        inbox.work.proposal_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn agents_body(&self, cx: &mut Context<Self>) -> Div {
         if let Some(state) = Self::unavailable(
             &self.work.workspace,
             "agents",
@@ -1386,19 +1523,30 @@ impl Inbox {
                 )
             }
         } else {
+            let palette = theme::palette();
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .when(!history, |list| {
-                    list.child(notice(
-                        "Approve or reject proposals in the Electron build for now. Nothing runs until you do.",
-                    ))
+                .when_some(self.work.proposal_error.as_ref(), |list, err| {
+                    list.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(rgb(palette.danger))
+                            .bg(rgb(palette.raised))
+                            .text_size(px(theme::PREVIEW_SIZE))
+                            .text_color(rgb(palette.danger))
+                            .child(err.clone()),
+                    )
                 })
                 .children(
                     proposals
                         .into_iter()
-                        .map(|proposal| self.proposal_card(proposal, now)),
+                        .enumerate()
+                        .map(|(index, proposal)| self.proposal_card(index, proposal, now, cx)),
                 )
         };
         Self::work_column("agents-body", content)
