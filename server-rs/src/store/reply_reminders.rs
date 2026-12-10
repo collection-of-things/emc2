@@ -305,9 +305,22 @@ impl Store {
     }
 
     pub fn reply_reminders(&self) -> Result<Vec<Value>> {
-        let initial = {
-            let reader = self.reader()?;
-            all(&self.cipher, &reader.db, "replyReminder")?
+        let (accounts, initial) = {
+            let mut reader = self.reader()?;
+            let db = reader.db.transaction()?;
+            let accounts = all(&self.cipher, &db, "account")?;
+            let account_ids: HashSet<&str> = accounts
+                .iter()
+                .filter_map(|account| non_empty_str(account, "id"))
+                .collect();
+            let reminders: Vec<Value> = all(&self.cipher, &db, "replyReminder")?
+                .into_iter()
+                .filter(|item| {
+                    non_empty_str(&item["source"], "accountId")
+                        .is_some_and(|acc| account_ids.contains(acc))
+                })
+                .collect();
+            (accounts, reminders)
         };
         if !initial
             .iter()
@@ -316,10 +329,9 @@ impl Store {
             return Ok(initial);
         }
 
-        let (accounts, by_account) = {
+        let by_account = {
             let mut reader = self.reader()?;
             let db = reader.db.transaction()?;
-            let accounts = all(&self.cipher, &db, "account")?;
             let mut by_account: HashMap<String, Vec<Value>> = HashMap::new();
             for reminder in &initial {
                 if reminder.get("reply").is_none_or(Value::is_null)
@@ -348,7 +360,7 @@ impl Store {
                     bucket.push(env);
                 }
             }
-            (accounts, by_account)
+            by_account
         };
 
         let own_addresses: HashSet<String> = accounts
@@ -689,5 +701,11 @@ mod tests {
         store.delete_reply_reminder(&missing_id).unwrap();
         let remaining = store.reply_reminders().unwrap();
         assert!(!remaining.iter().any(|r| r["id"] == missing_id));
+
+        // Removing an account removes its reminders while preserving other accounts' reminders.
+        assert!(store.remove_account("gmail").unwrap().is_ok());
+        let after_remove = store.reply_reminders().unwrap();
+        assert!(!after_remove.iter().any(|r| r["id"] == gmail_id));
+        assert!(after_remove.iter().any(|r| r["id"] == imap_id));
     }
 }

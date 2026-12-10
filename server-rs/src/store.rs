@@ -1452,6 +1452,7 @@ impl Store {
             "proposal",
             "mail",
             "label",
+            "replyReminder",
         ] {
             let keys = {
                 let mut select =
@@ -1460,7 +1461,12 @@ impl Store {
                 let mut keys = Vec::new();
                 while let Some(row) = rows.next()? {
                     let value = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
-                    if value["accountId"] == account_id {
+                    let matches_account = if kind == "replyReminder" {
+                        value["source"]["accountId"] == account_id
+                    } else {
+                        value["accountId"] == account_id
+                    };
+                    if matches_account {
                         if kind == "outbox" && value["state"] == "submitting" {
                             return Ok(Err(
                                 "Wait for this account's send to finish before removing it.",
