@@ -335,6 +335,10 @@ fn make_decision(
     Value::Object(map)
 }
 
+pub fn is_primary_inbox(mail: &Value, rules: &[Value]) -> bool {
+    inbox_decision(mail, rules)["tab"] == "primary"
+}
+
 fn inbox_decision(mail: &Value, rules: &[Value]) -> Value {
     let Some(address) = mail["address"].as_str() else {
         return make_decision("primary", "default", None, None);

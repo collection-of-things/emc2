@@ -19,6 +19,7 @@ mod message_content;
 mod messages;
 mod native_privacy;
 mod native_reader;
+mod notification_policy;
 mod offers;
 mod outbox;
 mod provider_search;

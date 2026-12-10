@@ -249,32 +249,30 @@ async fn finish_sync(
     let failed = crate::sorting::sort_fresh(store.clone(), settings, account, fresh.clone())
         .await
         .is_err();
-    let (arrivals, agents) = if had_synced && !failed && !fresh.is_empty() {
+    let (arrivals, arrival_ids, agents) = if had_synced && !failed && !fresh.is_empty() {
         let read = store.clone();
         let account = account.clone();
         tokio::task::spawn_blocking(move || {
+            let arrival_ids = read.unread_arrival_ids(&account, &fresh)?;
             let arrivals = read.arrival_notifications(&account, &fresh)?;
-            let agents = if arrivals.is_empty() {
+            let agents = if arrival_ids.is_empty() {
                 Vec::new()
             } else {
                 read.automation_agents().unwrap_or_default()
             };
-            Ok::<_, anyhow::Error>((arrivals, agents))
+            Ok::<_, anyhow::Error>((arrivals, arrival_ids, agents))
         })
         .await
         .ok()
         .and_then(Result::ok)
         .unwrap_or_default()
     } else {
-        (Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new())
     };
     let ids = if agents.is_empty() {
         Vec::new()
     } else {
-        arrivals
-            .iter()
-            .filter_map(|mail| mail["id"].as_str().map(str::to_owned))
-            .collect::<Vec<_>>()
+        arrival_ids
     };
     dispatch.events.mail(arrivals);
     crate::agent_provider::on_new_mail(store, dispatch, &agents, &ids).await;

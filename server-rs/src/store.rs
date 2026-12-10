@@ -23,6 +23,7 @@ pub(crate) use agents::Preparation;
 mod attachments;
 mod google_calendar;
 mod invitations;
+mod notification_policy;
 pub mod maintenance;
 mod mcp;
 mod messages;
@@ -200,13 +201,47 @@ impl Store {
         Ok(result)
     }
 
-    #[cfg(test)]
     pub fn unread_arrival_ids(&self, account: &Value, fresh: &[String]) -> Result<Vec<String>> {
         self.unread_arrivals(account, fresh, |id, _| id.to_owned())
     }
 
     pub fn arrival_notifications(&self, account: &Value, fresh: &[String]) -> Result<Vec<Value>> {
-        self.unread_arrivals(account, fresh, |_, mail| crate::events::notification(mail))
+        let mut reader = self.reader()?;
+        let db = reader.db.transaction()?;
+        let id = crate::providers::string(&account["id"])?;
+        if !get(&self.cipher, &db, "account", &id)?
+            .is_some_and(|current| crate::providers::same_account(&current, account))
+        {
+            return Ok(Vec::new());
+        }
+        let policy = get(&self.cipher, &db, "notificationPolicy", &id)?
+            .unwrap_or_else(crate::notification_policy::default_policy);
+        if policy["mode"] == "off" {
+            return Ok(Vec::new());
+        }
+        let rules = if policy["mode"] == "attention" {
+            all(&self.cipher, &db, "rule")?
+        } else {
+            Vec::new()
+        };
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let mut result = Vec::new();
+        for mail_id in fresh {
+            if let Some(mail) = get(&self.cipher, &db, "mail", mail_id)?
+                && mail["accountId"] == account["id"]
+                && mail["unread"] == true
+                && mail["handled"].is_null()
+                && crate::notification_policy::is_eligible(&policy, &mail, now_ms, || {
+                    mail_summary::is_primary_inbox(&mail, &rules)
+                })
+            {
+                result.push(crate::events::notification(&mail));
+            }
+        }
+        Ok(result)
     }
 
     pub fn missing_mail_ids<'a>(
@@ -1487,7 +1522,7 @@ impl Store {
                 remove_record(&db, kind, &key)?;
             }
         }
-        for kind in ["account", "coverage", "googleCalendar"] {
+        for kind in ["account", "coverage", "googleCalendar", "notificationPolicy"] {
             remove_record(&db, kind, id)?;
         }
         if let Some(mut preferences) = first(&self.cipher, &db, "compose")?
