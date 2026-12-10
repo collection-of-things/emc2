@@ -79,7 +79,7 @@ enum ComposeSaveKind {
     UndoDelay,
     Signature(String),
     Template,
-    DeleteTemplate,
+    DeleteTemplate(String),
 }
 
 #[derive(Clone, Debug)]
@@ -579,7 +579,18 @@ impl Inbox {
                             ComposeSaveKind::Template => {
                                 inbox.settings_pages.editing_template = None;
                             }
-                            ComposeSaveKind::UndoDelay | ComposeSaveKind::DeleteTemplate => {}
+                            ComposeSaveKind::DeleteTemplate(deleted_id) => {
+                                if inbox
+                                    .settings_pages
+                                    .editing_template
+                                    .as_ref()
+                                    .and_then(|t| t.id.as_deref())
+                                    == Some(deleted_id.as_str())
+                                {
+                                    inbox.settings_pages.editing_template = None;
+                                }
+                            }
+                            ComposeSaveKind::UndoDelay => {}
                         }
                         inbox.settings_pages.status = Some(success_note.to_owned());
                     }
@@ -1549,7 +1560,7 @@ impl Inbox {
                                     next.templates.retain(|t| t.id != del_id);
                                     inbox.save_compose_preferences(
                                         next,
-                                        ComposeSaveKind::DeleteTemplate,
+                                        ComposeSaveKind::DeleteTemplate(del_id.clone()),
                                         "Template deleted.",
                                         cx,
                                     );
