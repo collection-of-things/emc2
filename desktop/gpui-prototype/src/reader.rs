@@ -342,7 +342,7 @@ impl ReaderView<'_> {
                                 .children(self.flow(children, style, pre)),
                             "pre" => div()
                                 .bg(rgb(self.palette.soft))
-                                .rounded(px(8.))
+                                .rounded(px(theme::CARD_RADIUS))
                                 .px_3()
                                 .py_2()
                                 .text_size(px(13.))
@@ -381,7 +381,7 @@ impl ReaderView<'_> {
                             "table" => div()
                                 .border_1()
                                 .border_color(rgb(self.palette.rule))
-                                .rounded(px(8.))
+                                .rounded(px(theme::CARD_RADIUS))
                                 .overflow_hidden()
                                 .children(self.flow(children, style, pre)),
                             "thead" | "tbody" | "tfoot" => {

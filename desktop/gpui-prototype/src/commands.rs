@@ -335,7 +335,7 @@ impl Inbox {
                     .id(("command", index))
                     .px_2()
                     .py_1()
-                    .rounded_md()
+                    .rounded(px(theme::CONTROL_RADIUS))
                     .when(index == self.commands.active, |row| {
                         row.bg(rgb(theme::palette().selected))
                     })

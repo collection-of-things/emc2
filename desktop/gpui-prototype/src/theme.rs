@@ -554,11 +554,70 @@ mod tests {
         assert_eq!(CARD_RADIUS, 8.);
         assert_eq!(PRIMARY_RADIUS, 8.);
         assert_eq!(DIALOG_RADIUS, 10.);
+        assert_eq!(TOOLTIP_RADIUS, 6.);
         assert_eq!(SUBJECT_SIZE, 20.);
         #[cfg(target_os = "macos")]
         assert_eq!(UI_FONT, ".SystemUIFont");
         #[cfg(not(target_os = "macos"))]
         assert_eq!(UI_FONT, "Inter");
+
+        let spec: serde_json::Value =
+            serde_json::from_str(include_str!("../../../.impeccable/design.json")).unwrap();
+        let radii = &spec["radii"];
+        assert_eq!(radii["viewport"].as_f64(), Some(VIEWPORT_RADIUS as f64));
+        assert_eq!(
+            radii["viewportTab"].as_f64(),
+            Some(VIEWPORT_TAB_RADIUS as f64)
+        );
+        assert_eq!(radii["control"].as_f64(), Some(CONTROL_RADIUS as f64));
+        assert_eq!(radii["segment"].as_f64(), Some(SEGMENT_RADIUS as f64));
+        assert_eq!(radii["card"].as_f64(), Some(CARD_RADIUS as f64));
+        assert_eq!(radii["primary"].as_f64(), Some(PRIMARY_RADIUS as f64));
+        assert_eq!(radii["dialog"].as_f64(), Some(DIALOG_RADIUS as f64));
+        assert_eq!(radii["tooltip"].as_f64(), Some(TOOLTIP_RADIUS as f64));
+
+        assert_eq!(spec["typography"]["uiWindowsLinux"].as_str(), Some("Inter"));
+        assert_eq!(spec["typography"]["mono"].as_str(), Some(META_FONT));
+
+        let hex = |c: u32| format!("#{c:06x}");
+        for (name, p) in [("light", LIGHT), ("dark", DARK)] {
+            let colors = &spec["colors"][name];
+            assert_eq!(colors["frame"].as_str(), Some(hex(p.frame).as_str()));
+            assert_eq!(colors["pane"].as_str(), Some(hex(p.pane).as_str()));
+            assert_eq!(colors["raised"].as_str(), Some(hex(p.raised).as_str()));
+            assert_eq!(colors["soft"].as_str(), Some(hex(p.soft).as_str()));
+            assert_eq!(colors["text"].as_str(), Some(hex(p.ink).as_str()));
+            assert_eq!(colors["bodyText"].as_str(), Some(hex(p.body_ink).as_str()));
+            assert_eq!(colors["textMuted"].as_str(), Some(hex(p.muted).as_str()));
+            assert_eq!(colors["separator"].as_str(), Some(hex(p.rule).as_str()));
+            assert_eq!(colors["selectedRow"].as_str(), Some(hex(p.selected).as_str()));
+            assert_eq!(colors["accent"].as_str(), Some(hex(p.accent).as_str()));
+            assert_eq!(
+                colors["controlBorder"].as_str(),
+                Some(hex(p.control_border).as_str())
+            );
+            assert_eq!(
+                colors["controlHover"].as_str(),
+                Some(hex(p.control_hover).as_str())
+            );
+        }
+
+        let design_md = include_str!("../../../DESIGN.md");
+        for token in [
+            "#f1f2f4",
+            "#0b0c0e",
+            "#111215",
+            "#2459ba",
+            "#7aa2ff",
+            "Inter",
+            "Geist Mono",
+            ".SystemUIFont",
+        ] {
+            assert!(
+                design_md.contains(token),
+                "DESIGN.md missing canonical token {token}"
+            );
+        }
     }
 
     #[test]

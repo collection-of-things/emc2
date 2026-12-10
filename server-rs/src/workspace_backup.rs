@@ -896,14 +896,22 @@ pub fn validate(mut payload: Value) -> Result<Value> {
         }
         let mut seen_accounts = HashSet::new();
         for account in accounts {
-            shape(account, &["id", "email", "provider"], &[], true)?;
+            shape(account, &["id", "email", "provider"], &["imapIdentity"], true)?;
             if !seen_accounts.insert(id(&account["id"])?.to_owned()) {
                 return None;
             }
             length(&account["email"], 0, 320)?;
             options(
                 &account["provider"],
-                &["gmail", "gmail-imap", "icloud", "fastmail", "yahoo", "imap"],
+                &[
+                    "gmail",
+                    "microsoft",
+                    "gmail-imap",
+                    "icloud",
+                    "fastmail",
+                    "yahoo",
+                    "imap",
+                ],
             )?;
         }
         let records = payload["records"].as_array_mut()?;
@@ -931,10 +939,13 @@ pub fn validate(mut payload: Value) -> Result<Value> {
             }
             counted[&kind] = (counted[&kind].as_u64()? + 1).into();
         }
-        (expected.len() == KINDS.len()
-            && KINDS.into_iter().all(|kind| {
-                expected.get(kind).and_then(|n| integer(n, 100_000)) == counted[kind].as_u64()
-            }))
+        (KINDS.into_iter().all(|kind| {
+            expected.get(kind).and_then(|n| integer(n, 100_000)) == counted[kind].as_u64()
+        }) && expected.iter().all(|(kind, count)| {
+            KINDS.contains(&kind.as_str())
+                || (matches!(kind.as_str(), "autoLabel" | "inboxTabOverride")
+                    && integer(count, 100_000) == Some(0))
+        }))
         .then_some(())
     }
     validate_shape(&mut payload).context(RECORDS)?;

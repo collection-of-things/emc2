@@ -151,6 +151,8 @@ pub async fn mail_state(
         let state = store.mail_state(cursor.as_deref())?;
         let mut status = settings.bootstrap(state.status)?;
         dispatch.events.state(&store, &mut status)?;
+        status["unreadArrivals"] = json!(0);
+        status["mailArrivals"] = json!([]);
         status["mailCursor"] = Value::String(state.cursor);
         status["mailMode"] = json!(if state.messages.is_some() {
             "snapshot"
@@ -158,6 +160,7 @@ pub async fn mail_state(
             "delta"
         });
         status["removedMailIds"] = json!([]);
+        status["replyReminders"] = json!([]);
         let mut body = wire_json::encode(&status);
         body.pop();
         body.push_str(",\"messages\":");

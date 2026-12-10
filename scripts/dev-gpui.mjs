@@ -111,7 +111,7 @@ async function stopService(child) {
   }
   const timer = setTimeout(() => {
     if (child.exitCode === null) child.kill();
-  }, 5_000);
+  }, 35_000);
   timer.unref();
   try {
     await exited;
@@ -153,33 +153,38 @@ async function run() {
 
   const temporaryProfile = !options.profile;
   const profileDir = options.profile ?? mkdtempSync(path.join(tmpdir(), "emc2-gpui-dev-"));
-  const mailDir = path.join(profileDir, "mail");
-  mkdirSync(mailDir, { recursive: true });
-
-  const port = await reserveLoopbackPort();
-  const token = randomBytes(32).toString("hex");
-  const key = randomBytes(32).toString("base64");
-
-  const service = spawn(binaries.service, [], {
-    cwd: profileDir,
-    env: {
-      ...process.env,
-      SERVER_PORT: String(port),
-      MAIL_DATA_DIR: mailDir,
-      MAIL_CONFIG_PATH: path.join(profileDir, "settings.env"),
-      MAIL_DATA_KEY: key,
-      MAIL_DESKTOP_TOKEN: token,
-      MAIL_DESKTOP_SIDECAR: "1",
-      MAIL_DESKTOP_DRAIN_ON_EXIT: "1",
-    },
-    stdio: ["pipe", "inherit", "inherit"],
-    windowsHide: true,
-  });
-  service.stdin.on("error", () => {});
+  let service = null;
 
   try {
+    const mailDir = path.join(profileDir, "mail");
+    mkdirSync(mailDir, { recursive: true });
+
+    const port = await reserveLoopbackPort();
+    const token = randomBytes(32).toString("hex");
+    const key = randomBytes(32).toString("base64");
+
+    service = spawn(binaries.service, [], {
+      cwd: profileDir,
+      env: {
+        ...process.env,
+        SERVER_PORT: String(port),
+        MAIL_DATA_DIR: mailDir,
+        MAIL_CONFIG_PATH: path.join(profileDir, "settings.env"),
+        MAIL_DATA_KEY: key,
+        MAIL_DESKTOP_TOKEN: token,
+        MAIL_DESKTOP_SIDECAR: "1",
+        MAIL_DESKTOP_DRAIN_ON_EXIT: "1",
+      },
+      stdio: ["pipe", "inherit", "inherit"],
+      windowsHide: true,
+    });
+    service.stdin.on("error", () => {});
+    const serviceSpawnError = new Promise((_, reject) => {
+      service.once("error", reject);
+    });
+
     service.stdin.write("1");
-    await waitForService(port, token, service);
+    await Promise.race([waitForService(port, token, service), serviceSpawnError]);
 
     if (options.checkStartup) {
       console.log(`PASS: GPUI dev Rust mail service ready on 127.0.0.1:${port}`);
@@ -189,7 +194,7 @@ async function run() {
     const frontendEnv = {
       ...process.env,
       EMC2_PROTOTYPE_PORT: String(port),
-      EMC2_PROTOTYPE_TOKEN: token,
+      MAIL_DESKTOP_TOKEN: token,
       EMC2_PREVIEW_IMAGE_PREF: path.join(profileDir, "remote-images"),
       EMC2_PROTOTYPE_TITLE: "Emc² (Dev)",
     };
