@@ -1,15 +1,17 @@
 # Bundled native fonts
 
-Host Grotesk (interface and mail) and Geist Mono (metadata and shortcuts) are
-embedded in the opt-in GPUI executable and registered with GPUI's text system.
-Rendering does not download fonts or require a host font installation.
+Windows and Linux builds embed **Inter** (interface and mail) and **Geist Mono**
+(metadata, tabular counts and shortcuts) directly in the GPUI binary so rendering
+needs no network access or host font installation. macOS builds use Apple's
+native **SF Pro** via GPUI's `.SystemUIFont` (`.AppleSystemUIFont`) alongside
+embedded **Geist Mono**.
 
 The unmodified variable TrueType files come from the Google Fonts repository:
 
-- [Host Grotesk](https://github.com/google/fonts/tree/main/ofl/hostgrotesk)
-- [Geist Mono](https://github.com/google/fonts/tree/main/ofl/geistmono)
+- [Inter](https://github.com/google/fonts/tree/main/ofl/inter) (`Inter[opsz,wght].ttf` -> `Inter.ttf`)
+- [Geist Mono](https://github.com/google/fonts/tree/main/ofl/geistmono) (`GeistMono.ttf`)
 
-Both are licensed under the SIL Open Font License 1.1; the adjacent OFL files
-include their copyright notices and redistribution terms. Instrument Serif is
-reserved for the future Today editorial heading, not mail or controls; that
-screen is not implemented by the native preview.
+Both are licensed under the SIL Open Font License 1.1; `Inter-OFL.txt` and
+`GeistMono-OFL.txt` carry their copyright notices and redistribution terms.
+`HostGrotesk.ttf` remains archived in this folder from earlier preview builds
+and is no longer embedded in the app binary.
