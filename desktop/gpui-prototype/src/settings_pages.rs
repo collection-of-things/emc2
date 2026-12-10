@@ -1,6 +1,6 @@
 //! Native GPUI Settings editors backed by the Rust mail service.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use emc2_gpui_prototype::{
     mail::{
@@ -99,6 +99,7 @@ pub(crate) struct SavedViewRename {
 
 #[derive(Clone, Debug)]
 pub(crate) struct RuleDraft {
+    pub account_id: Option<String>,
     pub sender: String,
     pub instruction: String,
     pub important: bool,
@@ -110,6 +111,7 @@ pub(crate) struct RuleDraft {
 impl Default for RuleDraft {
     fn default() -> Self {
         Self {
+            account_id: None,
             sender: String::new(),
             instruction: String::new(),
             important: true,
@@ -142,6 +144,7 @@ pub(crate) struct SettingsState {
     pub grants: Option<Vec<AgentGrant>>,
     pub grants_loading: bool,
     pub new_agent_name: String,
+    pub new_agent_accounts: BTreeSet<String>,
     // Google & connections
     pub google_client_id: String,
     pub google_client_id_seeded: bool,
@@ -173,6 +176,7 @@ impl SettingsState {
             grants: None,
             grants_loading: false,
             new_agent_name: String::new(),
+            new_agent_accounts: BTreeSet::new(),
             google_client_id: String::new(),
             google_client_id_seeded: false,
             google_client_secret: String::new(),
@@ -255,7 +259,7 @@ fn pill(label: impl Into<SharedString>, active: bool) -> Div {
 
 fn toggle_chip(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     selected: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
@@ -286,7 +290,7 @@ fn toggle_chip(
         .cursor_pointer()
         .tab_index(0)
         .focus(theme::focus_ring)
-        .child(label)
+        .child(label.into())
 }
 
 fn section_heading(title: &'static str) -> Div {
@@ -380,6 +384,11 @@ impl Inbox {
             cx.stop_propagation();
             cx.notify();
             return true;
+        }
+        if key.key == "tab" {
+            self.settings_pages.active_field = None;
+            cx.notify();
+            return false;
         }
         let multiline = field.multiline();
         let max_chars = field.max_chars();
@@ -514,6 +523,8 @@ impl Inbox {
                 palette.ink
             }))
             .cursor_text()
+            .tab_index(0)
+            .focus(theme::focus_ring)
             .on_click(cx.listener(move |inbox, _, _, cx| {
                 inbox.settings_pages.active_field = Some(field.clone());
                 cx.notify();
@@ -709,13 +720,21 @@ impl Inbox {
 
     fn save_new_rule(&mut self, cx: &mut Context<Self>) {
         let Some(csrf) = self.csrf() else { return };
-        let Some(account_id) = self
-            .account_filter
+        let accounts = self.rail_accounts();
+        let account_id = self
+            .settings_pages
+            .rule_draft
+            .account_id
             .clone()
-            .or_else(|| self.rail_accounts().first().map(|a| a.id.clone()))
-        else {
-            self.settings_pages.error =
-                Some("Connect an account before creating a sorting rule.".to_owned());
+            .filter(|id| accounts.iter().any(|a| &a.id == id))
+            .or_else(|| self.account_filter.clone())
+            .or_else(|| (accounts.len() == 1).then(|| accounts[0].id.clone()));
+        let Some(account_id) = account_id else {
+            self.settings_pages.error = Some(if accounts.is_empty() {
+                "Connect an account before creating a sorting rule.".to_owned()
+            } else {
+                "Choose which account this sorting rule applies to.".to_owned()
+            });
             cx.notify();
             return;
         };
@@ -946,11 +965,22 @@ impl Inbox {
             cx.notify();
             return;
         }
-        let account_ids: Vec<String> = self
-            .rail_accounts()
-            .iter()
-            .map(|account| account.id.clone())
-            .collect();
+        let accounts = self.rail_accounts();
+        let account_ids: Vec<String> = if accounts.len() == 1 {
+            vec![accounts[0].id.clone()]
+        } else {
+            accounts
+                .iter()
+                .filter(|account| self.settings_pages.new_agent_accounts.contains(&account.id))
+                .map(|account| account.id.clone())
+                .collect()
+        };
+        if account_ids.is_empty() {
+            self.settings_pages.error =
+                Some("Select at least one account to share with this assistant.".to_owned());
+            cx.notify();
+            return;
+        }
         self.settings_pages.busy = true;
         self.settings_pages.error = None;
         self.settings_pages.status = None;
@@ -1554,10 +1584,7 @@ impl Inbox {
             let mut next = autopilot.clone();
             next.enabled = !autopilot.enabled;
             if next.enabled && next.tabs.is_empty() {
-                next.tabs = AUTOPILOT_TABS
-                    .iter()
-                    .map(|(id, _)| (*id).to_owned())
-                    .collect();
+                next.tabs = vec!["promotions".to_owned(), "newsletters".to_owned()];
             }
             next
         };
@@ -1807,6 +1834,14 @@ impl Inbox {
                 .collect()
         };
 
+        let accounts = self.rail_accounts();
+        let selected_rule_account = self
+            .settings_pages
+            .rule_draft
+            .account_id
+            .clone()
+            .or_else(|| self.account_filter.clone())
+            .or_else(|| (accounts.len() == 1).then(|| accounts[0].id.clone()));
         let add_card = settings_card(vec![
             div()
                 .w_full()
@@ -1815,6 +1850,40 @@ impl Inbox {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .when(accounts.len() > 1, |form| {
+                    form.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(theme::PREVIEW_SIZE))
+                                    .text_color(rgb(palette.muted))
+                                    .child("Account"),
+                            )
+                            .child(div().flex().flex_wrap().gap_1p5().children(
+                                accounts.iter().enumerate().map(|(index, account)| {
+                                    let account_id = account.id.clone();
+                                    let active = selected_rule_account.as_deref()
+                                        == Some(account.id.as_str());
+                                    let label = self.account_label(index, account);
+                                    toggle_chip(
+                                        SharedString::from(format!("rule-account-{index}")),
+                                        label,
+                                        active,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |inbox, _, _, cx| {
+                                            inbox.settings_pages.rule_draft.account_id =
+                                                Some(account_id.clone());
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                            )),
+                    )
+                })
                 .child(self.settings_text_box(
                     "rule-sender-input",
                     SettingsField::RuleSender,
@@ -2216,31 +2285,81 @@ impl Inbox {
                 .collect(),
         };
 
+        let accounts = self.rail_accounts();
         grant_rows.push(
             div()
                 .w_full()
                 .px_4()
                 .py_3()
                 .flex()
-                .items_center()
-                .gap_2()
-                .child(div().flex_1().child(self.settings_text_box(
-                    "new-agent-name-input",
-                    SettingsField::AgentName,
-                    &self.settings_pages.new_agent_name,
-                    "New assistant name…",
-                    false,
-                    false,
-                    cx,
-                )))
+                .flex_col()
+                .gap_2p5()
+                .when(accounts.len() > 1, |box_| {
+                    box_.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_size(px(theme::PREVIEW_SIZE))
+                                    .text_color(rgb(theme::palette().muted))
+                                    .child("Accounts this assistant can read"),
+                            )
+                            .child(div().flex().flex_wrap().gap_1p5().children(
+                                accounts.iter().enumerate().map(|(index, account)| {
+                                    let account_id = account.id.clone();
+                                    let active = self
+                                        .settings_pages
+                                        .new_agent_accounts
+                                        .contains(&account.id);
+                                    let label = self.account_label(index, account);
+                                    toggle_chip(
+                                        SharedString::from(format!("agent-account-{index}")),
+                                        label,
+                                        active,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |inbox, _, _, cx| {
+                                            if !inbox
+                                                .settings_pages
+                                                .new_agent_accounts
+                                                .remove(&account_id)
+                                            {
+                                                inbox
+                                                    .settings_pages
+                                                    .new_agent_accounts
+                                                    .insert(account_id.clone());
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                }),
+                            )),
+                    )
+                })
                 .child(
-                    action_button("create-agent-btn", "Add assistant", true, !busy).on_click(
-                        cx.listener(|inbox, _, _, cx| {
-                            if !inbox.settings_pages.busy {
-                                inbox.create_agent_grant(cx);
-                            }
-                        }),
-                    ),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().child(self.settings_text_box(
+                            "new-agent-name-input",
+                            SettingsField::AgentName,
+                            &self.settings_pages.new_agent_name,
+                            "New assistant name…",
+                            false,
+                            false,
+                            cx,
+                        )))
+                        .child(
+                            action_button("create-agent-btn", "Add assistant", true, !busy)
+                                .on_click(cx.listener(|inbox, _, _, cx| {
+                                    if !inbox.settings_pages.busy {
+                                        inbox.create_agent_grant(cx);
+                                    }
+                                })),
+                        ),
                 )
                 .into_any_element(),
         );
