@@ -51,6 +51,12 @@ function classifyChanges(files, { full = false } = {}) {
   const reasons = new Set();
 
   for (const file of normalized) {
+    if (file === "DESIGN.md" || file === ".impeccable/design.json") {
+      gates.test_gpui = true;
+      reasons.add("design-spec");
+      continue;
+    }
+
     if (INERT.some((re) => re.test(file))) {
       continue;
     }
@@ -71,6 +77,7 @@ function classifyChanges(files, { full = false } = {}) {
       gates.test_server = true;
       gates.test_ui = true;
       gates.test_scripts_desktop = true;
+      gates.test_rust_server = true;
       if (WINDOWS_TEST_PATHS.some((re) => re.test(file))) {
         gates.test_windows = true;
       }

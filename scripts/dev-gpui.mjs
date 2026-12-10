@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -84,15 +84,23 @@ function buildCrate(manifestPath, targetDir, { release, jobs, bin }) {
 async function waitForService(port, token, child, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Rust mail service exited early with code ${child.exitCode}.`);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Rust mail service exited early (${child.signalCode ?? `code ${child.exitCode}`}).`);
     }
     try {
       const res = await fetch(`http://127.0.0.1:${port}/api/state`, {
         headers: { "X-Desktop-Token": token },
         signal: AbortSignal.timeout(1_500),
       });
-      if (res.ok) return;
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        if (body && typeof body.mailCursor === "string" && Array.isArray(body.messages)) {
+          const unauth = await fetch(`http://127.0.0.1:${port}/api/state`, {
+            signal: AbortSignal.timeout(1_500),
+          });
+          if (unauth.status === 401 || unauth.status === 403) return;
+        }
+      }
     } catch {
       // Service still binding its loopback listener.
     }
@@ -102,7 +110,7 @@ async function waitForService(port, token, child, timeoutMs = 30_000) {
 }
 
 async function stopService(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   try {
     child.stdin?.end();
@@ -110,7 +118,7 @@ async function stopService(child) {
     // Ignore already closed stdin.
   }
   const timer = setTimeout(() => {
-    if (child.exitCode === null) child.kill();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
   }, 35_000);
   timer.unref();
   try {
@@ -157,6 +165,9 @@ async function run() {
 
   try {
     const mailDir = path.join(profileDir, "mail");
+    if (!temporaryProfile && existsSync(mailDir) && readdirSync(mailDir).length > 0) {
+      throw new Error("Existing --profile directory already contains mail data; dev-gpui uses an ephemeral key and requires a fresh profile directory.");
+    }
     mkdirSync(mailDir, { recursive: true });
 
     const port = await reserveLoopbackPort();
@@ -176,6 +187,7 @@ async function run() {
         MAIL_DESKTOP_DRAIN_ON_EXIT: "1",
       },
       stdio: ["pipe", "inherit", "inherit"],
+      detached: process.platform !== "win32",
       windowsHide: true,
     });
     service.stdin.on("error", () => {});

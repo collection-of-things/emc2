@@ -36,11 +36,22 @@ test("ci-changes scopes UI-only changes to typecheck, UI, and server tests (cros
 test("ci-changes scopes server-only changes to affected suites, plus Windows when needed", () => {
   assert.deepEqual(
     classifyChanges(["legacy/electron/server/sync.ts"]).gates,
-    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true },
+    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true, test_rust_server: true },
   );
   assert.deepEqual(
     classifyChanges(["legacy/electron/server/browser-access.ts"]).gates,
-    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true, test_windows: true },
+    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true, test_windows: true, test_rust_server: true },
+  );
+});
+
+test("ci-changes routes canonical design specs to GPUI validation", () => {
+  assert.deepEqual(
+    classifyChanges(["DESIGN.md"]).gates,
+    { ...allFalse, test_gpui: true },
+  );
+  assert.deepEqual(
+    classifyChanges([".impeccable/design.json"]).gates,
+    { ...allFalse, test_gpui: true },
   );
 });
 

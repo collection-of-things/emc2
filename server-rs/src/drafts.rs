@@ -268,6 +268,7 @@ pub(crate) fn draft_content(mut value: Value, saving: bool) -> Option<(Map<Strin
         "threadId",
         "references",
         "sendUnknown",
+        "replyReminderAt",
     ];
     if fields.keys().any(|key| !ordered.contains(&key.as_str())) {
         return None;
@@ -301,6 +302,12 @@ pub(crate) fn draft_content(mut value: Value, saving: bool) -> Option<(Map<Strin
     }
     if let Some(value) = fields.get("sendUnknown") {
         value.as_bool()?;
+    }
+    if let Some(value) = fields.get("replyReminderAt") {
+        let timestamp = value.as_u64()?;
+        if timestamp == 0 || timestamp > 8_640_000_000_000_000 {
+            return None;
+        }
     }
     if let Some(value) = fields.get("attachments") {
         attachments(value)?;
