@@ -3,7 +3,15 @@
 // run every job. Tested by scripts/ci-changes.test.mjs.
 "use strict";
 
-const ALL_GATES = ["typecheck", "test_scripts_desktop", "test_server", "test_ui", "test_windows"];
+const ALL_GATES = [
+  "typecheck",
+  "test_scripts_desktop",
+  "test_server",
+  "test_ui",
+  "test_windows",
+  "test_rust_server",
+  "test_gpui",
+];
 
 const INERT = [
   /^docs\//,
@@ -90,10 +98,13 @@ function classifyChanges(files, { full = false } = {}) {
       continue;
     }
 
-    // Brand assets / website (tested by scripts/brand-icons & website-release)
-    if (/^(build|website)\//.test(file)) {
+    // Brand assets / website (tested by scripts/brand-icons, website-release, and GPUI Assets)
+    if (/^(build|public\/brand|website)\//.test(file)) {
       gates.test_scripts_desktop = true;
-      reasons.add(file.startsWith("build/") ? "build" : "website");
+      if (file.startsWith("public/brand/") || file.startsWith("build/")) {
+        gates.test_gpui = true;
+      }
+      reasons.add(file.startsWith("website/") ? "website" : "brand/build");
       continue;
     }
 
@@ -101,6 +112,7 @@ function classifyChanges(files, { full = false } = {}) {
     // scripts/auto-release-workflow.test.mjs & gpui-preview.test.mjs inspect Cargo.toml / preview-service,
     // and legacy/electron/src/compose-content.test.tsx reads desktop/gpui-prototype fixtures.
     if (/^desktop\/gpui-prototype\//.test(file)) {
+      gates.test_gpui = true;
       gates.test_scripts_desktop = true;
       gates.test_windows = true;
       gates.test_ui = true;
@@ -109,19 +121,22 @@ function classifyChanges(files, { full = false } = {}) {
     }
 
     if (/^server-rs\//.test(file)) {
+      gates.test_rust_server = true;
       gates.test_scripts_desktop = true;
       gates.test_windows = true;
       reasons.add("server-rs");
       continue;
     }
 
-    // Shared types affect typecheck + server + UI + desktop
+    // Shared types and policies affect typecheck + server + UI + desktop + Rust crates
     if (/^(shared|legacy\/electron\/shared)\//.test(file)) {
       gates.typecheck = true;
       gates.test_scripts_desktop = true;
       gates.test_server = true;
       gates.test_ui = true;
       gates.test_windows = true;
+      gates.test_rust_server = true;
+      gates.test_gpui = true;
       reasons.add("shared");
       continue;
     }

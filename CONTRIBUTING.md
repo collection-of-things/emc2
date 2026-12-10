@@ -87,28 +87,31 @@ partially covered scope; describe remaining work in the existing task record.
 
 ## Set up
 
-Node 24.22.1 or a newer 24.x (see `.nvmrc`) and npm. From the repository root:
+Rust 1.99 via rustup (for the shipping GPUI app and Rust mail service) plus
+Node 24.22.1 or a newer 24.x (see `.nvmrc`) and npm (for scripts, packaging and
+legacy web/Electron targets). From the repository root:
 
 ```sh
 npm ci
-npm run dev      # Electron with React/CSS hot reload; restart after desktop or server changes
+npm run dev          # Builds and launches GPUI + server-rs on an isolated temporary profile
+npm run test:rust    # Runs server-rs and desktop/gpui-prototype tests serially (-j 1)
 ```
 
-Released desktop builds are the GPUI app and the Rust mail service
-([ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)). They need Rust 1.99
-via rustup; build and run them per
-[desktop/gpui-prototype/README.md](desktop/gpui-prototype/README.md) and the
-source builds in [docs/install.md](docs/install.md). `npm run dev` still opens the
-unreleased Electron app.
+Released desktop builds are the GPUI app (`desktop/gpui-prototype/`) and the
+Rust mail service (`server-rs/`, [ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)).
+Use `npm run dev -- --check-startup` to verify `server-rs/` starts and serves
+`/api/state` without opening a window, or `npm run dev -- --release` for a
+release build. Legacy Electron development remains available via
+`npm run dev:electron`.
 
-`npm run dev:web` is the optional browser target. Follow the required password,
-external encryption-key and isolated-profile setup in
-[Local browser access](docs/browser-access.md#local-browser-access). Export these startup
-variables before launching; `.env` is not the browser security configuration.
-The browser gate authenticates browser requests; desktop requests retain their
-per-launch token. Never commit secrets. Other environment variables
-(Jev/`TYPESAFE_*`, `MAIL_*`) are described in [README.md](README.md) and
-[docs/KB.md](docs/KB.md).
+`npm run dev:web` is the optional legacy browser target under `legacy/electron/`.
+Follow the required password, external encryption-key and isolated-profile
+setup in [Local browser access](docs/browser-access.md#local-browser-access).
+Export these startup variables before launching; `.env` is not the browser
+security configuration. The browser gate authenticates browser requests;
+desktop requests retain their per-launch token. Never commit secrets. Other
+environment variables (Jev/`TYPESAFE_*`, `MAIL_*`) are described in
+[README.md](README.md) and [docs/KB.md](docs/KB.md).
 
 ## Branches and commits
 
@@ -132,10 +135,12 @@ per-launch token. Never commit secrets. Other environment variables
 | Android (`android/`) | Bounded unit tests, lint, APK build and synthetic Device Hub smoke per [docs/android.md](docs/android.md); desktop checks still apply to shared/root application changes |
 | Documentation only | Relative links, command names, factual claims, `git diff --check` |
 
-- Tests use `tsx --test` over `server/`, `desktop/`, `src/` and `scripts/` test files.
-  `npm test` runs files serially so mounted UI checks do not compete for CPU;
+- Tests use `cargo test --locked -j 1` for `server-rs/` and
+  `desktop/gpui-prototype/`, and `tsx --test` over `legacy/electron/server/`,
+  `legacy/electron/desktop/`, `legacy/electron/src/` and `scripts/` test files.
+  `npm test` runs JS files serially so mounted UI checks do not compete for CPU;
   individual test and CI step deadlines still apply.
-  Run one file with `node --import tsx --test <file>`.
+  Run one JS file with `node --import tsx --test <file>`.
 - There is no `scripts/documentation.py`; do not invent doc commands.
 - Report live sign-in, mailbox changes, sending, interactive UI and
   downloaded-app acceptance separately from automated results.
@@ -173,7 +178,7 @@ serial run after checking existing evidence:
 "$FLEET_BIN" verification bounded --memory-mib 2048 --timeout 900 -- \
   env NODE_OPTIONS=--max-old-space-size=1024 \
   node --import tsx --test --test-concurrency=1 --test-timeout=120000 \
-  server/*.test.ts desktop/*.test.ts src/*.test.tsx scripts/*.test.mjs
+  legacy/electron/server/*.test.ts legacy/electron/desktop/*.test.ts legacy/electron/src/*.test.tsx scripts/*.test.mjs
 ```
 
 The wrapper sets the cgroup memory limit, disables swap, applies an external

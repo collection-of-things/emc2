@@ -40,18 +40,22 @@ test("ci-changes scopes server-only changes to affected suites, plus Windows whe
   );
   assert.deepEqual(
     classifyChanges(["legacy/electron/server/browser-access.ts"]).gates,
-    allTrue,
+    { ...allFalse, typecheck: true, test_server: true, test_ui: true, test_scripts_desktop: true, test_windows: true },
   );
 });
 
-test("ci-changes scopes Rust crate changes to scripts/desktop, Windows, and UI for GPUI fixtures", () => {
+test("ci-changes scopes Rust crate changes to their native Rust suites plus affected JS suites", () => {
   assert.deepEqual(
     classifyChanges(["server-rs/src/lib.rs"]).gates,
-    { ...allFalse, test_scripts_desktop: true, test_windows: true },
+    { ...allFalse, test_rust_server: true, test_scripts_desktop: true, test_windows: true },
   );
   assert.deepEqual(
     classifyChanges(["desktop/gpui-prototype/compose-markup-fixtures.json"]).gates,
-    { ...allFalse, test_scripts_desktop: true, test_windows: true, test_ui: true },
+    { ...allFalse, test_gpui: true, test_scripts_desktop: true, test_windows: true, test_ui: true },
+  );
+  assert.deepEqual(
+    classifyChanges(["public/brand/lockup-lumen.svg"]).gates,
+    { ...allFalse, test_gpui: true, test_scripts_desktop: true },
   );
 });
 

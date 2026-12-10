@@ -9,7 +9,8 @@ name: CI
 #                       detects which test suites the PR actually affects
 #                       (.github/scripts/ci-changes.cjs, fail-open).
 #   2. Parallel jobs  — runs Typecheck, sharded Linux tests (Scripts & Desktop,
-#                       Server, UI 1/2, UI 2/2) and Windows tests side by side.
+#                       Server, UI 1/2, UI 2/2), Windows tests, and native Rust
+#                       tests (server-rs, GPUI Linux, GPUI Windows) side by side.
 #   3. Check          — single rollup gate that verifies every job passed or
 #                       was legitimately skipped by Plan & budget, and writes a
 #                       scannable status table to the workflow summary.
@@ -58,6 +59,8 @@ jobs:
       test_server: ${{ steps.changes.outputs.test_server }}
       test_ui: ${{ steps.changes.outputs.test_ui }}
       test_windows: ${{ steps.changes.outputs.test_windows }}
+      test_rust_server: ${{ steps.changes.outputs.test_rust_server }}
+      test_gpui: ${{ steps.changes.outputs.test_gpui }}
       reason: ${{ steps.changes.outputs.reason }}
     steps:
       - name: Check monthly CI budget
@@ -192,13 +195,93 @@ jobs:
       - name: Run Windows compatibility tests
         run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs legacy/electron/server/browser-access.test.ts
 
+  test-rust-server:
+    name: Test (Rust mail service)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_rust_server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+      RUST_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: server-rs
+          cache-key-suffix: ci-server-rs
+      - name: Test Rust mail service
+        run: cargo test --locked --manifest-path server-rs/Cargo.toml -j 4
+
+  test-gpui:
+    name: Test (GPUI Linux)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_gpui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+      RUST_TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+            libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: desktop/gpui-prototype
+          cache-key-suffix: ci-gpui-linux
+      - name: Test GPUI desktop app
+        run: cargo test --locked --manifest-path desktop/gpui-prototype/Cargo.toml -j 4
+
+  test-gpui-windows:
+    name: Test (GPUI Windows)
+    needs: plan
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_gpui == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+      RUST_TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: desktop/gpui-prototype
+          cache-key-suffix: ci-gpui-windows
+      - name: Test GPUI desktop app (Windows)
+        run: cargo test --locked --manifest-path desktop/gpui-prototype/Cargo.toml -j 4
+
   # ── Stage 3: Summary gate ──────────────────────────────────────────────────
   # Single rollup check for branch protection and PR navigation. Fails if any
   # job failed, was cancelled, or was skipped without Plan & budget saying so.
   check:
     name: Check
     if: always() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
-    needs: [plan, typecheck, test-scripts-desktop, test-server, test-ui, windows]
+    needs: [plan, typecheck, test-scripts-desktop, test-server, test-ui, windows, test-rust-server, test-gpui, test-gpui-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -224,7 +307,10 @@ jobs:
                 "test-scripts-desktop": "test_scripts_desktop",
                 "test-server": "test_server",
                 "test-ui": "test_ui",
-                "windows": "test_windows"
+                "windows": "test_windows",
+                "test-rust-server": "test_rust_server",
+                "test-gpui": "test_gpui",
+                "test-gpui-windows": "test_gpui"
               } as $gate
             | (.plan.result == "success")
             and (
