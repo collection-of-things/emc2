@@ -358,8 +358,8 @@ impl Store {
             .filter(|email| !email.is_empty())
             .collect();
 
-        let mut cleared_updates: Vec<(String, Value)> = Vec::new();
-        let result: Vec<Value> = initial
+        let mut cleared_updates: Vec<(String, Value, Value)> = Vec::new();
+        let mut result: Vec<Value> = initial
             .into_iter()
             .map(|mut item| {
                 if item.get("reply").is_some_and(|v| !v.is_null()) {
@@ -385,14 +385,19 @@ impl Store {
                 let Some(reply) = later_reply(&source, candidates, &own_addresses) else {
                     return item;
                 };
-                item["reply"] = json!({
+                let reply_value = json!({
                     "id": reply["id"],
                     "date": reply["date"],
                     "address": reply["address"],
                 });
                 if let Some(id) = non_empty_str(&item, "id") {
-                    cleared_updates.push((id.to_owned(), item.clone()));
+                    cleared_updates.push((
+                        id.to_owned(),
+                        item["source"].clone(),
+                        reply_value.clone(),
+                    ));
                 }
+                item["reply"] = reply_value;
                 item
             })
             .collect();
@@ -400,10 +405,32 @@ impl Store {
         if !cleared_updates.is_empty() {
             let mut writer = self.open_writer()?;
             let tx = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for (id, cleared) in &cleared_updates {
-                self.put_record(&tx, "replyReminder", id, cleared)?;
+            let mut deleted_ids: HashSet<String> = HashSet::new();
+            let mut refreshed: HashMap<String, Value> = HashMap::new();
+            for (id, expected_source, reply_value) in cleared_updates {
+                let Some(mut current) = get(&self.cipher, &tx, "replyReminder", &id)? else {
+                    deleted_ids.insert(id);
+                    continue;
+                };
+                if current.get("reply").is_none_or(Value::is_null)
+                    && current["source"] == expected_source
+                {
+                    current["reply"] = reply_value;
+                    self.put_record(&tx, "replyReminder", &id, &current)?;
+                }
+                refreshed.insert(id, current);
             }
             tx.commit()?;
+            result.retain(|item| {
+                non_empty_str(item, "id").is_none_or(|id| !deleted_ids.contains(id))
+            });
+            for item in &mut result {
+                if let Some(id) = non_empty_str(item, "id")
+                    && let Some(current) = refreshed.get(id)
+                {
+                    *item = current.clone();
+                }
+            }
         }
 
         Ok(result)
