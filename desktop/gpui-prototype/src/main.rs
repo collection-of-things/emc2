@@ -11,6 +11,7 @@ mod linux_icon;
 mod macos_service;
 mod reader;
 mod sender_visual;
+mod settings;
 mod theme;
 mod ui;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -114,6 +115,7 @@ struct Inbox {
     attachments: HashMap<String, AttachmentState>,
     /// The open Settings section; the working viewport shows Settings while set.
     settings_page: Option<Section>,
+    settings_pages: settings::SettingsState,
     /// The open workspace page; the working viewport shows it while set.
     work_page: Option<WorkPage>,
     work: work_pages::WorkState,
@@ -625,6 +627,7 @@ impl Inbox {
             paper_focus: cx.focus_handle().tab_stop(true),
             attachments: HashMap::new(),
             settings_page: None,
+            settings_pages: settings::SettingsState::new(),
             work_page: None,
             work: work_pages::WorkState::new(now_millis()),
             sidebar,
@@ -1884,6 +1887,9 @@ impl Inbox {
             return;
         }
         if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
+            if self.settings_key(event, cx) {
+                return;
+            }
             match event.keystroke.key.as_str() {
                 "escape" if self.settings_page.is_some() => self.toggle_settings(window, cx),
                 "escape" => self.close_work_page(window, cx),
@@ -2191,8 +2197,7 @@ impl Inbox {
                                     .text_color(rgb(palette.ink))
                             })
                             .on_click(cx.listener(move |inbox, _, _, cx| {
-                                inbox.settings_page = Some(item);
-                                cx.notify();
+                                inbox.select_settings_section(item, cx);
                             }))
                     }))
             }));
@@ -2256,176 +2261,200 @@ impl Inbox {
                 .text_color(rgb(palette.muted))
                 .child(text)
         };
-        let rows: Vec<gpui::AnyElement> = match section {
-            Section::Accounts => accounts
-                .iter()
-                .enumerate()
-                .map(|(index, account)| {
-                    setting_row(
-                        self.account_label(index, account),
-                        Some(
-                            account
-                                .error
-                                .as_ref()
-                                .map(|_| "Sync failed".to_owned())
-                                .or_else(|| account.sync_status.clone())
-                                .unwrap_or_else(|| "Connected".to_owned())
+        let banner = self.settings_feedback_banner();
+        let content = match section {
+            Section::Templates => self.templates_section(cx),
+            Section::Inbox => self.inbox_section(cx),
+            Section::Sorting => self.sorting_section(cx),
+            Section::Branding => self.branding_section(cx),
+            Section::Notifications => self.notifications_section(cx),
+            Section::Agents => self.agents_section(cx),
+            Section::Connections => self.connections_section(cx),
+            Section::PhoneAccess => self.phone_access_section(cx),
+            Section::Accounts
+            | Section::Appearance
+            | Section::Privacy
+            | Section::Interaction
+            | Section::Reminders
+            | Section::About => {
+                let rows: Vec<gpui::AnyElement> = match section {
+                    Section::Accounts => accounts
+                        .iter()
+                        .enumerate()
+                        .map(|(index, account)| {
+                            setting_row(
+                                self.account_label(index, account),
+                                Some(
+                                    account
+                                        .error
+                                        .as_ref()
+                                        .map(|_| "Sync failed".to_owned())
+                                        .or_else(|| account.sync_status.clone())
+                                        .unwrap_or_else(|| "Connected".to_owned())
+                                        .into(),
+                                ),
+                                div()
+                                    .size(px(8.))
+                                    .flex_none()
+                                    .rounded_full()
+                                    .bg(rgb(palette.category_ink[index % 6])),
+                            )
+                        })
+                        .chain([setting_row(
+                            "Add account",
+                            Some("Connect Gmail, Outlook or any IMAP mailbox.".into()),
+                            account_action(
+                                "settings-add-account",
+                                "Add account",
+                                &self.rail_focus[3],
+                                ActionKind::Secondary,
+                                !self.setup_pending,
+                            )
+                            .on_click(cx.listener(
+                                |inbox, _, window, cx| inbox.show_account_form(window, cx),
+                            )),
+                        )])
+                        .collect(),
+                    Section::Appearance => vec![
+                        setting_row(
+                            "Theme",
+                            Some("Light or dark appearance for this session.".into()),
+                            segmented_group([
+                                segment_tab("theme-light", "Light", None, !theme::is_dark())
+                                    .on_click(|_, _, cx| {
+                                        theme::set_dark(false);
+                                        cx.refresh_windows();
+                                    }),
+                                segment_tab("theme-dark", "Dark", None, theme::is_dark()).on_click(
+                                    |_, _, cx| {
+                                        theme::set_dark(true);
+                                        cx.refresh_windows();
+                                    },
+                                ),
+                            ]),
+                        ),
+                        setting_row(
+                            "Show sidebar",
+                            Some("Press [ to show or hide it at any time.".into()),
+                            switch("settings-sidebar", self.sidebar.open)
+                                .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_sidebar(cx))),
+                        ),
+                    ],
+                    Section::Privacy => vec![
+                        setting_row(
+                            "Hide personal information",
+                            Some(
+                                "Hides names, addresses and mail text until you turn it off."
+                                    .into(),
+                            ),
+                            switch("settings-privacy", self.settings.privacy).on_click(
+                                cx.listener(|inbox, _, _, cx| {
+                                    inbox.update_reader_settings(true, cx)
+                                }),
+                            ),
+                        ),
+                        setting_row(
+                            "Load remote images",
+                            Some(
+                                if self.settings.privacy {
+                                    "Shown only for this privacy session."
+                                } else {
+                                    "Saved on this computer."
+                                }
                                 .into(),
+                            ),
+                            switch("settings-images", self.settings.images()).on_click(
+                                cx.listener(|inbox, _, _, cx| {
+                                    inbox.update_reader_settings(false, cx)
+                                }),
+                            ),
                         ),
-                        div()
-                            .size(px(8.))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(palette.category_ink[index % 6])),
-                    )
-                })
-                .chain([setting_row(
-                    "Add account",
-                    Some("Connect Gmail, Outlook or any IMAP mailbox.".into()),
-                    account_action(
-                        "settings-add-account",
-                        "Add account",
-                        &self.rail_focus[3],
-                        ActionKind::Secondary,
-                        !self.setup_pending,
-                    )
-                    .on_click(
-                        cx.listener(|inbox, _, window, cx| inbox.show_account_form(window, cx)),
-                    ),
-                )])
-                .collect(),
-            Section::Appearance => vec![
-                setting_row(
-                    "Theme",
-                    Some("Light or dark appearance for this session.".into()),
-                    segmented_group([
-                        segment_tab("theme-light", "Light", None, !theme::is_dark()).on_click(
-                            |_, _, cx| {
-                                theme::set_dark(false);
-                                cx.refresh_windows();
-                            },
-                        ),
-                        segment_tab("theme-dark", "Dark", None, theme::is_dark()).on_click(
-                            |_, _, cx| {
-                                theme::set_dark(true);
-                                cx.refresh_windows();
-                            },
-                        ),
-                    ]),
-                ),
-                setting_row(
-                    "Show sidebar",
-                    Some("Press [ to show or hide it at any time.".into()),
-                    switch("settings-sidebar", self.sidebar.open)
-                        .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_sidebar(cx))),
-                ),
-            ],
-            Section::Privacy => vec![
-                setting_row(
-                    "Hide personal information",
-                    Some("Hides names, addresses and mail text until you turn it off.".into()),
-                    switch("settings-privacy", self.settings.privacy).on_click(
-                        cx.listener(|inbox, _, _, cx| inbox.update_reader_settings(true, cx)),
-                    ),
-                ),
-                setting_row(
-                    "Load remote images",
-                    Some(
-                        if self.settings.privacy {
-                            "Shown only for this privacy session."
-                        } else {
-                            "Saved on this computer."
-                        }
-                        .into(),
-                    ),
-                    switch("settings-images", self.settings.images()).on_click(
-                        cx.listener(|inbox, _, _, cx| inbox.update_reader_settings(false, cx)),
-                    ),
-                ),
-            ],
-            Section::Interaction => [
-                ("Settings", SETTINGS_SHORTCUT),
-                ("Show or hide the sidebar", "["),
-                ("All accounts, or account 1 to 9", "0–9"),
-                ("Move through mail", "↑ ↓"),
-                ("Open mail", "Enter"),
-                ("Archive", "E"),
-                ("Move to Inbox", "V"),
-                ("Reply or forward", "R  F"),
-                ("Compose", "C"),
-                ("Close", "Esc"),
-            ]
-            .into_iter()
-            .map(|(label, key)| setting_row(label, None, shortcut_hint(key.into())))
-            .collect(),
-            Section::Reminders => {
-                let now = now_millis();
-                let reminders = self
-                    .snapshot
-                    .as_ref()
-                    .map_or(&[][..], |snapshot| &snapshot.reply_reminders);
-                let waiting = reminders
-                    .iter()
-                    .filter(|reminder| reminder.waiting())
-                    .count();
-                let due = reminders
-                    .iter()
-                    .filter(|reminder| reminder.due(now))
-                    .count();
-                vec![
-                    setting_row(
-                        "Waiting for a reply",
-                        Some("Sent mail with a reminder and no answer yet.".into()),
-                        value(waiting.to_string()),
-                    ),
-                    setting_row(
-                        "Due now",
-                        Some("Shown beside Waiting in the sidebar.".into()),
-                        value(due.to_string()),
-                    ),
-                ]
-            }
-            Section::About => {
-                let update_control = match &self.update_status {
-                    UpdateStatus::Available(update) => {
-                        let url = update.download_url.clone();
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                account_action(
-                                    "settings-download-update",
-                                    "Download",
-                                    &self.update_focus[0],
-                                    ActionKind::Primary,
-                                    true,
-                                )
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                            )
-                            .child(
-                                account_action(
-                                    "settings-check-updates",
-                                    "Check again",
-                                    &self.update_focus[1],
-                                    ActionKind::Secondary,
-                                    true,
-                                )
-                                .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx))),
-                            )
-                            .into_any_element()
+                    ],
+                    Section::Interaction => [
+                        ("Settings", SETTINGS_SHORTCUT),
+                        ("Show or hide the sidebar", "["),
+                        ("All accounts, or account 1 to 9", "0–9"),
+                        ("Move through mail", "↑ ↓"),
+                        ("Open mail", "Enter"),
+                        ("Archive", "E"),
+                        ("Move to Inbox", "V"),
+                        ("Reply or forward", "R  F"),
+                        ("Compose", "C"),
+                        ("Close", "Esc"),
+                    ]
+                    .into_iter()
+                    .map(|(label, key)| setting_row(label, None, shortcut_hint(key.into())))
+                    .collect(),
+                    Section::Reminders => {
+                        let now = now_millis();
+                        let reminders = self
+                            .snapshot
+                            .as_ref()
+                            .map_or(&[][..], |snapshot| &snapshot.reply_reminders);
+                        let waiting = reminders
+                            .iter()
+                            .filter(|reminder| reminder.waiting())
+                            .count();
+                        let due = reminders
+                            .iter()
+                            .filter(|reminder| reminder.due(now))
+                            .count();
+                        vec![
+                            setting_row(
+                                "Waiting for a reply",
+                                Some("Sent mail with a reminder and no answer yet.".into()),
+                                value(waiting.to_string()),
+                            ),
+                            setting_row(
+                                "Due now",
+                                Some("Shown beside Waiting in the sidebar.".into()),
+                                value(due.to_string()),
+                            ),
+                        ]
                     }
-                    _ => account_action(
-                        "settings-check-updates",
-                        "Check for updates",
-                        &self.update_focus[1],
-                        ActionKind::Secondary,
-                        !self.update_status.is_checking(),
-                    )
-                    .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx)))
-                    .into_any_element(),
-                };
-                vec![
+                    Section::About => {
+                        let update_control = match &self.update_status {
+                            UpdateStatus::Available(update) => {
+                                let url = update.download_url.clone();
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        account_action(
+                                            "settings-download-update",
+                                            "Download",
+                                            &self.update_focus[0],
+                                            ActionKind::Primary,
+                                            true,
+                                        )
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                    )
+                                    .child(
+                                        account_action(
+                                            "settings-check-updates",
+                                            "Check again",
+                                            &self.update_focus[1],
+                                            ActionKind::Secondary,
+                                            true,
+                                        )
+                                        .on_click(
+                                            cx.listener(|inbox, _, _, cx| inbox.check_updates(cx)),
+                                        ),
+                                    )
+                                    .into_any_element()
+                            }
+                            _ => account_action(
+                                "settings-check-updates",
+                                "Check for updates",
+                                &self.update_focus[1],
+                                ActionKind::Secondary,
+                                !self.update_status.is_checking(),
+                            )
+                            .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx)))
+                            .into_any_element(),
+                        };
+                        vec![
                     setting_row(
                         "Version",
                         None,
@@ -2458,25 +2487,33 @@ impl Inbox {
                         )),
                     ),
                 ]
+                    }
+                    Section::Templates
+                    | Section::Inbox
+                    | Section::Sorting
+                    | Section::Branding
+                    | Section::Notifications
+                    | Section::Agents
+                    | Section::Connections
+                    | Section::PhoneAccess => unreachable!(),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(settings_card(rows))
+                    .when(
+                        section == Section::Accounts && accounts.is_empty(),
+                        |content| content.child(note("No accounts yet.")),
+                    )
             }
-            _ => vec![setting_row(
-                "Saved by the mail service",
-                Some(
-                    "Your current choices still apply. Change them in the Electron build for now."
-                        .into(),
-                ),
-                theme::icon(section.icon()),
-            )],
         };
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(settings_card(rows))
-            .when(
-                section == Section::Accounts && accounts.is_empty(),
-                |content| content.child(note("No accounts yet.")),
-            )
+            .gap_3()
+            .when_some(banner, |container, banner| container.child(banner))
+            .child(content)
     }
 
     fn source_rail(&self, cx: &mut Context<Self>) -> Div {
@@ -2715,7 +2752,9 @@ impl Inbox {
                                     })
                                     .when(self.preview, |row| {
                                         row.cursor_pointer()
-                                            .hover(|row| row.bg(rgba(theme::palette().nav_selected)))
+                                            .hover(|row| {
+                                                row.bg(rgba(theme::palette().nav_selected))
+                                            })
                                             .tab_index(0)
                                             .border_1()
                                             .focus(theme::focus_ring)

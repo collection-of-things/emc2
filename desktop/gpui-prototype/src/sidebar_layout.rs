@@ -20,9 +20,42 @@ impl Heading {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NotificationScope {
+    Important,
+    All,
+}
+
+impl NotificationScope {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Important => "important",
+            Self::All => "all",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NotificationPrefs {
+    pub enabled: bool,
+    pub scope: NotificationScope,
+    pub show_preview: bool,
+}
+
+impl Default for NotificationPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            scope: NotificationScope::Important,
+            show_preview: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SidebarLayout {
     pub open: bool,
     folded: [bool; 3],
+    pub notifications: NotificationPrefs,
 }
 
 impl Default for SidebarLayout {
@@ -30,6 +63,7 @@ impl Default for SidebarLayout {
         Self {
             open: true,
             folded: [false; 3],
+            notifications: NotificationPrefs::default(),
         }
     }
 }
@@ -45,6 +79,14 @@ impl SidebarLayout {
                 && let Some(index) = Heading::ALL.iter().position(|heading| heading.id() == id)
             {
                 layout.folded[index] = true;
+            } else if line == "notifications off" {
+                layout.notifications.enabled = false;
+            } else if line == "notifications scope all" {
+                layout.notifications.scope = NotificationScope::All;
+            } else if line == "notifications scope important" {
+                layout.notifications.scope = NotificationScope::Important;
+            } else if line == "notifications preview off" {
+                layout.notifications.show_preview = false;
             }
         }
         layout
@@ -59,6 +101,18 @@ impl SidebarLayout {
             if self.folded(heading) {
                 lines.push(format!("folded {}", heading.id()));
             }
+        }
+        if !self.notifications.enabled {
+            lines.push("notifications off".to_owned());
+        }
+        if self.notifications.scope != NotificationScope::Important {
+            lines.push(format!(
+                "notifications scope {}",
+                self.notifications.scope.id()
+            ));
+        }
+        if !self.notifications.show_preview {
+            lines.push("notifications preview off".to_owned());
         }
         lines.join("\n")
     }
@@ -96,5 +150,19 @@ mod tests {
                 .into_iter()
                 .all(|heading| !layout.folded(heading))
         );
+    }
+
+    #[test]
+    fn notification_preferences_round_trip() {
+        let mut layout = SidebarLayout::default();
+        layout.notifications.enabled = false;
+        layout.notifications.scope = NotificationScope::All;
+        layout.notifications.show_preview = false;
+        let text = layout.serialize();
+        assert_eq!(
+            text,
+            "notifications off\nnotifications scope all\nnotifications preview off"
+        );
+        assert_eq!(SidebarLayout::parse(&text), layout);
     }
 }

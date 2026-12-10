@@ -12,15 +12,16 @@ use emc2_gpui_prototype::{
     },
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb, rgba,
+    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    rgba,
 };
 use time::Date;
 
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        card, icon_button, keep_pointer_focus, segment_tab as tab, segmented_group as tabs,
-        text_button, text_line,
+        ActionKind, card, compact_button, feedback_banner, icon_button, keep_pointer_focus,
+        segment_tab as tab, segmented_group as tabs, text_button, text_line,
     },
 };
 
@@ -68,6 +69,8 @@ pub(crate) struct WorkState {
     agent_history: bool,
     recent_contacts: bool,
     project: Option<String>,
+    proposal_pending: Option<String>,
+    proposal_error: Option<String>,
 }
 
 impl WorkState {
@@ -83,6 +86,8 @@ impl WorkState {
             agent_history: false,
             recent_contacts: false,
             project: None,
+            proposal_pending: None,
+            proposal_error: None,
         }
     }
 }
@@ -1234,7 +1239,13 @@ impl Inbox {
         ])
     }
 
-    fn proposal_card(&self, proposal: &Proposal, now: u64) -> Div {
+    fn proposal_card(
+        &self,
+        index: usize,
+        proposal: &Proposal,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = theme::palette();
         let (pill_bg, pill_ink) = match proposal.status.as_str() {
             "pending" => (palette.accent_wash, palette.accent),
@@ -1270,13 +1281,47 @@ impl Inbox {
                 })
             })
             .collect();
-        let body = proposal.body().map(preview_text).map(|text| {
-            if text.chars().count() > 280 {
-                format!("{}…", text.chars().take(280).collect::<String>().trim_end())
+        let body = proposal.body().map(|raw| {
+            if proposal.pending() {
+                raw.trim().to_owned()
             } else {
-                text
+                let text = preview_text(raw);
+                if text.chars().count() > 280 {
+                    format!("{}…", text.chars().take(280).collect::<String>().trim_end())
+                } else {
+                    text
+                }
             }
         });
+        let extra_fields: Vec<String> = if proposal.pending() {
+            proposal
+                .payload
+                .as_object()
+                .map(|map| {
+                    map.iter()
+                        .filter(|(k, v)| {
+                            !matches!(
+                                k.as_str(),
+                                "subject" | "body" | "text" | "to" | "cc" | "bcc"
+                            ) && !v.is_null()
+                                && v.as_str().map(|s| !s.is_empty()).unwrap_or(true)
+                        })
+                        .map(|(k, v)| {
+                            let val = if self.settings.privacy {
+                                HIDDEN.to_owned()
+                            } else if let Some(s) = v.as_str() {
+                                s.to_owned()
+                            } else {
+                                v.to_string()
+                            };
+                            format!("{k}: {val}")
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         div()
             .px_4()
             .py_3()
@@ -1330,12 +1375,25 @@ impl Inbox {
                     .into_iter()
                     .map(|line| text_line(line, theme::PREVIEW_SIZE, palette.muted)),
             )
+            .children(
+                extra_fields
+                    .into_iter()
+                    .map(|line| text_line(line, theme::PREVIEW_SIZE, palette.muted)),
+            )
             .when_some(body.filter(|_| !self.settings.privacy), |card, body| {
                 card.child(
                     div()
                         .text_size(px(theme::LABEL_SIZE))
                         .text_color(rgb(palette.body_ink))
                         .child(body),
+                )
+            })
+            .when(proposal.pending() && self.settings.privacy, |card| {
+                card.child(
+                    div()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(palette.warning))
+                        .child("Turn off Privacy mode to inspect and approve this action."),
                 )
             })
             .when(proposal.source_changed && proposal.pending(), |card| {
@@ -1353,9 +1411,107 @@ impl Inbox {
                     palette.muted,
                 ))
             })
+            .when(proposal.pending(), |card| {
+                let busy = self.work.proposal_pending.is_some();
+                let this_busy = self.work.proposal_pending.as_deref() == Some(proposal.id.as_str());
+                let can_act = !busy && !proposal.digest.is_empty();
+                let can_approve = can_act && !self.settings.privacy;
+                let approve_id = proposal.id.clone();
+                let approve_digest = proposal.digest.clone();
+                let reject_id = proposal.id.clone();
+                let reject_digest = proposal.digest.clone();
+                card.child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            compact_button(
+                                SharedString::from(format!("proposal-approve-{index}")),
+                                if this_busy { "Working…" } else { "Approve" },
+                                ActionKind::Primary,
+                                can_approve,
+                            )
+                            .on_click(cx.listener(
+                                move |inbox, _, _, cx| {
+                                    if can_approve {
+                                        inbox.act_on_proposal(
+                                            approve_id.clone(),
+                                            approve_digest.clone(),
+                                            true,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )),
+                        )
+                        .child(
+                            compact_button(
+                                SharedString::from(format!("proposal-reject-{index}")),
+                                "Reject",
+                                ActionKind::Secondary,
+                                can_act,
+                            )
+                            .on_click(cx.listener(
+                                move |inbox, _, _, cx| {
+                                    if can_act {
+                                        inbox.act_on_proposal(
+                                            reject_id.clone(),
+                                            reject_digest.clone(),
+                                            false,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
     }
 
-    fn agents_body(&self, _: &mut Context<Self>) -> Div {
+    fn act_on_proposal(
+        &mut self,
+        id: String,
+        digest: String,
+        approve: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(csrf) = self.snapshot.as_ref().map(|s| s.csrf.clone()) else {
+            return;
+        };
+        self.work.proposal_pending = Some(id.clone());
+        self.work.proposal_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let work = cx.background_executor().spawn(async move {
+            if approve {
+                api.approve_proposal(&csrf, &id, &digest)
+            } else {
+                api.reject_proposal(&csrf, &id, &digest)
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.work.proposal_pending = None;
+                match result {
+                    Ok(()) => {
+                        inbox.load_workspace(cx);
+                        inbox.refresh(cx);
+                    }
+                    Err(err) => {
+                        inbox.work.proposal_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn agents_body(&self, cx: &mut Context<Self>) -> Div {
         if let Some(state) = Self::unavailable(
             &self.work.workspace,
             "agents",
@@ -1390,15 +1546,14 @@ impl Inbox {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .when(!history, |list| {
-                    list.child(notice(
-                        "Approve or reject proposals in the Electron build for now. Nothing runs until you do.",
-                    ))
+                .when_some(self.work.proposal_error.as_ref(), |list, err| {
+                    list.child(feedback_banner(err.clone(), true))
                 })
                 .children(
                     proposals
                         .into_iter()
-                        .map(|proposal| self.proposal_card(proposal, now)),
+                        .enumerate()
+                        .map(|(index, proposal)| self.proposal_card(index, proposal, now, cx)),
                 )
         };
         Self::work_column("agents-body", content)
