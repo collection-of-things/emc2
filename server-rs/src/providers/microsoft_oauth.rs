@@ -615,8 +615,14 @@ async fn exchange_and_profile(
     let profile: Value = serde_json::from_slice(&profile_bytes).unwrap_or_else(|_| json!({}));
     let email = profile["mail"]
         .as_str()
-        .or_else(|| profile["userPrincipalName"].as_str())
         .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            profile["userPrincipalName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .filter(|s| s.contains('@') && !s.contains(char::is_whitespace))
         .ok_or_else(|| "Microsoft connection failed. Reconnect and try again.".to_owned())?
         .to_owned();
