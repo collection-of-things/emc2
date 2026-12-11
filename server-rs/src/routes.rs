@@ -19,6 +19,7 @@ pub fn api(route: &mut Router) {
     crate::workspace_backup::routes(route);
     crate::workspace_edits::routes(route);
     crate::rules::routes(route);
+    crate::reply_reminders::routes(route);
     crate::attachments::routes(route);
     crate::agents::routes(route);
     crate::messages::routes(route);

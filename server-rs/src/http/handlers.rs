@@ -158,7 +158,7 @@ pub async fn mail_state(
             "delta"
         });
         status["removedMailIds"] = json!([]);
-        status["replyReminders"] = json!([]);
+        status["replyReminders"] = Value::Array(store.reply_reminders()?);
         let mut body = wire_json::encode(&status);
         body.pop();
         body.push_str(",\"messages\":");

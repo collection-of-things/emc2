@@ -27,6 +27,7 @@ pub mod maintenance;
 mod mcp;
 mod messages;
 mod offers;
+mod reply_reminders;
 mod rules;
 mod workspace_backup;
 mod workspace_edits;
@@ -66,6 +67,7 @@ pub struct Bootstrap {
     pub compose: Option<Value>,
     pub privacy: Option<Value>,
     pub autopilot: Option<Value>,
+    pub reply_reminder_preferences: Option<Value>,
     pub config: Value,
     pub draft_count: i64,
     pub draft_token: Uuid,
@@ -1450,6 +1452,7 @@ impl Store {
             "proposal",
             "mail",
             "label",
+            "replyReminder",
         ] {
             let keys = {
                 let mut select =
@@ -1458,7 +1461,12 @@ impl Store {
                 let mut keys = Vec::new();
                 while let Some(row) = rows.next()? {
                     let value = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
-                    if value["accountId"] == account_id {
+                    let matches_account = if kind == "replyReminder" {
+                        value["source"]["accountId"] == account_id
+                    } else {
+                        value["accountId"] == account_id
+                    };
+                    if matches_account {
                         if kind == "outbox" && value["state"] == "submitting" {
                             return Ok(Err(
                                 "Wait for this account's send to finish before removing it.",
@@ -3054,6 +3062,12 @@ impl Store {
             compose: first(&self.cipher, db, "compose")?,
             privacy: get(&self.cipher, db, "privacyWords", "words")?,
             autopilot: first(&self.cipher, db, "inboxAutopilot")?,
+            reply_reminder_preferences: get(
+                &self.cipher,
+                db,
+                "replyReminderPreferences",
+                "preferences",
+            )?,
             config: get(&self.cipher, db, "config", "connection")?.unwrap_or_else(|| json!({})),
             draft_count,
             draft_token,

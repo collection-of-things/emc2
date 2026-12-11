@@ -23,6 +23,7 @@ mod offers;
 mod outbox;
 mod provider_search;
 mod providers;
+mod reply_reminders;
 mod routes;
 mod rules;
 mod saved_views;
