@@ -1907,7 +1907,8 @@ impl Store {
         while let Some(row) = rows.next()? {
             let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
             if mail["accountId"] == account["id"]
-                && (mail["direction"] != "sent" || account["provider"] == "gmail")
+                && (mail["direction"] != "sent"
+                    || matches!(account["provider"].as_str(), Some("gmail" | "microsoft")))
             {
                 ensure!(
                     remotes
@@ -1984,7 +1985,9 @@ impl Store {
             };
             mail["unread"] = unread.into();
             mail["archived"] = false.into();
-            if account["provider"] == "gmail" && mail["direction"] == "sent" {
+            if matches!(account["provider"].as_str(), Some("gmail" | "microsoft"))
+                && mail["direction"] == "sent"
+            {
                 mail["direction"] = "received".into();
             }
             mail.as_object_mut()
