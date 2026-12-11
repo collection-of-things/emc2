@@ -819,7 +819,9 @@ pub async fn recover_attachment(
                     "Attachment part identity is ambiguous. Sync before downloading.",
                 )
             };
-            let mut selected = None;
+            let mut exact = None;
+            let mut by_metadata = None;
+            let mut metadata_ambiguous = false;
             for att in list["value"].as_array().into_iter().flatten() {
                 if att["isInline"] == true {
                     continue;
@@ -830,11 +832,20 @@ pub async fn recover_attachment(
                         .as_str()
                         .is_some_and(|name| file["filename"] == provider_filename(name))
                     && (file["size"].is_null() || att["size"] == file["size"])
-                    && (file["remotePart"].is_null() || file["remotePart"] == *att_id)
                 {
-                    ensure!(selected.replace(att_id.clone()).is_none(), ambiguous());
+                    if !file["remotePart"].is_null() && file["remotePart"] == *att_id {
+                        ensure!(exact.replace(att_id.clone()).is_none(), ambiguous());
+                    }
+                    if by_metadata.replace(att_id.clone()).is_some() {
+                        metadata_ambiguous = true;
+                    }
                 }
             }
+            let selected = match exact {
+                Some(id) => Some(id),
+                None if !metadata_ambiguous => by_metadata,
+                None => None,
+            };
             let att_id = graph_id(&selected.ok_or_else(ambiguous)?)?;
             let bytes = graph_bytes(
                 http,
