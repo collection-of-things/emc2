@@ -43,6 +43,7 @@ pub fn api(route: &mut Router) {
     route.post("/api/oauth/google/start", providers::oauth::start);
     route.get("/api/oauth/google", providers::oauth::consent);
     route.get("/api/oauth/google/callback", providers::oauth::callback);
+    providers::microsoft_oauth::routes(route);
     route.get("/api/messages/{id}/body", mail_body);
     route.get(
         "/api/messages/{id}/conversation",

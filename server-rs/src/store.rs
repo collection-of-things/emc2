@@ -1562,6 +1562,80 @@ impl Store {
         Ok(Ok(()))
     }
 
+    pub fn connect_microsoft(
+        &self,
+        target: Option<&str>,
+        email: &str,
+        access: &str,
+        refresh: Option<&str>,
+        expires_at: i64,
+        tenant_id: &str,
+    ) -> Result<Result<Value, &'static str>> {
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let accounts = all(&self.cipher, &db, "account")?;
+        let matches: Vec<_> = accounts
+            .into_iter()
+            .filter(|account| {
+                account["email"]
+                    .as_str()
+                    .is_some_and(|old| old.eq_ignore_ascii_case(email))
+            })
+            .collect();
+        if let Some(target) = target
+            && !matches
+                .iter()
+                .any(|a| a["id"] == target && a["provider"] == "microsoft")
+        {
+            return Ok(Err("Sign in with the Microsoft account you chose in Emc²."));
+        }
+        if matches.iter().any(|a| a["provider"] != "microsoft") {
+            return Ok(Err(
+                "This email is already connected using another connection method. Keep that connection, or disconnect it before switching. Disconnecting removes its local mail cache.",
+            ));
+        }
+        let mut account = matches.into_iter().next().unwrap_or_else(|| json!({}));
+        let id = account["id"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let refresh = refresh
+            .filter(|value| !value.is_empty())
+            .map(wire_json::literal)
+            .or_else(|| {
+                account["credentials"]["refreshToken"]
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+            });
+        let Some(refresh) = refresh else {
+            return Ok(Err(
+                "Microsoft did not return offline access. Reconnect and grant consent.",
+            ));
+        };
+        let fields = account
+            .as_object_mut()
+            .context("Invalid Microsoft account")?;
+        fields.insert("id".into(), id.clone().into());
+        fields.insert("email".into(), wire_json::literal(email).into());
+        fields.insert("provider".into(), "microsoft".into());
+        fields.shift_remove("error");
+        fields.shift_remove("syncFailure");
+        fields.shift_remove("syncWarning");
+        fields.insert(
+            "credentials".into(),
+            json!({
+                "refreshToken": refresh,
+                "accessToken": wire_json::literal(access),
+                "accessTokenExpiresAt": expires_at,
+                "tenantId": wire_json::literal(tenant_id),
+            }),
+        );
+        self.put_record(&db, "account", &id, &account)?;
+        db.commit()?;
+        Ok(Ok(account))
+    }
+
     pub fn connect_gmail(
         &self,
         target: Option<&str>,
