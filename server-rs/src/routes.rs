@@ -23,6 +23,7 @@ pub fn api(route: &mut Router) {
     crate::attachments::routes(route);
     crate::agents::routes(route);
     crate::messages::routes(route);
+    crate::notification_policy::routes(route);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
     route.get("/api/desktop/events", crate::events::subscribe);

@@ -29,6 +29,7 @@ const KINDS: &[&str] = &[
     "privacyWords",
     "replyReminder",
     "replyReminderPreferences",
+    "notificationPolicy",
     "account",
     "mail",
     "mailSummary",

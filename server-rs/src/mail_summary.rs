@@ -335,6 +335,44 @@ fn make_decision(
     Value::Object(map)
 }
 
+pub fn collect_correspondent_addresses(
+    to: &str,
+    cc: &str,
+    out: &mut std::collections::HashSet<String>,
+) {
+    pattern!(
+        CORRESPONDENT_ADDRESS,
+        r#"[^\s<>,;"'()]+@[^\s<>,;"'()]+\.[^\s<>,;"'()]+"#
+    );
+    let combined = format!("{to}, {cc}");
+    let bounded: String = combined.chars().take(20_000).collect();
+    for m in CORRESPONDENT_ADDRESS.find_iter(&bounded) {
+        out.insert(m.as_str().to_lowercase());
+    }
+}
+
+pub fn is_primary_attention(
+    mail: &Value,
+    rules: &[Value],
+    known: &std::collections::HashSet<String>,
+) -> bool {
+    let decision = inbox_decision(mail, rules);
+    if decision["tab"] == "primary" {
+        return true;
+    }
+    if mail["inboxTabOverride"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty())
+        || mail["direction"] == "sent"
+    {
+        return false;
+    }
+    let is_known = mail["address"]
+        .as_str()
+        .is_some_and(|addr| known.contains(&addr.to_lowercase()));
+    is_known && decision["matchedUserTeachId"].is_null()
+}
+
 fn inbox_decision(mail: &Value, rules: &[Value]) -> Value {
     let Some(address) = mail["address"].as_str() else {
         return make_decision("primary", "default", None, None);
