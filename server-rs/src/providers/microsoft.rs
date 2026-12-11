@@ -852,7 +852,7 @@ pub async fn recover_attachment(
                     && !link.is_empty()
                 {
                     ensure!(
-                        is_safe_next_link(link, MICROSOFT_GRAPH_ORIGIN),
+                        is_safe_next_link(MICROSOFT_GRAPH_ORIGIN, link),
                         "Invalid Microsoft pagination link"
                     );
                     next_path = Some(link.to_string());
