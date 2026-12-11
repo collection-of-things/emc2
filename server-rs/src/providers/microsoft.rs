@@ -29,6 +29,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 const INBOX_SELECT: &str = "id,conversationId,isRead,receivedDateTime,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments";
 const SEARCH_SELECT: &str = "id,conversationId,isRead,receivedDateTime,parentFolderId,internetMessageId,from,toRecipients,ccRecipients,replyTo,subject,hasAttachments";
+const IMMUTABLE_ID_PREFER: &str = "IdType=\"ImmutableId\"";
 
 #[derive(Debug)]
 struct ResponseTooLarge;
@@ -253,6 +254,7 @@ async fn graph_bytes(
     let mut req = http
         .request(method, url)
         .bearer_auth(access)
+        .header("Prefer", IMMUTABLE_ID_PREFER)
         .timeout(timeout);
     for (k, v) in headers {
         req = req.header(*k, *v);
