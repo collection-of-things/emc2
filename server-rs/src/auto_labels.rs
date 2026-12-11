@@ -92,7 +92,12 @@ fn parse_definition(value: &Value) -> Result<Value, &'static str> {
     };
     let tab = match obj.get("tab") {
         Some(Value::Null) => Value::Null,
-        Some(Value::String(s)) if matches!(s.as_str(), "people" | "updates" | "newsletters") => {
+        Some(Value::String(s))
+            if matches!(
+                s.as_str(),
+                "primary" | "transactions" | "updates" | "promotions" | "social"
+            ) =>
+        {
             Value::String(s.clone())
         }
         _ => return Err("Invalid Auto Label tab."),
