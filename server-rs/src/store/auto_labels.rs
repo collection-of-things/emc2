@@ -233,11 +233,17 @@ impl Store {
         account_id: &str,
     ) -> Result<Vec<(Value, Option<String>)>> {
         let now = now_ms();
-        let mut mail: Vec<Value> = all(&self.cipher, db, "mail")?
-            .into_iter()
-            .filter(|m| m["accountId"].as_str() == Some(account_id) && inbox_candidate(m, now))
-            .collect();
-        mail.sort_by(|a, b| {
+        let mut stmt = db.prepare_cached("SELECT value FROM records WHERE kind = 'mail'")?;
+        let mut rows = stmt.query([])?;
+        let mut mail: Vec<(Value, String)> = Vec::new();
+        while let Some(row) = rows.next()? {
+            let raw: String = row.get(0)?;
+            let value = super::decrypt(&self.cipher, &raw)?;
+            if value["accountId"].as_str() == Some(account_id) && inbox_candidate(&value, now) {
+                mail.push((value, raw));
+            }
+        }
+        mail.sort_by(|(a, _), (b, _)| {
             b["date"]
                 .as_i64()
                 .unwrap_or(0)
@@ -250,13 +256,7 @@ impl Store {
                 })
         });
         mail.truncate(AUTO_LABEL_PREVIEW_LIMIT);
-        let mut out = Vec::with_capacity(mail.len());
-        for m in mail {
-            let id = m["id"].as_str().unwrap_or("").to_owned();
-            let ver = mail_record_version(db, &id)?;
-            out.push((m, ver));
-        }
-        Ok(out)
+        Ok(mail.into_iter().map(|(m, raw)| (m, Some(raw))).collect())
     }
 
     pub fn preview_auto_label(
