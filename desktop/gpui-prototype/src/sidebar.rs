@@ -149,7 +149,7 @@ impl Inbox {
             .pb_4();
         if ready {
             nav = nav.child(
-                rail_row("compose", "add", "New message")
+                rail_row("compose", "compose", "New message")
                     .tab_index(0)
                     .h(px(40.))
                     .rounded(px(theme::PRIMARY_RADIUS))

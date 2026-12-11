@@ -347,104 +347,6 @@ pub fn relative_date(date: u64, now: u64) -> String {
 const BRAND: &str = "brand/lockup-lumen.svg";
 const BRAND_LIGHT: &str = "brand/lockup-mass.svg";
 
-fn icon_markup(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "sun" => {
-            "<circle cx='12' cy='12' r='4'/><path d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'/>"
-        }
-        "moon" => "<path d='M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10Z'/>",
-        "search" => "<circle cx='10' cy='10' r='6'/><path d='m14.5 14.5 5 5'/>",
-        "social" => {
-            "<path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'/><circle cx='9' cy='7' r='4'/>"
-        }
-        "promotions" => "<path d='m3 9 12-5v16L3 15V9Zm12 0h5v6h-5M5 16l2 5h3l-2-4'/>",
-        "newsletters" => {
-            "<rect x='4' y='3' width='16' height='18' rx='1'/><path d='M8 7h8m-8 4h8m-8 4h5'/>"
-        }
-        "transactions" => "<path d='M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 4h6m-6 4h6m-6 4h3'/>",
-        "updates" => "<path d='M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4'/>",
-        "more" => "<path d='M5 12h.01m7 0h.01m7 0h.01' stroke-width='3'/>",
-        "star" => {
-            "<path d='m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z'/>"
-        }
-        "reply" => "<path d='m9 5-6 6 6 6m-6-6h9c5 0 8 3 8 8'/>",
-        "prev" => "<path d='m6 15 6-6 6 6'/>",
-        "next" => "<path d='m6 9 6 6 6-6'/>",
-        "check" => "<path d='m6 12 4 4 8-8'/>",
-        "filter" => "<path d='M3 6h18M6 12h12m-9 6h6'/>",
-        "forward" => "<path d='m14 5 7 7-7 7m7-7H3'/>",
-        "today" => "<path d='m5 12 4 4L19 6'/>",
-        "calendar" => {
-            "<rect x='3' y='5' width='18' height='16' rx='2'/><path d='M3 10h18M8 3v4m8-4v4'/>"
-        }
-        "projects" => "<path d='M3 19V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v11z'/>",
-        "agents" => "<path d='M12 3c0 6 3 9 9 9-6 0-9 3-9 9 0-6-3-9-9-9 6 0 9-3 9-9Z'/>",
-        "contacts" | "accounts" => {
-            "<circle cx='12' cy='8' r='3'/><path d='M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2'/>"
-        }
-        "inbox" | "cached" => "<path d='M4 4h16l2 11v5H2v-5L4 4Zm-2 11h6l1 2h6l1-2h6'/>",
-        "drafts" => "<path d='M13 3H5v18h14V9zm0 0v6h6M8 13h8m-8 4h8'/>",
-        "done" => "<circle cx='12' cy='12' r='9'/><path d='m8 12 3 3 5-6'/>",
-        "archive" => {
-            "<rect x='3' y='3' width='18' height='5' rx='1'/><path d='M5 8v13h14V8m-9 4h4'/>"
-        }
-        "sent" => "<path d='m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13'/>",
-        "snooze" => "<circle cx='12' cy='12' r='9'/><path d='M12 7v5l3 2'/>",
-        "add" => "<path d='M12 5v14M5 12h14'/>",
-        "sync" => {
-            "<path d='M20 7v5h-5M4 17v-5h5m-5 0a8 8 0 0 1 14-6l2 2M4 16l2 2a8 8 0 0 0 14-6'/>"
-        }
-        "eye" => {
-            "<path d='M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z'/><circle cx='12' cy='12' r='3'/>"
-        }
-        "image" => {
-            "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='8' cy='8' r='1.5'/><path d='m21 15-5-5-7 8-3-3-3 3'/>"
-        }
-        "back" => "<path d='m10 5-7 7 7 7M3 12h18'/>",
-        "read" => "<path d='M3 8l9-5 9 5v12H3zm0 1 9 6 9-6'/>",
-        "trash" => "<path d='M3 6h18m-16 0 1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7'/>",
-        "undo" => "<path d='m8 5-5 5 5 5m-5-5h12a5 5 0 0 1 0 10h-3'/>",
-        "close" => "<path d='m6 6 12 12M18 6 6 18'/>",
-        "chevron" => "<path d='m6 9 6 6 6-6'/>",
-        "chevron-right" => "<path d='m9 6 6 6-6 6'/>",
-        "settings" => {
-            "<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z'/>"
-        }
-        "sidebar" => "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16'/>",
-        "plug" => "<path d='M9 2v6m6-6v6M6 8h12v4a6 6 0 0 1-12 0zm6 10v4'/>",
-        "keyboard" => {
-            "<rect x='2' y='6' width='20' height='12' rx='2'/><path d='M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10'/>"
-        }
-        "palette" => {
-            "<path d='M12 3a9 9 0 0 0 0 18c1.4 0 2-1 2-2 0-1.5-1.5-2-1.5-3.2 0-1 .8-1.8 2-1.8H17a4 4 0 0 0 4-4c0-3.9-4-7-9-7Z'/><path d='M7.5 11h.01M10 7.5h.01M15 7.5h.01'/>"
-        }
-        "info" => "<circle cx='12' cy='12' r='9'/><path d='M12 11v5m0-8h.01'/>",
-        "bold" => "<path d='M6 4h7a4 4 0 0 1 0 8H6zm0 8h8a4 4 0 0 1 0 8H6z'/>",
-        "italic" => "<path d='M19 4h-9m4 16H5m10-16L9 20'/>",
-        "underline" => "<path d='M6 4v7a6 6 0 0 0 12 0V4M4 21h16'/>",
-        "link" => {
-            "<path d='M10 13l4-4m-6 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 10a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-1 1'/>"
-        }
-        "bullets" => "<path d='M4 6h1m-1 6h1m-1 6h1M9 6h11M9 12h11M9 18h11'/>",
-        "numbers" => "<path d='M4 4h1v5m-1 4h2l-2 4h2m3-11h11M9 12h11M9 18h11'/>",
-        "quote" => "<path d='M10 6c-4 2-5 5-5 9h5v-5H6m13-4c-4 2-5 5-5 9h5v-5h-4'/>",
-        "paper" => "<path d='M6 3h9l4 4v14H6z'/><path d='M14 3v5h5M9 13h6m-6 4h6'/>",
-        "download" => "<path d='M12 4v11m-5-5 5 5 5-5M5 20h14'/>",
-        "paperclip" => {
-            "<path d='m20 11-8 8a5 5 0 0 1-7-7l9-9a3 3 0 0 1 4 4l-9 9a1 1 0 0 1-2-2l8-8'/>"
-        }
-        "expand" => "<path d='M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6'/>",
-        "minimize" => "<path d='M5 17h14'/>",
-        "caption-minimize" => "<path d='M5 12h14'/>",
-        "caption-maximize" => "<path d='M5 5h14v14H5z'/>",
-        "caption-restore" => "<path d='M8 6V4h12v12h-2M4 8h12v12H4z'/>",
-        "commands" => {
-            "<path d='M9 9H6a3 3 0 1 1 3-3zm0 0h6V6a3 3 0 1 1 3 3zm0 0v6h6V9M9 15H6a3 3 0 1 0 3 3zm6 0h3a3 3 0 1 1-3 3z'/>"
-        }
-        _ => return None,
-    })
-}
-
 pub fn icon(name: &'static str) -> gpui::Svg {
     // Svg needs its own ink in GPUI; parent text color is not inherited.
     svg()
@@ -467,9 +369,9 @@ impl AssetSource for Assets {
                 include_bytes!("../../../public/brand/lockup-mass.svg").as_slice(),
             ))
         } else {
-            path.strip_prefix("icon/").and_then(icon_markup).map(|markup| Cow::Owned(
-                format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>{markup}</svg>").into_bytes()
-            ))
+            path.strip_prefix("icon/")
+                .and_then(crate::icons::svg_bytes)
+                .map(Cow::Owned)
         })
     }
 

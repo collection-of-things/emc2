@@ -3,6 +3,7 @@ mod commands;
 mod compose_input;
 mod composer;
 mod controls;
+mod icons;
 #[cfg(target_os = "linux")]
 mod desktop_linux;
 #[cfg(target_os = "linux")]
