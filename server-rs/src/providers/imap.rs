@@ -1392,13 +1392,14 @@ async fn apply_selected<S: AsyncRead + AsyncWrite + Unpin + Send>(
     };
     if archived {
         let declared = role(&folders, archive_role.clone())?;
-        let fallback = !gmail
-            && path == "Archive"
-            && folders
-                .iter()
-                .any(|(folder, attributes)| folder == path && unflagged_folder(attributes));
+        let custom = folders.iter().any(|(folder, attributes)| {
+            folder == path
+                && !folder.eq_ignore_ascii_case(INBOX)
+                && selectable(attributes)
+                && declared_folder_roles(attributes).is_empty()
+        });
         ensure!(
-            declared.as_deref() == Some(path) || fallback,
+            declared.as_deref() == Some(path) || custom,
             "Archive folder changed"
         );
     }
