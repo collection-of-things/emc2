@@ -161,24 +161,26 @@ impl Inbox {
                     .border_color(rgb(palette.quiet_border))
                     .hover(|button| button.bg(rgb(palette.control_hover)))
                     .focus(theme::focus_ring)
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(18.))
-                            .min_w(px(18.))
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(theme::SEGMENT_RADIUS))
-                            .border_1()
-                            .border_color(rgb(palette.quiet_border))
-                            .bg(rgb(palette.soft))
-                            .font_family(theme::META_FONT)
-                            .text_size(px(10.5))
-                            .text_color(rgb(palette.muted))
-                            .child("C"),
-                    )
+                    .when(current, |button| {
+                        button.child(
+                            div()
+                                .flex_none()
+                                .h(px(18.))
+                                .min_w(px(18.))
+                                .px_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(theme::SEGMENT_RADIUS))
+                                .border_1()
+                                .border_color(rgb(palette.quiet_border))
+                                .bg(rgb(palette.soft))
+                                .font_family(theme::META_FONT)
+                                .text_size(px(10.5))
+                                .text_color(rgb(palette.muted))
+                                .child("C"),
+                        )
+                    })
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             );
         }
