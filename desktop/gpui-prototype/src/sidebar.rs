@@ -26,7 +26,7 @@ fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::
         .text_color(rgb(theme::palette().nav_ink))
         .gap_2()
         .child(theme::icon(icon).text_color(rgb(if id == "compose" {
-            theme::palette().primary_ink
+            theme::palette().accent
         } else {
             theme::palette().muted
         })))
@@ -145,20 +145,40 @@ impl Inbox {
             .min_h_0()
             .overflow_y_scroll()
             .px_3()
-            .pt_1()
+            .pt_2()
             .pb_4();
         if ready {
+            let palette = theme::palette();
             nav = nav.child(
                 rail_row("compose", "compose", "New message")
                     .tab_index(0)
-                    .h(px(40.))
-                    .rounded(px(theme::PRIMARY_RADIUS))
-                    .bg(rgb(theme::palette().primary))
-                    .text_color(rgb(theme::palette().primary_ink))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
+                    .h(px(34.))
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .bg(rgb(palette.raised))
+                    .text_color(rgb(palette.ink))
+                    .font_weight(FontWeight::MEDIUM)
                     .border_1()
+                    .border_color(rgb(palette.quiet_border))
+                    .hover(|button| button.bg(rgb(palette.control_hover)))
                     .focus(theme::focus_ring)
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(18.))
+                            .min_w(px(18.))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::SEGMENT_RADIUS))
+                            .border_1()
+                            .border_color(rgb(palette.quiet_border))
+                            .bg(rgb(palette.soft))
+                            .font_family(theme::META_FONT)
+                            .text_size(px(10.5))
+                            .text_color(rgb(palette.muted))
+                            .child("C"),
+                    )
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
             );
         }
@@ -430,7 +450,7 @@ impl Inbox {
                     .h(px(theme::HEADER_HEIGHT))
                     .flex_none()
                     .pt(px(theme::HEADER_TOP_INSET))
-                    .px_4()
+                    .px_3()
                     .flex()
                     .items_center()
                     .when(cfg!(windows), |brand| {
@@ -438,7 +458,7 @@ impl Inbox {
                             .occlude()
                             .window_control_area(gpui::WindowControlArea::Drag)
                     })
-                    .child(theme::brand()),
+                    .child(div().px_2().flex().items_center().child(theme::brand())),
             )
             .child(nav)
             .when_some(self.status.as_ref(), |rail, status| {

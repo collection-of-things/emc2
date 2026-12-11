@@ -137,7 +137,7 @@ not apply to new desktop UI work.
 
 Use the approved vector lockups in `public/brand/` (`lockup-mass.svg` on light
 frames, `lockup-lumen.svg` on dark frames) inside the sidebar header at
-`104px` width, preserving aspect ratio. Desktop icons use the dark icon tile
+`82px` width, preserving aspect ratio. Desktop icons use the dark icon tile
 (`build/icon.ico`, `build/icon.icns`, `build/icon.png`).
 
 ## Shared component rules
