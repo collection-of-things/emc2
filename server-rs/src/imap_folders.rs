@@ -162,17 +162,14 @@ async fn move_message(
     };
     let apply_dispatch = dispatch.clone();
     match tokio::task::spawn_blocking(move || {
-        apply_dispatch.while_running(|| {
-            let result = store.apply_mail_move(&id, identity)?;
-            apply_dispatch.events.changed();
-            Ok::<_, anyhow::Error>(result)
-        })
+        let result = store.apply_mail_move(&id, identity)?;
+        apply_dispatch.events.changed();
+        Ok::<_, anyhow::Error>(result)
     })
     .await
     {
-        Ok(Some(Ok(result))) => json_body(result.to_string()),
-        Ok(Some(Err(err))) => map_error(err),
-        Ok(None) => error(StatusCode::SERVICE_UNAVAILABLE, PAUSED),
+        Ok(Ok(result)) => json_body(result.to_string()),
+        Ok(Err(err)) => map_error(err),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Request failed."),
     }
 }
