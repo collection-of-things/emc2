@@ -22,6 +22,7 @@ mod agents;
 pub(crate) use agents::Preparation;
 mod attachments;
 mod google_calendar;
+pub mod auto_labels;
 pub mod history_import;
 mod imap_folders;
 mod invitations;
@@ -66,6 +67,8 @@ pub enum MailBody {
 pub struct Bootstrap {
     pub accounts: Vec<Value>,
     pub labels: Vec<Value>,
+    pub auto_labels: Vec<Value>,
+    pub auto_label_runs: Vec<Value>,
     pub rules: Vec<Value>,
     pub compose: Option<Value>,
     pub privacy: Option<Value>,
@@ -1503,6 +1506,8 @@ impl Store {
             "label",
             "replyReminder",
             "historyImport",
+            "autoLabel",
+            "autoLabelRun",
         ] {
             let keys = {
                 let mut select =
@@ -3183,6 +3188,8 @@ impl Store {
         Ok(Bootstrap {
             accounts,
             labels: all(&self.cipher, db, "label")?,
+            auto_labels: self.public_auto_labels(db)?,
+            auto_label_runs: self.public_auto_label_runs(db)?,
             rules,
             compose: first(&self.cipher, db, "compose")?,
             privacy: get(&self.cipher, db, "privacyWords", "words")?,

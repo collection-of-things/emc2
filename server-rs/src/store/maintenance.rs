@@ -31,6 +31,8 @@ const KINDS: &[&str] = &[
     "replyReminderPreferences",
     "notificationPolicy",
     "historyImport",
+    "autoLabel",
+    "autoLabelRun",
     "account",
     "mail",
     "mailSummary",
