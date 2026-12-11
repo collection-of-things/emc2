@@ -26,6 +26,7 @@ pub fn api(route: &mut Router) {
     crate::notification_policy::routes(route);
     crate::imap_folders::routes(route);
     crate::history_import::routes(route);
+    crate::auto_labels::routes(route);
     route.get("/api/bootstrap", bootstrap);
     route.get("/api/state", mail_state);
     route.get("/api/desktop/events", crate::events::subscribe);
