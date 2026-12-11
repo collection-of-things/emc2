@@ -96,6 +96,11 @@ impl Store {
             let mail = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
             if mail["accountId"] == account["id"] {
                 ids.insert(row.get(0)?);
+                if let Ok(remote_id) = string(&mail["remoteId"])
+                    && !remote_id.is_empty()
+                {
+                    ids.insert(format!("{id}:{remote_id}"));
+                }
                 if let Ok(message_id) = string(&mail["messageId"])
                     && !message_id.is_empty()
                 {

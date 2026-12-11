@@ -1,6 +1,7 @@
 pub mod accounts;
 pub(crate) mod gmail;
 pub(crate) mod imap;
+pub(crate) mod microsoft;
 pub mod microsoft_oauth;
 mod mime;
 pub mod oauth;
@@ -181,6 +182,9 @@ pub fn dispatch(
                 Ok(Ok((account, payload))) if account["provider"] == "gmail" => {
                     gmail::deliver(&store, &settings, &account, &payload).await
                 }
+                Ok(Ok((account, payload))) if account["provider"] == "microsoft" => {
+                    microsoft::deliver(&store, &settings, &account, &payload).await
+                }
                 _ => Delivery::Rejected,
             }
         })
@@ -192,6 +196,10 @@ pub fn dispatch(
             if account["provider"] == "gmail" {
                 return gmail::update(&store, &settings, &account, &mail, action).await
                     .map_err(|_| "The Gmail action could not be confirmed. Check your provider before trying again.".into());
+            }
+            if account["provider"] == "microsoft" {
+                return microsoft::update(&store, &settings, &account, &mail, action).await
+                    .map_err(|_| "The Microsoft action could not be confirmed. Check your provider before trying again.".into());
             }
             if !is_imap(&account) {
                 return Err("Mail provider mutations are not available in this service.".into());
@@ -222,6 +230,8 @@ async fn sync_one(
     let had_synced = had_synced(&store, &account).await;
     let fresh = if account["provider"] == "gmail" {
         gmail::sync(store.clone(), settings, &account).await?
+    } else if account["provider"] == "microsoft" {
+        microsoft::sync(store.clone(), settings, &account).await?
     } else if is_imap(&account) {
         imap::sync(store.clone(), &account).await?
     } else {
@@ -348,7 +358,7 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                 };
                 let keys: &[&str] = if is_imap(&account) {
                     &["imapHost", "password"]
-                } else if account["provider"] == "gmail" {
+                } else if matches!(account["provider"].as_str(), Some("gmail" | "microsoft")) {
                     &["refreshToken"]
                 } else {
                     continue;
@@ -370,6 +380,10 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
                         laravel::task::spawn(async move {
                             if watched["provider"] == "gmail" {
                                 gmail::watch(store, dispatch, settings, watched).await;
+                                return;
+                            }
+                            if watched["provider"] == "microsoft" {
+                                microsoft::watch(store, dispatch, settings, watched).await;
                                 return;
                             }
                             let mut failures = 0u32;
@@ -414,6 +428,12 @@ pub async fn watch(store: Arc<Store>, dispatch: Arc<Dispatch>, settings: Arc<Set
 }
 
 pub fn same_account(a: &Value, b: &Value) -> bool {
+    if a["provider"] == "microsoft" && b["provider"] == "microsoft" {
+        return ["id", "provider", "email"]
+            .into_iter()
+            .all(|field| a[field] == b[field])
+            && a["credentials"]["tenantId"] == b["credentials"]["tenantId"];
+    }
     ["id", "provider", "email", "credentials"]
         .into_iter()
         .all(|field| a[field] == b[field])

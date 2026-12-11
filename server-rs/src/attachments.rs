@@ -16,7 +16,7 @@ use crate::{
     app::Settings,
     http::handlers::{error, json_body, unreadable_store},
     outbox::Dispatch,
-    providers::{gmail, imap, is_imap},
+    providers::{gmail, imap, is_imap, microsoft},
     store::Store,
     wire_json,
     workspace_edits::Rejected,
@@ -108,6 +108,8 @@ async fn download(
     let result = tokio::time::timeout(Duration::from_secs(60), async {
         if account["provider"] == "gmail" {
             gmail::recover_attachment(&store, &settings, &account, &mail, &file).await
+        } else if account["provider"] == "microsoft" {
+            microsoft::recover_attachment(&store, &settings, &account, &mail, &file).await
         } else if is_imap(&account) {
             imap::recover_attachment(&account, &mail, &file).await
         } else {
