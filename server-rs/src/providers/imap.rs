@@ -1929,7 +1929,7 @@ pub async fn move_mail(
     }
 
     let mut session = connect(account).await?;
-    let capabilities = session.capabilities().await?;
+    let capabilities = timeout(IO, session.capabilities()).await??;
     let can_move = capabilities.has_str("MOVE")
         || (capabilities.has_str("IMAP4REV2") && !capabilities.has_str("IMAP4REV1"));
     if !can_move {
@@ -1968,26 +1968,37 @@ pub async fn move_mail(
         .into());
     }
 
-    select_writable(&mut session, &source_path, source_validity).await?;
+    timeout(
+        IO,
+        select_writable(&mut session, &source_path, source_validity),
+    )
+    .await??;
     if let Some(expected) = mail["messageId"].as_str().filter(|s| !s.is_empty()) {
-        message_source(&mut session, source_uid, true, false, |raw| {
-            let parsed = mail_parser::MessageParser::default()
-                .parse_headers(raw)
-                .context("Invalid IMAP header")?;
-            let id = parsed.message_id().context("IMAP Message-ID unavailable")?;
-            ensure!(
-                id == expected || format!("<{id}>") == expected,
-                Rejected(
-                    StatusCode::BAD_REQUEST,
-                    "Email identity changed. It was not moved.",
-                )
-            );
-            Ok(())
-        })
-        .await?;
+        timeout(
+            IO,
+            message_source(&mut session, source_uid, true, false, |raw| {
+                let parsed = mail_parser::MessageParser::default()
+                    .parse_headers(raw)
+                    .context("Invalid IMAP header")?;
+                let id = parsed.message_id().context("IMAP Message-ID unavailable")?;
+                ensure!(
+                    id == expected || format!("<{id}>") == expected,
+                    Rejected(
+                        StatusCode::BAD_REQUEST,
+                        "Email identity changed. It was not moved.",
+                    )
+                );
+                Ok(())
+            }),
+        )
+        .await??;
     }
 
-    let moved = move_message(&mut session, false, source_uid, &target_path).await?;
+    let moved = timeout(
+        IO,
+        move_message(&mut session, false, source_uid, &target_path),
+    )
+    .await??;
     let mut result = moved.map(|(new_validity, new_uid)| MovedIdentity {
         path: target_path.clone(),
         uid_validity: new_validity.to_string(),
