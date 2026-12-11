@@ -102,7 +102,7 @@ not apply to new desktop UI work.
   so focus never shifts layout; pointer clicks never leave a focus ring.
 - **Contrast guaranteed by tests.** Both Light and Dark palettes must pass all
   WCAG AA contrast checks in `theme::tests::canonical_controls_meet_aa_in_both_appearances`,
-  including translucent Windows acrylic frame blending and all six category inks.
+  including sidebar selection over the opaque frame and all six category inks.
 
 ## Typography scale
 
@@ -158,4 +158,4 @@ rather than duplicating styles inline:
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
 - **Mail rows:** Full width renders a single 38px row (avatar/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders 54px two-line cards. Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window transparency:** On Windows, the outer frame uses 80% opacity (`FRAME_ALPHA = 0xcc`) over native acrylic blur when system transparency is enabled; the working pane always stays opaque for reading.
+- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#0b0c0e` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.

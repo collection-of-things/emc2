@@ -136,58 +136,16 @@ pub fn palette() -> &'static Palette {
     if is_dark() { &DARK } else { &LIGHT }
 }
 
-// The frame tint over the Windows acrylic blur; panes stay opaque for reading.
-// Dark mode uses a higher alpha so near-black chrome does not wash out over bright windows behind it.
-pub const FRAME_ALPHA: u32 = 0xcc;
-pub const DARK_FRAME_ALPHA: u32 = 0xeb;
-
+/// Keep the outer window frame opaque on all platforms (Windows, macOS, Linux).
+/// GPUI 0.2.2's DirectX11 quad blend uses `DestBlendAlpha = ONE`, which clamps
+/// destination alpha to 1.0 along antialiased curves over translucent acrylic
+/// frames and creates a dark jagged halo around rounded corners.
 pub fn translucent() -> bool {
-    #[cfg(windows)]
-    {
-        static TRANSLUCENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *TRANSLUCENT.get_or_init(windows_transparency_enabled)
-    }
-    #[cfg(not(windows))]
     false
 }
 
-// Honors Settings > Personalization > Colors > Transparency effects.
-#[cfg(windows)]
-fn windows_transparency_enabled() -> bool {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    let name: Vec<u16> = "EnableTransparency".encode_utf16().chain([0]).collect();
-    let mut value = 1u32;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            key.as_ptr(),
-            name.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&raw mut value).cast(),
-            &mut size,
-        )
-    };
-    status != 0 || value != 0
-}
-
 pub fn frame_fill() -> gpui::Rgba {
-    let frame = palette().frame;
-    if translucent() {
-        let alpha = if is_dark() {
-            DARK_FRAME_ALPHA
-        } else {
-            FRAME_ALPHA
-        };
-        rgba(frame << 8 | alpha)
-    } else {
-        rgb(frame)
-    }
+    rgb(palette().frame)
 }
 
 /// Native macOS builds use SF Pro (`.SystemUIFont` -> `.AppleSystemUIFont`);
@@ -540,23 +498,18 @@ mod tests {
                 assert!(contrast(ink, p.pane) >= 4.5, "category {ink:06x} on {:06x}", p.pane);
                 assert!(contrast(ink, p.soft) >= 4.5, "category {ink:06x} on {:06x}", p.soft);
             }
-            // Selection and its opaque ink must work over the native frame,
-            // not just over an opaque copy of the palette's background.
-            for backdrop in [0xe52470, 0x133d8d, 0x113c32, 0xffe347] {
-                let frame = mix(p.frame, backdrop, FRAME_ALPHA as f32 / 255.);
-                let selected = mix(
-                    p.nav_selected >> 8,
-                    frame,
-                    (p.nav_selected & 0xff) as f32 / 255.,
+            let selected = mix(
+                p.nav_selected >> 8,
+                p.frame,
+                (p.nav_selected & 0xff) as f32 / 255.,
+            );
+            for ink in [p.ink, p.nav_ink] {
+                assert!(
+                    contrast(ink, selected) >= 4.5,
+                    "{ink:06x} on {selected:06x}"
                 );
-                for ink in [p.ink, p.nav_ink] {
-                    assert!(
-                        contrast(ink, selected) >= 4.5,
-                        "{ink:06x} on {selected:06x}"
-                    );
-                }
-                assert!(contrast(p.muted, selected) >= 3.);
             }
+            assert!(contrast(p.muted, selected) >= 3.);
             for (fg, bg) in [
                 (p.primary_ink, p.primary),
                 (p.primary_ink, p.primary_hover),
