@@ -160,7 +160,7 @@ impl Inbox {
                 )
                 .tab_index(0)
                 .h(px(36.))
-                .px_3()
+                .px_2p5()
                 .bg(rgb(palette.primary))
                 .text_color(rgb(palette.primary_ink))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -501,7 +501,7 @@ impl Inbox {
                 rail.child(
                     div()
                         .flex_none()
-                        .px_3()
+                        .mx_3()
                         .py_1p5()
                         .border_t_1()
                         .border_color(rgb(theme::palette().rule))

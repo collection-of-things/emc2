@@ -1495,7 +1495,12 @@ impl Render for Inbox {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .m(px(theme::FRAME_GAP))
+                            .mt(px(theme::FRAME_GAP))
+                            .mr(px(theme::FRAME_GAP))
+                            .mb(px(theme::FRAME_GAP))
+                            .when(!self.sidebar.open, |viewport| {
+                                viewport.ml(px(theme::FRAME_GAP))
+                            })
                             .p(px(theme::VIEWPORT_EDGE_INSET))
                             .overflow_hidden()
                             .flex()
