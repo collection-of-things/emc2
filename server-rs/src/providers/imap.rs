@@ -1997,14 +1997,57 @@ pub async fn move_mail(
 
     if let Some(ref mut ident) = result
         && ident.path.eq_ignore_ascii_case(INBOX)
-        && let Ok((_exists, inbox_validity)) = timeout(IO, examine_mailbox(&mut session, INBOX)).await.and_then(|r| Ok(r))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("timeout")))
+        && let Ok(Ok((_exists, inbox_validity))) =
+            timeout(IO, examine_mailbox(&mut session, INBOX)).await
         && inbox_validity.to_string() == ident.uid_validity
     {
         let inbox_remote = format!("{}:{}", ident.uid_validity, ident.uid);
+        let meta = timeout(IO, async {
+            let mut size: Option<u32> = None;
+            let mut unread = false;
+            responses(
+                &mut session,
+                format!("UID FETCH {} (UID FLAGS RFC822.SIZE)", ident.uid),
+                |response| {
+                    if let Response::Fetch(_, attributes) = response {
+                        let mut matched = false;
+                        let mut row_size = None;
+                        let mut seen = false;
+                        for attr in attributes {
+                            match attr {
+                                AttributeValue::Uid(u) if *u == ident.uid => matched = true,
+                                AttributeValue::Rfc822Size(s) => row_size = Some(*s),
+                                AttributeValue::Flags(flags) => {
+                                    seen = flags
+                                        .iter()
+                                        .any(|f| f.eq_ignore_ascii_case("\\Seen"));
+                                }
+                                _ => {}
+                            }
+                        }
+                        if matched {
+                            size = row_size;
+                            unread = !seen;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok::<_, anyhow::Error>((size, unread))
+        })
+        .await;
+        let (oversized, unread) = match meta {
+            Ok(Ok((Some(s), u))) => ((s as usize) > mime::RAW_LIMIT, u),
+            _ => (false, mail["unread"] == true),
+        };
         if let Ok(Ok(incoming)) = timeout(IO, async {
-            message_source(&mut session, ident.uid, false, true, |raw| {
-                mime::parse(account, &inbox_remote, raw, false)
+            message_source(&mut session, ident.uid, oversized, true, |raw| {
+                if oversized {
+                    mime::parse_headers(account, &inbox_remote, raw, unread)
+                } else {
+                    mime::parse(account, &inbox_remote, raw, unread)
+                }
             })
             .await
         })
