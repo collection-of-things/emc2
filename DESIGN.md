@@ -56,7 +56,7 @@ typography:
     readerSubjectSize: "20px"
     formTitleSize: "18px"
 radii:
-  viewport: "6px"
+  viewport: "12px"
   viewportTab: "4px"
   control: "6px"
   segment: "4px"
@@ -84,10 +84,10 @@ not apply to new desktop UI work.
   with a `#ffffff` working pane and `#2459ba` blue accent. Dark mode uses a
   near-black `#0b0c0e` frame, `#111215` pane, `#f5f5f7` white primary text, and
   `#7aa2ff` blue accent.
-- **Concentric corner geometry.** The inset working pane uses a **6px** outer
-  radius with a 1px hairline border and 1px inner padding (`2px` total inset),
+- **Concentric corner geometry.** The inset working pane uses a **12px** outer
+  radius with a 1px edge inset and 7px inner padding (`8px` total inset),
   so the first category tab sits concentrically inside it at a **4px** radius
-  (`max(0, 6px - 2px)`). Every other radius derives from this same crisp scale:
+  (`max(0, 12px - 8px)`). Every other radius derives from this same crisp scale:
   controls `6px`, segmented inner pills `4px`, cards and primary actions `8px`,
   dialogs and composer `10px`, tooltips `6px`.
 - **Platform-appropriate typography.** Windows and Linux embed variable **Inter**
@@ -122,8 +122,8 @@ not apply to new desktop UI work.
 | `SIDEBAR_WIDTH` | `208px` | Collapsible source rail (Workspace, Mail, Accounts) |
 | `HEADER_HEIGHT` | `40px` | Single compact top bar with centered search (`480px` max) |
 | `FRAME_GAP` | `8px` | Gap around the inset working viewport |
-| `VIEWPORT_RADIUS` | `6px` | Outer corner radius of the working pane |
-| `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane |
+| `VIEWPORT_RADIUS` | `12px` | Outer corner radius of the working pane |
+| `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane (`12px - 8px`) |
 | `NAV_HEIGHT` | `30px` | Sidebar navigation row height |
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |

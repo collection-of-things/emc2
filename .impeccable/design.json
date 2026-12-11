@@ -58,7 +58,7 @@
     "settingsColumn": 640
   },
   "radii": {
-    "viewport": 6,
+    "viewport": 12,
     "viewportTab": 4,
     "control": 6,
     "segment": 4,

@@ -214,10 +214,9 @@ pub const FRAME_GAP: f32 = 8.;
 pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
 pub const VIEWPORT_EDGE_INSET: f32 = 1.;
 /// Approved pane outer radius; the inner category tab derives its 4px radius concentrically.
-pub const VIEWPORT_RADIUS: f32 = 6.;
-#[allow(dead_code)]
-pub const VIEWPORT_CONTENT_INSET: f32 = 2.;
-#[allow(dead_code)]
+pub const VIEWPORT_RADIUS: f32 = 12.;
+pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
+pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
@@ -456,8 +455,8 @@ mod tests {
 
     #[test]
     fn canonical_geometry_and_platform_fonts_stay_locked() {
-        assert_eq!(VIEWPORT_RADIUS, 6.);
-        assert_eq!(VIEWPORT_CONTENT_INSET, 2.);
+        assert_eq!(VIEWPORT_RADIUS, 12.);
+        assert_eq!(VIEWPORT_CONTENT_INSET, 8.);
         assert_eq!(VIEWPORT_TAB_RADIUS, 4.);
         assert_eq!(CONTROL_RADIUS, 6.);
         assert_eq!(SEGMENT_RADIUS, 4.);

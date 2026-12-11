@@ -73,7 +73,7 @@ upgrade path, or when a maintainer explicitly requests it.
 - Keep sidebar groups in the order Workspace, Mail, Accounts
   ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
   Reorder or regroup navigation only when a maintainer asks.
-- Follow [DESIGN.md](DESIGN.md) for the compact interface, concentric 6px/4px
+- Follow [DESIGN.md](DESIGN.md) for the compact interface, concentric 12px/4px
   pane radius, Inter (Windows/Linux) and SF Pro (macOS) typography, keyboard
   navigation, quiet focus styles, address hiding and reduced motion.
 - Out of scope unless requested: attachments, rich-text composition, tray

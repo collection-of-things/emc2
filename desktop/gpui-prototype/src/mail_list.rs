@@ -62,8 +62,8 @@ impl Inbox {
             }
         }
         div()
-            .px_2()
-            .py_2()
+            .px(px(theme::VIEWPORT_PADDING))
+            .py(px(theme::VIEWPORT_PADDING))
             .flex_none()
             .flex()
             .flex_wrap()
@@ -81,8 +81,8 @@ impl Inbox {
                             .id(view.label())
                             .relative()
                             .h(px(theme::TAB_HEIGHT))
-                            .px_2()
-                            .rounded(px(theme::CONTROL_RADIUS))
+                            .px(px(9.))
+                            .rounded(px(theme::VIEWPORT_TAB_RADIUS))
                             .flex()
                             .items_center()
                             .gap_1p5()
