@@ -62,7 +62,7 @@ impl Inbox {
             }
         }
         div()
-            .px(px(theme::ROW_INSET))
+            .px_2()
             .py_2()
             .flex_none()
             .flex()
@@ -81,7 +81,7 @@ impl Inbox {
                             .id(view.label())
                             .relative()
                             .h(px(theme::TAB_HEIGHT))
-                            .px(px(10.))
+                            .px_2()
                             .rounded(px(theme::CONTROL_RADIUS))
                             .flex()
                             .items_center()
