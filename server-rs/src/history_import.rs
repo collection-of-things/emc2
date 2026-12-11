@@ -46,6 +46,20 @@ pub fn abort_account_jobs(account_id: &str) {
     }
 }
 
+pub fn resume_running(store: Arc<Store>, settings: Arc<Settings>, dispatch: Arc<Dispatch>) {
+    tokio::spawn(async move {
+        let read_store = store.clone();
+        let Ok(Ok(keys)) =
+            tokio::task::spawn_blocking(move || read_store.running_history_import_keys()).await
+        else {
+            return;
+        };
+        for key in keys {
+            schedule(key, store.clone(), settings.clone(), dispatch.clone());
+        }
+    });
+}
+
 pub fn routes(route: &mut Router) {
     route.get("/api/accounts/{id}/history-import", get_status);
     route.post(
@@ -89,7 +103,7 @@ async fn post_action(
     let settings: Arc<Settings> = settings.into();
     let dispatch: Arc<Dispatch> = dispatch.into();
 
-    let Some(_guard) = dispatch.mcp_work() else {
+    let Some(_guard) = dispatch.track_mcp() else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Mail is paused for an application update. Try again shortly.",
@@ -147,7 +161,7 @@ async fn run_loop(
     dispatch: Arc<Dispatch>,
 ) {
     loop {
-        let Some(_work) = dispatch.mcp_work() else {
+        let Some(_work) = dispatch.track_mcp() else {
             break;
         };
         let read_store = store.clone();

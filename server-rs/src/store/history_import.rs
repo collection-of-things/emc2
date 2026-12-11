@@ -336,6 +336,38 @@ impl Store {
         Ok(Some(has_next))
     }
 
+    pub fn running_history_import_keys(&self) -> Result<Vec<String>> {
+        let db = self.mailbox.lock().unwrap();
+        let accounts = all(&self.cipher, &db, "account")?;
+        let by_id: std::collections::HashMap<String, Value> = accounts
+            .into_iter()
+            .filter_map(|a| Some((a["id"].as_str()?.to_owned(), a)))
+            .collect();
+        let mut keys = Vec::new();
+        for cp in all(&self.cipher, &db, "historyImport")? {
+            if cp["status"].as_str() != Some("running") {
+                continue;
+            }
+            let Some(account_id) = cp["accountId"].as_str() else {
+                continue;
+            };
+            let Some(folder) = cp["folder"].as_str() else {
+                continue;
+            };
+            let Some(account) = by_id.get(account_id) else {
+                continue;
+            };
+            let provider = account["provider"].as_str().unwrap_or("");
+            if history_import_unsupported(provider).is_some() {
+                continue;
+            }
+            if cp["connection"].as_str() == Some(connection_hash(account).as_str()) {
+                keys.push(history_key(account_id, folder));
+            }
+        }
+        Ok(keys)
+    }
+
     pub fn fail_history_import(
         &self,
         key: &str,
