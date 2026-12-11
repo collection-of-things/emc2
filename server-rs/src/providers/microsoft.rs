@@ -803,16 +803,6 @@ pub async fn recover_attachment(
         let file = file.clone();
         async move {
             let encoded = encode_segment(&id);
-            let list = graph_json(
-                http,
-                MICROSOFT_GRAPH_ORIGIN,
-                &access,
-                Method::GET,
-                &format!("/v1.0/me/messages/{encoded}/attachments?$select=id,name,contentType,size,isInline"),
-                &[],
-                None,
-            )
-            .await?;
             let ambiguous = || {
                 Rejected(
                     StatusCode::BAD_REQUEST,
@@ -822,23 +812,50 @@ pub async fn recover_attachment(
             let mut exact = None;
             let mut by_metadata = None;
             let mut metadata_ambiguous = false;
-            for att in list["value"].as_array().into_iter().flatten() {
-                if att["isInline"] == true {
-                    continue;
+            let mut next_path = Some(format!(
+                "/v1.0/me/messages/{encoded}/attachments?$select=id,name,contentType,size,isInline"
+            ));
+            let mut pages = 0usize;
+            while let Some(path) = next_path.take() {
+                pages += 1;
+                ensure!(pages <= 20, ambiguous());
+                let list = graph_json(
+                    http,
+                    MICROSOFT_GRAPH_ORIGIN,
+                    &access,
+                    Method::GET,
+                    &path,
+                    &[],
+                    None,
+                )
+                .await?;
+                for att in list["value"].as_array().into_iter().flatten() {
+                    if att["isInline"] == true {
+                        continue;
+                    }
+                    let att_id = &att["id"];
+                    if !att_id.is_null()
+                        && att["name"]
+                            .as_str()
+                            .is_some_and(|name| file["filename"] == provider_filename(name))
+                        && (file["size"].is_null() || att["size"] == file["size"])
+                    {
+                        if !file["remotePart"].is_null() && file["remotePart"] == *att_id {
+                            ensure!(exact.replace(att_id.clone()).is_none(), ambiguous());
+                        }
+                        if by_metadata.replace(att_id.clone()).is_some() {
+                            metadata_ambiguous = true;
+                        }
+                    }
                 }
-                let att_id = &att["id"];
-                if !att_id.is_null()
-                    && att["name"]
-                        .as_str()
-                        .is_some_and(|name| file["filename"] == provider_filename(name))
-                    && (file["size"].is_null() || att["size"] == file["size"])
+                if let Some(link) = list["@odata.nextLink"].as_str()
+                    && !link.is_empty()
                 {
-                    if !file["remotePart"].is_null() && file["remotePart"] == *att_id {
-                        ensure!(exact.replace(att_id.clone()).is_none(), ambiguous());
-                    }
-                    if by_metadata.replace(att_id.clone()).is_some() {
-                        metadata_ambiguous = true;
-                    }
+                    ensure!(
+                        is_safe_next_link(link, MICROSOFT_GRAPH_ORIGIN),
+                        "Invalid Microsoft pagination link"
+                    );
+                    next_path = Some(link.to_string());
                 }
             }
             let selected = match exact {
