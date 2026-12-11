@@ -1338,7 +1338,8 @@ impl Render for Inbox {
                 if self.rows.is_empty() {
                     return this.child(
                         div()
-                            .p_4()
+                            .px(px(theme::ROW_INSET))
+                            .py_5()
                             .text_color(rgb(theme::palette().muted))
                             .child("No messages in this view."),
                     );
@@ -1376,6 +1377,7 @@ impl Render for Inbox {
                     )
                     .track_scroll(self.scroll.clone())
                     .px(px(8.))
+                    .py_1p5()
                     .flex_1()
                     .min_h_0(),
                 )

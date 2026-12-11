@@ -215,8 +215,9 @@ pub const HEADER_TOP_INSET: f32 = FRAME_GAP;
 pub const VIEWPORT_EDGE_INSET: f32 = 1.;
 /// Approved pane outer radius; the inner category tab derives its 4px radius concentrically.
 pub const VIEWPORT_RADIUS: f32 = 6.;
+#[allow(dead_code)]
 pub const VIEWPORT_CONTENT_INSET: f32 = 2.;
-pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
+#[allow(dead_code)]
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
@@ -270,7 +271,7 @@ pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
 pub const LIST_MAX: f32 = 448.;
 pub const SPLITTER_WIDTH: f32 = 5.;
-pub const ROW_INSET: f32 = 12.;
+pub const ROW_INSET: f32 = 16.;
 pub const COMPOSE_BODY_MIN: f32 = 180.;
 pub const COMPOSE_QUOTE_BAR: f32 = 2.;
 pub const COMPOSE_QUOTE_PADDING: f32 = 12.;
