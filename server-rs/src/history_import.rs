@@ -161,6 +161,12 @@ async fn run_loop(
     dispatch: Arc<Dispatch>,
 ) {
     loop {
+        if let Some(online) = &dispatch.online
+            && !online()
+        {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            continue;
+        }
         let Some(_work) = dispatch.track_mcp() else {
             break;
         };
@@ -181,6 +187,7 @@ async fn run_loop(
 
         let folder = checkpoint["folder"].as_str().unwrap_or("").to_owned();
         let connection = checkpoint["connection"].as_str().unwrap_or("").to_owned();
+        let expected_updated_at = checkpoint["updatedAt"].as_i64();
         let cursor = checkpoint.get("cursor").cloned().filter(|v| !v.is_null());
         let account_id = account["id"].as_str().unwrap_or("").to_owned();
 
@@ -230,7 +237,12 @@ async fn run_loop(
                 let write_key = key.clone();
                 let write_conn = connection.clone();
                 match tokio::task::spawn_blocking(move || {
-                    write_store.apply_history_import_page(&write_key, &write_conn, page)
+                    write_store.apply_history_import_page(
+                        &write_key,
+                        &write_conn,
+                        expected_updated_at,
+                        page,
+                    )
                 })
                 .await
                 {
@@ -255,7 +267,13 @@ async fn run_loop(
                 let fail_key = key.clone();
                 let fail_conn = connection.clone();
                 if let Ok(Ok(true)) = tokio::task::spawn_blocking(move || {
-                    fail_store.fail_history_import(&fail_key, &fail_conn, unavailable, &explanation)
+                    fail_store.fail_history_import(
+                        &fail_key,
+                        &fail_conn,
+                        expected_updated_at,
+                        unavailable,
+                        &explanation,
+                    )
                 })
                 .await
                 {

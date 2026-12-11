@@ -159,8 +159,9 @@ impl Store {
             if cp["status"].as_str() != Some("running") {
                 return Ok(Some((public_progress(&cp), false)));
             }
+            let prev = cp["updatedAt"].as_i64().unwrap_or(0);
             cp["status"] = "stopped".into();
-            cp["updatedAt"] = now_ms().into();
+            cp["updatedAt"] = now_ms().max(prev + 1).into();
             self.put_record(&tx, "historyImport", &key, &cp)?;
             tx.commit()?;
             return Ok(Some((public_progress(&cp), false)));
@@ -187,9 +188,13 @@ impl Store {
             initial_progress(&account, folder)
         };
         let obj = running.as_object_mut().context("Invalid history checkpoint")?;
+        let prev = obj
+            .get("updatedAt")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
         obj.insert("connection".into(), conn.into());
         obj.insert("status".into(), "running".into());
-        obj.insert("updatedAt".into(), now_ms().into());
+        obj.insert("updatedAt".into(), now_ms().max(prev + 1).into());
         obj.shift_remove("explanation");
         self.put_record(&tx, "historyImport", &key, &running)?;
         tx.commit()?;
@@ -244,6 +249,7 @@ impl Store {
         &self,
         key: &str,
         expected_connection: &str,
+        expected_updated_at: Option<i64>,
         page: HistoryPage,
     ) -> Result<Option<bool>> {
         let mut writer = self.open_writer()?;
@@ -253,6 +259,7 @@ impl Store {
         };
         if cp["status"].as_str() != Some("running")
             || cp["connection"].as_str() != Some(expected_connection)
+            || expected_updated_at.is_some_and(|ts| cp["updatedAt"].as_i64() != Some(ts))
         {
             return Ok(None);
         }
@@ -315,10 +322,11 @@ impl Store {
         let skipped = cp["skippedOversized"].as_u64().unwrap_or(0) + page.skipped_oversized;
         let examined = cp["examined"].as_u64().unwrap_or(0) + page.examined;
         let total_imported = cp["imported"].as_u64().unwrap_or(0) + imported;
+        let prev = cp["updatedAt"].as_i64().unwrap_or(0);
         let obj = cp.as_object_mut().context("Invalid history checkpoint")?;
         obj.insert("examined".into(), examined.into());
         obj.insert("imported".into(), total_imported.into());
-        obj.insert("updatedAt".into(), now_ms().into());
+        obj.insert("updatedAt".into(), now_ms().max(prev + 1).into());
         obj.insert(
             "status".into(),
             if has_next { "running" } else { "complete" }.into(),
@@ -372,6 +380,7 @@ impl Store {
         &self,
         key: &str,
         expected_connection: &str,
+        expected_updated_at: Option<i64>,
         unavailable: bool,
         explanation: &str,
     ) -> Result<bool> {
@@ -382,6 +391,7 @@ impl Store {
         };
         if cp["status"].as_str() != Some("running")
             || cp["connection"].as_str() != Some(expected_connection)
+            || expected_updated_at.is_some_and(|ts| cp["updatedAt"].as_i64() != Some(ts))
         {
             return Ok(false);
         }
@@ -519,7 +529,9 @@ mod tests {
             })),
         };
         assert_eq!(
-            store.apply_history_import_page(&key, &conn, page1).unwrap(),
+            store
+                .apply_history_import_page(&key, &conn, None, page1)
+                .unwrap(),
             Some(true)
         );
 
@@ -550,7 +562,9 @@ mod tests {
             next: None,
         };
         assert_eq!(
-            store.apply_history_import_page(&key, &conn, page2).unwrap(),
+            store
+                .apply_history_import_page(&key, &conn, None, page2)
+                .unwrap(),
             Some(false)
         );
         let after = store.history_import_status("acc-imap").unwrap().unwrap();
