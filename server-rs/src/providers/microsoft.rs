@@ -702,8 +702,10 @@ async fn read_sent_at(
         let items = page
             .get("value")
             .map(|v| v.as_array().context("Invalid Microsoft message listing"))
-            .transpose()?;
-        for item in items.into_iter().flatten() {
+            .transpose()?
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for (index, item) in items.iter().enumerate() {
             let id = graph_id(&item["id"])?;
             ensure!(ids.insert(id.clone()), "Duplicate Microsoft message");
             let raw = match graph_bytes(
@@ -734,9 +736,10 @@ async fn read_sent_at(
             parsed.mail["direction"] = "sent".into();
             messages.push(parsed);
             if messages.len() >= bound {
-                truncated = page["@odata.nextLink"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty());
+                truncated = index + 1 < items.len()
+                    || page["@odata.nextLink"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty());
                 return Ok((messages, truncated));
             }
         }
