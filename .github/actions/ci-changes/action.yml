@@ -1,18 +1,9 @@
 name: Detect CI changes
 description: Decide which CI jobs a pull request needs and write a routing summary.
 outputs:
-  typecheck:
-    description: Whether Typecheck should run
-    value: ${{ steps.detect.outputs.typecheck }}
-  test_scripts_desktop:
-    description: Whether Scripts & Desktop tests should run
-    value: ${{ steps.detect.outputs.test_scripts_desktop }}
-  test_server:
-    description: Whether Server tests should run
-    value: ${{ steps.detect.outputs.test_server }}
-  test_ui:
-    description: Whether UI tests should run
-    value: ${{ steps.detect.outputs.test_ui }}
+  test_scripts:
+    description: Whether Scripts tests should run
+    value: ${{ steps.detect.outputs.test_scripts }}
   test_windows:
     description: Whether Windows tests should run
     value: ${{ steps.detect.outputs.test_windows }}
@@ -44,8 +35,6 @@ runs:
           exit 0
         fi
 
-        # Pull requests check out GitHub's merge commit with fetch-depth: 2, so
-        # HEAD^1 is the base branch and the diff is this PR's exact file set.
         if ! mapfile -t changed < <(git diff --name-only --no-renames HEAD^1 HEAD 2>/dev/null); then
           echo "Could not resolve PR diff against HEAD^1; running all jobs."
           decide --full
