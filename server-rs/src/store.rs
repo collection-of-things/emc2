@@ -22,6 +22,7 @@ mod agents;
 pub(crate) use agents::Preparation;
 mod attachments;
 mod google_calendar;
+pub mod history_import;
 mod imap_folders;
 mod invitations;
 mod notification_policy;
@@ -1501,6 +1502,7 @@ impl Store {
             "mail",
             "label",
             "replyReminder",
+            "historyImport",
         ] {
             let keys = {
                 let mut select =
@@ -1556,6 +1558,7 @@ impl Store {
             }
         }
         db.commit()?;
+        crate::history_import::abort_account_jobs(id);
         Ok(Ok(()))
     }
 

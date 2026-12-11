@@ -2081,6 +2081,219 @@ pub async fn move_mail(
     Ok(result)
 }
 
+pub async fn fetch_history_page(
+    account: &Value,
+    folder: &str,
+    cursor: Option<&Value>,
+    known_ids: &HashSet<String>,
+    known_message_ids: &HashSet<String>,
+) -> Result<crate::store::history_import::HistoryPage> {
+    use crate::history_import::HistoryFolderUnavailable;
+    use crate::store::history_import::{HistoryPage, history_folder_label};
+
+    const HISTORY_BATCH: u32 = 10;
+    let account_id = string(&account["id"])?;
+    let provider = account["provider"].as_str().unwrap_or("imap");
+    let label = history_folder_label(folder, provider);
+
+    let mut session = connect(account).await?;
+    let folders = timeout(IO, list(&mut session)).await??;
+    let target_path = if folder == "sent" {
+        role(&folders, NameAttribute::Sent)?
+    } else {
+        let attr = if provider == "gmail-imap" {
+            NameAttribute::All
+        } else {
+            NameAttribute::Archive
+        };
+        match role(&folders, attr)? {
+            Some(path) => Some(path),
+            None if provider != "gmail-imap" => folders
+                .iter()
+                .find(|(p, attrs)| p == "Archive" && unflagged_folder(attrs))
+                .map(|(p, _)| p.clone()),
+            None => None,
+        }
+    };
+    let Some(path) = target_path else {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        return Err(HistoryFolderUnavailable(format!(
+            "A unique selectable {label} folder is unavailable."
+        ))
+        .into());
+    };
+
+    let (exists, uid_validity) = timeout(IO, examine_mailbox(&mut session, &path)).await??;
+    if uid_validity == 0 {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        return Err(HistoryFolderUnavailable(format!(
+            "{label} mailbox identity is unavailable."
+        ))
+        .into());
+    }
+    let validity = uid_validity.to_string();
+
+    let saved = cursor.filter(|c| c["kind"] == "imap");
+    if let Some(cp) = saved
+        && (cp["path"].as_str() != Some(path.as_str())
+            || cp["uidValidity"].as_str() != Some(validity.as_str()))
+    {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        return Err(HistoryFolderUnavailable(format!(
+            "{label} mailbox identity changed. Previously imported mail was kept."
+        ))
+        .into());
+    }
+
+    let mut high = exists;
+    if let Some(through_uid) = saved.and_then(|c| c["throughUid"].as_u64()).and_then(|u| u32::try_from(u).ok()) {
+        let mut low = 0_u32;
+        while low < high {
+            let middle = low + (high - low).div_ceil(2);
+            let mut found_uid = None;
+            timeout(
+                IO,
+                responses(&mut session, format!("FETCH {middle} (UID)"), |response| {
+                    if let Response::Fetch(seq, attrs) = response
+                        && *seq == middle
+                    {
+                        for attr in attrs {
+                            if let AttributeValue::Uid(u) = attr {
+                                found_uid = Some(*u);
+                            }
+                        }
+                    }
+                    Ok(())
+                }),
+            )
+            .await??;
+            let Some(u) = found_uid.filter(|u| *u > 0) else {
+                anyhow::bail!("History mailbox changed during retrieval.");
+            };
+            if u <= through_uid {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+    }
+
+    if high == 0 {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        return Ok(HistoryPage {
+            messages: Vec::new(),
+            examined: 0,
+            skipped_oversized: 0,
+            next: None,
+        });
+    }
+
+    let first = high.saturating_sub(HISTORY_BATCH - 1).max(1);
+    let encoded_path = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(path.as_bytes());
+    let prefix = if folder == "sent" { "sent" } else { "mailbox" };
+    let make_remote = |uid: u32| format!("{prefix}:{encoded_path}:{validity}:{uid}");
+
+    let mut rows: Vec<(u32, u32, bool, Option<String>)> = Vec::new();
+    let mut seen_uids = HashSet::new();
+    timeout(
+        IO,
+        responses(
+            &mut session,
+            format!("FETCH {first}:{high} (UID FLAGS RFC822.SIZE ENVELOPE)"),
+            |response| {
+                if let Response::Fetch(_, attrs) = response {
+                    let mut uid = None;
+                    let mut size = 0_u32;
+                    let mut seen = false;
+                    let mut mid = None;
+                    for attr in attrs {
+                        match attr {
+                            AttributeValue::Uid(u) => uid = Some(*u),
+                            AttributeValue::Rfc822Size(s) => size = *s,
+                            AttributeValue::Flags(flags) => {
+                                seen = flags.iter().any(|f| f.eq_ignore_ascii_case("\\Seen"));
+                            }
+                            AttributeValue::Envelope(env) => {
+                                if let Some(raw_mid) = env.message_id.as_deref()
+                                    && let Ok(s) = std::str::from_utf8(raw_mid)
+                                    && !s.trim().is_empty()
+                                {
+                                    mid = Some(s.trim().to_owned());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(u) = uid.filter(|u| *u > 0)
+                        && seen_uids.insert(u)
+                    {
+                        rows.push((u, size, !seen, mid));
+                    }
+                }
+                Ok(())
+            },
+        ),
+    )
+    .await??;
+
+    let min_uid = rows.iter().map(|(u, _, _, _)| *u).min();
+    let mut messages = Vec::new();
+    let mut skipped_oversized = 0_u64;
+    for (uid, size, unread, mid) in &rows {
+        let remote = make_remote(*uid);
+        if known_ids.contains(&format!("{account_id}:{remote}")) {
+            continue;
+        }
+        if let Some(m) = mid
+            && known_message_ids.contains(m)
+        {
+            continue;
+        }
+        if (*size as usize) > mime::RAW_LIMIT {
+            skipped_oversized += 1;
+            continue;
+        }
+        let mut incoming = timeout(IO, async {
+            message_source(&mut session, *uid, false, true, |raw| {
+                mime::parse(account, &remote, raw, *unread)
+            })
+            .await
+        })
+        .await??;
+        if folder == "sent" {
+            incoming.mail["direction"] = "sent".into();
+        }
+        incoming.mail["mailbox"] = json!({
+            "path": wire_json::literal(&path),
+            "uidValidity": validity,
+            "uid": *uid,
+        });
+        messages.push(incoming);
+    }
+
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    let next = if first > 1
+        && let Some(min) = min_uid
+        && min > 1
+    {
+        Some(json!({
+            "kind": "imap",
+            "path": path,
+            "uidValidity": validity,
+            "throughUid": min - 1,
+        }))
+    } else {
+        None
+    };
+
+    Ok(HistoryPage {
+        messages,
+        examined: rows.len() as u64,
+        skipped_oversized,
+        next,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

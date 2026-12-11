@@ -281,6 +281,11 @@ pub fn configure(
                     dispatch.clone(),
                 ));
                 let settings = app.resolve::<Settings>().await?;
+                crate::history_import::resume_running(
+                    store.clone(),
+                    settings.clone(),
+                    dispatch.clone(),
+                );
                 laravel::task::spawn(crate::providers::watch(store, dispatch, settings));
             }
             Ok(())

@@ -394,8 +394,13 @@ async fn drain_inner(store: Inject<Store>, dispatch: Arc<Dispatch>) -> Response 
     json_body(r#"{"ok":true}"#.into())
 }
 
-pub async fn resume(dispatch: Inject<Dispatch>) -> Response {
+pub async fn resume(
+    store: Inject<Store>,
+    settings: Inject<crate::app::Settings>,
+    dispatch: Inject<Dispatch>,
+) -> Response {
     if dispatch.resume() {
+        crate::history_import::resume_running(store.into(), settings.into(), dispatch.into());
         json_body(r#"{"ok":true}"#.into())
     } else {
         error(StatusCode::SERVICE_UNAVAILABLE, PAUSED)

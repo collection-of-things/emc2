@@ -10,6 +10,7 @@ mod events;
 mod google_calendar;
 mod http;
 mod ical;
+mod history_import;
 mod imap_folders;
 mod invitations;
 mod logos;

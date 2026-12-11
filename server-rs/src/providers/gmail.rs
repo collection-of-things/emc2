@@ -772,6 +772,163 @@ async fn sync_inbox(
     Ok(fresh)
 }
 
+pub async fn fetch_history_page(
+    store: &Store,
+    settings: &Settings,
+    account: &Value,
+    folder: &str,
+    cursor: Option<&Value>,
+    known_ids: &HashSet<String>,
+) -> Result<crate::store::history_import::HistoryPage> {
+    const HISTORY_BATCH: usize = 10;
+    let access = authenticate(store, settings, account).await?;
+    let http = client()?;
+    let account_id = string(&account["id"])?;
+    let saved_token = cursor
+        .filter(|c| c["kind"] == "gmail")
+        .and_then(|c| c["token"].as_str())
+        .map(str::to_owned);
+    let mut rejected_token = cursor
+        .filter(|c| c["kind"] == "gmail")
+        .and_then(|c| c["rejectedToken"].as_str())
+        .map(str::to_owned);
+
+    let list_page = |token: Option<&str>| {
+        let mut url = url::Url::parse(&format!("{GMAIL}/messages")).expect("static gmail url");
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("maxResults", "10");
+            if folder == "sent" {
+                pairs.append_pair("labelIds", "SENT");
+            } else {
+                pairs.append_pair("q", "in:archive");
+            }
+            if let Some(tok) = token {
+                pairs.append_pair("pageToken", tok);
+            }
+        }
+        read(http.get(url).bearer_auth(&access), JSON_LIMIT)
+    };
+
+    let mut from_token = saved_token;
+    let page = match list_page(from_token.as_deref()).await {
+        Ok(p) => p,
+        Err(err) => {
+            let msg = err.to_string().to_ascii_lowercase();
+            let invalid_token = msg.contains("page") && msg.contains("token");
+            if from_token.is_none() || from_token == rejected_token || !invalid_token {
+                return Err(err);
+            }
+            rejected_token = from_token.take();
+            list_page(None).await?
+        }
+    };
+
+    let items = page["messages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let next_token = page["nextPageToken"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let mut seen_ids = HashSet::new();
+    ensure!(
+        items.len() <= HISTORY_BATCH
+            && next_token.as_deref().is_none_or(|t| {
+                from_token.as_deref() != Some(t) && rejected_token.as_deref() != Some(t)
+            }),
+        "Gmail history returned an invalid page."
+    );
+
+    let mut messages = Vec::new();
+    let mut skipped_oversized = 0_u64;
+    for entry in items {
+        let id = opaque(&entry["id"]).context("Gmail history email identity is unavailable.")?;
+        ensure!(seen_ids.insert(id.clone()), "Gmail history returned an invalid page.");
+        if known_ids.contains(&format!("{account_id}:{id}")) {
+            continue;
+        }
+        let message = match read(
+            http.get(format!("{GMAIL}/messages/{id}?format=raw"))
+                .bearer_auth(&access),
+            mime::RAW_LIMIT * 4 / 3 + 65536,
+        )
+        .await
+        {
+            Ok(m) => m,
+            Err(err) if err.is::<ResponseTooLarge>() => {
+                skipped_oversized += 1;
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
+        if let Some(returned) = message.get("id") {
+            ensure!(
+                opaque(returned)? == id,
+                "Gmail history email source or identity is unavailable."
+            );
+        }
+        let encoded = message["raw"]
+            .as_str()
+            .context("Gmail history email source or identity is unavailable.")?;
+        let labels = message["labelIds"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if folder == "sent" {
+            if !labels.iter().any(|l| l == "SENT") {
+                continue;
+            }
+        } else if labels
+            .iter()
+            .any(|l| matches!(l.as_str(), Some("INBOX" | "DRAFT" | "SPAM" | "TRASH")))
+        {
+            continue;
+        }
+        let raw = URL_SAFE_NO_PAD
+            .decode(encoded)
+            .or_else(|_| URL_SAFE.decode(encoded))?;
+        if raw.len() > mime::RAW_LIMIT {
+            skipped_oversized += 1;
+            continue;
+        }
+        let unread = labels.iter().any(|l| l == "UNREAD");
+        let mut incoming = mime::parse(account, &id, &raw, unread)?;
+        if let Some(date) = message["internalDate"]
+            .as_str()
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            incoming.mail["date"] = date.into();
+        }
+        incoming.mail["labelIds"] = message["labelIds"].clone();
+        if let Some(thread_id) = message.get("threadId") {
+            incoming.mail["threadId"] = opaque(thread_id)?.into();
+        }
+        let is_sent_only =
+            labels.iter().any(|l| l == "SENT") && !labels.iter().any(|l| l == "INBOX");
+        incoming.mail["direction"] = if is_sent_only { "sent" } else { "received" }.into();
+        messages.push(incoming);
+    }
+
+    let next = next_token.map(|tok| {
+        let mut obj = serde_json::Map::new();
+        obj.insert("kind".into(), "gmail".into());
+        obj.insert("token".into(), tok.into());
+        if let Some(rej) = rejected_token {
+            obj.insert("rejectedToken".into(), rej.into());
+        }
+        Value::Object(obj)
+    });
+
+    Ok(crate::store::history_import::HistoryPage {
+        messages,
+        examined: items.len() as u64,
+        skipped_oversized,
+        next,
+    })
+}
+
 pub async fn watch(
     store: Arc<Store>,
     dispatch: Arc<Dispatch>,
