@@ -89,9 +89,11 @@ async fn post_action(
     let settings: Arc<Settings> = settings.into();
     let dispatch: Arc<Dispatch> = dispatch.into();
 
-    let _guard = match dispatch.admit() {
-        Ok(guard) => guard,
-        Err(message) => return error(StatusCode::SERVICE_UNAVAILABLE, message),
+    let Some(_guard) = dispatch.mcp_work() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Mail is paused for an application update. Try again shortly.",
+        );
     };
 
     let act_store = store.clone();
@@ -145,9 +147,8 @@ async fn run_loop(
     dispatch: Arc<Dispatch>,
 ) {
     loop {
-        let _work = match dispatch.admit() {
-            Ok(work) => work,
-            Err(_) => break,
+        let Some(_work) = dispatch.mcp_work() else {
+            break;
         };
         let read_store = store.clone();
         let read_key = key.clone();
