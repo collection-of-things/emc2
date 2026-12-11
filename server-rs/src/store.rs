@@ -134,6 +134,19 @@ impl Store {
         Self::open(directory, &key)
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_test(directory: &Path, key: &[u8]) -> Result<Self> {
+        let path = directory.join("mail.sqlite");
+        let db = Connection::open(&path)?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+             CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY(kind,id));
+             CREATE TABLE IF NOT EXISTS attachment_chunks (id TEXT, seq INTEGER, value TEXT NOT NULL, PRIMARY KEY(id,seq));",
+        )?;
+        drop(db);
+        Self::open(directory, key)
+    }
+
     fn open(directory: &Path, key: &[u8]) -> Result<Self> {
         let cipher = Aes256Gcm::new_from_slice(key)
             .map_err(|_| anyhow!("The existing mail store key is invalid"))?;
@@ -1639,6 +1652,41 @@ impl Store {
         self.put_record(&db, "account", &id, &account)?;
         db.commit()?;
         Ok(Ok(account))
+    }
+
+    pub fn update_microsoft_tokens(
+        &self,
+        account: &Value,
+        access: &str,
+        refresh: Option<&str>,
+        expires_at: i64,
+    ) -> Result<()> {
+        let id = crate::providers::string(&account["id"])?;
+        let email = crate::providers::string(&account["email"])?;
+        let mut writer = self.open_writer()?;
+        let db = writer.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some(mut stored) = get(&self.cipher, &db, "account", &id)? else {
+            return Ok(());
+        };
+        if stored["provider"] != "microsoft"
+            || !stored["email"]
+                .as_str()
+                .is_some_and(|old| old.eq_ignore_ascii_case(&email))
+        {
+            return Ok(());
+        }
+        let creds = stored
+            .get_mut("credentials")
+            .and_then(Value::as_object_mut)
+            .context("Invalid Microsoft credentials")?;
+        creds.insert("accessToken".into(), wire_json::literal(access).into());
+        creds.insert("accessTokenExpiresAt".into(), expires_at.into());
+        if let Some(refresh) = refresh.filter(|s| !s.is_empty()) {
+            creds.insert("refreshToken".into(), wire_json::literal(refresh).into());
+        }
+        self.put_record(&db, "account", &id, &stored)?;
+        db.commit()?;
+        Ok(())
     }
 
     pub fn connect_gmail(

@@ -11,7 +11,7 @@ use crate::{
     drafts::json_input,
     http::handlers::{error, json_body, unreadable_store},
     outbox::{Dispatch, PAUSED},
-    providers::{Incoming, gmail, imap, is_imap},
+    providers::{Incoming, gmail, imap, is_imap, microsoft},
     search::{INVALID, Search, tokenize},
     store::Store,
     wire_json,
@@ -22,6 +22,7 @@ pub const LIMIT: usize = 100;
 
 pub struct Plan {
     pub gmail: String,
+    pub microsoft: String,
     pub imap: Vec<String>,
     pub device_only: Vec<&'static str>,
     pub gmail_body: bool,
@@ -37,6 +38,7 @@ pub struct Found {
 fn plan(query: &str) -> Result<Plan, &'static str> {
     Search::compile(query, &[]).ok_or(INVALID)?;
     let mut gmail = Vec::new();
+    let mut microsoft = Vec::new();
     let mut imap = Vec::<Vec<(&str, String)>>::new();
     let mut add_imap = |key, value| {
         if let Some(group) = imap
@@ -69,6 +71,7 @@ fn plan(query: &str) -> Result<Plan, &'static str> {
             "is" => {
                 let read = value.eq_ignore_ascii_case("read") != exclude;
                 gmail.push(if read { "is:read" } else { "is:unread" }.into());
+                microsoft.push(if read { "isRead:true" } else { "isRead:false" }.into());
                 add_imap("seen", if read { "SEEN" } else { "UNSEEN" }.into());
             }
             "before" | "after" => {
@@ -83,6 +86,12 @@ fn plan(query: &str) -> Result<Plan, &'static str> {
                     format!("after:{}", seconds - 1)
                 } else {
                     format!("before:{seconds}")
+                });
+                let ms_date = date + Duration::days(if after { -1 } else { 1 });
+                microsoft.push(if after {
+                    format!("received>={}", ms_date.format("%Y-%m-%d"))
+                } else {
+                    format!("received<={}", ms_date.format("%Y-%m-%d"))
                 });
                 let imap_date = date + Duration::days(if after { -1 } else { 1 });
                 add_imap(
@@ -119,6 +128,15 @@ fn plan(query: &str) -> Result<Plan, &'static str> {
                     "" => gmail.push(format!("{negative}{quoted}")),
                     _ => gmail.push(format!("{negative}{field}:{quoted}")),
                 }
+                let ms_quoted = format!("\"{}\"", value.replace(['\\', '"'], " "));
+                match field {
+                    "to" if exclude => microsoft.push(format!("NOT (to:{ms_quoted} OR cc:{ms_quoted})")),
+                    "to" => microsoft.push(format!("(to:{ms_quoted} OR cc:{ms_quoted})")),
+                    "" if exclude => microsoft.push(format!("NOT {ms_quoted}")),
+                    "" => microsoft.push(ms_quoted),
+                    _ if exclude => microsoft.push(format!("NOT {field}:{ms_quoted}")),
+                    _ => microsoft.push(format!("{field}:{ms_quoted}")),
+                }
                 let key = match field {
                     "to" => format!("OR TO {quoted} CC {quoted}"),
                     "" => format!("TEXT {quoted}"),
@@ -134,8 +152,14 @@ fn plan(query: &str) -> Result<Plan, &'static str> {
     if imap.is_empty() {
         return Err("Add a search term the provider can match.");
     }
+    let microsoft_search = if microsoft.is_empty() {
+        String::new()
+    } else {
+        format!("\"{}\"", microsoft.join(" ").replace('"', "\\\""))
+    };
     Ok(Plan {
         gmail: gmail.join(" "),
+        microsoft: microsoft_search,
         imap: imap
             .into_iter()
             .map(|group| {
@@ -199,6 +223,16 @@ pub async fn search(
         match tokio::time::timeout(
             std::time::Duration::from_secs(120),
             gmail::search(&store, &settings, &account, &plan.gmail, &ids),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => Err(error.into()),
+        }
+    } else if account["provider"] == "microsoft" {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(120),
+            microsoft::search(&store, &settings, &account, &plan.microsoft, &ids),
         )
         .await
         {

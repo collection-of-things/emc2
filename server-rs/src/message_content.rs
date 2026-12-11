@@ -17,7 +17,7 @@ use crate::{
     http::handlers::{error, json_body, unreadable_store},
     logos::public,
     outbox::{Dispatch, PAUSED},
-    providers::{gmail, imap, is_imap},
+    providers::{gmail, imap, is_imap, microsoft},
     store::Store,
     wire_json,
     workspace_edits::Rejected,
@@ -189,6 +189,8 @@ async fn recover(
     };
     let result = if account["provider"] == "gmail" {
         gmail::recover_content(&store, &settings, &account, &mail).await
+    } else if account["provider"] == "microsoft" {
+        microsoft::recover_content(&store, &settings, &account, &mail).await
     } else if is_imap(&account) {
         imap::recover_content(&account, &mail).await
     } else {

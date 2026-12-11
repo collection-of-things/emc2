@@ -257,7 +257,7 @@ pub fn compose(account: &Value, payload: &Value) -> Result<(Vec<u8>, Address, Ve
             from.domain()
         )));
     let mut recipients = Vec::new();
-    if account["provider"] == "gmail" {
+    if matches!(account["provider"].as_str(), Some("gmail" | "microsoft")) {
         builder = builder.keep_bcc();
     }
     for field in ["to", "cc", "bcc"] {

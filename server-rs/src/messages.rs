@@ -9,7 +9,7 @@ use crate::{
     drafts::{Write, json_input},
     http::handlers::{error, json_body, unreadable_store},
     outbox::{Dispatch, PAUSED},
-    providers::{gmail, imap, is_imap, same_account},
+    providers::{gmail, imap, is_imap, microsoft, same_account},
     store::Store,
     wire_json,
     workspace_edits::Rejected,
@@ -92,6 +92,8 @@ async fn sync_sent(
         }
         let result = if account["provider"] == "gmail" {
             gmail::sent(&store, &settings, &account, bound).await.ok()
+        } else if account["provider"] == "microsoft" {
+            microsoft::sent(&store, &settings, &account, bound).await.ok()
         } else if is_imap(&account) {
             imap::sent(&account, bound).await.ok()
         } else {
