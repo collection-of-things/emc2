@@ -22,6 +22,7 @@ mod agents;
 pub(crate) use agents::Preparation;
 mod attachments;
 mod google_calendar;
+mod imap_folders;
 mod invitations;
 mod notification_policy;
 pub mod maintenance;

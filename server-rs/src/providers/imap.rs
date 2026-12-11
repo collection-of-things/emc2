@@ -1397,8 +1397,14 @@ async fn apply_selected<S: AsyncRead + AsyncWrite + Unpin + Send>(
             && folders
                 .iter()
                 .any(|(folder, attributes)| folder == path && unflagged_folder(attributes));
+        let custom = folders.iter().any(|(folder, attributes)| {
+            folder == path
+                && !folder.eq_ignore_ascii_case(INBOX)
+                && selectable(attributes)
+                && declared_folder_roles(attributes).is_empty()
+        });
         ensure!(
-            declared.as_deref() == Some(path) || fallback,
+            declared.as_deref() == Some(path) || fallback || custom,
             "Archive folder changed"
         );
     }
@@ -1455,6 +1461,624 @@ async fn apply_selected<S: AsyncRead + AsyncWrite + Unpin + Send>(
         _ => anyhow::bail!("Unsupported IMAP action"),
     }
     Ok(identity)
+}
+
+use crate::workspace_edits::Rejected;
+use laravel::http::StatusCode;
+
+pub const FOLDER_LIMIT: usize = 500;
+pub const FOLDER_BROWSE_LIMIT: usize = 50;
+
+pub struct RebindEntry {
+    pub id: String,
+    pub uid: u32,
+    pub unread: bool,
+}
+
+pub struct BrowseResult {
+    pub total: u32,
+    pub validity: String,
+    pub present: Vec<u32>,
+    pub messages: Vec<mime::Incoming>,
+    pub rebind: Vec<RebindEntry>,
+    pub elsewhere: usize,
+}
+
+pub struct MovedIdentity {
+    pub path: String,
+    pub uid_validity: String,
+    pub uid: u32,
+    pub inbox: Option<mime::Incoming>,
+}
+
+fn declared_folder_roles(attributes: &[NameAttribute<'_>]) -> Vec<&'static str> {
+    let mut roles = Vec::new();
+    for attr in attributes {
+        let role = match attr {
+            NameAttribute::Archive => Some("archive"),
+            NameAttribute::All => Some("all"),
+            NameAttribute::Sent => Some("sent"),
+            NameAttribute::Drafts => Some("drafts"),
+            NameAttribute::Trash => Some("trash"),
+            NameAttribute::Junk => Some("junk"),
+            NameAttribute::Flagged => Some("flagged"),
+            NameAttribute::Extension(ext) if ext.eq_ignore_ascii_case("\\Important") => {
+                Some("important")
+            }
+            _ => None,
+        };
+        if let Some(r) = role
+            && !roles.contains(&r)
+        {
+            roles.push(r);
+        }
+    }
+    roles
+}
+
+fn is_non_existent(attributes: &[NameAttribute<'_>]) -> bool {
+    attributes
+        .iter()
+        .any(|a| matches!(a, NameAttribute::Extension(ext) if ext.eq_ignore_ascii_case("\\NonExistent")))
+}
+
+fn split_folder_parent(path: &str, delimiter: Option<&str>) -> (String, Option<String>) {
+    if path.eq_ignore_ascii_case(INBOX) {
+        return ("Inbox".into(), None);
+    }
+    if let Some(delim) = delimiter.filter(|d| !d.is_empty())
+        && let Some((parent, name)) = path.rsplit_once(delim)
+        && !parent.is_empty()
+    {
+        let display = if name.is_empty() { path } else { name };
+        return (display.into(), Some(parent.into()));
+    }
+    (path.into(), None)
+}
+
+pub fn classify_folders(
+    listed: &[(String, Option<String>, Vec<NameAttribute<'static>>)],
+) -> Vec<Value> {
+    let parents: HashSet<String> = listed
+        .iter()
+        .filter_map(|(path, delim, _)| split_folder_parent(path, delim.as_deref()).1)
+        .collect();
+    let existing: Vec<_> = listed
+        .iter()
+        .filter(|(path, _, attrs)| !path.is_empty() && (!is_non_existent(attrs) || parents.contains(path)))
+        .collect();
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    for (_, _, attrs) in &existing {
+        for role in declared_folder_roles(attrs) {
+            *counts.entry(role).or_insert(0) += 1;
+        }
+    }
+    existing
+        .into_iter()
+        .map(|(path, delim, attrs)| {
+            let is_inbox = path.eq_ignore_ascii_case(INBOX);
+            let declared = declared_folder_roles(attrs);
+            let unique: Vec<_> = declared
+                .iter()
+                .copied()
+                .filter(|role| counts.get(role) == Some(&1))
+                .collect();
+            let role = if is_inbox {
+                Some("inbox")
+            } else if unique.len() == 1 {
+                Some(unique[0])
+            } else {
+                None
+            };
+            let ambiguous = !is_inbox && !declared.is_empty() && role.is_none();
+            let selectable = selectable(attrs);
+            let own_view = matches!(
+                role,
+                Some("inbox" | "sent" | "drafts" | "trash" | "junk")
+            );
+            let not_destination = matches!(
+                role,
+                Some("archive" | "sent" | "drafts" | "trash" | "junk" | "all" | "flagged" | "important")
+            );
+            let (name, parent) = split_folder_parent(path, delim.as_deref());
+            let mut obj = serde_json::Map::new();
+            obj.insert("path".into(), wire_json::literal(path).into());
+            obj.insert("name".into(), wire_json::literal(&name).into());
+            if let Some(parent) = parent {
+                obj.insert("parent".into(), wire_json::literal(&parent).into());
+            }
+            if let Some(role) = role {
+                obj.insert("role".into(), role.into());
+            }
+            obj.insert("selectable".into(), selectable.into());
+            obj.insert("browsable".into(), (selectable && !ambiguous && !own_view).into());
+            obj.insert(
+                "destination".into(),
+                (selectable && !ambiguous && !not_destination).into(),
+            );
+            Value::Object(obj)
+        })
+        .collect()
+}
+
+async fn list_with_delimiter<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+) -> Result<Vec<(String, Option<String>, Vec<NameAttribute<'static>>)>> {
+    let mut result = Vec::new();
+    responses(session, "LIST \"\" \"*\"", |response| {
+        if let Response::MailboxData(MailboxDatum::List(folder)) = response {
+            ensure!(result.len() < 10000, "Too many IMAP folders");
+            result.push((
+                folder.name.to_string(),
+                folder.delimiter.as_deref().map(str::to_owned),
+                folder
+                    .name_attributes
+                    .iter()
+                    .cloned()
+                    .map(NameAttribute::into_owned)
+                    .collect(),
+            ));
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(result)
+}
+
+async fn examine_mailbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
+    session: &mut Imap<S>,
+    path: &str,
+) -> Result<(u32, u32)> {
+    let mut exists = 0_u32;
+    let mut validity = None;
+    responses(
+        session,
+        format!("EXAMINE {}", quote_mailbox(path)?),
+        |response| {
+            match response {
+                Response::MailboxData(MailboxDatum::Exists(n)) => exists = *n,
+                Response::Done { outcome, .. }
+                | Response::Data {
+                    status: Status::Ok,
+                    outcome,
+                } => {
+                    if let Some(ResponseCode::UidValidity(uid)) = outcome.code {
+                        validity = Some(uid);
+                    }
+                }
+                _ => (),
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    let validity = validity.filter(|v| *v != 0).ok_or(Rejected(
+        StatusCode::BAD_REQUEST,
+        "This folder's identifiers are unavailable. Try again later.",
+    ))?;
+    Ok((exists, validity))
+}
+
+pub async fn list_folders(account: &Value) -> Result<Value> {
+    let account_id = string(&account["id"])?;
+    let mut session = connect(account).await?;
+    let raw = timeout(IO, list_with_delimiter(&mut session)).await??;
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    let all_folders = classify_folders(&raw);
+    let complete = all_folders.len() <= FOLDER_LIMIT;
+    let folders: Vec<Value> = all_folders.into_iter().take(FOLDER_LIMIT).collect();
+    Ok(json!({
+        "accountId": account_id,
+        "folders": folders,
+        "limit": FOLDER_LIMIT,
+        "complete": complete,
+    }))
+}
+
+fn is_unfiled_cached(mail: &Value) -> bool {
+    mail["archived"] == true
+        && mail.get("mailbox").is_none_or(Value::is_null)
+        && mail["direction"] != "sent"
+        && mail["remoteId"].as_str().is_some_and(|r| {
+            r.split_once(':')
+                .is_some_and(|(v, u)| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) && u.parse::<u32>().is_ok_and(|n| n > 0))
+        })
+}
+
+pub async fn browse_folder(account: &Value, path: &str, cached: &[Value]) -> Result<BrowseResult> {
+    let account_id = string(&account["id"])?;
+    let mut session = connect(account).await?;
+    let raw = timeout(IO, list_with_delimiter(&mut session)).await??;
+    let folders = classify_folders(&raw);
+    let folder = folders
+        .iter()
+        .take(FOLDER_LIMIT)
+        .find(|f| f["path"] == path)
+        .ok_or(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This folder is no longer available. Refresh the folder list.",
+        ))?;
+    if folder["browsable"] != true {
+        let msg = if folder["selectable"] == true {
+            "This folder has its own view."
+        } else {
+            "This folder only contains other folders."
+        };
+        return Err(Rejected(StatusCode::BAD_REQUEST, msg).into());
+    }
+    let (exists, validity_num) = timeout(IO, examine_mailbox(&mut session, path)).await??;
+    let validity = validity_num.to_string();
+    let encoded_path = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(path.as_bytes());
+    let make_remote_id = |uid: u32| format!("mailbox:{encoded_path}:{validity}:{uid}");
+
+    let current: Vec<&Value> = cached
+        .iter()
+        .filter(|m| {
+            m["mailbox"]["path"].as_str() != Some(path)
+                || m["mailbox"]["uidValidity"].as_str() == Some(validity.as_str())
+        })
+        .collect();
+    let mut ids: HashSet<String> = HashSet::new();
+    let mut bound: HashSet<String> = HashSet::new();
+    let mut by_message_id: HashMap<String, (String, bool)> = HashMap::new();
+    for m in current {
+        if let Some(id) = m["id"].as_str() {
+            ids.insert(id.to_owned());
+        }
+        if let Some(remote) = m["remoteId"].as_str() {
+            ids.insert(format!("{account_id}:{remote}"));
+        }
+        if let (Some(mp), Some(mv), Some(mu)) = (
+            m["mailbox"]["path"].as_str(),
+            m["mailbox"]["uidValidity"].as_str(),
+            m["mailbox"]["uid"].as_u64(),
+        ) {
+            bound.insert(format!("{mp}\n{mv}\n{mu}"));
+        }
+        if let Some(mid) = m["messageId"].as_str().filter(|s| !s.is_empty())
+            && let Some(id) = m["id"].as_str()
+        {
+            by_message_id.insert(mid.to_owned(), (id.to_owned(), is_unfiled_cached(m)));
+        }
+    }
+
+    let mut present: Vec<u32> = Vec::new();
+    let mut seen_present: HashSet<u32> = HashSet::new();
+    let mut wanted: Vec<(u32, bool, bool)> = Vec::new();
+    let mut rebind: Vec<RebindEntry> = Vec::new();
+    let mut elsewhere = 0_usize;
+
+    if exists > 0 {
+        let start = exists.saturating_sub(FOLDER_BROWSE_LIMIT as u32).saturating_add(1);
+        let range = format!("{start}:*");
+        let mut fetched_rows: Vec<(u32, Option<String>, u32, bool)> = Vec::new();
+        timeout(IO, async {
+            responses(
+                &mut session,
+                format!("FETCH {range} (UID ENVELOPE RFC822.SIZE FLAGS)"),
+                |response| {
+                    let Response::Fetch(_, fields) = response else {
+                        return Ok(());
+                    };
+                    let uid = fields
+                        .iter()
+                        .find_map(|f| match f {
+                            AttributeValue::Uid(u) => Some(*u),
+                            _ => None,
+                        })
+                        .filter(|u| *u > 0)
+                        .ok_or(Rejected(
+                            StatusCode::BAD_REQUEST,
+                            "This folder changed while it was read. Try again.",
+                        ))?;
+                    let msg_id = fields.iter().find_map(|f| match f {
+                        AttributeValue::Envelope(env) => env
+                            .message_id
+                            .as_deref()
+                            .and_then(|b| std::str::from_utf8(b).ok())
+                            .map(str::to_owned),
+                        _ => None,
+                    });
+                    let size = fields
+                        .iter()
+                        .find_map(|f| match f {
+                            AttributeValue::Rfc822Size(s) => Some(*s),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    let unread = fields
+                        .iter()
+                        .find_map(|f| match f {
+                            AttributeValue::Flags(flags) => {
+                                Some(!flags.iter().any(|fl| fl.eq_ignore_ascii_case("\\Seen")))
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(true);
+                    ensure!(
+                        seen_present.insert(uid) && present.len() < FOLDER_BROWSE_LIMIT,
+                        Rejected(
+                            StatusCode::BAD_REQUEST,
+                            "This folder changed while it was read. Try again.",
+                        )
+                    );
+                    present.push(uid);
+                    fetched_rows.push((uid, msg_id, size, unread));
+                    Ok(())
+                },
+            )
+            .await
+        })
+        .await??;
+
+        for (uid, msg_id, size, unread) in fetched_rows {
+            let remote = make_remote_id(uid);
+            if ids.contains(&format!("{account_id}:{remote}"))
+                || bound.contains(&format!("{path}\n{validity}\n{uid}"))
+            {
+                continue;
+            }
+            if let Some(ref mid) = msg_id
+                && let Some((copy_id, unfiled)) = by_message_id.get(mid).cloned()
+            {
+                if unfiled {
+                    rebind.push(RebindEntry {
+                        id: copy_id,
+                        uid,
+                        unread,
+                    });
+                    by_message_id.insert(mid.clone(), (String::new(), false));
+                } else {
+                    elsewhere += 1;
+                }
+                continue;
+            }
+            if let Some(mid) = msg_id {
+                by_message_id.insert(mid, (String::new(), false));
+            }
+            wanted.push((uid, (size as usize) > mime::RAW_LIMIT, unread));
+        }
+    }
+
+    let mut messages: Vec<mime::Incoming> = Vec::new();
+    for (uid, oversized, unread) in wanted {
+        let remote = make_remote_id(uid);
+        let mut incoming = timeout(IO, async {
+            message_source(&mut session, uid, oversized, true, |raw| {
+                if oversized {
+                    mime::parse_headers(account, &remote, raw, unread)
+                } else {
+                    mime::parse(account, &remote, raw, unread)
+                }
+            })
+            .await
+        })
+        .await??;
+        incoming.mail["mailbox"] = json!({
+            "path": wire_json::literal(path),
+            "uidValidity": validity,
+            "uid": uid,
+        });
+        messages.push(incoming);
+    }
+
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(BrowseResult {
+        total: exists,
+        validity,
+        present,
+        messages,
+        rebind,
+        elsewhere,
+    })
+}
+
+pub async fn move_mail(
+    account: &Value,
+    mail: &Value,
+    destination: &str,
+) -> Result<Option<MovedIdentity>> {
+    let remote = string(&mail["remoteId"])?;
+    if mail["direction"] == "sent" || remote.starts_with("sent:") {
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "Sent email cannot be moved here. Move it in your provider.",
+        )
+        .into());
+    }
+    let (source_path, source_validity, source_uid) = if mail["mailbox"].is_object() {
+        let p = string(&mail["mailbox"]["path"])?;
+        let v = string(&mail["mailbox"]["uidValidity"])?
+            .parse::<u32>()
+            .map_err(|_| {
+                Rejected(
+                    StatusCode::BAD_REQUEST,
+                    "This email has no confirmed folder. Open its folder, then move it.",
+                )
+            })?;
+        let u = mail["mailbox"]["uid"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or(Rejected(
+                StatusCode::BAD_REQUEST,
+                "This email has no confirmed folder. Open its folder, then move it.",
+            ))?;
+        (p, v, u)
+    } else if mail["archived"] != true {
+        let (v, u) = remote
+            .split_once(':')
+            .and_then(|(v, u)| Some((v.parse::<u32>().ok()?, u.parse::<u32>().ok()?)))
+            .filter(|(v, u)| *v > 0 && *u > 0)
+            .ok_or(Rejected(
+                StatusCode::BAD_REQUEST,
+                "This email has no confirmed folder. Open its folder, then move it.",
+            ))?;
+        (INBOX.to_owned(), v, u)
+    } else {
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This email has no confirmed folder. Open its folder, then move it.",
+        )
+        .into());
+    };
+    if mail["archived"] == true
+        && mail["messageId"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This email has no Message-ID. Move it in your provider.",
+        )
+        .into());
+    }
+
+    let mut session = connect(account).await?;
+    let capabilities = timeout(IO, session.capabilities()).await??;
+    let can_move = capabilities.has_str("MOVE")
+        || (capabilities.has_str("IMAP4REV2") && !capabilities.has_str("IMAP4REV1"));
+    if !can_move {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This server does not support safe moves. Move this email in your provider.",
+        )
+        .into());
+    }
+    let raw = timeout(IO, list_with_delimiter(&mut session)).await??;
+    let folders = classify_folders(&raw);
+    let target = folders
+        .iter()
+        .take(FOLDER_LIMIT)
+        .find(|f| f["path"] == destination)
+        .ok_or(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This folder is no longer available. Refresh the folder list.",
+        ))?;
+    if target["destination"] != true {
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "Mail cannot be moved to this folder here.",
+        )
+        .into());
+    }
+    let target_path = string(&target["path"])?;
+    if target_path == source_path
+        || (target_path.eq_ignore_ascii_case(INBOX) && source_path.eq_ignore_ascii_case(INBOX))
+    {
+        return Err(Rejected(
+            StatusCode::BAD_REQUEST,
+            "This email is already in that folder.",
+        )
+        .into());
+    }
+
+    timeout(
+        IO,
+        select_writable(&mut session, &source_path, source_validity),
+    )
+    .await??;
+    if let Some(expected) = mail["messageId"].as_str().filter(|s| !s.is_empty()) {
+        timeout(
+            IO,
+            message_source(&mut session, source_uid, true, false, |raw| {
+                let parsed = mail_parser::MessageParser::default()
+                    .parse_headers(raw)
+                    .context("Invalid IMAP header")?;
+                let id = parsed.message_id().context("IMAP Message-ID unavailable")?;
+                ensure!(
+                    id == expected || format!("<{id}>") == expected,
+                    Rejected(
+                        StatusCode::BAD_REQUEST,
+                        "Email identity changed. It was not moved.",
+                    )
+                );
+                Ok(())
+            }),
+        )
+        .await??;
+    }
+
+    let moved = timeout(
+        IO,
+        move_message(&mut session, false, source_uid, &target_path),
+    )
+    .await??;
+    let mut result = moved.map(|(new_validity, new_uid)| MovedIdentity {
+        path: target_path.clone(),
+        uid_validity: new_validity.to_string(),
+        uid: new_uid,
+        inbox: None,
+    });
+
+    if let Some(ref mut ident) = result
+        && ident.path.eq_ignore_ascii_case(INBOX)
+        && let Ok(Ok((_exists, inbox_validity))) =
+            timeout(IO, examine_mailbox(&mut session, INBOX)).await
+        && inbox_validity.to_string() == ident.uid_validity
+    {
+        let inbox_remote = format!("{}:{}", ident.uid_validity, ident.uid);
+        let meta = timeout(IO, async {
+            let mut size: Option<u32> = None;
+            let mut unread = false;
+            responses(
+                &mut session,
+                format!("UID FETCH {} (UID FLAGS RFC822.SIZE)", ident.uid),
+                |response| {
+                    if let Response::Fetch(_, attributes) = response {
+                        let mut matched = false;
+                        let mut row_size = None;
+                        let mut seen = false;
+                        for attr in attributes {
+                            match attr {
+                                AttributeValue::Uid(u) if *u == ident.uid => matched = true,
+                                AttributeValue::Rfc822Size(s) => row_size = Some(*s),
+                                AttributeValue::Flags(flags) => {
+                                    seen = flags
+                                        .iter()
+                                        .any(|f| f.eq_ignore_ascii_case("\\Seen"));
+                                }
+                                _ => {}
+                            }
+                        }
+                        if matched {
+                            size = row_size;
+                            unread = !seen;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
+            Ok::<_, anyhow::Error>((size, unread))
+        })
+        .await;
+        let (oversized, unread) = match meta {
+            Ok(Ok((Some(s), u))) => ((s as usize) > mime::RAW_LIMIT, u),
+            _ => (false, mail["unread"] == true),
+        };
+        if let Ok(Ok(incoming)) = timeout(IO, async {
+            message_source(&mut session, ident.uid, oversized, true, |raw| {
+                if oversized {
+                    mime::parse_headers(account, &inbox_remote, raw, unread)
+                } else {
+                    mime::parse(account, &inbox_remote, raw, unread)
+                }
+            })
+            .await
+        })
+        .await
+        {
+            let expected = mail["messageId"].as_str().filter(|s| !s.is_empty());
+            if expected.is_none() || incoming.mail["messageId"].as_str() == expected {
+                ident.inbox = Some(incoming);
+            }
+        }
+    }
+
+    let _ = timeout(Duration::from_secs(2), session.logout()).await;
+    Ok(result)
 }
 
 #[cfg(test)]
