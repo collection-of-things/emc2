@@ -1,6 +1,7 @@
 pub mod accounts;
 pub(crate) mod gmail;
 pub(crate) mod imap;
+pub mod microsoft_oauth;
 mod mime;
 pub mod oauth;
 mod smtp;

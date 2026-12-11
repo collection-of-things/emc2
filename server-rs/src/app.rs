@@ -26,6 +26,9 @@ pub struct Settings {
     pub preview_read_only_config: bool,
     google_client_id: Option<String>,
     google_client_secret: Option<String>,
+    microsoft_client_id: Option<String>,
+    microsoft_client_secret: Option<String>,
+    microsoft_tenant_id: Option<String>,
     jev_api_key: Option<String>,
     jev_provider: Option<String>,
     jev_endpoint: Option<String>,
@@ -69,6 +72,15 @@ impl Settings {
                 .ok()
                 .map(|value| wire_json::literal(&value)),
             jev_api_key: env::var("TYPESAFE_API_KEY").ok(),
+            microsoft_client_id: env::var("MICROSOFT_CLIENT_ID")
+                .ok()
+                .map(|value| wire_json::literal(&value)),
+            microsoft_client_secret: env::var("MICROSOFT_CLIENT_SECRET")
+                .ok()
+                .map(|value| wire_json::literal(&value)),
+            microsoft_tenant_id: env::var("MICROSOFT_TENANT_ID")
+                .ok()
+                .map(|value| wire_json::literal(&value)),
             jev_provider: env::var("TYPESAFE_PROVIDER").ok(),
             jev_endpoint: env::var("TYPESAFE_ENDPOINT").ok(),
             jev_model: env::var("TYPESAFE_MODEL").ok(),
@@ -104,6 +116,20 @@ impl Settings {
             read(&self.google_client_id, "GOOGLE_CLIENT_ID")?,
             read(&self.google_client_secret, "GOOGLE_CLIENT_SECRET")?,
         ))
+    }
+
+    pub fn microsoft_credentials(
+        &self,
+        saved: &Value,
+    ) -> Option<(String, Option<String>, Option<String>)> {
+        let read = |explicit, key| {
+            let value = setting(explicit, saved, key).filter(|value| !value.is_empty())?;
+            crate::providers::string(&Value::from(value)).ok()
+        };
+        let client_id = read(&self.microsoft_client_id, "MICROSOFT_CLIENT_ID")?;
+        let secret = read(&self.microsoft_client_secret, "MICROSOFT_CLIENT_SECRET");
+        let tenant = read(&self.microsoft_tenant_id, "MICROSOFT_TENANT_ID");
+        Some((client_id, secret, tenant))
     }
 
     pub fn decision_model(&self, saved: &Value) -> anyhow::Result<Option<crate::sorting::Model>> {
@@ -147,6 +173,10 @@ impl Settings {
         let google_secret = setting(&self.google_client_secret, saved, "GOOGLE_CLIENT_SECRET");
         let jev_key = setting(&self.jev_api_key, saved, "TYPESAFE_API_KEY");
         let provider = self.checked_jev_provider(saved)?;
+        let ms_id = setting(&self.microsoft_client_id, &rows.config, "MICROSOFT_CLIENT_ID")
+            .filter(|s| !s.is_empty());
+        let ms_tenant = setting(&self.microsoft_tenant_id, &rows.config, "MICROSOFT_TENANT_ID")
+            .filter(|s| !s.is_empty());
         let mut status = json!({
             "draftCount": rows.draft_count,
             "draftToken": rows.draft_token.to_string(),
@@ -161,9 +191,9 @@ impl Settings {
             "rules": rows.rules,
             "googleConfigured": google_id.is_some() && google_secret.is_some_and(|s| !s.is_empty()),
             "googleClientId": google_id,
-            "microsoftConfigured": false,
-            "microsoftClientId": Value::Null,
-            "microsoftTenantId": Value::Null,
+            "microsoftConfigured": ms_id.is_some(),
+            "microsoftClientId": ms_id,
+            "microsoftTenantId": ms_tenant,
             "jevConfigured": jev_key.is_some_and(|s| !s.is_empty()),
             "jevProvider": provider,
             "inboxAutopilot": inbox_autopilot(rows.autopilot),

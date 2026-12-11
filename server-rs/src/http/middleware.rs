@@ -41,7 +41,10 @@ pub async fn desktop_session(settings: Inject<Settings>, request: Request, next:
         && !(request.method() == Method::GET
             && matches!(
                 request.path(),
-                "/api/oauth/google" | "/api/oauth/google/callback"
+                "/api/oauth/google"
+                    | "/api/oauth/google/callback"
+                    | "/api/oauth/microsoft"
+                    | "/api/oauth/microsoft/callback"
             ))
     {
         error(StatusCode::FORBIDDEN, "Open this inbox in Emc².")
