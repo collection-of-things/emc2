@@ -25,11 +25,7 @@ fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::
         .h(px(theme::NAV_HEIGHT))
         .text_color(rgb(theme::palette().nav_ink))
         .gap_2()
-        .child(theme::icon(icon).text_color(rgb(if id == "compose" {
-            theme::palette().primary_ink
-        } else {
-            theme::palette().muted
-        })))
+        .child(theme::icon(icon).text_color(rgb(theme::palette().muted)))
         .child(div().flex_1().child(label))
 }
 
@@ -149,27 +145,55 @@ impl Inbox {
             .pb_4();
         if ready {
             let palette = theme::palette();
+            let has_account = self
+                .snapshot
+                .as_ref()
+                .is_some_and(|state| !state.accounts.is_empty());
+            let compose_enabled = self.setup.is_none();
+            let compose_shortcut = current && compose_enabled && has_account;
             let keycap_bg = (palette.primary_ink << 8) | 0x1f;
             let keycap_border = (palette.primary_ink << 8) | 0x36;
             let button_border = (palette.primary_ink << 8) | 0x24;
+            let compose_ink = if compose_enabled {
+                palette.primary_ink
+            } else {
+                palette.control_disabled
+            };
             nav = nav.child(
                 theme::mark_corners(
-                    rail_row("compose", "compose", "New message"),
+                    control_base("compose", "")
+                        .w_full()
+                        .gap_2()
+                        .child(theme::icon("compose").text_color(rgb(compose_ink)))
+                        .child(div().flex_1().child("New message")),
                     3.,
                     12.,
                 )
-                .tab_index(0)
                 .h(px(36.))
                 .px_2p5()
-                .bg(rgb(palette.primary))
-                .text_color(rgb(palette.primary_ink))
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_1()
-                .border_color(rgba(button_border))
-                .shadow_sm()
-                .hover(|button| button.bg(rgb(palette.primary_hover)))
-                .focus(theme::focus_ring)
-                .when(current, |button| {
+                .when(compose_enabled, |button| {
+                    button
+                        .tab_index(0)
+                        .bg(rgb(palette.primary))
+                        .text_color(rgb(palette.primary_ink))
+                        .border_color(rgba(button_border))
+                        .shadow_sm()
+                        .hover(|button| button.bg(rgb(palette.primary_hover)))
+                        .focus(theme::focus_ring)
+                        .on_click(
+                            cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx)),
+                        )
+                })
+                .when(!compose_enabled, |button| {
+                    button
+                        .cursor_default()
+                        .bg(rgb(palette.soft))
+                        .text_color(rgb(palette.control_disabled))
+                        .border_color(rgb(palette.rule))
+                })
+                .when(compose_shortcut, |button| {
                     button.child(
                         theme::mark_corners(div(), 2., 6.)
                             .flex_none()
@@ -188,8 +212,7 @@ impl Inbox {
                             .text_color(rgb(palette.primary_ink))
                             .child("C"),
                     )
-                })
-                .on_click(cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx))),
+                }),
             );
         }
         nav = nav.child(
