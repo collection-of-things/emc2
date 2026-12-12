@@ -209,6 +209,14 @@ test("CLI updates both lockfile versions and native build metadata without chang
       assert.equal(pkg.build.buildNumber, "7");
       assert.equal(pkg.build.buildVersion, "7.1");
     }
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "0.5.1" }));
+    writeFileSync(path.join(dir, "package-lock.json"), JSON.stringify({ version: "0.5.1", packages: { "": { version: "0.5.1" } } }));
+    execFileSync(process.execPath, [fileURLToPath(new URL("./set-build-version.mjs", import.meta.url))], { cwd: dir, env: { ...process.env, ...env, EMC2_BUILD_REF: "v0.5.1" } });
+    const noBuildPkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+    const noBuildLock = JSON.parse(readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+    assert.equal(noBuildPkg.version, "0.5.1");
+    assert.equal(noBuildLock.version, "0.5.1");
+    assert.equal(noBuildPkg.build, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

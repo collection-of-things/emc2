@@ -42,9 +42,12 @@ if (import.meta.main) {
   for (const key of ["GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT"])
     assert.match(process.env[key] ?? "", /^[1-9]\d*$/, `${key} must be a positive integer`);
   pkg.version = lock.version = lock.packages[""].version = version;
-  pkg.build.buildNumber = process.env.GITHUB_RUN_NUMBER;
-  pkg.build.buildVersion = `${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`;
+  const buildVersion = `${process.env.GITHUB_RUN_NUMBER}.${process.env.GITHUB_RUN_ATTEMPT}`;
+  if (pkg.build) {
+    pkg.build.buildNumber = process.env.GITHUB_RUN_NUMBER;
+    pkg.build.buildVersion = buildVersion;
+  }
   writeFileSync("package.json", `${JSON.stringify(pkg, null, 2)}\n`);
   writeFileSync("package-lock.json", `${JSON.stringify(lock, null, 2)}\n`);
-  console.log(`Build version: ${version} (${pkg.build.buildVersion})`);
+  console.log(`Build version: ${version} (${buildVersion})`);
 }
