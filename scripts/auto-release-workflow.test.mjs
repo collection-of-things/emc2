@@ -98,10 +98,9 @@ test("the Windows installer ships only the native GPUI + Rust NSIS installer", (
   assert.match(steps, /run: node scripts\/set-build-version\.mjs/);
   assert.match(steps, /uses: \.\/\.github\/actions\/setup-node/);
   assert.match(steps, /uses: \.\/\.github\/actions\/setup-rust/);
-  assert.match(steps, /run: npm run check:icons\n\s+- name: Build desktop assets\n\s+run: npm run build/);
-  assert.match(steps, /name: Ensure NSIS is installed/);
+  assert.match(steps, /run: npm run check:icons\n\s+- name: Ensure NSIS is installed/);
   assert.match(steps, /name: Create GPUI installer \(Windows\)\n        run: npm run package:gpui/);
-  assert.doesNotMatch(steps, /electron-builder|BUILDER_ARGS|NODE_ARCH|CSC_IDENTITY_AUTO_DISCOVERY|check:desktop|Cache Electron downloads/);
+  assert.doesNotMatch(steps, /electron-builder|BUILDER_ARGS|NODE_ARCH|CSC_IDENTITY_AUTO_DISCOVERY|check:desktop|Cache Electron downloads|npm run build/);
 });
 
 test("macOS release jobs ship only the native GPUI DMGs", () => {
@@ -142,7 +141,7 @@ test("desktop packaging provisions the crate's Rust version and each installer t
   assert.ok(setupRust.includes('rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$RUST_TARGET"'));
   assert.match(setupRust, /Swatinem\/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0/);
   const steps = job("windows");
-  assert.ok(steps.indexOf("uses: ./.github/actions/setup-rust") < steps.indexOf("npm run build"));
+  assert.ok(steps.indexOf("uses: ./.github/actions/setup-rust") < steps.indexOf("npm run package:gpui"));
   for (const [name, target] of [
     ["linux", "x86_64-unknown-linux-gnu"],
     ["windows", "x86_64-pc-windows-msvc"],
@@ -154,15 +153,14 @@ test("desktop packaging provisions the crate's Rust version and each installer t
 test("Linux packages only the native x64 AppImage while release tests run in parallel", () => {
   const releaseTests = job("release-tests");
   assert.match(releaseTests, /needs: checks/);
-  assert.match(releaseTests, /npm run check:icons/);
-  assert.match(releaseTests, /--test-shard=1\/2/);
-  assert.match(releaseTests, /--test-shard=2\/2/);
+  assert.match(releaseTests, /npm run check:icons && npm test/);
+  assert.doesNotMatch(releaseTests, /legacy\/electron/);
   const linux = job("linux");
   assert.match(linux, /runs-on: ubuntu-22\.04/);
   assert.match(linux, /actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false\n          ref: \$\{\{ github\.sha \}\}/);
   assert.match(linux, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(linux, /run: node scripts\/set-build-version\.mjs/);
-  assert.match(linux, /uses: \.\/\.github\/actions\/setup-rust[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo\.toml[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo\.toml/);
+  assert.match(linux, /uses: \.\/\.github\/actions\/setup-rust[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo\.toml[\s\S]*cargo test --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo\.toml[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo\.toml/);
   assert.match(linux, /appimagetool-x86_64\.AppImage[\s\S]*sha256sum --check --strict[\s\S]*bash scripts\/package-gpui-linux\.sh/);
   assert.match(linux, /--check-startup --user-data-dir "\$RUNNER_TEMP\/emc2-gpui-check"[\s\S]*name: installer-linux-x64\n          path: release\/\*\.AppImage/);
   assert.doesNotMatch(linux, /electron-builder|latest-linux\.yml|check-release-assets\.ts/);
