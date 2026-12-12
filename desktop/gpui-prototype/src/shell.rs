@@ -443,7 +443,8 @@ impl Inbox {
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
             .pt(px(theme::HEADER_TOP_INSET))
-            .pl_4()
+            .when(self.sidebar.open, |bar| bar.pl_2p5())
+            .when(!self.sidebar.open, |bar| bar.pl_4())
             .when(!cfg!(windows) || self.preview, |bar| bar.pr_4())
             .when(cfg!(windows) && !self.preview, |bar| {
                 bar.pr(px(theme::CAPTION_WIDTH * 3. + 8.))

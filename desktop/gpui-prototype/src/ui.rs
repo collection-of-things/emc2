@@ -52,7 +52,7 @@ pub(crate) fn control_base(id: &'static str, label: &'static str) -> Stateful<Di
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
-        .child(label)
+        .when(!label.is_empty(), |button| button.child(label))
 }
 
 /// Quiet inline button with a soft hover fill.

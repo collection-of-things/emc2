@@ -737,6 +737,8 @@ impl Inbox {
             .as_ref()
             .and_then(|state| state.accounts.first())
         else {
+            self.status = Some("Connect an account first.".into());
+            cx.notify();
             return;
         };
         self.composer = Some(Composer {

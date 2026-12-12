@@ -49,24 +49,15 @@ fn subject_line(
 
 impl Inbox {
     pub(crate) fn inbox_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let mut counts = [0usize; MailView::INBOX.len()];
-        if let Some(snapshot) = &self.snapshot {
-            let now = now_millis();
-            for message in snapshot.messages.iter().filter(|mail| mail.unread) {
-                if let Some(index) = MailView::INBOX
-                    .iter()
-                    .position(|tab| tab.includes(message, now))
-                {
-                    counts[index] += 1;
-                }
-            }
-        }
+        let counts = self.view_counts.tab_unread;
         div()
             .px(px(theme::VIEWPORT_PADDING))
+            .py(px(theme::VIEWPORT_PADDING))
             .flex_none()
             .flex()
             .flex_wrap()
-            .gap_1()
+            .items_center()
+            .gap_1p5()
             .border_b_1()
             .border_color(rgb(theme::palette().rule))
             .children(
@@ -79,12 +70,11 @@ impl Inbox {
                             .id(view.label())
                             .relative()
                             .h(px(theme::TAB_HEIGHT))
-                            .my(px(theme::VIEWPORT_PADDING))
-                            .px(px(10.))
+                            .px(px(9.))
                             .rounded(px(theme::VIEWPORT_TAB_RADIUS))
                             .flex()
                             .items_center()
-                            .gap_1()
+                            .gap_1p5()
                             .text_size(px(theme::LABEL_SIZE))
                             .text_color(rgb(theme::palette().muted))
                             .border_1()
@@ -130,7 +120,10 @@ impl Inbox {
                             .when(self.preview, |tab| {
                                 tab.tab_index(0)
                                     .cursor_pointer()
-                                    .hover(|tab| tab.bg(theme::hover()))
+                                    .hover(|tab| {
+                                        tab.bg(theme::hover())
+                                            .text_color(rgb(theme::palette().ink))
+                                    })
                                     .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(move |inbox, event, window, cx| {

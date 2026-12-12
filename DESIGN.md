@@ -56,7 +56,7 @@ typography:
     readerSubjectSize: "20px"
     formTitleSize: "18px"
 radii:
-  viewport: "6px"
+  viewport: "12px"
   viewportTab: "4px"
   control: "6px"
   segment: "4px"
@@ -84,10 +84,10 @@ not apply to new desktop UI work.
   with a `#ffffff` working pane and `#2459ba` blue accent. Dark mode uses a
   near-black `#0b0c0e` frame, `#111215` pane, `#f5f5f7` white primary text, and
   `#7aa2ff` blue accent.
-- **Concentric corner geometry.** The inset working pane uses a **6px** outer
-  radius with a 1px hairline border and 1px inner padding (`2px` total inset),
+- **Concentric corner geometry.** The inset working pane uses a **12px** outer
+  radius with a 1px edge inset and 7px inner padding (`8px` total inset),
   so the first category tab sits concentrically inside it at a **4px** radius
-  (`max(0, 6px - 2px)`). Every other radius derives from this same crisp scale:
+  (`max(0, 12px - 8px)`). Every other radius derives from this same crisp scale:
   controls `6px`, segmented inner pills `4px`, cards and primary actions `8px`,
   dialogs and composer `10px`, tooltips `6px`.
 - **Platform-appropriate typography.** Windows and Linux embed variable **Inter**
@@ -102,7 +102,7 @@ not apply to new desktop UI work.
   so focus never shifts layout; pointer clicks never leave a focus ring.
 - **Contrast guaranteed by tests.** Both Light and Dark palettes must pass all
   WCAG AA contrast checks in `theme::tests::canonical_controls_meet_aa_in_both_appearances`,
-  including translucent Windows acrylic frame blending and all six category inks.
+  including sidebar selection over the opaque frame and all six category inks.
 
 ## Typography scale
 
@@ -122,8 +122,8 @@ not apply to new desktop UI work.
 | `SIDEBAR_WIDTH` | `208px` | Collapsible source rail (Workspace, Mail, Accounts) |
 | `HEADER_HEIGHT` | `40px` | Single compact top bar with centered search (`480px` max) |
 | `FRAME_GAP` | `8px` | Gap around the inset working viewport |
-| `VIEWPORT_RADIUS` | `6px` | Outer corner radius of the working pane |
-| `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane |
+| `VIEWPORT_RADIUS` | `12px` | Outer corner radius of the working pane |
+| `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane (`12px - 8px`) |
 | `NAV_HEIGHT` | `30px` | Sidebar navigation row height |
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |
@@ -137,7 +137,7 @@ not apply to new desktop UI work.
 
 Use the approved vector lockups in `public/brand/` (`lockup-mass.svg` on light
 frames, `lockup-lumen.svg` on dark frames) inside the sidebar header at
-`104px` width, preserving aspect ratio. Desktop icons use the dark icon tile
+`82px` width, preserving aspect ratio. Desktop icons use the dark icon tile
 (`build/icon.ico`, `build/icon.icns`, `build/icon.png`).
 
 ## Shared component rules
@@ -158,4 +158,4 @@ rather than duplicating styles inline:
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
 - **Mail rows:** Full width renders a single 38px row (avatar/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders 54px two-line cards. Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window transparency:** On Windows, the outer frame uses 80% opacity (`FRAME_ALPHA = 0xcc`) over native acrylic blur when system transparency is enabled; the working pane always stays opaque for reading.
+- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#0b0c0e` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.
