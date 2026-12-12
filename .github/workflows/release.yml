@@ -117,8 +117,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ── Stage 2: Parallel tests and installers ─────────────────────────────────
-  # Sharded JS tests and icon checks run in parallel with native builds instead
-  # of blocking the Linux Rust build for ~7.5 minutes.
+  # Script and icon checks run in parallel with native builds instead of
+  # blocking the Linux Rust build.
   release-tests:
     name: Release tests (${{ matrix.suite }})
     needs: checks
@@ -129,14 +129,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suite: scripts-desktop
-            command: npm run check:icons && npx tsx --test --test-concurrency=1 --test-timeout=120000 scripts/*.test.mjs legacy/electron/desktop/*.test.ts
-          - suite: server
-            command: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/server/*.test.ts
-          - suite: ui-1
-            command: npx tsx --test --test-shard=1/2 --test-concurrency=1 --test-timeout=120000 legacy/electron/src/*.test.tsx
-          - suite: ui-2
-            command: npx tsx --test --test-shard=2/2 --test-concurrency=1 --test-timeout=120000 legacy/electron/src/*.test.tsx
+          - suite: scripts
+            command: npm run check:icons && npm test
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,8 +188,9 @@ jobs:
             desktop/gpui-prototype -> ../../target
             server-rs -> ../target
           cache-key-suffix: linux-x64
-      - name: Test GPUI and build native binaries
+      - name: Test GPUI and Rust mail service, and build native binaries
         run: |
+          cargo test --release --locked --target "$RUST_TARGET" --manifest-path server-rs/Cargo.toml -j 4
           cargo test --release --locked --target "$RUST_TARGET" --manifest-path desktop/gpui-prototype/Cargo.toml -j 4
           cargo build --release --locked --target "$RUST_TARGET" --manifest-path desktop/gpui-prototype/Cargo.toml --bin emc2-gpui-prototype -j 4
           cargo build --release --locked --target "$RUST_TARGET" --manifest-path server-rs/Cargo.toml -j 4
@@ -271,8 +266,6 @@ jobs:
         run: node scripts/set-build-version.mjs
       - name: Verify icons
         run: npm run check:icons
-      - name: Build desktop assets
-        run: npm run build
       - name: Ensure NSIS is installed
         run: |
           if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
