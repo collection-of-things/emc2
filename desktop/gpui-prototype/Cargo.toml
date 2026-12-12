@@ -62,3 +62,8 @@ zeroize = "1"
 
 [target.'cfg(windows)'.dev-dependencies]
 sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -151,9 +151,12 @@ impl Store {
         let cipher = Aes256Gcm::new_from_slice(key)
             .map_err(|_| anyhow!("The existing mail store key is invalid"))?;
         let path = directory.join("mail.sqlite");
-        let open = || {
-            Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))
+        let open = || -> Result<Connection> {
+            let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|_| anyhow!("The existing mail store could not be opened read-only"))?;
+            db.busy_timeout(std::time::Duration::from_secs(5))?;
+            db.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;")?;
+            Ok(db)
         };
         let db = open()?;
         let data_version = data_version(&db)?;
@@ -2310,7 +2313,9 @@ impl Store {
 
     fn open_writer(&self) -> Result<Connection> {
         let writer = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        writer.busy_timeout(std::time::Duration::from_secs(5))?;
         writer.pragma_update(None, "synchronous", "FULL")?;
+        writer.pragma_update(None, "temp_store", "MEMORY")?;
         Ok(writer)
     }
 

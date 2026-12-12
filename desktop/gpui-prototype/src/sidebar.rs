@@ -94,45 +94,20 @@ impl Inbox {
         let running =
             self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
         let accounts = self.rail_accounts();
-        let inbox_count = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                let now = now_millis();
-                snapshot
-                    .messages
-                    .iter()
-                    .filter(|message| {
-                        self.in_account_scope(message)
-                            && MailView::INBOX
-                                .iter()
-                                .any(|view| view.includes(message, now))
-                    })
-                    .count()
-            })
-            .filter(|&count| count > 0);
+        let counts = self.view_counts;
+        let inbox_count = (counts.inbox > 0).then_some(counts.inbox);
         let draft_count = self
             .snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.draft_count)
             .filter(|&count| count > 0);
-        let now = now_millis();
-        let count = |view: MailView| {
-            self.snapshot.as_ref().map_or(0, |snapshot| {
-                snapshot
-                    .messages
-                    .iter()
-                    .filter(|mail| self.in_account_scope(mail) && view.includes(mail, now))
-                    .count()
-            })
+        let count = |view: MailView| match view {
+            MailView::Attention => counts.attention,
+            MailView::Snoozed => counts.snoozed,
+            MailView::Handled => counts.handled,
+            _ => 0,
         };
-        let waiting_due = self.snapshot.as_ref().map_or(0, |snapshot| {
-            snapshot
-                .reply_reminders
-                .iter()
-                .filter(|reminder| reminder.due(now))
-                .count()
-        });
+        let waiting_due = counts.waiting_due;
         // Settings and workspace pages replace the mail views, so none of them reads as current.
         let current = self.mail_page();
         let mut nav = div()

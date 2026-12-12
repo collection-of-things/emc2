@@ -49,18 +49,7 @@ fn subject_line(
 
 impl Inbox {
     pub(crate) fn inbox_tabs(&self, cx: &mut Context<Self>) -> Div {
-        let mut counts = [0usize; MailView::INBOX.len()];
-        if let Some(snapshot) = &self.snapshot {
-            let now = now_millis();
-            for message in snapshot.messages.iter().filter(|mail| mail.unread) {
-                if let Some(index) = MailView::INBOX
-                    .iter()
-                    .position(|tab| tab.includes(message, now))
-                {
-                    counts[index] += 1;
-                }
-            }
-        }
+        let counts = self.view_counts.tab_unread;
         div()
             .px(px(theme::VIEWPORT_PADDING))
             .py(px(theme::VIEWPORT_PADDING))

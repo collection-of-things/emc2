@@ -57,6 +57,19 @@ use gpui::{
     rgb, size, uniform_list,
 };
 
+/// Cached sidebar and inbox-tab badge counts, refreshed in one pass inside
+/// `rebuild_rows` so hover/scroll frames stay O(1) instead of rescanning the
+/// entire mailbox on every render.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ViewCounts {
+    pub(crate) inbox: usize,
+    pub(crate) attention: usize,
+    pub(crate) snoozed: usize,
+    pub(crate) handled: usize,
+    pub(crate) waiting_due: usize,
+    pub(crate) tab_unread: [usize; MailView::INBOX.len()],
+}
+
 /// Owns one read-only inbox, its cursor, and at most one open message.
 struct Inbox {
     api: MailApi,
@@ -65,6 +78,7 @@ struct Inbox {
     rows: Vec<usize>,
     list_rows: Vec<ListRow>,
     list_positions: Vec<usize>,
+    view_counts: ViewCounts,
     selected: usize,
     open: Option<usize>,
     body: Option<Reader>,
@@ -353,6 +367,7 @@ impl Inbox {
             rows: Vec::new(),
             list_rows: Vec::new(),
             list_positions: Vec::new(),
+            view_counts: ViewCounts::default(),
             selected: 0,
             open: None,
             body: None,
@@ -462,12 +477,45 @@ impl Inbox {
         }
         let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
-        let waiting: HashSet<usize> = snapshot
+        let mut counts = ViewCounts::default();
+        for mail in &snapshot.messages {
+            let inbox_tab = MailView::INBOX.iter().position(|tab| tab.includes(mail, now));
+            if mail.unread
+                && let Some(index) = inbox_tab
+            {
+                counts.tab_unread[index] += 1;
+            }
+            if self.in_account_scope(mail) {
+                if inbox_tab.is_some() {
+                    counts.inbox += 1;
+                }
+                if MailView::Attention.includes(mail, now) {
+                    counts.attention += 1;
+                }
+                if MailView::Snoozed.includes(mail, now) {
+                    counts.snoozed += 1;
+                }
+                if MailView::Handled.includes(mail, now) {
+                    counts.handled += 1;
+                }
+            }
+        }
+        counts.waiting_due = snapshot
             .reply_reminders
             .iter()
-            .filter(|reminder| reminder.waiting())
-            .filter_map(|reminder| reminder.source_in(&snapshot.messages))
-            .collect();
+            .filter(|reminder| reminder.due(now))
+            .count();
+        self.view_counts = counts;
+        let waiting: HashSet<usize> = if self.view == MailView::Waiting {
+            snapshot
+                .reply_reminders
+                .iter()
+                .filter(|reminder| reminder.waiting())
+                .filter_map(|reminder| reminder.source_in(&snapshot.messages))
+                .collect()
+        } else {
+            HashSet::new()
+        };
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
                 let mail = &snapshot.messages[index];
