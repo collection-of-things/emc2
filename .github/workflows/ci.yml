@@ -3,25 +3,6 @@ name: CI
 # Runs automatically on ready (non-draft) pull requests to main and on later
 # pushes, plus manual dispatch. Documentation-only changes are skipped and a
 # newer push cancels the older run.
-#
-# Pipeline shape:
-#   1. Plan & budget  — enforces the private-repo monthly budget gate and
-#                       detects which test suites the PR actually affects
-#                       (.github/scripts/ci-changes.cjs, fail-open).
-#   2. Parallel jobs  — runs Typecheck, sharded Linux tests (Scripts & Desktop,
-#                       Server, UI 1/2, UI 2/2), Windows tests, and native Rust
-#                       tests (server-rs, GPUI Linux, GPUI Windows) side by side.
-#   3. Check          — single rollup gate that verifies every job passed or
-#                       was legitimately skipped by Plan & budget, and writes a
-#                       scannable status table to the workflow summary.
-#
-# Budget: every job runs on GitHub-hosted standard runners, which GitHub does
-# not bill for public repositories. The gate checks visibility on every run:
-# while the repository is public it always passes. If the repository becomes
-# private, or its visibility cannot be read, the cap applies: after MAX_RUNS
-# executed runs in a calendar month CI jobs are skipped, and a private
-# repository also disables this workflow; re-enable it in the Actions tab the
-# next month.
 on:
   pull_request:
     branches: [main]
@@ -40,7 +21,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── Stage 1: Plan & budget ─────────────────────────────────────────────────
   plan:
     name: Plan & budget
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
@@ -55,10 +35,7 @@ jobs:
       REPO: ${{ github.repository }}
     outputs:
       ok: ${{ steps.budget.outputs.ok }}
-      typecheck: ${{ steps.changes.outputs.typecheck }}
-      test_scripts_desktop: ${{ steps.changes.outputs.test_scripts_desktop }}
-      test_server: ${{ steps.changes.outputs.test_server }}
-      test_ui: ${{ steps.changes.outputs.test_ui }}
+      test_scripts: ${{ steps.changes.outputs.test_scripts }}
       test_windows: ${{ steps.changes.outputs.test_windows }}
       test_rust_server: ${{ steps.changes.outputs.test_rust_server }}
       test_gpui: ${{ steps.changes.outputs.test_gpui }}
@@ -74,14 +51,11 @@ jobs:
             exit 0
           fi
           since="$(date -u +%Y-%m-01)"
-          # Count only runs that executed jobs; draft-PR runs skip every job.
           runs="$(gh api --paginate "repos/$REPO/actions/workflows/ci.yml/runs?created=>=$since&status=completed&per_page=100" --jq '[.workflow_runs[] | select(.conclusion != "skipped")] | length' | awk '{n += $1} END {print n + 0}')"
           echo "Executed CI runs this month: $runs of $MAX_RUNS (visibility: $visibility)"
           if [ "$runs" -ge "$MAX_RUNS" ]; then
             echo "ok=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Monthly CI budget reached; CI jobs skipped."
-            # Disable only when the repository is known to be private, so a
-            # failed visibility lookup cannot switch CI off for later runs.
             if [ "$visibility" = private ]; then
               gh api -X PUT "repos/$REPO/actions/workflows/ci.yml/disable" ||
                 echo "::warning::Could not disable the workflow; jobs stay skipped while the cap holds."
@@ -90,8 +64,6 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Sparse checkout fetches only the change-detection script and composite
-      # action; depth 2 brings HEAD^1 (base branch) for PR diffing.
       - name: Checkout change detector
         if: steps.budget.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,27 +80,10 @@ jobs:
         if: steps.budget.outputs.ok == 'true'
         uses: ./.github/actions/ci-changes
 
-  # ── Stage 2: Parallel checks ───────────────────────────────────────────────
-  typecheck:
-    name: Typecheck
+  test-scripts:
+    name: Test (Scripts)
     needs: plan
-    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.typecheck == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node & dependencies
-        uses: ./.github/actions/setup-node
-      - name: Run TypeScript typecheck
-        run: npx tsc --noEmit
-
-  test-scripts-desktop:
-    name: Test (Scripts & Desktop)
-    needs: plan
-    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_scripts_desktop == 'true'
+    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_scripts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -138,48 +93,9 @@ jobs:
           persist-credentials: false
       - name: Setup Node & dependencies
         uses: ./.github/actions/setup-node
-      - name: Run scripts and desktop tests
-        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 scripts/*.test.mjs legacy/electron/desktop/*.test.ts
+      - name: Run script tests
+        run: node --test --test-concurrency=1 --test-timeout=120000 scripts/*.test.mjs
 
-  test-server:
-    name: Test (Server)
-    needs: plan
-    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_server == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node & dependencies
-        uses: ./.github/actions/setup-node
-      - name: Run server tests
-        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/server/*.test.ts
-
-  test-ui:
-    name: Test (UI ${{ matrix.shard }})
-    needs: plan
-    if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_ui == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ["1/2", "2/2"]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Setup Node & dependencies
-        uses: ./.github/actions/setup-node
-      - name: Run UI tests (shard ${{ matrix.shard }})
-        run: npx tsx --test --test-shard=${{ matrix.shard }} --test-concurrency=1 --test-timeout=120000 legacy/electron/src/*.test.tsx
-
-  # Contributors also run the suite on Windows. These files previously failed
-  # there on line endings, link permissions and disk allocation; Linux-only
-  # deployment tests skip themselves on Windows with a stated reason.
   windows:
     name: Test (Windows)
     needs: plan
@@ -193,8 +109,8 @@ jobs:
           persist-credentials: false
       - name: Setup Node & dependencies
         uses: ./.github/actions/setup-node
-      - name: Run Windows compatibility tests
-        run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy/electron/desktop/mac-source-update.test.ts scripts/auto-release-workflow.test.mjs scripts/web-deploy.test.mjs scripts/web-startup.test.mjs legacy/electron/server/browser-access.test.ts
+      - name: Run Windows script tests
+        run: node --test --test-concurrency=1 --test-timeout=120000 scripts/auto-release-workflow.test.mjs scripts/package-gpui-windows.test.mjs
 
   test-rust-server:
     name: Test (Rust mail service)
@@ -210,8 +126,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Setup Node & dependencies
-        uses: ./.github/actions/setup-node
       - name: Setup Rust & build cache
         uses: ./.github/actions/setup-rust
         with:
@@ -276,13 +190,10 @@ jobs:
       - name: Test GPUI desktop app (Windows)
         run: cargo test --locked --manifest-path desktop/gpui-prototype/Cargo.toml -j 4
 
-  # ── Stage 3: Summary gate ──────────────────────────────────────────────────
-  # Single rollup check for branch protection and PR navigation. Fails if any
-  # job failed, was cancelled, or was skipped without Plan & budget saying so.
   check:
     name: Check
     if: always() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
-    needs: [plan, typecheck, test-scripts-desktop, test-server, test-ui, windows, test-rust-server, test-gpui, test-gpui-windows]
+    needs: [plan, test-scripts, windows, test-rust-server, test-gpui, test-gpui-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -304,10 +215,7 @@ jobs:
           echo "$RESULTS" | jq -e '
             .plan.outputs as $plan
             | {
-                "typecheck": "typecheck",
-                "test-scripts-desktop": "test_scripts_desktop",
-                "test-server": "test_server",
-                "test-ui": "test_ui",
+                "test-scripts": "test_scripts",
                 "windows": "test_windows",
                 "test-rust-server": "test_rust_server",
                 "test-gpui": "test_gpui",

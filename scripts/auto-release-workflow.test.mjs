@@ -18,9 +18,6 @@ test("only the budgeted CI and unified release workflows remain", () => {
   assert.deepEqual(ci.match(/runs-on: \S+/g), [
     "runs-on: ubuntu-latest",
     "runs-on: ubuntu-latest",
-    "runs-on: ubuntu-latest",
-    "runs-on: ubuntu-latest",
-    "runs-on: ubuntu-latest",
     "runs-on: windows-latest",
     "runs-on: ubuntu-latest",
     "runs-on: ubuntu-latest",
@@ -30,9 +27,9 @@ test("only the budgeted CI and unified release workflows remain", () => {
   assert.match(ci, /name: Test \(Rust mail service\)[\s\S]*cargo test --locked --manifest-path server-rs\/Cargo\.toml -j 4/);
   assert.match(ci, /name: Test \(GPUI Linux\)[\s\S]*cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
   assert.match(ci, /name: Test \(GPUI Windows\)[\s\S]*cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
-  const windows = ci.split("\n  windows:\n")[1].split("\n  # ── Stage 3:")[0];
+  const windows = ci.split("\n  windows:\n")[1].split("\n  test-rust-server:\n")[0];
   assert.match(windows, /needs: plan\n    if: needs\.plan\.outputs\.ok == 'true' && needs\.plan\.outputs\.test_windows == 'true'\n    runs-on: windows-latest\n    timeout-minutes: 15\n/);
-  assert.match(windows, /run: npx tsx --test --test-concurrency=1 --test-timeout=120000 legacy\/electron\/desktop\/mac-source-update\.test\.ts scripts\/auto-release-workflow\.test\.mjs scripts\/web-deploy\.test\.mjs scripts\/web-startup\.test\.mjs legacy\/electron\/server\/browser-access\.test\.ts\n/);
+  assert.match(windows, /run: node --test --test-concurrency=1 --test-timeout=120000 scripts\/auto-release-workflow\.test\.mjs scripts\/package-gpui-windows\.test\.mjs\n/);
   assert.match(ci, /types: \[opened, synchronize, reopened, ready_for_review\]/);
   assert.match(ci, /paths-ignore:\n      - '\*\*\/\*\.md'\n      - 'docs\/\*\*'/);
   assert.match(ci, /if: github\.event_name == 'workflow_dispatch' \|\| !github\.event\.pull_request\.draft/);
@@ -217,11 +214,8 @@ test("installer steps ship zero Electron installers and verify Windows updater i
   assert.match(steps, /if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n          overwrite: true/);
   assert.match(job("windows"), /release\/\*\.exe\n        release\/latest.yml/);
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.match(pkg.scripts.test, /^tsx --test --test-concurrency=1 --test-timeout=120000 /);
-  assert.equal(pkg.build.afterPack, "scripts/sign-mac.cjs");
-  assert.equal(pkg.build.mac.identity, null);
-  assert.equal(pkg.build.mac.notarize, false);
-  assert.equal(pkg.build.dmg.sign, false);
+  assert.match(pkg.scripts.test, /^node --test --test-concurrency=1 --test-timeout=120000 /);
+  assert.equal(pkg.build, undefined);
   assert.doesNotMatch(workflow, /TEST_SHARD|check-runs|id: plan/);
 });
 
@@ -304,10 +298,6 @@ test("release notes come from CHANGELOG.md before tagging or publishing", () => 
   const publish = job("publish");
   assert.equal(existsSync(new URL("../.github/release.yml", import.meta.url)), false);
   assert.doesNotMatch(workflow, /--generate-notes/);
-  const local = readFileSync(new URL("./release.mjs", import.meta.url), "utf8").replace(/\r\n/g, "\n");
-  assert.doesNotMatch(local, /--generate-notes/);
-  assert.match(local, /releaseNotes\(.*, \{ allowUnreleased: true, fragmentDirectory: path\.join\(root, "changes"\) \}\)/);
-  assert.match(local, /"--notes-file",\n\s+notesPath,/);
   assert.match(publish, /if \[ "\$GITHUB_EVENT_NAME" = push \]; then args\+=\(--allow-unreleased\); fi/);
   assert.match(publish, /node scripts\/release-notes\.mjs "\$\{RELEASE_VERSION:-\$\{GITHUB_REF_NAME#v\}\}" "\$\{args\[@\]\}" > "\$RUNNER_TEMP\/release-notes\.md"/);
   assert.match(publish, /--notes-file "\$RUNNER_TEMP\/release-notes\.md"/);

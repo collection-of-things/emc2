@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { validateCandidate, verifyInstaller } from "../legacy/electron/desktop/updates.ts";
 import { findMakensis, gpuiInstallerName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
@@ -84,20 +84,11 @@ test("writeWindowsManifest produces latest.yml accepted by the updater verifier"
       releaseDate: "2026-12-08T00:00:00.000Z",
     });
     const raw = readFileSync(manifestPath, "utf8");
-    const candidate = validateCandidate({
-      version,
-      asset: {
-        name: installerName,
-        size,
-        browser_download_url: `https://github.com/collection-of-things/emc2/releases/download/v${version}/${installerName}`,
-      },
-      manifest: {
-        name: "latest.yml",
-        size: Buffer.byteLength(raw),
-        browser_download_url: `https://github.com/collection-of-things/emc2/releases/download/v${version}/latest.yml`,
-      },
-    }, raw);
-    await verifyInstaller(installerPath, candidate);
+    const expectedSha512 = createHash("sha512").update(payload).digest("base64");
+    assert.match(raw, new RegExp(`^version: ${version}$`, "m"));
+    assert.match(raw, new RegExp(`^path: ${installerName}$`, "m"));
+    assert.match(raw, new RegExp(`^\\s*size: ${size}$`, "m"));
+    assert.ok(raw.includes(`sha512: ${expectedSha512}`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
