@@ -1495,6 +1495,12 @@ impl Inbox {
             }
             _ => return,
         };
+        if self.open.is_some()
+            && self.sidebar.appearance.reading_pane == ReadingPane::FullWidth
+            && self.open != Some(self.selected)
+        {
+            return self.open_row(self.selected, cx);
+        }
         self.reveal_mail_row(self.selected, strategy);
         cx.notify();
     }
