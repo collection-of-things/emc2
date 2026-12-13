@@ -969,11 +969,31 @@ impl Inbox {
                 div(),
             )]
         } else {
-            let count = labels.len();
+            let mut per_account_counts: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            for label in labels {
+                *per_account_counts
+                    .entry(label.account_id.as_str())
+                    .or_insert(0) += 1;
+            }
+            let mut per_account_seen: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
             labels
                 .iter()
                 .enumerate()
                 .map(|(index, label)| {
+                    let acct_pos = {
+                        let entry = per_account_seen
+                            .entry(label.account_id.as_str())
+                            .or_insert(0);
+                        let pos = *entry;
+                        *entry += 1;
+                        pos
+                    };
+                    let acct_count = per_account_counts
+                        .get(label.account_id.as_str())
+                        .copied()
+                        .unwrap_or(1);
                     let edit_label = label.clone();
                     let pause_id = label.id.clone();
                     let pause_rev = label.revision.clone();
@@ -1018,7 +1038,7 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .when(index > 0, |row| {
+                        .when(acct_pos > 0, |row| {
                             row.child(
                                 compact_button(
                                     SharedString::from(format!("auto-label-up-{index}")),
@@ -1032,8 +1052,8 @@ impl Inbox {
                                             inbox.control_auto_label(
                                                 up_id.clone(),
                                                 up_rev.clone(),
-                                                "move",
-                                                index - 1,
+                                                "up",
+                                                acct_pos,
                                                 "Auto Label order updated.",
                                                 cx,
                                             );
@@ -1042,7 +1062,7 @@ impl Inbox {
                                 )),
                             )
                         })
-                        .when(index + 1 < count, |row| {
+                        .when(acct_pos + 1 < acct_count, |row| {
                             row.child(
                                 compact_button(
                                     SharedString::from(format!("auto-label-down-{index}")),
@@ -1056,8 +1076,8 @@ impl Inbox {
                                             inbox.control_auto_label(
                                                 down_id.clone(),
                                                 down_rev.clone(),
-                                                "move",
-                                                index + 1,
+                                                "down",
+                                                acct_pos,
                                                 "Auto Label order updated.",
                                                 cx,
                                             );
@@ -1079,7 +1099,7 @@ impl Inbox {
                                         pause_id.clone(),
                                         pause_rev.clone(),
                                         pause_action,
-                                        index,
+                                        acct_pos,
                                         pause_msg,
                                         cx,
                                     );
