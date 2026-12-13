@@ -210,6 +210,35 @@ impl AccountProviderPreset {
         }
     }
 
+    pub(crate) fn effective_provider(
+        self,
+        fields: &[String; 7],
+        existing_accounts: &[Account],
+    ) -> &'static str {
+        let base = self.api_provider();
+        if base == "imap" {
+            return "imap";
+        }
+        let [email, _, username, imap_host, imap_port, smtp_host, smtp_port] = fields;
+        let (def_imap_host, def_imap_port, def_smtp_host, def_smtp_port) = self.defaults();
+        let customized = !username.trim().is_empty()
+            || !imap_host.trim().eq_ignore_ascii_case(def_imap_host)
+            || imap_port.trim() != def_imap_port
+            || !smtp_host.trim().eq_ignore_ascii_case(def_smtp_host)
+            || smtp_port.trim() != def_smtp_port;
+        if customized {
+            return "imap";
+        }
+        let email_trimmed = email.trim();
+        let existing_generic_imap = existing_accounts.iter().any(|account| {
+            account.email.eq_ignore_ascii_case(email_trimmed) && account.provider == "imap"
+        });
+        if existing_generic_imap {
+            return "imap";
+        }
+        base
+    }
+
     pub(crate) const fn defaults(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
             Self::Gmail => ("imap.gmail.com", "993", "smtp.gmail.com", "465"),
@@ -1025,7 +1054,9 @@ impl Inbox {
         if self.setup_pending || (google && !snapshot.google_configured) {
             return;
         }
-        let provider = form.provider.api_provider();
+        let provider = form
+            .provider
+            .effective_provider(&form.fields, &snapshot.accounts);
         if !google && let Err(error) = imap_setup_for_provider(provider, &form.fields) {
             self.account_fields[form.last_field].focus(window);
             self.status = Some(error.into());
