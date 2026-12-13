@@ -751,7 +751,14 @@ impl Inbox {
             }
             return true;
         }
+        let sequence_pending = self
+            .pending_sequence
+            .as_ref()
+            .is_some_and(|(_, started)| {
+                now_millis().saturating_sub(*started) <= SEQUENCE_TIMEOUT_MS
+            });
         if self.composer.is_none()
+            && !sequence_pending
             && self.interaction.matches_shortcut(
                 &emc2_gpui_prototype::interaction::Shortcut::from_keystroke(
                     &key.key,
