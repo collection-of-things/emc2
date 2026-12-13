@@ -46,7 +46,7 @@ use emc2_gpui_prototype::{
     mail_date,
     reader_model::{Reader, ReaderSettings},
     settings_sections::Section,
-    sidebar_layout::{Heading, SidebarLayout},
+    sidebar_layout::{AccentColor, AppearanceMode, Heading, SidebarLayout, ThemePreset},
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
 };
@@ -136,6 +136,7 @@ struct Inbox {
     work_page: Option<WorkPage>,
     work: work_pages::WorkState,
     sidebar: SidebarLayout,
+    system_dark: bool,
     update_channel: UpdateChannel,
     update_status: UpdateStatus,
     update_request: u64,
@@ -246,15 +247,21 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let dark = match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
-            Ok("dark") => true,
-            Ok("light") => false,
-            _ => matches!(
-                window.appearance(),
-                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-            ),
-        };
-        theme::set_dark(dark);
+        let system_dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        let sidebar = preference
+            .as_deref()
+            .and_then(|path| fs::read_to_string(sidebar_file(path)).ok())
+            .map(|text| SidebarLayout::parse(&text))
+            .unwrap_or_default();
+        theme::apply_appearance(sidebar.appearance, system_dark);
+        match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
+            Ok("dark") => theme::set_dark(true),
+            Ok("light") => theme::set_dark(false),
+            _ => {}
+        }
         #[cfg(windows)]
         {
             use raw_window_handle::HasWindowHandle;
@@ -329,15 +336,23 @@ impl Inbox {
             })
             .detach();
         }
+        compose_subscriptions.push(cx.observe_window_appearance(window, |inbox, window, cx| {
+            let dark = matches!(
+                window.appearance(),
+                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+            );
+            if inbox.system_dark != dark {
+                inbox.system_dark = dark;
+                if inbox.sidebar.appearance.mode == AppearanceMode::System {
+                    theme::apply_appearance(inbox.sidebar.appearance, dark);
+                    cx.refresh_windows();
+                }
+            }
+        }));
         let saved_images = preference
             .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
             .is_none_or(|value| value != "off");
-        let sidebar = preference
-            .as_deref()
-            .and_then(|path| fs::read_to_string(sidebar_file(path)).ok())
-            .map(|text| SidebarLayout::parse(&text))
-            .unwrap_or_default();
         let update_channel = updates::load_channel(preference.as_deref());
         let worker_api = api.clone();
         let load = cx
@@ -424,6 +439,7 @@ impl Inbox {
             work_page: None,
             work: work_pages::WorkState::new(now_millis()),
             sidebar,
+            system_dark,
             update_channel,
             update_status: UpdateStatus::Idle,
             update_request: 0,
@@ -601,6 +617,36 @@ impl Inbox {
         self.sidebar.toggle_fold(heading);
         self.save_sidebar();
         cx.notify();
+    }
+
+    fn apply_and_save_appearance(&mut self, cx: &mut Context<Self>) {
+        theme::apply_appearance(self.sidebar.appearance, self.system_dark);
+        self.save_sidebar();
+        cx.refresh_windows();
+    }
+
+    fn set_appearance_mode(&mut self, mode: AppearanceMode, cx: &mut Context<Self>) {
+        self.sidebar.appearance.mode = mode;
+        self.apply_and_save_appearance(cx);
+    }
+
+    fn set_theme_preset(&mut self, preset: ThemePreset, cx: &mut Context<Self>) {
+        self.sidebar.appearance.theme = preset;
+        self.apply_and_save_appearance(cx);
+    }
+
+    fn set_accent_color(&mut self, accent: AccentColor, cx: &mut Context<Self>) {
+        self.sidebar.appearance.accent = accent;
+        self.apply_and_save_appearance(cx);
+    }
+
+    fn toggle_appearance_mode(&mut self, cx: &mut Context<Self>) {
+        let next = if theme::is_dark() {
+            AppearanceMode::Light
+        } else {
+            AppearanceMode::Dark
+        };
+        self.set_appearance_mode(next, cx);
     }
 
     /// Whether the working viewport shows mail rather than Settings or a workspace page.
