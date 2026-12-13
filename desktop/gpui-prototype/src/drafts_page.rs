@@ -724,7 +724,7 @@ impl Inbox {
             .drafts_state
             .confirm_discard
             .as_ref()
-            .is_some_and(|(a, d, _)| a == &draft.account_id && d == &draft.id);
+            .is_some_and(|(a, d, r)| a == &draft.account_id && d == &draft.id && *r == revision);
         let busy = self.drafts_state.busy;
 
         let subject = if privacy {
