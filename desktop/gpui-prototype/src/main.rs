@@ -672,6 +672,9 @@ impl Inbox {
             self.settings_page = Some(Section::Accounts);
             self.work_page = None;
             self.confirm_trash = None;
+        } else {
+            self.setup = None;
+            self.settings_pages.active_field = None;
         }
         self.focus.focus(window);
         cx.notify();
@@ -692,6 +695,7 @@ impl Inbox {
                 self.select_settings_section(Section::Accounts, cx);
             }
             self.work_page = None;
+            self.settings_pages.active_field = None;
             self.setup = Some(AccountForm::for_provider(provider));
             self.status = None;
             self.account_fields[0].focus(window);
@@ -794,7 +798,10 @@ impl Inbox {
     }
 
     fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
-        self.settings_page = None;
+        if self.settings_page.take().is_some() {
+            self.setup = None;
+            self.settings_pages.active_field = None;
+        }
         self.work_page = None;
         self.close_reader();
         self.selected = 0;
@@ -1246,7 +1253,14 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
+        let inline_setup_active = self.settings_page.is_some()
+            && self.setup.is_some()
+            && self.settings_pages.active_field.is_none();
+        if !self.mail_page()
+            && !inline_setup_active
+            && self.composer.is_none()
+            && !self.commands.visible()
+        {
             if self.settings_key(event, cx) {
                 return;
             }
