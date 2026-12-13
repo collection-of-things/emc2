@@ -103,6 +103,9 @@ impl Inbox {
             .unwrap_or_default();
         if let Some(pos) = next.tabs.iter().position(|tab| tab == key) {
             next.tabs.remove(pos);
+            if next.tabs.is_empty() {
+                next.enabled = false;
+            }
         } else {
             next.tabs.push(key.to_owned());
         }
