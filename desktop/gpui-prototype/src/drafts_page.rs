@@ -204,17 +204,25 @@ impl Inbox {
                     Ok((account, draft, outbox, preferences))
                         if draft.is_supported() && draft.account_id == account =>
                     {
-                        let undo_delay = preferences
-                            .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
-                        inbox.open_loaded_draft_in_composer(
-                            account,
-                            draft,
-                            outbox,
-                            undo_delay,
-                            None,
-                            handle,
-                            cx,
-                        );
+                        if inbox.composer_has_unsaved_or_busy(cx) {
+                            inbox.drafts_state.status = Some((
+                                "Save or close your current message before opening another draft."
+                                    .into(),
+                                true,
+                            ));
+                        } else {
+                            let undo_delay = preferences
+                                .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
+                            inbox.open_loaded_draft_in_composer(
+                                account,
+                                draft,
+                                outbox,
+                                undo_delay,
+                                None,
+                                handle,
+                                cx,
+                            );
+                        }
                     }
                     Ok(_) => {
                         inbox.drafts_state.status = Some((
@@ -326,8 +334,11 @@ impl Inbox {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 inbox.drafts_state.busy = false;
+                let can_reopen = reopen && !inbox.composer_has_unsaved_or_busy(cx);
                 match result {
-                    Ok((Some(draft), outbox, preferences)) if reopen && draft.is_supported() => {
+                    Ok((Some(draft), outbox, preferences))
+                        if can_reopen && draft.is_supported() =>
+                    {
                         let undo_delay = preferences
                             .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
                         let msg = if draft.send_unknown {
