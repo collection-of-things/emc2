@@ -138,6 +138,7 @@ impl Inbox {
     /// remembered for this window; scrolling cannot repeatedly hit a sender.
     fn request_logo(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.settings.privacy
+            || !self.settings.images()
             || self.logo_requested.len() >= 128
             || self.logo_inflight >= 4
         {
@@ -408,7 +409,7 @@ impl Inbox {
                         message.address.as_deref().unwrap_or(&sender),
                         hidden,
                         message.unread,
-                        if hidden {
+                        if hidden || !self.settings.images() {
                             None
                         } else {
                             message
