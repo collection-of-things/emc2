@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use gpui::{
@@ -98,114 +98,9 @@ pub const DARK: Palette = Palette {
     warning: 0xe8b974,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AccentPreset {
-    Blue,
-    Violet,
-    Rose,
-    Amber,
-    Emerald,
-    Slate,
-}
-
-impl AccentPreset {
-    pub const ALL: [Self; 6] = [
-        Self::Blue,
-        Self::Violet,
-        Self::Rose,
-        Self::Amber,
-        Self::Emerald,
-        Self::Slate,
-    ];
-
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Blue => 0,
-            Self::Violet => 1,
-            Self::Rose => 2,
-            Self::Amber => 3,
-            Self::Emerald => 4,
-            Self::Slate => 5,
-        }
-    }
-
-    pub const fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Violet,
-            2 => Self::Rose,
-            3 => Self::Amber,
-            4 => Self::Emerald,
-            5 => Self::Slate,
-            _ => Self::Blue,
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Blue => "Blue",
-            Self::Violet => "Violet",
-            Self::Rose => "Rose",
-            Self::Amber => "Amber",
-            Self::Emerald => "Emerald",
-            Self::Slate => "Slate",
-        }
-    }
-
-    pub const fn swatch(self, dark: bool) -> u32 {
-        if dark {
-            DARK_PRESETS[self.index()].accent
-        } else {
-            LIGHT_PRESETS[self.index()].accent
-        }
-    }
-}
-
-const fn with_light_accent(accent: u32, hover: u32, wash: u32) -> Palette {
-    Palette {
-        accent,
-        accent_wash: wash,
-        selected: wash,
-        text_selection: wash,
-        primary: accent,
-        primary_hover: hover,
-        ..LIGHT
-    }
-}
-
-const fn with_dark_accent(accent: u32, hover: u32, wash: u32) -> Palette {
-    Palette {
-        accent,
-        accent_wash: wash,
-        selected: wash,
-        text_selection: wash,
-        primary: accent,
-        primary_hover: hover,
-        ..DARK
-    }
-}
-
-const LIGHT_PRESETS: [Palette; 6] = [
-    LIGHT,
-    with_light_accent(0x5b4db7, 0x4b3da1, 0xeeecfa),
-    with_light_accent(0xa8324a, 0x8f283d, 0xfaebee),
-    with_light_accent(0x8a5812, 0x73470d, 0xf8f0e4),
-    with_light_accent(0x216a4c, 0x19573d, 0xe8f3ee),
-    with_light_accent(0x3d4452, 0x2e3440, 0xebedf0),
-];
-
-const DARK_PRESETS: [Palette; 6] = [
-    DARK,
-    with_dark_accent(0xa899ff, 0xbdb0ff, 0x231f38),
-    with_dark_accent(0xf28b9c, 0xf6a4b2, 0x331d23),
-    with_dark_accent(0xe8b974, 0xf0c98e, 0x302619),
-    with_dark_accent(0x7fd4a8, 0x99e0bb, 0x192d24),
-    with_dark_accent(0xb8c0ce, 0xcbd2de, 0x23262e),
-];
-
 // The prototype has one native window; resolving at render time also updates
 // independently rendered text inputs, icons, tooltips and hover callbacks.
 static DARK_MODE: AtomicBool = AtomicBool::new(false);
-static ACCENT_INDEX: AtomicUsize = AtomicUsize::new(0);
 // Like appearance, input modality belongs to the single native window. A
 // pointer click (including programmatic focus after it) must not draw a halo.
 static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -237,19 +132,8 @@ pub fn is_dark() -> bool {
 pub fn set_dark(dark: bool) {
     DARK_MODE.store(dark, Ordering::Relaxed);
 }
-pub fn accent_preset() -> AccentPreset {
-    AccentPreset::from_index(ACCENT_INDEX.load(Ordering::Relaxed))
-}
-pub fn set_accent_preset(preset: AccentPreset) {
-    ACCENT_INDEX.store(preset.index(), Ordering::Relaxed);
-}
 pub fn palette() -> &'static Palette {
-    let idx = ACCENT_INDEX.load(Ordering::Relaxed).min(5);
-    if is_dark() {
-        &DARK_PRESETS[idx]
-    } else {
-        &LIGHT_PRESETS[idx]
-    }
+    if is_dark() { &DARK } else { &LIGHT }
 }
 
 /// Keep the outer window frame opaque on all platforms (Windows, macOS, Linux).
@@ -599,40 +483,6 @@ mod tests {
             assert!(
                 design_md.contains(token),
                 "DESIGN.md missing canonical token {token}"
-            );
-        }
-    }
-
-    #[test]
-    fn accent_presets_meet_aa_in_both_appearances() {
-        let contrast = |fg, bg| {
-            let (fg, bg) = (luminance(fg), luminance(bg));
-            (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
-        };
-        for p in LIGHT_PRESETS.into_iter().chain(DARK_PRESETS) {
-            assert!(
-                contrast(p.primary_ink, p.primary) >= 4.5,
-                "primary {:06x} on {:06x}",
-                p.primary_ink,
-                p.primary
-            );
-            assert!(
-                contrast(p.primary_ink, p.primary_hover) >= 4.5,
-                "primary_hover {:06x} on {:06x}",
-                p.primary_ink,
-                p.primary_hover
-            );
-            assert!(
-                contrast(p.accent, p.pane) >= 4.5,
-                "accent {:06x} on {:06x}",
-                p.accent,
-                p.pane
-            );
-            assert!(
-                contrast(p.accent, p.accent_wash) >= 4.5,
-                "accent {:06x} on wash {:06x}",
-                p.accent,
-                p.accent_wash
             );
         }
     }

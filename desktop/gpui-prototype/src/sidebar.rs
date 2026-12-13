@@ -254,10 +254,7 @@ impl Inbox {
                                         if inbox.view.inbox_tab().is_none() {
                                             inbox.switch_view(MailView::Primary, cx);
                                         } else if !inbox.mail_page() {
-                                            if inbox.settings_page.take().is_some() {
-                                                inbox.setup = None;
-                                                inbox.settings_pages.active_field = None;
-                                            }
+                                            inbox.settings_page = None;
                                             inbox.work_page = None;
                                             cx.notify();
                                         }

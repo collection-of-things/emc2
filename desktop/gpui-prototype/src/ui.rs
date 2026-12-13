@@ -766,6 +766,7 @@ pub(crate) fn dropdown_item(
 
 /// Interactive expandable disclosure row header with clear hover affordance,
 /// optional trailing action hint, and an animated chevron badge.
+#[allow(dead_code)]
 pub(crate) fn disclosure_header(
     id: impl Into<ElementId>,
     chevron_id: impl Into<ElementId>,

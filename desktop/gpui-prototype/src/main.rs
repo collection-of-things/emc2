@@ -41,7 +41,7 @@ use std::{
 };
 
 use emc2_gpui_prototype::{
-    account::imap_setup_for_provider,
+    account::imap_setup,
     mail::{Account, MailAction, MailApi, MailView, Snapshot, Summary, Undo},
     mail_date,
     reader_model::{Reader, ReaderSettings},
@@ -155,103 +155,7 @@ enum ListRow {
     Mail(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum AccountProviderPreset {
-    Gmail,
-    ICloud,
-    Fastmail,
-    Yahoo,
-    CustomImap,
-}
-
-impl AccountProviderPreset {
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Gmail,
-        Self::ICloud,
-        Self::Fastmail,
-        Self::Yahoo,
-        Self::CustomImap,
-    ];
-
-    pub(crate) const fn id(self) -> &'static str {
-        match self {
-            Self::Gmail => "provider-gmail",
-            Self::ICloud => "provider-icloud",
-            Self::Fastmail => "provider-fastmail",
-            Self::Yahoo => "provider-yahoo",
-            Self::CustomImap => "provider-custom-imap",
-        }
-    }
-
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Gmail => "Gmail / Workspace",
-            Self::ICloud => "iCloud Mail",
-            Self::Fastmail => "Fastmail",
-            Self::Yahoo => "Yahoo Mail",
-            Self::CustomImap => "Custom IMAP",
-        }
-    }
-
-    pub(crate) const fn detail(self) -> &'static str {
-        match self {
-            Self::CustomImap => "TLS IMAP and SMTP",
-            _ => "Email and app password",
-        }
-    }
-
-    pub(crate) const fn api_provider(self) -> &'static str {
-        match self {
-            Self::Gmail => "gmail-imap",
-            Self::ICloud => "icloud",
-            Self::Fastmail => "fastmail",
-            Self::Yahoo => "yahoo",
-            Self::CustomImap => "imap",
-        }
-    }
-
-    pub(crate) fn effective_provider(
-        self,
-        fields: &[String; 7],
-        existing_accounts: &[Account],
-    ) -> &'static str {
-        let base = self.api_provider();
-        if base == "imap" {
-            return "imap";
-        }
-        let [email, _, username, imap_host, imap_port, smtp_host, smtp_port] = fields;
-        let (def_imap_host, def_imap_port, def_smtp_host, def_smtp_port) = self.defaults();
-        let customized = !username.trim().is_empty()
-            || !imap_host.trim().eq_ignore_ascii_case(def_imap_host)
-            || imap_port.trim() != def_imap_port
-            || !smtp_host.trim().eq_ignore_ascii_case(def_smtp_host)
-            || smtp_port.trim() != def_smtp_port;
-        if customized {
-            return "imap";
-        }
-        let email_trimmed = email.trim();
-        let existing_generic_imap = existing_accounts.iter().any(|account| {
-            account.email.eq_ignore_ascii_case(email_trimmed) && account.provider == "imap"
-        });
-        if existing_generic_imap {
-            return "imap";
-        }
-        base
-    }
-
-    pub(crate) const fn defaults(self) -> (&'static str, &'static str, &'static str, &'static str) {
-        match self {
-            Self::Gmail => ("imap.gmail.com", "993", "smtp.gmail.com", "465"),
-            Self::ICloud => ("imap.mail.me.com", "993", "smtp.mail.me.com", "587"),
-            Self::Fastmail => ("imap.fastmail.com", "993", "smtp.fastmail.com", "465"),
-            Self::Yahoo => ("imap.mail.yahoo.com", "993", "smtp.mail.yahoo.com", "465"),
-            Self::CustomImap => ("", "993", "", "465"),
-        }
-    }
-}
-
 struct AccountForm {
-    provider: AccountProviderPreset,
     fields: [String; 7],
     last_field: usize,
 }
@@ -325,11 +229,9 @@ fn now_millis() -> u64 {
 }
 
 impl AccountForm {
-    fn for_provider(provider: AccountProviderPreset) -> Self {
-        let (imap_host, imap_port, smtp_host, smtp_port) = provider.defaults();
+    fn new() -> Self {
         Self {
-            provider,
-            fields: ["", "", "", imap_host, imap_port, smtp_host, smtp_port].map(str::to_owned),
+            fields: ["", "", "", "", "993", "", "465"].map(str::to_owned),
             last_field: 0,
         }
     }
@@ -711,52 +613,20 @@ impl Inbox {
             self.settings_page = Some(Section::Accounts);
             self.work_page = None;
             self.confirm_trash = None;
-        } else {
-            self.setup = None;
-            self.settings_pages.active_field = None;
         }
         self.focus.focus(window);
         cx.notify();
     }
 
     fn show_account_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_account_provider(AccountProviderPreset::CustomImap, window, cx);
-    }
-
-    pub(crate) fn open_account_provider(
-        &mut self,
-        provider: AccountProviderPreset,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         if !self.setup_pending && self.composer.is_none() {
-            if self.settings_page != Some(Section::Accounts) {
-                self.select_settings_section(Section::Accounts, cx);
-            }
+            self.settings_page = None;
             self.work_page = None;
-            self.settings_pages.active_field = None;
-            self.setup = Some(AccountForm::for_provider(provider));
+            self.setup = Some(AccountForm::new());
             self.status = None;
             self.account_fields[0].focus(window);
         }
         cx.notify();
-    }
-
-    pub(crate) fn toggle_account_provider(
-        &mut self,
-        provider: AccountProviderPreset,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.setup.as_ref().is_some_and(|form| form.provider == provider) {
-            if !self.setup_pending {
-                self.setup = None;
-                self.focus.focus(window);
-                cx.notify();
-            }
-        } else {
-            self.open_account_provider(provider, window, cx);
-        }
     }
 
     fn page_title(&self) -> &'static str {
@@ -837,10 +707,7 @@ impl Inbox {
     }
 
     fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
-        if self.settings_page.take().is_some() {
-            self.setup = None;
-            self.settings_pages.active_field = None;
-        }
+        self.settings_page = None;
         self.work_page = None;
         self.close_reader();
         self.selected = 0;
@@ -1054,10 +921,7 @@ impl Inbox {
         if self.setup_pending || (google && !snapshot.google_configured) {
             return;
         }
-        let provider = form
-            .provider
-            .effective_provider(&form.fields, &snapshot.accounts);
-        if !google && let Err(error) = imap_setup_for_provider(provider, &form.fields) {
+        if !google && let Err(error) = imap_setup(&form.fields) {
             self.account_fields[form.last_field].focus(window);
             self.status = Some(error.into());
             cx.notify();
@@ -1070,9 +934,7 @@ impl Inbox {
         let csrf = snapshot.csrf.clone();
         let work = cx.background_executor().spawn(async move {
             match fields {
-                Some(fields) => api
-                    .add_imap(&csrf, &imap_setup_for_provider(provider, &fields)?)
-                    .map(|()| None),
+                Some(fields) => api.add_imap(&csrf, &imap_setup(&fields)?).map(|()| None),
                 None => api.oauth_launch(&csrf).map(Some),
             }
         });
@@ -1297,14 +1159,7 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        let inline_setup_active = self.settings_page == Some(Section::Accounts)
-            && self.setup.is_some()
-            && self.settings_pages.active_field.is_none();
-        if !self.mail_page()
-            && !inline_setup_active
-            && self.composer.is_none()
-            && !self.commands.visible()
-        {
+        if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
             if self.settings_key(event, cx) {
                 return;
             }
@@ -1438,28 +1293,12 @@ impl Inbox {
         let strategy = match event.keystroke.key.as_str() {
             "up" => {
                 self.confirm_trash = None;
-                let base = if !self.settings_pages.reading_pane_split {
-                    self.open.unwrap_or(self.selected)
-                } else {
-                    self.selected
-                };
-                self.selected = base.saturating_sub(1);
-                if self.open.is_some() && !self.settings_pages.reading_pane_split {
-                    return self.open_row(self.selected, cx);
-                }
+                self.selected = self.selected.saturating_sub(1);
                 ScrollStrategy::Top
             }
             "down" => {
                 self.confirm_trash = None;
-                let base = if !self.settings_pages.reading_pane_split {
-                    self.open.unwrap_or(self.selected)
-                } else {
-                    self.selected
-                };
-                self.selected = (base + 1).min(self.rows.len() - 1);
-                if self.open.is_some() && !self.settings_pages.reading_pane_split {
-                    return self.open_row(self.selected, cx);
-                }
+                self.selected = (self.selected + 1).min(self.rows.len() - 1);
                 ScrollStrategy::Bottom
             }
             "enter" | "o" => return self.open_row(self.selected, cx),
@@ -1562,17 +1401,11 @@ impl Render for Inbox {
                             range
                                 .map(|index| match this.list_rows[index] {
                                     ListRow::Mail(row) => this
-                                        .row(
-                                            row,
-                                            split && !this.settings_pages.compact_density,
-                                            list_focused,
-                                            window,
-                                            cx,
-                                        )
+                                        .row(row, split, list_focused, window, cx)
                                         .into_any_element(),
                                     ListRow::Date(day) => div()
                                         .w_full()
-                                        .h(px(if split && !this.settings_pages.compact_density {
+                                        .h(px(if split {
                                             theme::ROW_HEIGHT
                                         } else {
                                             theme::COMPACT_ROW_HEIGHT
@@ -1612,7 +1445,7 @@ impl Render for Inbox {
                     inbox.drag_start = Some((event.position.x, inbox.split_list_width(window)));
                 }),
             );
-        let detail = if self.setup.is_some() && self.settings_page.is_none() {
+        let detail = if self.setup.is_some() {
             self.account_form(cx)
         } else if split {
             let mut reader = div().flex_1().min_w_0().flex().flex_col();
@@ -1735,21 +1568,16 @@ impl Render for Inbox {
                                     .when(self.view.inbox_tab().is_some(), |viewport| {
                                         viewport.child(self.inbox_tabs(cx))
                                     })
-                                    .child({
-                                        let side_by_side = self.settings_pages.reading_pane_split;
+                                    .child(
                                         div()
                                             .flex_1()
                                             .min_h_0()
                                             .flex()
-                                            .when(!split || side_by_side, |panes| panes.child(list))
+                                            .child(list)
                                             .when(split, |panes| {
-                                                if side_by_side {
-                                                    panes.child(splitter).child(detail)
-                                                } else {
-                                                    panes.child(detail)
-                                                }
-                                            })
-                                    })
+                                                panes.child(splitter).child(detail)
+                                            }),
+                                    )
                             }),
                     )
                     .when(self.composer.is_some(), |workspace| {

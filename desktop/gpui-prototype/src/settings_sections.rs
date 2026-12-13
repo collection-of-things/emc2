@@ -147,30 +147,11 @@ impl Section {
             Self::About => "info",
         }
     }
-
-    pub fn matches_filter(self, query: &str) -> bool {
-        let needle = query.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            return true;
-        }
-        self.label().to_ascii_lowercase().contains(&needle)
-            || self.description().to_ascii_lowercase().contains(&needle)
-            || self.group().label().to_ascii_lowercase().contains(&needle)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn filter_matches_section_label_group_and_description() {
-        assert!(Section::Appearance.matches_filter(""));
-        assert!(Section::Appearance.matches_filter("theme"));
-        assert!(Section::Appearance.matches_filter("preferences"));
-        assert!(Section::Accounts.matches_filter("connect"));
-        assert!(!Section::About.matches_filter("signatures"));
-    }
 
     #[test]
     fn rail_lists_every_section_once_under_the_electron_groups() {

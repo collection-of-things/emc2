@@ -1,1 +1,1 @@
-Improved GPUI Settings dropdown and disclosure affordances and animations, kept account setup inline inside Settings, and added a Settings filter box, navigation chrome, and visual Appearance pickers.
+Added shared animated GPUI dropdown and disclosure primitives, upgraded sidebar folds, composer undo-delay, Jev provider dropdown, and template disclosures, and added Settings back/forward/close navigation chrome.
