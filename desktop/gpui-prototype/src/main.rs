@@ -1675,16 +1675,20 @@ impl Render for Inbox {
                                     .when(self.view.inbox_tab().is_some(), |viewport| {
                                         viewport.child(self.inbox_tabs(cx))
                                     })
-                                    .child(
+                                    .child({
+                                        let side_by_side = self.settings_pages.reading_pane_split;
                                         div()
                                             .flex_1()
                                             .min_h_0()
                                             .flex()
-                                            .child(list)
-                                            .when(split, |panes| {
+                                            .when(!split || side_by_side, |panes| panes.child(list))
+                                            .when(split && side_by_side, |panes| {
                                                 panes.child(splitter).child(detail)
-                                            }),
-                                    )
+                                            })
+                                            .when(split && !side_by_side, |panes| {
+                                                panes.child(detail)
+                                            })
+                                    })
                             }),
                     )
                     .when(self.composer.is_some(), |workspace| {
