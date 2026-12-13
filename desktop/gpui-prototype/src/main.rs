@@ -895,6 +895,7 @@ impl Inbox {
     }
 
     fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
+        self.close_theme_dialog(cx);
         self.settings_page = None;
         self.work_page = None;
         self.close_reader();

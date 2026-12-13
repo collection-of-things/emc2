@@ -282,6 +282,9 @@ impl Inbox {
         if self.settings_pages.can_go_back() {
             self.settings_pages.history_index -= 1;
             let section = self.settings_pages.history[self.settings_pages.history_index];
+            if section != Section::Appearance {
+                self.close_theme_dialog(cx);
+            }
             self.settings_page = Some(section);
             self.settings_pages.clear_feedback();
             self.load_settings_section(section, cx);
@@ -293,6 +296,9 @@ impl Inbox {
         if self.settings_pages.can_go_forward() {
             self.settings_pages.history_index += 1;
             let section = self.settings_pages.history[self.settings_pages.history_index];
+            if section != Section::Appearance {
+                self.close_theme_dialog(cx);
+            }
             self.settings_page = Some(section);
             self.settings_pages.clear_feedback();
             self.load_settings_section(section, cx);
