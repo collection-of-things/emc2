@@ -87,10 +87,11 @@ impl Inbox {
             .unwrap_or_default();
         next.enabled = !next.enabled;
         if next.enabled && next.tabs.is_empty() {
-            next.tabs = AUTOPILOT_CATEGORIES
-                .iter()
-                .map(|(key, _, _)| (*key).to_owned())
-                .collect();
+            self.settings_pages.status = None;
+            self.settings_pages.error =
+                Some("Pick at least one category before turning Inbox Autopilot on.".into());
+            cx.notify();
+            return;
         }
         self.save_autopilot(next, cx);
     }
