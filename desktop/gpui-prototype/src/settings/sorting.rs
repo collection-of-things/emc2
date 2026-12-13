@@ -202,6 +202,8 @@ impl Inbox {
         self.settings_pages.error = None;
         self.settings_pages.status = None;
         cx.notify();
+        let expected_def = definition.clone();
+        let expected_prev = previous.clone();
         let api = self.api.clone();
         let work = cx.background_executor().spawn(async move {
             let edit_ref = previous
@@ -215,7 +217,12 @@ impl Inbox {
                 inbox.settings_pages.busy = false;
                 match result {
                     Ok(preview) => {
-                        if let Some(editor) = &mut inbox.settings_pages.auto_label_editor {
+                        if let Ok((current_def, current_prev)) =
+                            inbox.validated_auto_label_editor()
+                            && current_def == expected_def
+                            && current_prev == expected_prev
+                            && let Some(editor) = &mut inbox.settings_pages.auto_label_editor
+                        {
                             editor.apply_preview = !preview.changes.is_empty();
                             editor.preview = Some(preview);
                         }
