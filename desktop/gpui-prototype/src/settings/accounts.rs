@@ -165,7 +165,7 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         let Some(csrf) = self.csrf() else { return };
-        if self.settings_pages.busy || self.setup_pending {
+        if self.settings_pages.busy || self.setup_pending || self.composer.is_some() {
             return;
         }
         self.settings_pages.busy = true;
