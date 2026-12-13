@@ -506,11 +506,8 @@ impl Inbox {
         }
         if self.preview
             && let Some(page) = self.work_page
-            && self.work.workspace.data.is_none()
-            && !self.work.workspace.pending
-            && self.work.workspace.error.is_none()
         {
-            self.load_work(page, cx);
+            self.load_work_if_needed(page, cx);
         }
         if self.preview
             && !self.startup_saved_views_requested
@@ -693,6 +690,7 @@ impl Inbox {
                 Some(def.account_filter.clone())
             };
             self.account_filter = filter;
+            self.apply_saved_view_controls(def, cx);
         }
         self.switch_view(target_view, cx);
     }
