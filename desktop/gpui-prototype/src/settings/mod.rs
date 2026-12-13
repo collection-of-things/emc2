@@ -982,7 +982,8 @@ impl Inbox {
             .cursor_text()
             .tab_index(0)
             .focus(theme::focus_ring)
-            .on_click(cx.listener(move |inbox, _, _, cx| {
+            .on_click(cx.listener(move |inbox, _, window, cx| {
+                inbox.focus.focus(window);
                 inbox.settings_pages.active_field = Some(field.clone());
                 cx.notify();
             }))
