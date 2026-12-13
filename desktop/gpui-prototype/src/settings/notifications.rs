@@ -238,6 +238,7 @@ impl Inbox {
             return;
         };
         let previous = policy.clone();
+        let schedule_changed = patch.quiet_hours.is_some();
         patch.apply_to(policy);
         state.saving = true;
         self.settings_pages.clear_feedback();
@@ -256,6 +257,9 @@ impl Inbox {
                     Ok(saved) => {
                         pages.notifications.policies.insert(account.clone(), saved);
                         pages.status = Some("Policy saved.".into());
+                        if schedule_changed {
+                            inbox.seed_quiet_hours(&account);
+                        }
                     }
                     Err(error) => {
                         pages
@@ -267,7 +271,6 @@ impl Inbox {
                         ));
                     }
                 }
-                inbox.seed_quiet_hours(&account);
                 cx.notify();
             })
             .ok();
