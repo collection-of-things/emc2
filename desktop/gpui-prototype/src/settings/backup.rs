@@ -535,12 +535,10 @@ impl Inbox {
                                 .text_size(px(theme::PREVIEW_SIZE))
                                 .text_color(rgb(palette.ink))
                                 .child(format!(
-                                    "{} account{} in this backup {} not connected here. Connect {} first if you want {} Inbox state merged.",
+                                    "{} account{} in this backup {} not connected here. Connect each backup account first, with a matching email address and provider, before merging.",
                                     preview.missing_accounts,
                                     if preview.missing_accounts == 1 { "" } else { "s" },
                                     if preview.missing_accounts == 1 { "is" } else { "are" },
-                                    if preview.missing_accounts == 1 { "it" } else { "them" },
-                                    if preview.missing_accounts == 1 { "its" } else { "their" },
                                 )),
                         )
                     })
@@ -622,10 +620,15 @@ impl Inbox {
                                     "backup-merge-btn",
                                     "Merge into this workspace",
                                     ActionKind::Primary,
-                                    !busy,
+                                    !busy && preview.missing_accounts == 0,
                                 )
                                 .on_click(cx.listener(|inbox, _, _, cx| {
-                                    if !inbox.settings_pages.backup_busy {
+                                    let missing = inbox
+                                        .settings_pages
+                                        .backup_preview
+                                        .as_ref()
+                                        .is_some_and(|p| p.missing_accounts > 0);
+                                    if !inbox.settings_pages.backup_busy && !missing {
                                         inbox.import_workspace_backup(cx);
                                     }
                                 })),
