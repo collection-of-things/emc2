@@ -108,6 +108,7 @@ impl Inbox {
                     .child(
                         icon_button("settings-close", "close", "Close settings").on_click(
                             cx.listener(|inbox, _, window, cx| {
+                                inbox.settings_pages.clear_feedback();
                                 inbox.toggle_settings(window, cx);
                             }),
                         ),
