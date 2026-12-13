@@ -1,5 +1,6 @@
 //! Native GPUI Settings editors backed by the Rust mail service.
 
+mod accounts;
 mod agents;
 mod compose;
 mod connections;
@@ -50,6 +51,8 @@ const JEV_PROVIDERS: [(&str, &str); 3] = [
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsField {
+    Filter,
+    AccountRename,
     Signature(String),
     TemplateName,
     TemplateSubject,
@@ -76,7 +79,7 @@ impl SettingsField {
             Self::TemplateSubject => 998,
             Self::RuleInstruction => 500,
             Self::RuleSender => 320,
-            Self::TemplateName | Self::SavedViewRename | Self::AgentName => 80,
+            Self::Filter | Self::AccountRename | Self::TemplateName | Self::SavedViewRename | Self::AgentName => 80,
         }
     }
 }
@@ -134,6 +137,16 @@ pub(crate) struct SettingsState {
     pub busy: bool,
     pub status: Option<String>,
     pub error: Option<String>,
+    // Settings shell chrome
+    pub filter: String,
+    pub history: Vec<Section>,
+    pub history_index: usize,
+    // Accounts
+    pub renaming_account: Option<(String, String)>,
+    pub confirming_disconnect: Option<String>,
+    // Appearance preferences
+    pub reading_pane_split: bool,
+    pub compact_density: bool,
     // Templates & signatures
     pub signature_drafts: BTreeMap<String, String>,
     pub editing_template: Option<TemplateDraft>,
@@ -143,6 +156,7 @@ pub(crate) struct SettingsState {
     pub renaming_view: Option<SavedViewRename>,
     // Sorting rules
     pub rule_draft: RuleDraft,
+    pub rule_account_menu_open: bool,
     // Sender logos
     pub logo_sync: Option<LogoSyncResult>,
     // AI & agents
@@ -158,6 +172,7 @@ pub(crate) struct SettingsState {
     pub google_client_secret: String,
     pub jev_provider: String,
     pub jev_provider_seeded: bool,
+    pub jev_provider_menu_open: bool,
     pub jev_api_key: String,
     // Phone access
     pub phone_access: Option<PhoneAccessStatus>,
@@ -171,12 +186,20 @@ impl SettingsState {
             busy: false,
             status: None,
             error: None,
+            filter: String::new(),
+            history: vec![Section::Accounts],
+            history_index: 0,
+            renaming_account: None,
+            confirming_disconnect: None,
+            reading_pane_split: true,
+            compact_density: false,
             signature_drafts: BTreeMap::new(),
             editing_template: None,
             saved_views: None,
             saved_views_loading: false,
             renaming_view: None,
             rule_draft: RuleDraft::default(),
+            rule_account_menu_open: false,
             logo_sync: None,
             mcp: None,
             mcp_loading: false,
@@ -189,6 +212,7 @@ impl SettingsState {
             google_client_secret: String::new(),
             jev_provider: "typesafe".to_owned(),
             jev_provider_seeded: false,
+            jev_provider_menu_open: false,
             jev_api_key: String::new(),
             phone_access: None,
             phone_loading: false,
@@ -199,6 +223,16 @@ impl SettingsState {
         self.status = None;
         self.error = None;
         self.active_field = None;
+        self.jev_provider_menu_open = false;
+        self.rule_account_menu_open = false;
+    }
+
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.history_index > 0
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        self.history_index + 1 < self.history.len()
     }
 }
 
@@ -214,10 +248,39 @@ fn mask_secret(value: &str) -> String {
 
 impl Inbox {
     pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.settings_pages.history.get(self.settings_pages.history_index) != Some(&section) {
+            self.settings_pages
+                .history
+                .truncate(self.settings_pages.history_index + 1);
+            self.settings_pages.history.push(section);
+            self.settings_pages.history_index = self.settings_pages.history.len() - 1;
+        }
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
         self.load_settings_section(section, cx);
         cx.notify();
+    }
+
+    pub(crate) fn settings_go_back(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_back() {
+            self.settings_pages.history_index -= 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn settings_go_forward(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_forward() {
+            self.settings_pages.history_index += 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
     }
 
     pub(crate) fn load_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -333,6 +396,12 @@ impl Inbox {
 
     fn settings_field_mut(&mut self, field: &SettingsField) -> Option<&mut String> {
         match field {
+            SettingsField::Filter => Some(&mut self.settings_pages.filter),
+            SettingsField::AccountRename => self
+                .settings_pages
+                .renaming_account
+                .as_mut()
+                .map(|(_, name)| name),
             SettingsField::Signature(account_id) => Some(
                 self.settings_pages
                     .signature_drafts

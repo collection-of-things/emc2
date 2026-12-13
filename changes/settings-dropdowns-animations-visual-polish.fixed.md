@@ -1,0 +1,1 @@
+Improved GPUI Settings dropdown and disclosure affordances and animations, kept account setup inline inside Settings, and added a Settings filter box, navigation chrome, and visual Appearance pickers.

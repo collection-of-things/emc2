@@ -1060,6 +1060,27 @@ impl MailApi {
         Ok(())
     }
 
+    pub fn rename_account(&self, csrf: &str, id: &str, name: &str) -> Result<()> {
+        let route = format!("accounts/{}", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("PATCH", &route, csrf, &serde_json::json!({ "name": name }))?;
+        Ok(())
+    }
+
+    pub fn remove_account(&self, csrf: &str, id: &str) -> Result<()> {
+        let route = format!("accounts/{}", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("DELETE", &route, csrf, &BTreeMap::<String, String>::new())?;
+        Ok(())
+    }
+
+    pub fn reconnect_account(&self, csrf: &str, id: &str) -> Result<()> {
+        let route = format!("accounts/{}/reconnect", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("POST", &route, csrf, &BTreeMap::<String, String>::new())?;
+        Ok(())
+    }
+
     pub fn oauth_launch(&self, csrf: &str) -> Result<String> {
         let launch: OAuthLaunch = self.write(
             "POST",

@@ -408,6 +408,114 @@ impl Inbox {
     }
 
 
+    pub(crate) fn inline_account_form(&self, show_google: bool, cx: &mut Context<Self>) -> Div {
+        let google = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.google_configured);
+        let pending = self.setup_pending;
+        let server_row =
+            |inbox: &Self, server: usize, port: usize, label, cx: &mut Context<Self>| {
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(inbox.account_field(server, label, cx)),
+                    )
+                    .child(
+                        div()
+                            .w(px(theme::PORT_FIELD_WIDTH))
+                            .flex_none()
+                            .child(inbox.account_field(port, "Port", cx)),
+                    )
+            };
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(show_google && google, |form| {
+                form.child(
+                    account_action(
+                        "google-connect",
+                        "Continue with Google",
+                        &self.account_buttons[3],
+                        ActionKind::Secondary,
+                        !pending,
+                    )
+                    .w_full()
+                    .justify_center()
+                    .on_click(cx.listener(
+                        |inbox, _, window, cx| inbox.submit_setup(true, window, cx),
+                    )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(theme::palette().muted))
+                        .child(div().flex_1().h(px(1.)).bg(rgb(theme::palette().rule)))
+                        .child("or connect with app password")
+                        .child(div().flex_1().h(px(1.)).bg(rgb(theme::palette().rule))),
+                )
+            })
+            .child(self.account_field(0, "Email", cx))
+            .child(self.account_field(1, "App password", cx))
+            .child(self.account_field(2, "Username (optional)", cx))
+            .child(server_row(self, 3, 4, "IMAP server", cx))
+            .child(server_row(self, 5, 6, "SMTP server", cx))
+            .when_some(self.status.as_ref(), |form, status| {
+                form.child(
+                    div()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(theme::palette().danger))
+                        .child(status.clone()),
+                )
+            })
+            .child(
+                div()
+                    .pt_1()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        account_action(
+                            "account-close",
+                            "Cancel",
+                            &self.account_buttons[4],
+                            ActionKind::Ghost,
+                            true,
+                        )
+                        .on_click(cx.listener(|inbox, _, window, cx| {
+                            inbox.setup = None;
+                            inbox.focus.focus(window);
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        account_action(
+                            "imap-connect",
+                            if pending {
+                                "Connecting…"
+                            } else {
+                                "Connect account"
+                            },
+                            &self.account_buttons[2],
+                            ActionKind::Primary,
+                            !pending,
+                        )
+                        .on_click(cx.listener(|inbox, _, window, cx| {
+                            inbox.submit_setup(false, window, cx)
+                        })),
+                    ),
+            )
+    }
+
     pub(crate) fn has_detail_pane(&self) -> bool {
         self.open.is_some() || self.setup.is_some()
     }
