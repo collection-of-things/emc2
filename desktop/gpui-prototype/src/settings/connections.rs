@@ -5,8 +5,8 @@ use gpui::{
 use crate::{Inbox, theme};
 
 use super::{
-    ActionKind, JEV_PROVIDERS, SettingsField, compact_button, disclosure_header, segment_tab,
-    segmented_group, settings_card, status_pill,
+    ActionKind, JEV_PROVIDERS, SettingsField, compact_button, disclosure_header, settings_card,
+    status_pill,
 };
 
 const GOOGLE_CLOUD_CREDENTIALS_URL: &str = "https://console.cloud.google.com/apis/credentials";
@@ -66,8 +66,20 @@ impl Inbox {
         let Some(csrf) = self.csrf() else { return };
         let client_id = self.settings_pages.google_client_id.trim().to_owned();
         let client_secret = self.settings_pages.google_client_secret.trim().to_owned();
-        let provider = self.settings_pages.jev_provider.clone();
         let api_key = self.settings_pages.jev_api_key.trim().to_owned();
+        let saved_provider = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.jev_provider.as_str())
+            .filter(|v| !v.is_empty());
+        let selected_provider = self.settings_pages.jev_provider.as_deref();
+        let provider = if !api_key.is_empty() {
+            selected_provider.or(saved_provider).map(str::to_owned)
+        } else {
+            selected_provider
+                .filter(|selected| Some(*selected) != saved_provider)
+                .map(str::to_owned)
+        };
         self.settings_pages.busy = true;
         self.settings_pages.error = None;
         self.settings_pages.status = None;
@@ -78,7 +90,7 @@ impl Inbox {
                 &csrf,
                 (!client_id.is_empty()).then_some(client_id.as_str()),
                 (!client_secret.is_empty()).then_some(client_secret.as_str()),
-                Some(provider.as_str()),
+                provider.as_deref(),
                 (!api_key.is_empty()).then_some(api_key.as_str()),
             )
         });
@@ -90,6 +102,8 @@ impl Inbox {
                     Ok(()) => {
                         inbox.settings_pages.google_client_id.clear();
                         inbox.settings_pages.google_client_secret.clear();
+                        inbox.settings_pages.jev_provider = None;
+                        inbox.settings_pages.jev_provider_menu_open = false;
                         inbox.settings_pages.jev_api_key.clear();
                         inbox.settings_pages.active_field = None;
                         inbox.settings_pages.status = Some("Connection settings saved.".to_owned());
@@ -229,7 +243,12 @@ impl Inbox {
             .filter(|v| !v.is_empty())
             .unwrap_or("typesafe");
 
-        let selected_provider = self.settings_pages.jev_provider.as_str();
+        let provider_open = self.settings_pages.jev_provider_menu_open;
+        let selected_provider = self
+            .settings_pages
+            .jev_provider
+            .as_deref()
+            .unwrap_or(saved_jev_provider);
         let (_, provider_name, provider_console) = JEV_PROVIDERS
             .iter()
             .copied()
@@ -385,33 +404,55 @@ impl Inbox {
                         .gap_1p5()
                         .child(field_label("Decision model provider"))
                         .child(
-                            div()
-                                .flex()
-                                .child(segmented_group(JEV_PROVIDERS.into_iter().map(
-                                    |(id, label, _)| {
+                            div().flex().child(
+                                crate::ui::dropdown_trigger(
+                                    "jev-provider-dropdown",
+                                    "jev-provider-chevron",
+                                    provider_name,
+                                    provider_open,
+                                    !busy,
+                                )
+                                .on_click(cx.listener(
+                                    |inbox, _, _, cx| {
+                                        if !inbox.settings_pages.busy {
+                                            inbox.settings_pages.jev_provider_menu_open =
+                                                !inbox.settings_pages.jev_provider_menu_open;
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                            ),
+                        )
+                        .when(provider_open, |section| {
+                            section.child(crate::ui::dropdown_menu(
+                                "jev-provider-menu",
+                                JEV_PROVIDERS
+                                    .into_iter()
+                                    .map(|(id, label, detail)| {
                                         let tab_id = match id {
                                             "vercel" => "jev-prov-vercel",
                                             "openrouter" => "jev-prov-openrouter",
                                             _ => "jev-prov-typesafe",
                                         };
-                                        segment_tab(
+                                        crate::ui::dropdown_item(
                                             tab_id,
                                             label,
-                                            None,
-                                            self.settings_pages.jev_provider == id,
+                                            Some(detail.into()),
+                                            selected_provider == id,
                                         )
-                                        .on_click(
-                                            cx.listener(move |inbox, _, _, cx| {
-                                                if !inbox.settings_pages.busy {
-                                                    inbox.settings_pages.jev_provider =
-                                                        id.to_owned();
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        )
-                                    },
-                                ))),
-                        ),
+                                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                                            if !inbox.settings_pages.busy {
+                                                inbox.settings_pages.jev_provider =
+                                                    Some(id.to_owned());
+                                                inbox.settings_pages.jev_provider_menu_open = false;
+                                                cx.notify();
+                                            }
+                                        }))
+                                        .into_any_element()
+                                    })
+                                    .collect(),
+                            ))
+                        }),
                 )
                 .child(
                     div()

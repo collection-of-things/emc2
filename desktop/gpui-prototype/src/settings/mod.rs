@@ -211,8 +211,7 @@ pub(crate) struct SettingsState {
     pub microsoft_client_id: String,
     pub microsoft_client_secret: String,
     pub microsoft_tenant_id: String,
-    pub jev_provider: String,
-    pub jev_provider_seeded: bool,
+    pub jev_provider: Option<String>,
     pub jev_provider_menu_open: bool,
     pub jev_api_key: String,
     // Phone access
@@ -263,8 +262,7 @@ impl SettingsState {
             microsoft_client_id: String::new(),
             microsoft_client_secret: String::new(),
             microsoft_tenant_id: String::new(),
-            jev_provider: "typesafe".to_owned(),
-            jev_provider_seeded: false,
+            jev_provider: None,
             jev_provider_menu_open: false,
             jev_api_key: String::new(),
             phone_access: None,
@@ -452,16 +450,7 @@ impl Inbox {
                 self.fetch_mcp_settings(cx);
                 self.fetch_agent_grants(cx);
             }
-            Section::Connections => {
-                if let Some(snapshot) = &self.snapshot
-                    && !self.settings_pages.jev_provider_seeded
-                {
-                    if !snapshot.jev_provider.is_empty() {
-                        self.settings_pages.jev_provider = snapshot.jev_provider.clone();
-                    }
-                    self.settings_pages.jev_provider_seeded = true;
-                }
-            }
+            Section::Connections => {}
             Section::PhoneAccess => {
                 self.fetch_phone_access(cx);
             }
