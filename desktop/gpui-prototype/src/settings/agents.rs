@@ -120,6 +120,14 @@ pub(crate) const AGENT_PRESETS: [(&str, &str, &str, &[&str]); 3] = [
 
 const DEFAULT_OPENCODE_ENDPOINT: &str = "http://127.0.0.1:32145/mcp";
 
+pub(crate) fn default_agent_tools() -> BTreeSet<String> {
+    AGENT_PRESETS[0]
+        .3
+        .iter()
+        .map(|tool| (*tool).to_owned())
+        .collect()
+}
+
 pub(crate) fn tool_label(tool: &str) -> &str {
     AGENT_TOOLS
         .iter()
@@ -758,6 +766,12 @@ impl Inbox {
             .filter(|(id, _)| self.settings_pages.new_agent_tools.contains(*id))
             .map(|(id, _)| (*id).to_owned())
             .collect();
+        if tools.is_empty() {
+            self.settings_pages.error =
+                Some("Select at least one tool for this assistant.".to_owned());
+            cx.notify();
+            return;
+        }
         self.settings_pages.busy = true;
         self.settings_pages.error = None;
         self.settings_pages.status = None;
@@ -773,7 +787,7 @@ impl Inbox {
                 match result {
                     Ok(_) => {
                         inbox.settings_pages.new_agent_name.clear();
-                        inbox.settings_pages.new_agent_tools.clear();
+                        inbox.settings_pages.new_agent_tools = default_agent_tools();
                         inbox.settings_pages.active_field = None;
                         inbox.settings_pages.add_agent_open = false;
                         inbox.settings_pages.status = Some("Assistant access created.".to_owned());
@@ -2131,7 +2145,7 @@ impl Inbox {
                                 "create-agent-btn",
                                 "Add assistant",
                                 ActionKind::Primary,
-                                !busy,
+                                !busy && !self.settings_pages.new_agent_tools.is_empty(),
                             )
                             .on_click(cx.listener(|inbox, _, _, cx| {
                                 if !inbox.settings_pages.busy {

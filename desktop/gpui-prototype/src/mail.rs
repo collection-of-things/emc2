@@ -1388,17 +1388,15 @@ impl MailApi {
         account_ids: &[String],
         tools: &[String],
     ) -> Result<AgentGrant> {
-        let mut body = serde_json::Map::new();
-        body.insert("name".into(), name.into());
-        body.insert("accountIds".into(), serde_json::json!(account_ids));
-        if !tools.is_empty() {
-            body.insert("tools".into(), serde_json::json!(tools));
-        }
         self.write(
             "POST",
             "agent/grants",
             csrf,
-            &serde_json::Value::Object(body),
+            &serde_json::json!({
+                "name": name,
+                "accountIds": account_ids,
+                "tools": tools,
+            }),
         )
     }
 

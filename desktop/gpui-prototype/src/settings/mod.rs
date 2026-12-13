@@ -451,7 +451,7 @@ impl SettingsState {
             add_agent_tools_open: false,
             new_agent_name: String::new(),
             new_agent_accounts: BTreeSet::new(),
-            new_agent_tools: BTreeSet::new(),
+            new_agent_tools: agents::default_agent_tools(),
             confirm_remove_grant: None,
             open_grant_permissions: BTreeSet::new(),
             editing_grant: None,
