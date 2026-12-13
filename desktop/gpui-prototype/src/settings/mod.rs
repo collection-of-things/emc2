@@ -10,12 +10,14 @@ mod logos;
 mod notifications;
 mod phone;
 mod sorting;
+mod theme_editor;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use accounts::AccountRename;
 
 use emc2_gpui_prototype::{
+    custom_themes::{MAX_THEME_FILE_BYTES, MAX_THEME_NAME_LEN, PaletteField},
     mail::{
         AgentGrant, HistoryProgress, LogoSyncResult, McpSettings, PhoneAccessStatus, SavedView,
     },
@@ -68,15 +70,22 @@ pub(crate) enum SettingsField {
     GoogleClientId,
     GoogleClientSecret,
     JevApiKey,
+    CustomThemeName,
+    CustomThemeColor(PaletteField),
+    ImportThemeJson,
 }
 
 impl SettingsField {
     fn multiline(&self) -> bool {
-        matches!(self, Self::Signature(_) | Self::TemplateBody)
+        matches!(
+            self,
+            Self::Signature(_) | Self::TemplateBody | Self::ImportThemeJson
+        )
     }
 
     fn max_chars(&self) -> usize {
         match self {
+            Self::ImportThemeJson => MAX_THEME_FILE_BYTES,
             Self::TemplateBody => 50_000,
             Self::Signature(_) => 10_000,
             Self::GoogleClientId | Self::GoogleClientSecret | Self::JevApiKey => 2_000,
@@ -84,6 +93,8 @@ impl SettingsField {
             Self::RuleInstruction => 500,
             Self::RuleSender => 320,
             Self::TemplateName | Self::SavedViewRename | Self::AgentName | Self::AccountName => 80,
+            Self::CustomThemeName => MAX_THEME_NAME_LEN,
+            Self::CustomThemeColor(_) => 7,
         }
     }
 }
@@ -179,6 +190,8 @@ pub(crate) struct SettingsState {
     // Phone access
     pub phone_access: Option<PhoneAccessStatus>,
     pub phone_loading: bool,
+    // Custom theme editor / import / delete dialog
+    pub theme_dialog: Option<theme_editor::ThemeDialog>,
 }
 
 impl SettingsState {
@@ -217,6 +230,7 @@ impl SettingsState {
             jev_api_key: String::new(),
             phone_access: None,
             phone_loading: false,
+            theme_dialog: None,
         }
     }
 
@@ -254,6 +268,9 @@ impl Inbox {
                 .truncate(self.settings_pages.history_index + 1);
             self.settings_pages.history.push(section);
             self.settings_pages.history_index = self.settings_pages.history.len() - 1;
+        }
+        if section != Section::Appearance {
+            self.close_theme_dialog(cx);
         }
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
@@ -392,6 +409,9 @@ impl Inbox {
         } else {
             return false;
         }
+        if let SettingsField::CustomThemeColor(palette_field) = field {
+            self.on_custom_theme_color_changed(palette_field, cx);
+        }
         cx.stop_propagation();
         cx.notify();
         true
@@ -438,6 +458,22 @@ impl Inbox {
                 Some(&mut self.settings_pages.google_client_secret)
             }
             SettingsField::JevApiKey => Some(&mut self.settings_pages.jev_api_key),
+            SettingsField::CustomThemeName => match &mut self.settings_pages.theme_dialog {
+                Some(theme_editor::ThemeDialog::Editor(editor)) => Some(&mut editor.theme.name),
+                _ => None,
+            },
+            SettingsField::CustomThemeColor(palette_field) => {
+                match &mut self.settings_pages.theme_dialog {
+                    Some(theme_editor::ThemeDialog::Editor(editor)) => {
+                        Some(editor.color_input_mut(*palette_field))
+                    }
+                    _ => None,
+                }
+            }
+            SettingsField::ImportThemeJson => match &mut self.settings_pages.theme_dialog {
+                Some(theme_editor::ThemeDialog::Import(import)) => Some(&mut import.json),
+                _ => None,
+            },
         }
     }
 

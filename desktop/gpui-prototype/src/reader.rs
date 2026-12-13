@@ -43,7 +43,7 @@ pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
 pub fn content(
     body: &Reader,
     images: &ImageCache,
-    palette: &'static Palette,
+    palette: Palette,
 ) -> (AnyElement, bool) {
     let mut renderer = ReaderView {
         images,
@@ -136,7 +136,7 @@ impl Line {
 
 struct ReaderView<'a> {
     images: &'a ImageCache,
-    palette: &'static Palette,
+    palette: Palette,
     next_link: usize,
     next_button: usize,
 }
