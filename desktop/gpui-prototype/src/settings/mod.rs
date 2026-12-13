@@ -378,38 +378,47 @@ impl Inbox {
         let Some(target) = self.settings_field_mut(&field) else {
             return false;
         };
+        let mut text_changed = false;
         if key.key == "backspace" {
-            target.pop();
+            text_changed = target.pop().is_some();
         } else if key.key == "enter" {
             if multiline && target.chars().count() < max_chars {
                 target.push('\n');
+                text_changed = true;
             } else {
                 self.settings_pages.active_field = None;
             }
         } else if key.modifiers.secondary() && key.key == "a" {
+            text_changed = !target.is_empty();
             target.clear();
         } else if key.modifiers.secondary() && key.key == "v" {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let before = target.len();
                 let remaining = max_chars.saturating_sub(target.chars().count());
                 target.extend(
                     text.chars()
                         .filter(|c| !c.is_control() || (multiline && *c == '\n'))
                         .take(remaining),
                 );
+                text_changed = target.len() != before;
             }
         } else if !key.modifiers.control && !key.modifiers.platform && !key.modifiers.alt {
             if let Some(text) = &key.key_char {
+                let before = target.len();
                 let remaining = max_chars.saturating_sub(target.chars().count());
                 target.extend(
                     text.chars()
                         .filter(|c| !c.is_control() || (multiline && *c == '\n'))
                         .take(remaining),
                 );
+                text_changed = target.len() != before;
             }
         } else {
             return false;
         }
-        if let SettingsField::CustomThemeColor(palette_field) = field {
+        if text_changed
+            && let SettingsField::CustomThemeColor(palette_field) = field
+        {
             self.on_custom_theme_color_changed(palette_field, cx);
         }
         cx.stop_propagation();

@@ -182,6 +182,9 @@ impl Inbox {
         };
         let scheme = editor.scheme;
         let palette = editor.theme.palettes.for_scheme_mut(scheme);
+        if palette.get(field) == normalized {
+            return;
+        }
         palette.set(field, normalized);
         if !editor.advanced && matches!(field, PaletteField::Canvas | PaletteField::Accent) {
             if let Some(generated) = generate_palette(&palette.canvas, &palette.accent, scheme) {
