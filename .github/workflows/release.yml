@@ -144,7 +144,7 @@ jobs:
       - name: Run ${{ matrix.suite }}
         run: ${{ matrix.command }}
 
-  release-test-rust-server:
+  test-rust-server:
     name: Release tests (Rust mail service)
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
@@ -171,7 +171,7 @@ jobs:
       - name: Test Rust mail service
         run: cargo test --locked --manifest-path server-rs/Cargo.toml -j 4
 
-  release-test-gpui-linux:
+  test-gpui:
     name: Release tests (GPUI Linux)
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
@@ -431,7 +431,7 @@ jobs:
   publish:
     name: Publish release
     if: github.event_name == 'push' || startsWith(github.ref, 'refs/tags/v') || needs.checks.outputs.nightly_version != ''
-    needs: [checks, release-tests, release-test-rust-server, release-test-gpui-linux, linux, windows, macos-arm64, macos-x64]
+    needs: [checks, release-tests, test-rust-server, test-gpui, linux, windows, macos-arm64, macos-x64]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

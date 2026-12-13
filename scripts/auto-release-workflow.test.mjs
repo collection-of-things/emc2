@@ -156,11 +156,11 @@ test("Linux packages only the native x64 AppImage while release tests run in par
   assert.match(releaseTests, /needs: checks/);
   assert.match(releaseTests, /npm run check:icons && npm test/);
   assert.doesNotMatch(releaseTests, /legacy\/electron/);
-  const releaseRustServer = job("release-test-rust-server");
+  const releaseRustServer = job("test-rust-server");
   assert.match(releaseRustServer, /needs: checks/);
   assert.match(releaseRustServer, /cache-key-suffix: ci-server-rs/);
   assert.match(releaseRustServer, /cargo test --locked --manifest-path server-rs\/Cargo\.toml -j 4/);
-  const releaseGpuiLinux = job("release-test-gpui-linux");
+  const releaseGpuiLinux = job("test-gpui");
   assert.match(releaseGpuiLinux, /needs: checks/);
   assert.match(releaseGpuiLinux, /cache-key-suffix: ci-gpui-linux/);
   assert.match(releaseGpuiLinux, /cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
@@ -231,7 +231,7 @@ test("publication needs all four successful builds and validates artifacts befor
   const builds = workflow.slice(0, workflow.indexOf("\n  publish:"));
   assert.match(builds, /permissions:\n  contents: read/);
   assert.doesNotMatch(builds, /contents: write/);
-  assert.match(publish, /needs: \[checks, release-tests, release-test-rust-server, release-test-gpui-linux, linux, windows, macos-arm64, macos-x64\]/);
+  assert.match(publish, /needs: \[checks, release-tests, test-rust-server, test-gpui, linux, windows, macos-arm64, macos-x64\]/);
   assert.match(publish, /if: github.event_name == 'push' \|\| startsWith\(github.ref, 'refs\/tags\/v'\) \|\| needs.checks.outputs.nightly_version != ''/);
   assert.doesNotMatch(publish, /always\(|continue-on-error/);
   assert.match(publish, /permissions:\n      contents: write/);
