@@ -53,10 +53,10 @@ impl Inbox {
                     inbox.settings_pages.history_loading.remove(&id);
                     match result {
                         Ok(folders) => {
-                            inbox.settings_pages.history.insert(id, folders);
+                            inbox.settings_pages.history_imports.insert(id, folders);
                         }
                         Err(_) => {
-                            inbox.settings_pages.history.remove(&id);
+                            inbox.settings_pages.history_imports.remove(&id);
                         }
                     }
                     cx.notify();
@@ -71,7 +71,7 @@ impl Inbox {
     pub(crate) fn refresh_running_history(&mut self, cx: &mut Context<Self>) {
         let running = self
             .settings_pages
-            .history
+            .history_imports
             .values()
             .flatten()
             .any(|progress| progress.status == "running");
@@ -149,7 +149,7 @@ impl Inbox {
     }
 
     fn disconnect_account(&mut self, id: String, cx: &mut Context<Self>) {
-        self.settings_pages.history.remove(&id);
+        self.settings_pages.history_imports.remove(&id);
         self.account_request(
             "Account disconnected.",
             move |api, csrf| api.remove_account(csrf, &id),
@@ -230,7 +230,7 @@ impl Inbox {
                     Ok(progress) => {
                         if let Some(saved) = inbox
                             .settings_pages
-                            .history
+                            .history_imports
                             .get_mut(&key.0)
                             .and_then(|folders| folders.iter_mut().find(|f| f.folder == key.1))
                         {
@@ -657,7 +657,7 @@ impl Inbox {
                 ));
                 continue;
             }
-            let Some(folders) = self.settings_pages.history.get(&account.id) else {
+            let Some(folders) = self.settings_pages.history_imports.get(&account.id) else {
                 let loading = self.settings_pages.history_loading.contains(&account.id);
                 rows.push(setting_row(
                     label,

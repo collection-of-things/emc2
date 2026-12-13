@@ -141,10 +141,13 @@ pub(crate) struct SettingsState {
     pub busy: bool,
     pub status: Option<String>,
     pub error: Option<String>,
+    // Settings navigation history
+    pub history: Vec<Section>,
+    pub history_index: usize,
     // Accounts
     pub renaming_account: Option<AccountRename>,
     pub confirm_disconnect: Option<String>,
-    pub history: BTreeMap<String, Vec<HistoryProgress>>,
+    pub history_imports: BTreeMap<String, Vec<HistoryProgress>>,
     pub history_loading: BTreeSet<String>,
     pub history_pending: BTreeSet<(String, String)>,
     // Templates & signatures
@@ -171,6 +174,7 @@ pub(crate) struct SettingsState {
     pub google_client_secret: String,
     pub jev_provider: String,
     pub jev_provider_seeded: bool,
+    pub jev_provider_menu_open: bool,
     pub jev_api_key: String,
     // Phone access
     pub phone_access: Option<PhoneAccessStatus>,
@@ -184,9 +188,11 @@ impl SettingsState {
             busy: false,
             status: None,
             error: None,
+            history: vec![Section::Accounts],
+            history_index: 0,
             renaming_account: None,
             confirm_disconnect: None,
-            history: BTreeMap::new(),
+            history_imports: BTreeMap::new(),
             history_loading: BTreeSet::new(),
             history_pending: BTreeSet::new(),
             signature_drafts: BTreeMap::new(),
@@ -207,6 +213,7 @@ impl SettingsState {
             google_client_secret: String::new(),
             jev_provider: "typesafe".to_owned(),
             jev_provider_seeded: false,
+            jev_provider_menu_open: false,
             jev_api_key: String::new(),
             phone_access: None,
             phone_loading: false,
@@ -217,6 +224,15 @@ impl SettingsState {
         self.status = None;
         self.error = None;
         self.active_field = None;
+        self.jev_provider_menu_open = false;
+    }
+
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.history_index > 0
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        self.history_index + 1 < self.history.len()
     }
 }
 
@@ -232,10 +248,39 @@ fn mask_secret(value: &str) -> String {
 
 impl Inbox {
     pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.settings_pages.history.get(self.settings_pages.history_index) != Some(&section) {
+            self.settings_pages
+                .history
+                .truncate(self.settings_pages.history_index + 1);
+            self.settings_pages.history.push(section);
+            self.settings_pages.history_index = self.settings_pages.history.len() - 1;
+        }
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
         self.load_settings_section(section, cx);
         cx.notify();
+    }
+
+    pub(crate) fn settings_go_back(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_back() {
+            self.settings_pages.history_index -= 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn settings_go_forward(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_forward() {
+            self.settings_pages.history_index += 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
     }
 
     pub(crate) fn load_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
