@@ -323,6 +323,7 @@ pub struct Summary {
     pub address: Option<String>,
     pub reply_to: Option<String>,
     pub message_id: Option<String>,
+    pub in_reply_to: Option<String>,
     pub thread_id: Option<String>,
     pub references: Option<Vec<String>>,
     pub to: Option<String>,

@@ -50,7 +50,7 @@ pub struct ThreadException {
 
 impl ThreadException {
     /// The conversation rule for a cached message: provider thread first, then the
-    /// root of its `References` chain, then its own Message-ID.
+    /// root of its `References` chain, then its parent, then its own Message-ID.
     pub fn for_summary(mail: &Summary) -> Option<Self> {
         if let Some(id) = mail.thread_id.as_deref().filter(|id| valid_thread_id(id)) {
             return Some(Self {
@@ -61,6 +61,7 @@ impl ThreadException {
         mail.references
             .as_ref()
             .and_then(|refs| refs.first())
+            .or(mail.in_reply_to.as_ref())
             .or(mail.message_id.as_ref())
             .filter(|id| valid_thread_id(id))
             .map(|id| Self {
@@ -215,11 +216,21 @@ mod tests {
         references: Option<&[&str]>,
         message: Option<&str>,
     ) -> Summary {
+        reply(thread, references, None, message)
+    }
+
+    fn reply(
+        thread: Option<&str>,
+        references: Option<&[&str]>,
+        parent: Option<&str>,
+        message: Option<&str>,
+    ) -> Summary {
         serde_json::from_value(serde_json::json!({
             "id": "m1", "accountId": "acc-1", "contentVersion": "v1", "sender": "Synthetic",
             "subject": "Subject", "preview": "", "date": 100, "unread": true,
             "archived": false, "inboxTab": "primary",
-            "threadId": thread, "references": references, "messageId": message
+            "threadId": thread, "references": references, "inReplyTo": parent,
+            "messageId": message
         }))
         .unwrap()
     }
