@@ -395,6 +395,7 @@ impl Inbox {
             return;
         }
         self.settings_pages.notifications.custom_audio = false;
+        self.settings_pages.error = None;
         self.update_notifications(cx, |prefs| {
             if reset {
                 *prefs = NotificationPrefs::default();
