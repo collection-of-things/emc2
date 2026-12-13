@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use emc2_gpui_prototype::{
     mail::{BACKUP_MAX_BYTES, BackupInboxSkipped, BackupPreview},
@@ -108,6 +109,42 @@ pub(crate) fn default_backup_filename() -> String {
     "emc2-workspace-backup.emc2backup".to_owned()
 }
 
+fn write_backup_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("backup.emc2backup");
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let staged = parent.join(format!(
+        ".{file_name}.tmp.{}.{nonce}",
+        std::process::id()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = options.open(&staged)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        std::fs::rename(&staged, path)?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    write_result
+}
+
 fn backup_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         let downloads = PathBuf::from(&home).join("Downloads");
@@ -164,7 +201,7 @@ impl Inbox {
             let result = executor
                 .spawn(async move {
                     let exported = api.export_workspace_backup(&csrf, &passphrase)?;
-                    std::fs::write(&path, exported.file.as_bytes())?;
+                    write_backup_atomically(&path, exported.file.as_bytes())?;
                     Ok::<usize, Box<dyn std::error::Error + Send + Sync>>(exported.file.len())
                 })
                 .await;
