@@ -650,15 +650,11 @@ impl Inbox {
         let Some(path) = &self.preference else {
             return true;
         };
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| {
-                fs::write(
-                    custom_themes_file(path),
-                    self.custom_themes.serialize_json(),
-                )
-            })
-            .is_ok()
+        emc2_gpui_prototype::custom_themes::write_file_atomically(
+            &custom_themes_file(path),
+            &self.custom_themes.serialize_json(),
+        )
+        .is_ok()
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {

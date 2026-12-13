@@ -382,9 +382,11 @@ impl Inbox {
                 Ok(Ok(Some(path))) => {
                     executor
                         .spawn(async move {
-                            fs::write(&path, contents)
-                                .map(|()| true)
-                                .map_err(|_| "This theme could not be exported. Try again.".to_owned())
+                            emc2_gpui_prototype::custom_themes::write_file_atomically(
+                                &path, &contents,
+                            )
+                            .map(|()| true)
+                            .map_err(|_| "This theme could not be exported. Try again.".to_owned())
                         })
                         .await
                 }

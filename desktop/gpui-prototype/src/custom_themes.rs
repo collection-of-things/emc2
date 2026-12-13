@@ -2,7 +2,10 @@
 
 use std::{
     collections::{HashSet, hash_map::RandomState},
+    fs,
     hash::{BuildHasher, Hasher},
+    io,
+    path::Path,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -605,6 +608,37 @@ pub fn contrast_ratio_u32(first: u32, second: u32) -> f64 {
     let l1 = luminance_u32(first);
     let l2 = luminance_u32(second);
     (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+}
+
+/// Writes a file via a sibling temporary file and rename so an interrupted
+/// write never truncates or corrupts an existing saved library or theme export.
+pub fn write_file_atomically(path: &Path, contents: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("theme");
+    let temp = path.with_file_name(format!(".{file_name}.tmp.{}.{counter}", std::process::id()));
+    if let Err(err) = fs::write(&temp, contents) {
+        let _ = fs::remove_file(&temp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&temp, path) {
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(path);
+            if fs::rename(&temp, path).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = fs::remove_file(&temp);
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Generates a full 12-color custom palette from a background (`canvas`) and `accent` color.
