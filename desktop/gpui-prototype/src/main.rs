@@ -523,8 +523,9 @@ impl Inbox {
         }
         if self.preview
             && self.drafts_page
-            && !self.drafts_state.loaded
             && !self.drafts_state.loading
+            && !self.drafts_state.busy
+            && (!self.drafts_state.loaded || self.drafts_state.has_active_outbox())
         {
             self.refresh_drafts_page(cx);
         }

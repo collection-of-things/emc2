@@ -31,6 +31,14 @@ pub(crate) struct DraftsState {
     pub(crate) confirm_discard: Option<(String, String, u64)>,
 }
 
+impl DraftsState {
+    pub(crate) fn has_active_outbox(&self) -> bool {
+        self.outbox
+            .iter()
+            .any(|entry| matches!(entry.state, Delivery::Pending | Delivery::Submitting))
+    }
+}
+
 fn format_draft_time(updated_at: u64, now: u64) -> String {
     if updated_at == 0 {
         return String::new();
