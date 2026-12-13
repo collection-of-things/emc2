@@ -1695,11 +1695,12 @@ impl Render for Inbox {
                                             .min_h_0()
                                             .flex()
                                             .when(!split || side_by_side, |panes| panes.child(list))
-                                            .when(split && side_by_side, |panes| {
-                                                panes.child(splitter).child(detail)
-                                            })
-                                            .when(split && !side_by_side, |panes| {
-                                                panes.child(detail)
+                                            .when(split, |panes| {
+                                                if side_by_side {
+                                                    panes.child(splitter).child(detail)
+                                                } else {
+                                                    panes.child(detail)
+                                                }
                                             })
                                     })
                             }),
