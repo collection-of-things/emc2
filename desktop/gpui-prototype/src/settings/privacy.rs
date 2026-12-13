@@ -297,6 +297,7 @@ impl Inbox {
                         value.clone()
                     };
                     let kept = visible_set.contains(&value.to_lowercase());
+                    let keepable = validate_privacy_word(value).is_ok();
                     let trailing: AnyElement = if kept {
                         div()
                             .flex_none()
@@ -304,6 +305,8 @@ impl Inbox {
                             .text_color(rgb(palette.muted))
                             .child("Kept visible")
                             .into_any_element()
+                    } else if !keepable {
+                        div().into_any_element()
                     } else {
                         let keep_value = value.clone();
                         compact_button(
