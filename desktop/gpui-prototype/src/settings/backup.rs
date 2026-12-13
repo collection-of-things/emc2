@@ -340,6 +340,10 @@ impl Inbox {
                         inbox.settings_pages.backup_file = None;
                         inbox.settings_pages.backup_passphrase.clear();
                         inbox.settings_pages.backup_confirm_passphrase.clear();
+                        inbox.settings_pages.signature_drafts.clear();
+                        inbox.settings_pages.editing_template = None;
+                        inbox.settings_pages.grants = None;
+                        inbox.settings_pages.saved_views = None;
                         inbox.settings_pages.active_field = None;
                         inbox.settings_pages.backup_status = Some(format!(
                             "Workspace backup merged ({total_added} item{} added).",
