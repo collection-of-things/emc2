@@ -161,6 +161,15 @@ struct AccountForm {
     last_field: usize,
 }
 
+/// `EMC2_GPUI_APPEARANCE=light|dark` pins the launch scheme over saved and system modes.
+fn launch_appearance_override() -> Option<bool> {
+    match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
+        Ok("dark") => Some(true),
+        Ok("light") => Some(false),
+        _ => None,
+    }
+}
+
 fn download_dir() -> PathBuf {
     env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(|home| PathBuf::from(home).join("Downloads"))
@@ -257,10 +266,8 @@ impl Inbox {
             .map(|text| SidebarLayout::parse(&text))
             .unwrap_or_default();
         theme::apply_appearance(sidebar.appearance, system_dark);
-        match env::var("EMC2_GPUI_APPEARANCE").as_deref() {
-            Ok("dark") => theme::set_dark(true),
-            Ok("light") => theme::set_dark(false),
-            _ => {}
+        if let Some(dark) = launch_appearance_override() {
+            theme::set_dark(dark);
         }
         #[cfg(windows)]
         {
@@ -343,7 +350,9 @@ impl Inbox {
             );
             if inbox.system_dark != dark {
                 inbox.system_dark = dark;
-                if inbox.sidebar.appearance.mode == AppearanceMode::System {
+                if inbox.sidebar.appearance.mode == AppearanceMode::System
+                    && launch_appearance_override().is_none()
+                {
                     theme::apply_appearance(inbox.sidebar.appearance, dark);
                     cx.refresh_windows();
                 }
@@ -619,25 +628,27 @@ impl Inbox {
         cx.notify();
     }
 
-    fn apply_and_save_appearance(&mut self, cx: &mut Context<Self>) {
-        theme::apply_appearance(self.sidebar.appearance, self.system_dark);
+    fn save_appearance(&mut self, cx: &mut Context<Self>) {
         self.save_sidebar();
         cx.refresh_windows();
     }
 
     fn set_appearance_mode(&mut self, mode: AppearanceMode, cx: &mut Context<Self>) {
         self.sidebar.appearance.mode = mode;
-        self.apply_and_save_appearance(cx);
+        theme::apply_appearance(self.sidebar.appearance, self.system_dark);
+        self.save_appearance(cx);
     }
 
     fn set_theme_preset(&mut self, preset: ThemePreset, cx: &mut Context<Self>) {
         self.sidebar.appearance.theme = preset;
-        self.apply_and_save_appearance(cx);
+        theme::set_preset(preset);
+        self.save_appearance(cx);
     }
 
     fn set_accent_color(&mut self, accent: AccentColor, cx: &mut Context<Self>) {
         self.sidebar.appearance.accent = accent;
-        self.apply_and_save_appearance(cx);
+        theme::set_accent(accent);
+        self.save_appearance(cx);
     }
 
     fn toggle_appearance_mode(&mut self, cx: &mut Context<Self>) {
