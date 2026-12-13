@@ -615,6 +615,9 @@ impl Inbox {
                             pane_preview("pane-full", "Full width", false, !split).on_click(
                                 cx.listener(|inbox, _, _, cx| {
                                     inbox.settings_pages.reading_pane_split = false;
+                                    if let Some(open) = inbox.open {
+                                        inbox.selected = open;
+                                    }
                                     cx.notify();
                                 }),
                             ),

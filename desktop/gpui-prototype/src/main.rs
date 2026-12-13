@@ -1438,7 +1438,12 @@ impl Inbox {
         let strategy = match event.keystroke.key.as_str() {
             "up" => {
                 self.confirm_trash = None;
-                self.selected = self.selected.saturating_sub(1);
+                let base = if !self.settings_pages.reading_pane_split {
+                    self.open.unwrap_or(self.selected)
+                } else {
+                    self.selected
+                };
+                self.selected = base.saturating_sub(1);
                 if self.open.is_some() && !self.settings_pages.reading_pane_split {
                     return self.open_row(self.selected, cx);
                 }
@@ -1446,7 +1451,12 @@ impl Inbox {
             }
             "down" => {
                 self.confirm_trash = None;
-                self.selected = (self.selected + 1).min(self.rows.len() - 1);
+                let base = if !self.settings_pages.reading_pane_split {
+                    self.open.unwrap_or(self.selected)
+                } else {
+                    self.selected
+                };
+                self.selected = (base + 1).min(self.rows.len() - 1);
                 if self.open.is_some() && !self.settings_pages.reading_pane_split {
                     return self.open_row(self.selected, cx);
                 }
