@@ -55,6 +55,8 @@ impl Inbox {
             } else {
                 palette.rule
             }))
+            .tab_index(0)
+            .focus(theme::focus_ring)
             .bg(rgb(palette.raised))
             .cursor_text()
             .on_click(cx.listener(|inbox, _, _, cx| {

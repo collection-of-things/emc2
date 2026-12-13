@@ -710,6 +710,10 @@ pub(crate) fn dropdown_item(
         .justify_between()
         .gap_3()
         .rounded(px(theme::SEGMENT_RADIUS))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .focus(theme::focus_ring)
         .cursor_pointer()
         .bg(if selected {
             rgb(palette.selected).into()
