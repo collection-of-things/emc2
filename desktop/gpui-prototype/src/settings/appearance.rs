@@ -1,6 +1,8 @@
+#[cfg(windows)]
+use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 use emc2_gpui_prototype::sidebar_layout::{
     AccentColor, AppearanceMode, Density, ReaderToolbarMode, ReadingPane, ThemePreset,
-    ViewportEdges, WindowControlsStyle, WindowTransparency,
+    ViewportEdges, WindowTransparency,
 };
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
@@ -361,16 +363,8 @@ impl Inbox {
             })),
         ));
 
-        if cfg!(target_os = "macos") {
-            window_rows.push(setting_row(
-                "Window controls",
-                Some("macOS uses native traffic lights in the top-left corner.".into()),
-                div()
-                    .text_size(px(theme::PREVIEW_SIZE))
-                    .text_color(rgb(palette.muted))
-                    .child("Native macOS"),
-            ));
-        } else {
+        #[cfg(windows)]
+        {
             window_rows.push(setting_row(
                 "Window controls",
                 Some("Choose macOS traffic lights or Windows caption buttons.".into()),
@@ -389,11 +383,35 @@ impl Inbox {
             window_rows.push(setting_row(
                 "Show on the right",
                 Some("Place window controls in the top-right corner of the frame.".into()),
-                switch("appearance-window-controls-right", prefs.window_controls_right).on_click(
-                    cx.listener(|inbox, _, _, cx| {
-                        inbox.toggle_window_controls_right(cx);
-                    }),
-                ),
+                switch(
+                    "appearance-window-controls-right",
+                    prefs.window_controls_right,
+                )
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    inbox.toggle_window_controls_right(cx);
+                })),
+            ));
+        }
+        #[cfg(not(windows))]
+        {
+            let (desc, label) = if cfg!(target_os = "macos") {
+                (
+                    "macOS uses native traffic lights in the top-left corner.",
+                    "Native macOS",
+                )
+            } else {
+                (
+                    "Linux uses your desktop environment's native window controls.",
+                    "Native Linux",
+                )
+            };
+            window_rows.push(setting_row(
+                "Window controls",
+                Some(desc.into()),
+                div()
+                    .text_size(px(theme::PREVIEW_SIZE))
+                    .text_color(rgb(palette.muted))
+                    .child(label),
             ));
         }
 

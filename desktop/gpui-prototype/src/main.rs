@@ -48,7 +48,7 @@ use emc2_gpui_prototype::{
     settings_sections::Section,
     sidebar_layout::{
         AccentColor, AppearanceMode, Density, Heading, ReaderToolbarMode, ReadingPane,
-        SidebarLayout, ThemePreset, ViewportEdges, WindowControlsStyle, WindowTransparency,
+        SidebarLayout, ThemePreset, ViewportEdges, WindowTransparency,
     },
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
@@ -701,11 +701,17 @@ impl Inbox {
         self.save_appearance(cx);
     }
 
-    fn set_window_controls(&mut self, style: WindowControlsStyle, cx: &mut Context<Self>) {
+    #[cfg(windows)]
+    fn set_window_controls(
+        &mut self,
+        style: emc2_gpui_prototype::sidebar_layout::WindowControlsStyle,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar.appearance.window_controls = style;
         self.save_appearance(cx);
     }
 
+    #[cfg(windows)]
     fn toggle_window_controls_right(&mut self, cx: &mut Context<Self>) {
         self.sidebar.appearance.window_controls_right =
             !self.sidebar.appearance.window_controls_right;
