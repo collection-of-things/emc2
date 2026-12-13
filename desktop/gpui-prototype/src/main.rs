@@ -505,6 +505,14 @@ impl Inbox {
             self.refresh_search(cx);
         }
         if self.preview
+            && let Some(page) = self.work_page
+            && self.work.workspace.data.is_none()
+            && !self.work.workspace.pending
+            && self.work.workspace.error.is_none()
+        {
+            self.load_work(page, cx);
+        }
+        if self.preview
             && !self.startup_saved_views_requested
             && (!self.sidebar.inbox.pinned_views.is_empty()
                 || self.pending_startup_saved_view.is_some())

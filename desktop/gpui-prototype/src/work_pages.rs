@@ -280,7 +280,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn load_work(&mut self, page: WorkPage, cx: &mut Context<Self>) {
+    pub(crate) fn load_work(&mut self, page: WorkPage, cx: &mut Context<Self>) {
         match page {
             WorkPage::Contacts => self.load_contacts(cx),
             WorkPage::Calendar => {
