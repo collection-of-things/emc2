@@ -535,6 +535,7 @@ impl Inbox {
         };
         let muted = |text: SharedString| {
             div()
+                .w_full()
                 .text_size(px(theme::PREVIEW_SIZE))
                 .text_color(rgb(palette.muted))
                 .child(text)
@@ -542,6 +543,7 @@ impl Inbox {
         let server_row =
             |inbox: &Self, server: usize, port: usize, label, cx: &mut Context<Self>| {
                 div()
+                    .w_full()
                     .flex()
                     .gap_3()
                     .child(
@@ -559,8 +561,8 @@ impl Inbox {
             };
         div()
             .id("account-setup")
-            .w_full()
-            .max_w(px(theme::ACCOUNT_FORM_WIDTH))
+            .w(px(theme::ACCOUNT_FORM_WIDTH))
+            .max_w_full()
             .p_4()
             .flex()
             .flex_col()
