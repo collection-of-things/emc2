@@ -213,9 +213,14 @@ impl Inbox {
                         saved_views.iter().enumerate().map(|(index, view)| {
                             let view_id = view.id.clone();
                             let active = *startup == StartupView::Saved(view.id.clone());
+                            let label = if self.settings.privacy {
+                                format!("Saved view {}", index + 1)
+                            } else {
+                                view.name.clone()
+                            };
                             toggle_chip(
                                 SharedString::from(format!("startup-saved-{index}")),
-                                view.name.clone(),
+                                label,
                                 active,
                             )
                             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -315,8 +320,13 @@ impl Inbox {
                         let pinned = self.sidebar.inbox.is_pinned(&view.id);
                         let del_id = view.id.clone();
                         let del_rev = view.revision;
+                        let display_name = if self.settings.privacy {
+                            format!("Saved view {}", index + 1)
+                        } else {
+                            view.name.clone()
+                        };
                         setting_row(
-                            view.name.clone(),
+                            display_name,
                             Some(
                                 if pinned {
                                     "Pinned in sidebar under Mail"

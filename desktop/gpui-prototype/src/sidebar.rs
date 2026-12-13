@@ -321,7 +321,11 @@ impl Inbox {
                                         .iter()
                                         .find(|v| &v.id == id)?
                                         .clone();
-                                    let label = view.name.clone();
+                                    let label = if self.settings.privacy {
+                                        format!("Saved view {}", index + 1)
+                                    } else {
+                                        view.name.clone()
+                                    };
                                     let palette = theme::palette();
                                     Some(
                                         keep_pointer_focus(
