@@ -269,15 +269,12 @@ impl Inbox {
             let reconnect_id = account.id.clone();
             let disconnect_id = account.id.clone();
             let is_microsoft = account.provider == "microsoft";
-            connected.push(setting_row(
-                label.clone(),
-                Some(format!("{} · {status}", provider_name(&account.provider)).into()),
+            connected.push(account_row(
+                label.clone().into(),
+                format!("{} · {status}", provider_name(&account.provider)).into(),
                 div()
-                    .flex_shrink()
-                    .min_w_0()
                     .flex()
                     .flex_wrap()
-                    .justify_end()
                     .items_center()
                     .gap_1()
                     .child(
@@ -723,4 +720,37 @@ impl Inbox {
         }
         rows
     }
+}
+
+fn account_row(label: SharedString, detail: SharedString, actions: Div) -> AnyElement {
+    let palette = theme::palette();
+    div()
+        .w_full()
+        .px_4()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(px(theme::LABEL_SIZE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(palette.ink))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(palette.muted))
+                        .child(detail),
+                ),
+        )
+        .child(actions)
+        .into_any_element()
 }
