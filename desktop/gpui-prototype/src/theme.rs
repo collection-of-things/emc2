@@ -35,6 +35,7 @@ pub struct Palette {
     /// Neutral selection tint in 0xRRGGBBAA, composited over the native frame.
     pub nav_selected: u32,
     pub accent: u32,
+    pub link: u32,
     pub accent_wash: u32,
     pub text_selection: u32,
     pub primary: u32,
@@ -64,6 +65,7 @@ pub const LIGHT: Palette = Palette {
     selected: 0xe8eef9,
     nav_selected: 0x18191c0e,
     accent: 0x2459ba,
+    link: 0x2459ba,
     accent_wash: 0xe8eef9,
     text_selection: 0xdce6f7,
     primary: 0x2459ba,
@@ -93,6 +95,7 @@ pub const DARK: Palette = Palette {
     selected: 0x1a263b,
     nav_selected: 0xf5f5f724,
     accent: 0x7aa2ff,
+    link: 0x7aa2ff,
     accent_wash: 0x1a263b,
     text_selection: 0x283e63,
     primary: 0x7aa2ff,
@@ -135,6 +138,7 @@ const LUMEN_LIGHT: Palette = Palette {
     selected: 0xf2e3eb,
     nav_selected: 0x15051010,
     accent: 0x2459ba,
+    link: 0x2459ba,
     accent_wash: 0xf2e3eb,
     text_selection: 0xe6d3dd,
     primary: 0x2459ba,
@@ -164,6 +168,7 @@ const LUMEN_DARK: Palette = Palette {
     selected: 0x2b182a,
     nav_selected: 0xfff3f224,
     accent: 0x7aa2ff,
+    link: 0x7aa2ff,
     accent_wash: 0x2b182a,
     text_selection: 0x3d243b,
     primary: 0x7aa2ff,
@@ -193,6 +198,7 @@ const MIDNIGHT_LIGHT: Palette = Palette {
     selected: 0xe4ecfb,
     nav_selected: 0x10182812,
     accent: 0x2459ba,
+    link: 0x2459ba,
     accent_wash: 0xe4ecfb,
     text_selection: 0xd6e2f7,
     primary: 0x2459ba,
@@ -222,6 +228,7 @@ const MIDNIGHT_DARK: Palette = Palette {
     selected: 0x1a263e,
     nav_selected: 0xf0f4ff24,
     accent: 0x7aa2ff,
+    link: 0x7aa2ff,
     accent_wash: 0x1a263e,
     text_selection: 0x283c63,
     primary: 0x7aa2ff,
@@ -251,6 +258,7 @@ const FOREST_LIGHT: Palette = Palette {
     selected: 0xe5efe8,
     nav_selected: 0x0f1f1612,
     accent: 0x2459ba,
+    link: 0x2459ba,
     accent_wash: 0xe5efe8,
     text_selection: 0xd6e6dc,
     primary: 0x2459ba,
@@ -280,6 +288,7 @@ const FOREST_DARK: Palette = Palette {
     selected: 0x192a22,
     nav_selected: 0xf0faf324,
     accent: 0x7aa2ff,
+    link: 0x7aa2ff,
     accent_wash: 0x192a22,
     text_selection: 0x274034,
     primary: 0x7aa2ff,
@@ -335,6 +344,7 @@ fn build_palette(dark: bool, preset: ThemePreset, accent: AccentColor) -> Palett
     let accent_color = accent_swatch(accent, dark);
     let wash = mix(accent_color, palette.pane, if dark { 0.14 } else { 0.09 });
     palette.accent = accent_color;
+    palette.link = accent_color;
     palette.primary = accent_color;
     palette.primary_hover = if dark {
         mix(0xffffff, accent_color, 0.20)
@@ -431,6 +441,7 @@ pub fn palette_from_custom(custom: &CustomPalette, dark: bool) -> Palette {
         selected: wash,
         nav_selected: (text << 8) | nav_alpha,
         accent,
+        link,
         accent_wash: wash,
         text_selection: mix(accent, surface, if dark { 0.24 } else { 0.18 }),
         primary: accent,

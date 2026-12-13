@@ -230,7 +230,7 @@ impl ReaderView<'_> {
     ) {
         for node in nodes {
             match node {
-                Node::Text { text } => line.append(text, style, pre, self.palette.accent),
+                Node::Text { text } => line.append(text, style, pre, self.palette.link),
                 Node::Image { tiny: true, .. } => {}
                 Node::Image {
                     source,
