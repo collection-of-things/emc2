@@ -1314,7 +1314,11 @@ impl MailApi {
     }
 
     /// Uses GET and the same per-run desktop token as the baseline.
-    fn get<T: DeserializeOwned>(&self, route: &str, query: &[(&str, &str)]) -> Result<T> {
+    pub(crate) fn get<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T> {
         let mut body = self
             .client
             .get(format!("http://127.0.0.1:{}/api/{route}", self.port))
@@ -1397,7 +1401,7 @@ fn draft_route(account: &str, id: Option<&str>) -> Result<String> {
     })
 }
 
-fn segment(id: &str) -> Result<String> {
+pub(crate) fn segment(id: &str) -> Result<String> {
     if matches!(id, "" | "." | "..") {
         return Err("Invalid message ID.".into());
     }
