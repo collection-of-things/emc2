@@ -254,6 +254,15 @@ impl Inbox {
         if self.drafts_state.busy {
             return;
         }
+        if self.composer_has_unsaved_draft(&account_id, &draft_id, cx) {
+            self.drafts_state.confirm_discard = None;
+            self.drafts_state.status = Some((
+                "Save or close your unsaved edits to this draft before discarding it.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };

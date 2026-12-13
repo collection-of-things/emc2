@@ -642,22 +642,41 @@ impl Inbox {
             .is_some_and(|form| form.busy || form.dirty(&self.compose_inputs, cx))
     }
 
+    pub(crate) fn composer_has_unsaved_draft(
+        &self,
+        account_id: &str,
+        draft_id: &str,
+        cx: &App,
+    ) -> bool {
+        self.composer.as_ref().is_some_and(|form| {
+            form.draft
+                .as_ref()
+                .is_some_and(|draft| draft.account_id == account_id && draft.id == draft_id)
+                && (form.busy || form.dirty(&self.compose_inputs, cx))
+        })
+    }
+
     pub(crate) fn close_composer_if_showing_draft(
         &mut self,
         account_id: &str,
         draft_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let should_close = self.composer.as_ref().is_some_and(|form| {
-            !form.busy
-                && !form.dirty(&self.compose_inputs, cx)
-                && form
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.account_id == account_id && draft.id == draft_id)
-        });
-        if should_close {
+        let Some(form) = self.composer.as_mut() else {
+            return;
+        };
+        let matches = form
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.account_id == account_id && draft.id == draft_id);
+        if !matches {
+            return;
+        }
+        if !form.busy && !form.dirty(&self.compose_inputs, cx) {
             self.composer = None;
+        } else {
+            // Detach the deleted draft identity so saving creates a new draft instead of failing.
+            form.set_draft(None);
         }
     }
 
