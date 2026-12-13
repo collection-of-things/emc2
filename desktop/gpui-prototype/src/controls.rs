@@ -674,7 +674,7 @@ impl Inbox {
         .detach();
     }
 
-    fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
         if direction == -1
             && let Some(row) = self.open
         {
@@ -738,7 +738,21 @@ impl Inbox {
             }
             return true;
         }
-        if self.composer.is_none() && key.key == "/" && !key.modifiers.modified() {
+        if self.composer.is_none()
+            && self.interaction.matches_shortcut(
+                &emc2_gpui_prototype::interaction::Shortcut::from_keystroke(
+                    &key.key,
+                    key.key_char.as_deref(),
+                    key.modifiers.control,
+                    key.modifiers.platform,
+                    key.modifiers.alt,
+                    key.modifiers.shift,
+                ),
+                emc2_gpui_prototype::interaction::InteractionAction::Search,
+                None,
+                cfg!(target_os = "macos"),
+            )
+        {
             focus.focus(window);
             cx.stop_propagation();
             return true;
