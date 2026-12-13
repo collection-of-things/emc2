@@ -336,12 +336,13 @@ impl Inbox {
                     connected_rows.push(disclosure_body(
                         SharedString::from(format!("account-disconnect-panel-{index}")),
                         div()
+                            .w_full()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .flex_col()
+                            .gap_2p5()
                             .child(
                                 div()
+                                    .w_full()
                                     .text_size(px(theme::PREVIEW_SIZE))
                                     .text_color(rgb(palette.ink))
                                     .child(
@@ -350,8 +351,10 @@ impl Inbox {
                             )
                             .child(
                                 div()
+                                    .w_full()
                                     .flex()
                                     .items_center()
+                                    .justify_end()
                                     .gap_2()
                                     .child(
                                         compact_button(
