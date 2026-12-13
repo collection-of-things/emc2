@@ -656,9 +656,19 @@ impl Inbox {
         self.save_appearance(cx);
     }
 
-    fn set_window_transparency(&mut self, transparency: WindowTransparency, cx: &mut Context<Self>) {
+    fn set_window_transparency(
+        &mut self,
+        transparency: WindowTransparency,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.sidebar.appearance.transparency = transparency;
         theme::set_transparency(transparency);
+        window.set_background_appearance(if theme::translucent() {
+            gpui::WindowBackgroundAppearance::Blurred
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
+        });
         self.save_appearance(cx);
     }
 

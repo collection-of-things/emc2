@@ -207,8 +207,8 @@ impl Inbox {
                     None,
                     prefs.transparency == mode,
                 )
-                .on_click(cx.listener(move |inbox, _, _, cx| {
-                    inbox.set_window_transparency(mode, cx);
+                .on_click(cx.listener(move |inbox, _, window, cx| {
+                    inbox.set_window_transparency(mode, window, cx);
                 }))
             })),
         ));
