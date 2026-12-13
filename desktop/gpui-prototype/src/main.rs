@@ -41,7 +41,7 @@ use std::{
 };
 
 use emc2_gpui_prototype::{
-    account::imap_setup,
+    account::imap_setup_for_provider,
     mail::{Account, MailAction, MailApi, MailView, Snapshot, Summary, Undo},
     mail_date,
     reader_model::{Reader, ReaderSettings},
@@ -197,6 +197,16 @@ impl AccountProviderPreset {
         match self {
             Self::CustomImap => "TLS IMAP and SMTP",
             _ => "Email and app password",
+        }
+    }
+
+    pub(crate) const fn api_provider(self) -> &'static str {
+        match self {
+            Self::Gmail => "gmail-imap",
+            Self::ICloud => "icloud",
+            Self::Fastmail => "fastmail",
+            Self::Yahoo => "yahoo",
+            Self::CustomImap => "imap",
         }
     }
 
@@ -1015,7 +1025,8 @@ impl Inbox {
         if self.setup_pending || (google && !snapshot.google_configured) {
             return;
         }
-        if !google && let Err(error) = imap_setup(&form.fields) {
+        let provider = form.provider.api_provider();
+        if !google && let Err(error) = imap_setup_for_provider(provider, &form.fields) {
             self.account_fields[form.last_field].focus(window);
             self.status = Some(error.into());
             cx.notify();
@@ -1028,7 +1039,9 @@ impl Inbox {
         let csrf = snapshot.csrf.clone();
         let work = cx.background_executor().spawn(async move {
             match fields {
-                Some(fields) => api.add_imap(&csrf, &imap_setup(&fields)?).map(|()| None),
+                Some(fields) => api
+                    .add_imap(&csrf, &imap_setup_for_provider(provider, &fields)?)
+                    .map(|()| None),
                 None => api.oauth_launch(&csrf).map(Some),
             }
         });

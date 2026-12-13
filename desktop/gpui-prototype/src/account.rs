@@ -15,6 +15,13 @@ pub struct ImapSetup<'a> {
 }
 
 pub fn imap_setup(fields: &[String; 7]) -> Result<ImapSetup<'_>, &'static str> {
+    imap_setup_for_provider("imap", fields)
+}
+
+pub fn imap_setup_for_provider<'a>(
+    provider: &'static str,
+    fields: &'a [String; 7],
+) -> Result<ImapSetup<'a>, &'static str> {
     let [email, password, username, imap, imap_port, smtp, smtp_port] = fields;
     let imap_port = imap_port
         .trim()
@@ -35,7 +42,7 @@ pub fn imap_setup(fields: &[String; 7]) -> Result<ImapSetup<'_>, &'static str> {
         return Err("Enter an email address, password, and both server names.");
     }
     Ok(ImapSetup {
-        provider: "imap",
+        provider,
         email: email.trim(),
         password,
         username: (!username.trim().is_empty()).then_some(username.trim()),
@@ -49,6 +56,23 @@ pub fn imap_setup(fields: &[String; 7]) -> Result<ImapSetup<'_>, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_provider_setup_preserves_provider_id() {
+        let fields = [
+            "demo@example.test",
+            "pass",
+            "",
+            "imap.gmail.com",
+            "993",
+            "smtp.gmail.com",
+            "465",
+        ]
+        .map(str::to_owned);
+        let input = serde_json::to_value(imap_setup_for_provider("gmail-imap", &fields).unwrap())
+            .unwrap();
+        assert_eq!(input["provider"], "gmail-imap");
+    }
 
     #[test]
     fn custom_imap_setup_preserves_password_and_validates_ports() {
