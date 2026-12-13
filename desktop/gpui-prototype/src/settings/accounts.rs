@@ -6,6 +6,7 @@ use emc2_gpui_prototype::{
         provider_name,
     },
     mail::{self, Account, MailApi},
+    settings_sections::Section,
 };
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
@@ -27,7 +28,7 @@ pub(crate) struct AccountRename {
 }
 
 impl Inbox {
-    pub(super) fn fetch_history_imports(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn fetch_history_imports(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
@@ -63,6 +64,19 @@ impl Inbox {
                 .ok();
             })
             .detach();
+        }
+    }
+
+    /// Reloads history progress while an import runs, since inbox refreshes don't carry it.
+    pub(crate) fn refresh_running_history(&mut self, cx: &mut Context<Self>) {
+        let running = self
+            .settings_pages
+            .history
+            .values()
+            .flatten()
+            .any(|progress| progress.status == "running");
+        if running && self.settings_page == Some(Section::Accounts) {
+            self.fetch_history_imports(cx);
         }
     }
 
@@ -104,6 +118,9 @@ impl Inbox {
     }
 
     fn start_account_rename(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+        if self.settings.privacy {
+            return;
+        }
         self.settings_pages.clear_feedback();
         self.settings_pages.confirm_disconnect = None;
         self.settings_pages.renaming_account = Some(AccountRename { id, name });
@@ -237,6 +254,7 @@ impl Inbox {
     pub(crate) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
         let accounts = self.rail_accounts();
         let busy = self.settings_pages.busy;
+        let privacy = self.settings.privacy;
         let microsoft = self
             .snapshot
             .as_ref()
@@ -255,8 +273,11 @@ impl Inbox {
                 label.clone(),
                 Some(format!("{} · {status}", provider_name(&account.provider)).into()),
                 div()
-                    .flex_none()
+                    .flex_shrink()
+                    .min_w_0()
                     .flex()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap_1()
                     .child(
@@ -264,7 +285,7 @@ impl Inbox {
                             ("account-rename", index),
                             "Rename",
                             ActionKind::Ghost,
-                            !busy,
+                            !busy && !privacy,
                         )
                         .on_click(cx.listener(move |inbox, _, _, cx| {
                             inbox.start_account_rename(rename_id.clone(), rename_name.clone(), cx);
@@ -314,7 +335,7 @@ impl Inbox {
                 .settings_pages
                 .renaming_account
                 .as_ref()
-                .filter(|rename| rename.id == account.id)
+                .filter(|rename| !privacy && rename.id == account.id)
             {
                 connected.push(setting_row(
                     "Account name",
@@ -442,7 +463,7 @@ impl Inbox {
     }
 
     fn provider_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let available = !self.setup_pending && !self.settings_pages.busy;
+        let available = !self.setup_pending && !self.settings_pages.busy && self.composer.is_none();
         let (google, microsoft) = self.snapshot.as_ref().map_or((false, false), |snapshot| {
             (snapshot.google_configured, snapshot.microsoft_configured)
         });

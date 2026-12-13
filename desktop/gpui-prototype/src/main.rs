@@ -695,7 +695,7 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.setup_pending && imap_provider(provider).is_some() {
+        if !self.setup_pending && self.composer.is_none() && imap_provider(provider).is_some() {
             self.setup = Some(AccountForm::new(provider));
             self.status = None;
             self.settings_pages.clear_feedback();
@@ -956,7 +956,10 @@ impl Inbox {
             this.update(cx, |inbox, cx| {
                 inbox.refresh_busy = false;
                 match result {
-                    Ok(snapshot) => inbox.apply_snapshot(snapshot, cx),
+                    Ok(snapshot) => {
+                        inbox.apply_snapshot(snapshot, cx);
+                        inbox.refresh_running_history(cx);
+                    }
                     Err(_) => inbox.status = Some("Inbox refresh failed. Retrying…".into()),
                 }
                 cx.notify();
