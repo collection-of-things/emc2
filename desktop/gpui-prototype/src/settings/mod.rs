@@ -1,5 +1,6 @@
 //! Native GPUI Settings editors backed by the Rust mail service.
 
+mod accounts;
 mod agents;
 mod appearance;
 mod compose;
@@ -12,8 +13,12 @@ mod sorting;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) use accounts::AccountRename;
+
 use emc2_gpui_prototype::{
-    mail::{AgentGrant, LogoSyncResult, McpSettings, PhoneAccessStatus, SavedView},
+    mail::{
+        AgentGrant, HistoryProgress, LogoSyncResult, McpSettings, PhoneAccessStatus, SavedView,
+    },
     settings_sections::Section,
 };
 use gpui::{Context, Div, ElementId, KeyDownEvent, div, prelude::*, px, rgb};
@@ -59,6 +64,7 @@ pub(crate) enum SettingsField {
     RuleSender,
     RuleInstruction,
     AgentName,
+    AccountName,
     GoogleClientId,
     GoogleClientSecret,
     JevApiKey,
@@ -77,7 +83,7 @@ impl SettingsField {
             Self::TemplateSubject => 998,
             Self::RuleInstruction => 500,
             Self::RuleSender => 320,
-            Self::TemplateName | Self::SavedViewRename | Self::AgentName => 80,
+            Self::TemplateName | Self::SavedViewRename | Self::AgentName | Self::AccountName => 80,
         }
     }
 }
@@ -135,6 +141,15 @@ pub(crate) struct SettingsState {
     pub busy: bool,
     pub status: Option<String>,
     pub error: Option<String>,
+    // Settings navigation history
+    pub history: Vec<Section>,
+    pub history_index: usize,
+    // Accounts
+    pub renaming_account: Option<AccountRename>,
+    pub confirm_disconnect: Option<String>,
+    pub history_imports: BTreeMap<String, Vec<HistoryProgress>>,
+    pub history_loading: BTreeSet<String>,
+    pub history_pending: BTreeSet<(String, String)>,
     // Templates & signatures
     pub signature_drafts: BTreeMap<String, String>,
     pub editing_template: Option<TemplateDraft>,
@@ -159,6 +174,7 @@ pub(crate) struct SettingsState {
     pub google_client_secret: String,
     pub jev_provider: String,
     pub jev_provider_seeded: bool,
+    pub jev_provider_menu_open: bool,
     pub jev_api_key: String,
     // Phone access
     pub phone_access: Option<PhoneAccessStatus>,
@@ -172,6 +188,13 @@ impl SettingsState {
             busy: false,
             status: None,
             error: None,
+            history: vec![Section::Accounts],
+            history_index: 0,
+            renaming_account: None,
+            confirm_disconnect: None,
+            history_imports: BTreeMap::new(),
+            history_loading: BTreeSet::new(),
+            history_pending: BTreeSet::new(),
             signature_drafts: BTreeMap::new(),
             editing_template: None,
             saved_views: None,
@@ -190,6 +213,7 @@ impl SettingsState {
             google_client_secret: String::new(),
             jev_provider: "typesafe".to_owned(),
             jev_provider_seeded: false,
+            jev_provider_menu_open: false,
             jev_api_key: String::new(),
             phone_access: None,
             phone_loading: false,
@@ -200,6 +224,15 @@ impl SettingsState {
         self.status = None;
         self.error = None;
         self.active_field = None;
+        self.jev_provider_menu_open = false;
+    }
+
+    pub(crate) fn can_go_back(&self) -> bool {
+        self.history_index > 0
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        self.history_index + 1 < self.history.len()
     }
 }
 
@@ -215,10 +248,39 @@ fn mask_secret(value: &str) -> String {
 
 impl Inbox {
     pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.settings_pages.history.get(self.settings_pages.history_index) != Some(&section) {
+            self.settings_pages
+                .history
+                .truncate(self.settings_pages.history_index + 1);
+            self.settings_pages.history.push(section);
+            self.settings_pages.history_index = self.settings_pages.history.len() - 1;
+        }
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
         self.load_settings_section(section, cx);
         cx.notify();
+    }
+
+    pub(crate) fn settings_go_back(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_back() {
+            self.settings_pages.history_index -= 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn settings_go_forward(&mut self, cx: &mut Context<Self>) {
+        if self.settings_pages.can_go_forward() {
+            self.settings_pages.history_index += 1;
+            let section = self.settings_pages.history[self.settings_pages.history_index];
+            self.settings_page = Some(section);
+            self.settings_pages.clear_feedback();
+            self.load_settings_section(section, cx);
+            cx.notify();
+        }
     }
 
     pub(crate) fn load_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -226,6 +288,9 @@ impl Inbox {
             return;
         }
         match section {
+            Section::Accounts => {
+                self.fetch_history_imports(cx);
+            }
             Section::Templates => {
                 if let Some(snapshot) = &self.snapshot {
                     for account in &snapshot.accounts {
@@ -362,6 +427,11 @@ impl Inbox {
                 .map(|v| &mut v.name),
             SettingsField::RuleSender => Some(&mut self.settings_pages.rule_draft.sender),
             SettingsField::RuleInstruction => Some(&mut self.settings_pages.rule_draft.instruction),
+            SettingsField::AccountName => self
+                .settings_pages
+                .renaming_account
+                .as_mut()
+                .map(|rename| &mut rename.name),
             SettingsField::AgentName => Some(&mut self.settings_pages.new_agent_name),
             SettingsField::GoogleClientId => Some(&mut self.settings_pages.google_client_id),
             SettingsField::GoogleClientSecret => {
