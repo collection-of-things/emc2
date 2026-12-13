@@ -16,21 +16,16 @@ use super::{
 pub(crate) const BACKUP_PASSPHRASE_MIN: usize = 12;
 pub(crate) const BACKUP_PASSPHRASE_MAX: usize = 1024;
 
-pub(crate) const BACKUP_COUNT_LABELS: [(&str, &str); 14] = [
-    ("accounts", "Accounts (matched by address)"),
-    ("inboxState", "Inbox state (tabs, handled, snooze)"),
-    ("projects", "Projects"),
-    ("commitments", "Commitments"),
-    ("savedItems", "Saved items"),
-    ("senderCategories", "Sorting & Teach rules"),
-    ("senderOverrides", "Sender overrides"),
-    ("senderBrands", "Sender brand icons"),
-    ("contacts", "Contacts"),
-    ("templates", "Templates"),
-    ("signatures", "Signatures"),
-    ("drafts", "Drafts"),
-    ("agentGrants", "AI assistants (without secrets)"),
-    ("agentProposals", "AI review items"),
+pub(crate) const BACKUP_COUNT_LABELS: [(&str, &str); 9] = [
+    ("commitment", "Commitments"),
+    ("project", "Projects"),
+    ("decision", "Decisions"),
+    ("rule", "Sorting & Teach rules"),
+    ("draft", "Drafts"),
+    ("proposal", "AI review items"),
+    ("template", "Templates"),
+    ("signature", "Signatures"),
+    ("workspaceMailState", "Inbox state (tabs, handled, snooze)"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -795,13 +790,13 @@ mod tests {
                 app_version: "0.4.0".to_owned(),
                 created_at: "2026-12-13T00:00:00Z".to_owned(),
                 counts: BTreeMap::from([
-                    ("accounts".to_owned(), 2),
-                    ("projects".to_owned(), 3),
-                    ("templates".to_owned(), 0),
+                    ("commitment".to_owned(), 2),
+                    ("project".to_owned(), 3),
+                    ("template".to_owned(), 0),
                 ]),
             },
-            added: BTreeMap::from([("projects".to_owned(), 2)]),
-            skipped: BTreeMap::from([("accounts".to_owned(), 2), ("projects".to_owned(), 1)]),
+            added: BTreeMap::from([("project".to_owned(), 2)]),
+            skipped: BTreeMap::from([("commitment".to_owned(), 2), ("project".to_owned(), 1)]),
             missing_accounts: 1,
             inbox_skipped: BackupInboxSkipped {
                 account: 4,
@@ -815,11 +810,11 @@ mod tests {
 
         let rows = backup_preview_rows(&preview);
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].key, "accounts");
+        assert_eq!(rows[0].key, "commitment");
         assert_eq!(rows[0].in_file, 2);
         assert_eq!(rows[0].added, 0);
         assert_eq!(rows[0].skipped, 2);
-        assert_eq!(rows[1].key, "projects");
+        assert_eq!(rows[1].key, "project");
         assert_eq!(rows[1].in_file, 3);
         assert_eq!(rows[1].added, 2);
         assert_eq!(rows[1].skipped, 1);
