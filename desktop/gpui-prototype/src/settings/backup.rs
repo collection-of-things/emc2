@@ -79,7 +79,7 @@ pub(crate) fn backup_inbox_skip_notes(skipped: &BackupInboxSkipped) -> Vec<Strin
 }
 
 pub(crate) fn validate_import_passphrase(passphrase: &str) -> Result<(), &'static str> {
-    let len = passphrase.chars().count();
+    let len = passphrase.encode_utf16().count();
     if len < BACKUP_PASSPHRASE_MIN {
         return Err("Passphrase must be at least 12 characters.");
     }
@@ -841,6 +841,7 @@ mod tests {
     fn backup_passphrase_validation_enforces_length_and_confirmation() {
         assert!(validate_import_passphrase("short").is_err());
         assert!(validate_import_passphrase("twelve-chars").is_ok());
+        assert!(validate_import_passphrase("\u{1F511}\u{1F511}\u{1F511}\u{1F511}\u{1F511}\u{1F511}").is_ok());
         assert!(validate_import_passphrase(&"a".repeat(BACKUP_PASSPHRASE_MAX + 1)).is_err());
 
         assert!(validate_export_passphrase("twelve-chars", "different-12").is_err());
