@@ -1881,9 +1881,16 @@ impl Inbox {
                 }
                 true
             }
-            InteractionAction::Reply | InteractionAction::ReplyAll => {
+            InteractionAction::Reply => {
                 if self.open == Some(self.selected) {
                     self.compose_from_reader(false, window, cx);
+                }
+                true
+            }
+            InteractionAction::ReplyAll => {
+                if self.open == Some(self.selected) {
+                    self.status = Some("Reply all is not available yet.".into());
+                    cx.notify();
                 }
                 true
             }
