@@ -670,10 +670,13 @@ impl Inbox {
                             .grant_automations
                             .entry(grant_id)
                             .or_default();
+                        let was_loaded = entry.loaded;
                         entry.loaded = true;
-                        entry.scope = saved.scope.clone();
-                        entry.instruction = saved.instruction.clone();
-                        entry.daily_limit = saved.daily_limit.to_string();
+                        if use_draft_options || !was_loaded {
+                            entry.scope = saved.scope.clone();
+                            entry.instruction = saved.instruction.clone();
+                            entry.daily_limit = saved.daily_limit.to_string();
+                        }
                         entry.saved = Some(saved);
                         inbox.settings_pages.status = Some(if let Some(scan) = scanned {
                             if scan.queued > 0 {
