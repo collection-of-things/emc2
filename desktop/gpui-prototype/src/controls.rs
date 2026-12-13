@@ -674,6 +674,19 @@ impl Inbox {
         .detach();
     }
 
+    pub(crate) fn navigate_to_folder(
+        &mut self,
+        view: MailView,
+        pinned: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.search(String::new(), cx);
+        self.controls.pinned = pinned;
+        self.switch_view(view, cx);
+    }
+
     pub(crate) fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
         if direction == -1
             && let Some(row) = self.open
