@@ -1408,11 +1408,17 @@ impl Inbox {
             "up" => {
                 self.confirm_trash = None;
                 self.selected = self.selected.saturating_sub(1);
+                if self.open.is_some() && !self.settings_pages.reading_pane_split {
+                    return self.open_row(self.selected, cx);
+                }
                 ScrollStrategy::Top
             }
             "down" => {
                 self.confirm_trash = None;
                 self.selected = (self.selected + 1).min(self.rows.len() - 1);
+                if self.open.is_some() && !self.settings_pages.reading_pane_split {
+                    return self.open_row(self.selected, cx);
+                }
                 ScrollStrategy::Bottom
             }
             "enter" | "o" => return self.open_row(self.selected, cx),
