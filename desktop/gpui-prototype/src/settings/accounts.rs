@@ -244,8 +244,13 @@ impl Inbox {
                                             inbox.settings_pages.active_field = None;
                                         } else {
                                             inbox.settings_pages.confirming_disconnect = None;
+                                            let initial = if inbox.settings.privacy {
+                                                String::new()
+                                            } else {
+                                                rename_seed.clone()
+                                            };
                                             inbox.settings_pages.renaming_account =
-                                                Some((rename_id.clone(), rename_seed.clone()));
+                                                Some((rename_id.clone(), initial));
                                             inbox.settings_pages.active_field =
                                                 Some(SettingsField::AccountRename);
                                         }
@@ -339,7 +344,9 @@ impl Inbox {
                                 div()
                                     .text_size(px(theme::PREVIEW_SIZE))
                                     .text_color(rgb(palette.ink))
-                                    .child("Remove this account from Emc²? Mail stays on the server."),
+                                    .child(
+                                        "Remove this account from Emc²? Local cache, drafts and queued sends will be permanently deleted; mail on the server stays untouched.",
+                                    ),
                             )
                             .child(
                                 div()
