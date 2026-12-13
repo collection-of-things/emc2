@@ -609,6 +609,8 @@ pub(crate) fn segment_tab(
         .flex()
         .items_center()
         .rounded(px(theme::SEGMENT_RADIUS))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .text_size(px(theme::LABEL_SIZE))
         .cursor_pointer()
         .tab_index(0)
