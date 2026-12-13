@@ -1297,7 +1297,7 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
-        let inline_setup_active = self.settings_page.is_some()
+        let inline_setup_active = self.settings_page == Some(Section::Accounts)
             && self.setup.is_some()
             && self.settings_pages.active_field.is_none();
         if !self.mail_page()
