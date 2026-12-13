@@ -479,6 +479,7 @@ mod tests {
             name: Some("Main".into()),
             email: email.into(),
             sync_status: None,
+            sync_failure: None,
             error: None,
         }
     }
@@ -499,6 +500,7 @@ mod tests {
             reply_to: None,
             message_id: None,
             thread_id: None,
+            in_reply_to: None,
             references: None,
             to: to.map(ToOwned::to_owned),
             cc: cc.map(ToOwned::to_owned),
