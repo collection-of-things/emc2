@@ -1627,6 +1627,9 @@ impl Inbox {
                                     "grant-provider-model-toggle-{index}"
                                 ))))
                                 .cursor_pointer()
+                                .tab_index(0)
+                                .border_1()
+                                .focus(theme::focus_ring)
                                 .text_size(px(theme::PREVIEW_SIZE))
                                 .text_color(rgb(palette.muted))
                                 .child(format!(
@@ -1778,6 +1781,9 @@ impl Inbox {
                                 "grant-opencode-manual-toggle-{index}"
                             ))))
                             .cursor_pointer()
+                            .tab_index(0)
+                            .border_1()
+                            .focus(theme::focus_ring)
                             .text_size(px(theme::PREVIEW_SIZE))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.ink))
@@ -2102,6 +2108,9 @@ impl Inbox {
                     .child(
                         keep_pointer_focus(div().id("add-agent-tools-toggle"))
                             .cursor_pointer()
+                            .tab_index(0)
+                            .border_1()
+                            .focus(theme::focus_ring)
                             .text_size(px(theme::PREVIEW_SIZE))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.ink))
