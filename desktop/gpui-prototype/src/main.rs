@@ -1555,6 +1555,24 @@ impl Inbox {
                         )
                     {
                         self.toggle_settings(window, cx);
+                    } else if self.settings_page.is_some()
+                        && self.interaction.matches_shortcut(
+                            &binding,
+                            InteractionAction::Back,
+                            None,
+                            is_macos,
+                        )
+                    {
+                        self.settings_go_back(cx);
+                    } else if self.settings_page.is_some()
+                        && self.interaction.matches_shortcut(
+                            &binding,
+                            InteractionAction::Forward,
+                            None,
+                            is_macos,
+                        )
+                    {
+                        self.settings_go_forward(cx);
                     } else {
                         return;
                     }
@@ -2110,16 +2128,26 @@ impl Render for Inbox {
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|inbox, _, window, cx| {
-                    if inbox.interaction.mouse_history && inbox.preview && inbox.mail_page() {
+                    if !inbox.interaction.mouse_history || !inbox.preview {
+                        return;
+                    }
+                    if inbox.mail_page() {
                         inbox.move_view_history(-1, window, cx);
+                    } else if inbox.settings_page.is_some() {
+                        inbox.settings_go_back(cx);
                     }
                 }),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|inbox, _, window, cx| {
-                    if inbox.interaction.mouse_history && inbox.preview && inbox.mail_page() {
+                    if !inbox.interaction.mouse_history || !inbox.preview {
+                        return;
+                    }
+                    if inbox.mail_page() {
                         inbox.move_view_history(1, window, cx);
+                    } else if inbox.settings_page.is_some() {
+                        inbox.settings_go_forward(cx);
                     }
                 }),
             )
