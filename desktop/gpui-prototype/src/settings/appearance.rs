@@ -237,9 +237,19 @@ impl Inbox {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |inbox, _, _, cx| {
-                        inbox.set_window_opacity(pct, cx);
-                    }))
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |inbox, _, _, cx| {
+                            inbox.set_window_opacity(pct, cx);
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(
+                        move |inbox, event: &gpui::MouseMoveEvent, _, cx| {
+                            if event.dragging() && inbox.sidebar.appearance.window_opacity != pct {
+                                inbox.set_window_opacity(pct, cx);
+                            }
+                        },
+                    ))
                     .child(if is_thumb {
                         div()
                             .size(px(12.))
