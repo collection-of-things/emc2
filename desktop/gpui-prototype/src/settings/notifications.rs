@@ -43,9 +43,25 @@ pub(crate) struct NotificationSettings {
     pub audio_busy: bool,
 }
 
+/// Audio type from the file's leading bytes, matching the Electron import check.
+fn audio_kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        Some("wav")
+    } else if bytes.starts_with(b"OggS") {
+        Some("ogg")
+    } else if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0)
+    {
+        Some("mp3")
+    } else {
+        None
+    }
+}
+
 /// Copies a chosen WAV, MP3 or Ogg file up to 2 MB beside the profile's preferences.
+/// The previous custom sound is only removed once the new one is in place.
 fn import_audio(source: &Path, preference: &Path) -> Result<(), String> {
-    let extension = source
+    source
         .extension()
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase)
@@ -58,17 +74,30 @@ fn import_audio(source: &Path, preference: &Path) -> Result<(), String> {
         return Err("Choose an audio file up to 2 MB.".into());
     }
     let bytes = fs::read(source).map_err(|_| "The audio file could not be read.")?;
-    remove_audio(preference)?;
-    let target = audio_path(preference, &extension);
-    target
+    let extension = audio_kind(&bytes).ok_or("Choose a WAV, MP3 or Ogg audio file.")?;
+    let staged = audio_path(preference, "tmp");
+    let target = audio_path(preference, extension);
+    let saved = staged
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&target, bytes))
-        .map_err(|_| "The audio file could not be saved.".into())
+        .and_then(|()| fs::write(&staged, bytes))
+        .and_then(|()| fs::rename(&staged, &target));
+    if saved.is_err() {
+        let _ = fs::remove_file(&staged);
+        return Err("The audio file could not be saved.".into());
+    }
+    remove_audio_except(preference, Some(extension))
 }
 
 fn remove_audio(preference: &Path) -> Result<(), String> {
-    for extension in AUDIO_TYPES {
+    remove_audio_except(preference, None)
+}
+
+fn remove_audio_except(preference: &Path, keep: Option<&str>) -> Result<(), String> {
+    for extension in AUDIO_TYPES
+        .into_iter()
+        .filter(|extension| Some(*extension) != keep)
+    {
         match fs::remove_file(audio_path(preference, extension)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 return Err("The custom audio could not be removed.".into());
@@ -1049,15 +1078,20 @@ mod tests {
         let dir = scratch("audio");
         let preference = dir.join("profile").join("preferences");
         let wav = dir.join("chime.WAV");
-        fs::write(&wav, b"RIFF").unwrap();
+        fs::write(&wav, b"RIFF0000WAVEfmt synthetic").unwrap();
         import_audio(&wav, &preference).unwrap();
         assert!(has_audio(&preference));
         assert!(audio_path(&preference, "wav").is_file());
 
         let ogg = dir.join("bell.ogg");
-        fs::write(&ogg, b"OggS").unwrap();
+        fs::write(&ogg, b"OggS synthetic").unwrap();
         import_audio(&ogg, &preference).unwrap();
         assert!(!audio_path(&preference, "wav").exists());
+        assert!(audio_path(&preference, "ogg").is_file());
+
+        let fake = dir.join("fake.mp3");
+        fs::write(&fake, b"not audio").unwrap();
+        assert!(import_audio(&fake, &preference).is_err());
         assert!(audio_path(&preference, "ogg").is_file());
 
         remove_audio(&preference).unwrap();
@@ -1082,6 +1116,17 @@ mod tests {
         assert!(import_audio(&dir.join("missing.wav"), &preference).is_err());
         assert!(!has_audio(&preference));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audio_kind_reads_file_signatures() {
+        assert_eq!(audio_kind(b"RIFF\0\0\0\0WAVEfmt "), Some("wav"));
+        assert_eq!(audio_kind(b"RIFF\0\0\0\0AVI LIST"), None);
+        assert_eq!(audio_kind(b"OggS\0"), Some("ogg"));
+        assert_eq!(audio_kind(b"ID3\x04"), Some("mp3"));
+        assert_eq!(audio_kind(&[0xff, 0xfb, 0x90]), Some("mp3"));
+        assert_eq!(audio_kind(b"hello"), None);
+        assert_eq!(audio_kind(b""), None);
     }
 
     #[test]
