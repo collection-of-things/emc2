@@ -422,7 +422,22 @@ pub fn palette_from_custom(custom: &CustomPalette, dark: bool) -> Palette {
     let wash = mix(accent, surface, if dark { 0.14 } else { 0.09 });
     let soft = mix(text, surface, if dark { 0.06 } else { 0.035 });
     let control_hover = mix(text, surface, if dark { 0.08 } else { 0.05 });
-    let nav_alpha: u32 = if dark { 0x24 } else { 0x10 };
+    let nav_ink = if contrast_ratio_u32(secondary_text, canvas) >= 4.5 {
+        secondary_text
+    } else if contrast_ratio_u32(text, canvas) >= 4.5 {
+        text
+    } else if contrast_ratio_u32(0xffffff, canvas) >= contrast_ratio_u32(0x1d1d1f, canvas) {
+        0xffffff
+    } else {
+        0x1d1d1f
+    };
+    let nav_alpha: u32 = if contrast_ratio_u32(0xffffff, canvas)
+        >= contrast_ratio_u32(0x1d1d1f, canvas)
+    {
+        0x24
+    } else {
+        0x10
+    };
     let mut category_ink = base.category_ink;
     category_ink[0] = link;
     category_ink[5] = reason;
@@ -434,12 +449,12 @@ pub fn palette_from_custom(custom: &CustomPalette, dark: bool) -> Palette {
         soft,
         ink: text,
         body_ink: text,
-        nav_ink: secondary_text,
+        nav_ink,
         read_ink: secondary_text,
         muted: muted_text,
         rule: border,
         selected: wash,
-        nav_selected: (text << 8) | nav_alpha,
+        nav_selected: (nav_ink << 8) | nav_alpha,
         accent,
         link,
         accent_wash: wash,
@@ -1244,6 +1259,21 @@ mod tests {
         assert_eq!(palette().frame, 0x1a1b26);
         assert_eq!(palette().accent, 0x7aa2f7);
         clear_preview();
+    }
+
+    #[test]
+    fn black_light_canvas_keeps_sidebar_nav_ink_readable() {
+        let custom = emc2_gpui_prototype::custom_themes::generate_palette(
+            "#000000",
+            "#3456bc",
+            ThemeScheme::Light,
+        )
+        .unwrap();
+        let resolved = palette_from_custom(&custom, false);
+        assert!(
+            contrast_ratio_u32(resolved.nav_ink, resolved.frame) >= 4.5,
+            "sidebar nav_ink must stay readable on a black Light-mode frame"
+        );
     }
 }
 
