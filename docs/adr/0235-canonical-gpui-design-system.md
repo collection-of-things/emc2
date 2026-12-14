@@ -23,13 +23,13 @@ visual drift across automated pull requests.
    `desktop/gpui-prototype/src/theme.rs`, and `desktop/gpui-prototype/src/ui.rs`
    define one canonical GPUI design system and stay locked together by unit tests
    in `theme.rs`.
-2. **Concentric 6px/4px corner family.** Lock the inset working pane at `6px`
-   outer radius with `2px` total inset (`1px` border + `1px` padding), deriving
+2. **Concentric 12px/4px corner family.** Lock the inset working pane at `12px`
+   outer radius with `8px` total inset (`1px` edge inset + `7px` padding), deriving
    its `4px` inner category-tab radius concentrically. Align the rest of the
    app to this scale: `6px` controls, `4px` segmented inner pills, `8px` cards
    and primary actions, `10px` dialogs and composer, `6px` tooltips.
 3. **Platform fonts.** Use native **SF Pro** on macOS via GPUI's `.SystemUIFont`
-   (`.AppleSystemUIFont`) and embed variable **Inter** (`fonts/Inter.ttf`,
+   (`.AppleSystemUIFont`) and embed variable **Geist** (`fonts/Geist.ttf`,
    SIL OFL) on Windows and Linux. Keep embedded **Geist Mono** on all platforms
    for counts, timestamps, shortcuts, and code. Stop embedding Host Grotesk.
 4. **Neutral light + true near-black dark palettes.** Keep the crisp light
