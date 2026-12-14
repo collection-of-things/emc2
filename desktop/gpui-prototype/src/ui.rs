@@ -654,7 +654,9 @@ pub(crate) fn setting_row(
     control: impl IntoElement,
 ) -> AnyElement {
     let palette = theme::palette();
+    let label: SharedString = label.into();
     div()
+        .debug_selector(|| format!("setting-row:{label}"))
         .w_full()
         .min_h(px(52.))
         .px_4()
@@ -675,7 +677,7 @@ pub(crate) fn setting_row(
                         .text_size(px(theme::LABEL_SIZE))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(palette.ink))
-                        .child(label.into()),
+                        .child(label),
                 )
                 .when_some(detail, |text, detail| {
                     text.child(

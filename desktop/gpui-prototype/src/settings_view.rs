@@ -228,3 +228,64 @@ impl Inbox {
             .child(content)
     }
 }
+
+/// Appearance rows must keep the full card width when content grows: Taffy 0.9
+/// block size probes used to clobber flex row widths (#440).
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::MailApi;
+    use emc2_gpui_prototype::sidebar_layout::{ReadingPane, WindowTransparency};
+    use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, size};
+
+    const ROWS: [&str; 8] = [
+        "Mode",
+        "Accent",
+        "Show sidebar",
+        "Transparency",
+        "Reading pane",
+        "Viewport edges",
+        "Density",
+        "Window controls",
+    ];
+    const REVEALED_ROWS: [&str; 2] = ["Window opacity", "Full-width reader toolbar"];
+
+    fn row_bounds(cx: &mut VisualTestContext, label: &str) -> Option<Bounds<Pixels>> {
+        cx.debug_bounds(format!("setting-row:{label}").leak())
+    }
+
+    fn assert_rows_fill_card(cx: &mut VisualTestContext, labels: &[&str]) {
+        // Rows fill the `SETTINGS_MEASURE` column minus the card's 1px borders.
+        let width = px(theme::SETTINGS_MEASURE - 2.);
+        for label in labels {
+            let row = row_bounds(cx, label).unwrap_or_else(|| panic!("{label} row painted"));
+            assert_eq!(row.size.width, width, "{label} row shrank");
+        }
+    }
+
+    #[gpui::test]
+    fn appearance_rows_keep_full_width_when_rows_appear(cx: &mut TestAppContext) {
+        // Port 1 refuses connections, so the inbox renders with no mail.
+        let api = MailApi::connect(1, "a".repeat(64)).unwrap();
+        let (inbox, cx) = cx.add_window_view(|window, cx| Inbox::new(api, None, None, window, cx));
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        inbox.update(cx, |inbox, cx| {
+            inbox.settings_page = Some(Section::Appearance);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        for label in REVEALED_ROWS {
+            assert!(row_bounds(cx, label).is_none(), "{label} starts hidden");
+        }
+        assert_rows_fill_card(cx, &ROWS);
+
+        inbox.update(cx, |inbox, cx| {
+            inbox.sidebar.appearance.transparency = WindowTransparency::Subtle;
+            inbox.sidebar.appearance.reading_pane = ReadingPane::FullWidth;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_rows_fill_card(cx, &ROWS);
+        assert_rows_fill_card(cx, &REVEALED_ROWS);
+    }
+}
