@@ -399,6 +399,7 @@ pub(crate) fn count_badge(count: usize) -> Div {
         .flex_none()
         .font_family(theme::META_FONT)
         .text_size(px(theme::META_SIZE))
+        .line_height(px(16.))
         .text_color(rgb(theme::palette().muted))
         .child(count.to_string())
 }
