@@ -32,28 +32,13 @@ fn nav_icon_slot(icon: &'static str, color: u32) -> Div {
         )
 }
 
-fn nav_inactive_icon(palette: theme::Palette) -> u32 {
-    theme::mix(palette.nav_ink, palette.muted, 0.35)
-}
-
-fn nav_inactive_label(palette: theme::Palette) -> u32 {
-    theme::mix(palette.nav_ink, palette.muted, 0.78)
-}
-
 pub(crate) fn rail_control(
     id: &'static str,
     icon: &'static str,
     label: &'static str,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    rail_row_styled(
-        id,
-        icon,
-        label,
-        nav_inactive_icon(palette),
-        nav_inactive_label(palette),
-    )
-    .hover(move |row| {
+    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink).hover(move |row| {
         row.bg(rgba(palette.nav_selected))
             .text_color(rgb(palette.ink))
     })
@@ -66,12 +51,8 @@ fn rail_item(
     active: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    let (icon_color, text_color) = if active {
-        (palette.ink, palette.ink)
-    } else {
-        (nav_inactive_icon(palette), nav_inactive_label(palette))
-    };
-    rail_row_styled(id, icon, label, icon_color, text_color)
+    let color = if active { palette.ink } else { palette.nav_ink };
+    rail_row_styled(id, icon, label, color, color)
         .when(active, |row| {
             row.bg(rgba(palette.nav_selected))
                 .font_weight(FontWeight::MEDIUM)
@@ -417,7 +398,7 @@ impl Inbox {
                                         .border_1()
                                         .border_color(gpui::transparent_black())
                                         .text_size(px(theme::LABEL_SIZE))
-                                        .text_color(rgb(nav_inactive_label(palette)))
+                                        .text_color(rgb(palette.nav_ink))
                                         .cursor_pointer()
                                         .hover(move |row| {
                                             row.bg(rgba(palette.nav_selected))
@@ -425,7 +406,7 @@ impl Inbox {
                                         })
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
-                                        .child(nav_icon_slot("filter", nav_inactive_icon(palette)))
+                                        .child(nav_icon_slot("filter", palette.nav_ink))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -463,9 +444,9 @@ impl Inbox {
                     group
                         .when(!accounts.is_empty(), |group| {
                             let (icon_color, text_color) = if all_active {
-                                (palette.accent, palette.accent)
+                                (palette.accent, palette.ink)
                             } else {
-                                (nav_inactive_icon(palette), nav_inactive_label(palette))
+                                (palette.nav_ink, palette.nav_ink)
                             };
                             group.child(
                                 rail_row_styled(
@@ -477,13 +458,8 @@ impl Inbox {
                                 )
                                     .relative()
                                     .hover(move |row| {
-                                        row.bg(rgba(palette.nav_selected)).text_color(rgb(
-                                            if all_active {
-                                                palette.accent
-                                            } else {
-                                                palette.ink
-                                            },
-                                        ))
+                                        row.bg(rgba(palette.nav_selected))
+                                            .text_color(rgb(palette.ink))
                                     })
                                     .when(all_active, |row| {
                                         row.bg(rgba(palette.nav_selected))
@@ -529,10 +505,10 @@ impl Inbox {
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .text_size(px(theme::LABEL_SIZE))
-                                .text_color(rgb(nav_inactive_label(palette)))
+                                .text_color(rgb(palette.nav_ink))
                                 .when(active, |row| {
                                     row.bg(rgba(palette.nav_selected))
-                                        .text_color(rgb(palette.accent))
+                                        .text_color(rgb(palette.ink))
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(
                                             div()
@@ -548,9 +524,8 @@ impl Inbox {
                                 .when(self.preview, |row| {
                                     row.cursor_pointer()
                                         .hover(move |row| {
-                                            row.bg(rgba(palette.nav_selected)).text_color(rgb(
-                                                if active { palette.accent } else { palette.ink },
-                                            ))
+                                            row.bg(rgba(palette.nav_selected))
+                                                .text_color(rgb(palette.ink))
                                         })
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
