@@ -26,7 +26,7 @@ Merge order (bottom first):
 
 <!-- List each applicable command or target, platform, exit status or observed result, and tested revision. Mark missing proof unknown and explain checks that do not apply. -->
 
-- [ ] For application changes, `npm test` and `npm run build` pass; list the checks that apply to this change.
+- [ ] For application changes, `npm test` passes. For Rust changes, `npm run test:rust` also passes. List the applicable checks and their results.
 - [ ] No mail content, addresses, account names, credentials or local paths in the diff, fixtures, logs or screenshots.
 - [ ] Documentation that this change makes wrong is updated in the same pull request.
 

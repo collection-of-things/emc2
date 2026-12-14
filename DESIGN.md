@@ -75,8 +75,8 @@ and build from the shared primitives in
 [desktop/gpui-prototype/src/ui.rs](desktop/gpui-prototype/src/ui.rs).
 
 See [ADR 0235](docs/adr/0235-canonical-gpui-design-system.md). Older Lumen,
-Zen/Arc, and Electron CSS specs in historical ADRs and `legacy/electron/` do
-not apply to new desktop UI work.
+Zen/Arc, and Electron CSS specs in historical ADRs do not apply to new desktop
+UI work.
 
 ## Core principles
 
@@ -108,11 +108,11 @@ not apply to new desktop UI work.
 
 | Role | Font | Size | Weight |
 | --- | --- | --- | --- |
-| Interface text & buttons | Inter / SF Pro | 13px | 400 (500 active/buttons) |
-| Mail body & message editor | Inter / SF Pro | 15px (1.65 line height) | 400 |
-| Reader subject | Inter / SF Pro | 20px | 600 |
-| Form & section titles | Inter / SF Pro | 18px | 600 |
-| Previews & descriptions | Inter / SF Pro | 12px | 400 |
+| Interface text & buttons | Geist / SF Pro | 13px | 400 (500 active/buttons) |
+| Mail body & message editor | Geist / SF Pro | 15px (1.65 line height) | 400 |
+| Reader subject | Geist / SF Pro | 20px | 600 |
+| Form & section titles | Geist / SF Pro | 18px | 600 |
+| Previews & descriptions | Geist / SF Pro | 12px | 400 |
 | Counts, dates, shortcuts | Geist Mono | 11px | 400 |
 
 ## Shell and layout geometry
