@@ -165,5 +165,7 @@ upgrade path, or when a maintainer explicitly requests it.
 - Follow [PR requirements](CONTRIBUTING.md#pull-requests) for stack
   dependencies, latest-target fetch/rebase and exact-current-input verification
   and review.
+- For non-release PRs, put `[skip release]` in the PR title and keep it in the
+  squash commit message on `main` to prevent an automatic stable release.
 - Report revision, checks run, results and unverified areas. A commit or PR
   is not runtime proof.

@@ -205,10 +205,12 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   [ADR 0161](docs/adr/0161-versioned-nightly-update-channel.md).
 - Stable publication in [Build installers and release](.github/workflows/release.yml) runs on eligible
   pushes to `main` and manual dispatch on an existing stable version tag.
-  A main push can publish automatically. Include `[skip release]` in the PR
-  title when merging must not publish; squash merges use that title.
-  Documentation-only paths and commit subjects starting with `Release ` also
-  skip automatic publication. Keep merge and release authorization explicit.
+  On a push, the workflow checks the full message of the new `main` head
+  commit, not the PR title or earlier commits. It skips automatic publication
+  if the message contains `[skip release]` or starts with `Release `. Pushes
+  that only touch ignored paths, including Markdown files, do not trigger the
+  workflow. Follow the [non-release PR rule](AGENTS.md#completion) and keep
+  merge and release authorization explicit.
 - Push runs use the committed package version for a new major or minor series
   (`X.Y.0` above all stable tags). Prepare that version in the package and both
   root lockfile fields and collect its [changelog notes](#changelog-and-release-notes). Other pushes choose
