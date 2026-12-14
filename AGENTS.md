@@ -129,8 +129,12 @@ upgrade path, or when a maintainer explicitly requests it.
   because copying to Sent failed.
 - Keep credentials, mailbox data, personal details, private conversation
   context, personal tooling configuration and reference uploads out of the
-  repository and public task records. This includes private hostnames,
-  machine paths, session records, logs, screenshots and commit metadata.
+  repository and public task records. Check logs, screenshots and commit
+  metadata for private details such as hostnames, machine paths and session
+  records.
+- UI pull request descriptions may include screenshots as visual proof. Use
+  only synthetic data and keep real mail, personal information and other
+  private details out of the entire capture.
 - The repository is public. Commit only as a GitHub noreply address
   (`<id>+<login>@users.noreply.github.com`) for author, committer and every
   `Co-authored-by` trailer. Before pushing, run
