@@ -25,7 +25,7 @@ const SEGMENT_ANIMATION_MS: u64 = 160;
 const DISCLOSURE_ANIMATION_MS: u64 = 180;
 const DROPDOWN_ANIMATION_MS: u64 = 180;
 const REVEAL_ANIMATION_MS: u64 = 200;
-const SIDEBAR_ANIMATION_MS: u64 = 220;
+pub(crate) const SIDEBAR_ANIMATION_MS: u64 = 220;
 
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -723,19 +723,31 @@ pub(crate) fn animated_reveal(
         .into_any_element()
 }
 
-/// Smoothly slides and fades the navigation sidebar open and closed.
-pub(crate) fn animated_sidebar(
+/// Smoothly slides and fades the navigation sidebar open and closed,
+/// unmounting its controls once the close animation completes so hidden
+/// sidebar buttons never remain in keyboard tab order.
+pub(crate) fn animated_sidebar<R: IntoElement>(
     open: bool,
+    closing: bool,
     width: f32,
-    rail: impl IntoElement,
+    rail: impl FnOnce() -> R,
 ) -> AnyElement {
-    if let Some(generation) = toggle_transition("sidebar-rail", open) {
+    let generation = toggle_transition("sidebar-rail", open);
+    if !open && !closing {
+        return div()
+            .w(px(0.))
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .into_any_element();
+    }
+    if let Some(generation) = generation {
         let anim_id = ElementId::Name(format!("sidebar-rail:anim:{generation}").into());
         div()
             .flex_none()
             .h_full()
             .overflow_hidden()
-            .child(rail)
+            .child(rail())
             .with_animation(
                 anim_id,
                 Animation::new(Duration::from_millis(SIDEBAR_ANIMATION_MS))
@@ -752,7 +764,7 @@ pub(crate) fn animated_sidebar(
             .flex_none()
             .h_full()
             .overflow_hidden()
-            .child(rail)
+            .child(rail())
             .into_any_element()
     } else {
         div()
