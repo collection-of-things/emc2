@@ -145,6 +145,8 @@ struct Inbox {
     drafts_page: bool,
     drafts_state: drafts_page::DraftsState,
     sidebar: SidebarLayout,
+    sidebar_closing: bool,
+    sidebar_close_token: u64,
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
@@ -487,6 +489,8 @@ impl Inbox {
             drafts_page: false,
             drafts_state: drafts_page::DraftsState::default(),
             sidebar,
+            sidebar_closing: false,
+            sidebar_close_token: 0,
             custom_themes,
             system_dark,
             pending_startup_saved_view,
@@ -756,6 +760,29 @@ impl Inbox {
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
+        self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
+        if self.sidebar.open {
+            self.sidebar_closing = false;
+        } else {
+            self.sidebar_closing = true;
+            let token = self.sidebar_close_token;
+            let executor = cx.background_executor().clone();
+            cx.spawn(async move |this, cx| {
+                executor
+                    .timer(Duration::from_millis(ui::SIDEBAR_ANIMATION_MS + 20))
+                    .await;
+                let _ = this.update(cx, |inbox, cx| {
+                    if !inbox.sidebar.open
+                        && inbox.sidebar_close_token == token
+                        && inbox.sidebar_closing
+                    {
+                        inbox.sidebar_closing = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         self.save_sidebar();
         cx.notify();
     }
@@ -2208,7 +2235,12 @@ impl Render for Inbox {
                     }
                 }),
             )
-            .when(self.sidebar.open, |root| root.child(self.source_rail(cx)))
+            .child(ui::animated_sidebar(
+                self.sidebar.open,
+                self.sidebar_closing,
+                theme::SIDEBAR_WIDTH,
+                || self.source_rail(cx),
+            ))
             .child(
                 div()
                     .relative()

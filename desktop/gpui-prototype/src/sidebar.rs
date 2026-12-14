@@ -15,18 +15,71 @@ use crate::{
     ui::{control_base, count_badge, keep_pointer_focus},
 };
 
-pub(crate) fn rail_control(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    rail_row(id, icon, label).hover(|row| row.bg(rgba(theme::palette().nav_selected)))
+const NAV_ICON_SIZE: f32 = 15.;
+const NAV_ICON_SLOT: f32 = 16.;
+
+fn nav_icon_slot(icon: &'static str, color: u32) -> Div {
+    div()
+        .size(px(NAV_ICON_SLOT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            theme::icon(icon)
+                .size(px(NAV_ICON_SIZE))
+                .text_color(rgb(color)),
+        )
 }
 
-fn rail_row(id: &'static str, icon: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+pub(crate) fn rail_control(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink)
+        .hover(move |row| row.bg(rgba(palette.nav_selected)))
+}
+
+fn rail_item(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    active: bool,
+) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink)
+        .when(active, |row| {
+            row.bg(rgba(palette.nav_selected))
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .hover(move |row| row.bg(rgba(palette.nav_selected)))
+}
+
+fn rail_row_styled(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    icon_color: u32,
+    text_color: u32,
+) -> gpui::Stateful<Div> {
     control_base(id, "")
         .w_full()
         .h(px(theme::nav_height()))
-        .text_color(rgb(theme::palette().nav_ink))
-        .gap_2()
-        .child(theme::icon(icon).text_color(rgb(theme::palette().muted)))
-        .child(div().flex_1().child(label))
+        .text_color(rgb(text_color))
+        .gap_2p5()
+        .child(nav_icon_slot(icon, icon_color))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_height(px(NAV_ICON_SLOT))
+                .line_clamp(1)
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(label),
+        )
 }
 
 
@@ -48,13 +101,14 @@ impl Inbox {
             .justify_between()
             .gap_1()
             .rounded(px(theme::CONTROL_RADIUS))
-            .text_size(px(theme::PREVIEW_SIZE))
+            .text_size(px(theme::META_SIZE))
+            .line_height(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(palette.muted))
             .cursor_pointer()
             .hover(move |row| {
                 row.bg(rgba(palette.nav_selected))
-                    .text_color(rgb(palette.ink))
+                    .text_color(rgb(palette.nav_ink))
             })
             .tab_index(0)
             .border_1()
@@ -78,14 +132,10 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let active = self.mail_page() && self.view == view;
-        rail_control(view.label(), icon, view.label())
+        rail_item(view.label(), icon, view.label(), active)
             .tab_index(0)
             .border_1()
             .focus(theme::focus_ring)
-            .when(active, |row| {
-                row.bg(rgba(theme::palette().nav_selected))
-                    .text_color(rgb(theme::palette().ink))
-            })
             .when(count > 0 || active && view.counted(), |row| {
                 row.child(count_badge(count))
             })
@@ -203,13 +253,21 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Workspace, "Workspace", cx))
-                .when(!self.sidebar.folded(Heading::Workspace), |group| {
-                    group.children(WorkPage::ALL.into_iter().map(|page| {
-                        rail_control(page.icon(), page.icon(), page.label())
-                            .when(self.work_page == Some(page), |row| {
-                                row.bg(rgba(theme::palette().nav_selected))
-                                    .text_color(rgb(theme::palette().ink))
-                            })
+                .child(crate::ui::animated_section(
+                    "rail-section-workspace",
+                    !self.sidebar.folded(Heading::Workspace),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .children(WorkPage::ALL.into_iter().map(|page| {
+                            rail_item(
+                                page.icon(),
+                                page.icon(),
+                                page.label(),
+                                self.work_page == Some(page),
+                            )
                             .when(ready, |row| {
                                 row.tab_index(0)
                                     .border_1()
@@ -220,8 +278,8 @@ impl Inbox {
                                     }))
                             })
                             .when(!ready, |row| row.cursor_default())
-                    }))
-                }),
+                        })),
+                )),
         );
         nav = nav.child(
             div()
@@ -230,8 +288,15 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Mail, "Mail", cx))
-                .when(!self.sidebar.folded(Heading::Mail), |mail| {
-                    mail.when(ready, |mail| {
+                .child(crate::ui::animated_section(
+                    "rail-section-mail",
+                    !self.sidebar.folded(Heading::Mail),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .when(ready, |mail| {
                         mail.child(self.mail_view_row(
                             MailView::Attention,
                             "star",
@@ -240,12 +305,13 @@ impl Inbox {
                         ))
                     })
                     .child(
-                        rail_control("inbox-view", "inbox", "Inbox")
+                        rail_item(
+                            "inbox-view",
+                            "inbox",
+                            "Inbox",
+                            current && self.view.inbox_tab().is_some(),
+                        )
                             .when_some(inbox_count, |row, count| row.child(count_badge(count)))
-                            .when(current && self.view.inbox_tab().is_some(), |row| {
-                                row.bg(rgba(theme::palette().nav_selected))
-                                    .text_color(rgb(theme::palette().ink))
-                            })
                             .when(self.preview, |row| {
                                 row.tab_index(0)
                                     .border_1()
@@ -269,11 +335,7 @@ impl Inbox {
                     .when(ready, |mail| {
                         let snoozed = count(MailView::Snoozed);
                         mail.child(
-                            rail_control("drafts-outbox", "drafts", "Drafts")
-                                .when(self.drafts_visible(), |row| {
-                                    row.bg(rgba(theme::palette().nav_selected))
-                                        .text_color(rgb(theme::palette().ink))
-                                })
+                            rail_item("drafts-outbox", "drafts", "Drafts", self.drafts_visible())
                                 .when_some(draft_count, |row, count| row.child(count_badge(count)))
                                 .tab_index(0)
                                 .border_1()
@@ -335,30 +397,29 @@ impl Inbox {
                                             ))),
                                         )
                                         .w_full()
-                                        .h(px(theme::NAV_HEIGHT))
+                                        .h(px(theme::nav_height()))
                                         .px_2()
                                         .flex()
                                         .items_center()
-                                        .gap_2()
+                                        .gap_2p5()
                                         .rounded(px(theme::CONTROL_RADIUS))
                                         .border_1()
                                         .border_color(gpui::transparent_black())
                                         .text_size(px(theme::LABEL_SIZE))
                                         .text_color(rgb(palette.nav_ink))
                                         .cursor_pointer()
-                                        .hover(|row| row.bg(rgba(theme::palette().nav_selected)))
+                                        .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
-                                        .child(
-                                            theme::icon("filter")
-                                                .text_color(rgb(palette.muted)),
-                                        )
+                                        .child(nav_icon_slot("filter", palette.nav_ink))
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
+                                                .line_height(px(NAV_ICON_SLOT))
+                                                .line_clamp(1)
                                                 .overflow_hidden()
-                                                .whitespace_nowrap()
+                                                .text_ellipsis()
                                                 .child(label),
                                         )
                                         .on_click(cx.listener(move |inbox, _, window, cx| {
@@ -370,11 +431,13 @@ impl Inbox {
                                     )
                                 }),
                         )
-                    })
-                }),
+                    }),
+                )),
         );
         // Keep Accounts inside the main nav flow (Workspace -> Mail -> Accounts)
         // matching the Electron sidebar so it sits naturally below Mail.
+        let all_active = self.account_filter.is_none();
+        let accounts_palette = theme::palette();
         nav = nav.child(
             div()
                 .mt_4()
@@ -382,15 +445,33 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Accounts, "Accounts", cx))
-                .when(!self.sidebar.folded(Heading::Accounts), |group| {
-                    let all_active = self.account_filter.is_none();
-                    group
+                .child(crate::ui::animated_section(
+                    "rail-section-accounts",
+                    !self.sidebar.folded(Heading::Accounts),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
                         .when(!accounts.is_empty(), |group| {
+                            let palette = accounts_palette;
+                            let icon_color = if all_active {
+                                palette.accent
+                            } else {
+                                palette.nav_ink
+                            };
                             group.child(
-                                rail_control("account-all", "accounts", "All accounts")
+                                rail_row_styled(
+                                    "account-all",
+                                    "accounts",
+                                    "All accounts",
+                                    icon_color,
+                                    palette.nav_ink,
+                                )
                                     .relative()
+                                    .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                     .when(all_active, |row| {
-                                        row.text_color(rgb(theme::palette().accent))
+                                        row.bg(rgba(palette.nav_selected))
                                             .font_weight(FontWeight::MEDIUM)
                                             .child(
                                                 div()
@@ -400,7 +481,7 @@ impl Inbox {
                                                     .bottom(px(6.))
                                                     .w(px(2.))
                                                     .rounded_full()
-                                                    .bg(rgb(theme::palette().accent)),
+                                                    .bg(rgb(palette.accent)),
                                             )
                                     })
                                     .when(self.preview, |row| {
@@ -417,6 +498,7 @@ impl Inbox {
                             )
                         })
                         .children(accounts.iter().enumerate().map(|(index, account)| {
+                            let palette = accounts_palette;
                             let label = self.account_label(index, account);
                             let id = account.id.clone();
                             let active = self.account_filter.as_ref() == Some(&account.id);
@@ -428,14 +510,14 @@ impl Inbox {
                                 .px_2()
                                 .flex()
                                 .items_center()
-                                .gap_2()
+                                .gap_2p5()
                                 .rounded(px(theme::CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .text_size(px(theme::LABEL_SIZE))
-                                .text_color(rgb(theme::palette().nav_ink))
+                                .text_color(rgb(palette.nav_ink))
                                 .when(active, |row| {
-                                    row.text_color(rgb(theme::palette().accent))
+                                    row.bg(rgba(palette.nav_selected))
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(
                                             div()
@@ -445,12 +527,12 @@ impl Inbox {
                                                 .bottom(px(6.))
                                                 .w(px(2.))
                                                 .rounded_full()
-                                                .bg(rgb(theme::palette().accent)),
+                                                .bg(rgb(palette.accent)),
                                         )
                                 })
                                 .when(self.preview, |row| {
                                     row.cursor_pointer()
-                                        .hover(|row| row.bg(rgba(theme::palette().nav_selected)))
+                                        .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
                                         .on_click(cx.listener(move |inbox, event, window, cx| {
@@ -473,7 +555,9 @@ impl Inbox {
                                         .child(
                                             div()
                                                 .w_full()
-                                                .whitespace_nowrap()
+                                                .min_w_0()
+                                                .line_height(px(NAV_ICON_SLOT))
+                                                .line_clamp(1)
                                                 .text_ellipsis()
                                                 .overflow_hidden()
                                                 .child(label),
@@ -496,18 +580,36 @@ impl Inbox {
                                 )
                         }))
                         .when(ready, |group| {
+                            let palette = accounts_palette;
                             group.child(
-                                rail_control("account-add", "add", "Add account")
-                                    .track_focus(&self.account_buttons[0])
+                                keep_pointer_focus(div().id("account-add"))
+                                    .w_full()
+                                    .h(px(theme::nav_height()))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(theme::CONTROL_RADIUS))
                                     .border_1()
                                     .border_color(gpui::transparent_black())
+                                    .cursor_pointer()
+                                    .hover(move |row| row.bg(rgba(palette.nav_selected)))
+                                    .track_focus(&self.account_buttons[0])
+                                    .tab_index(0)
                                     .focus(theme::focus_ring)
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| crate::ControlTooltip("Add account")).into()
+                                    })
                                     .on_click(cx.listener(|inbox, _, window, cx| {
                                         inbox.show_account_form(window, cx)
-                                    })),
+                                    }))
+                                    .child(
+                                        theme::icon("add")
+                                            .size(px(NAV_ICON_SIZE))
+                                            .text_color(rgb(palette.nav_ink)),
+                                    ),
                             )
-                        })
-                }),
+                        }),
+                )),
         );
         div()
             .w(px(theme::SIDEBAR_WIDTH))
@@ -534,7 +636,7 @@ impl Inbox {
                             brand.pl(px(inset))
                         },
                     )
-                    .when(self.preview, |header| {
+                    .when(self.preview && self.sidebar.open, |header| {
                         header.child(
                             icon_control(
                                 "sidebar-toggle",

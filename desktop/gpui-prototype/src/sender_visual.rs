@@ -1,6 +1,6 @@
 use crate::{reader, theme};
 use emc2_gpui_prototype::{mail::Account, sender};
-use gpui::{Div, Image, ImageFormat, ObjectFit, RenderImage, div, img, prelude::*, px, rgb};
+use gpui::{Div, ObjectFit, RenderImage, div, img, prelude::*, px, rgb};
 use std::sync::{Arc, OnceLock};
 
 /// Rasterize the first frame only. SVGs have a fixed output budget and cannot
@@ -19,6 +19,10 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         let thumbnail = image::imageops::thumbnail(&buffer, 48, 48);
         return Some(Arc::new(RenderImage::new([image::Frame::new(thumbnail)])));
     }
+    rasterize_svg(bytes, 48)
+}
+
+fn rasterize_svg(bytes: &[u8], dimension: u32) -> Option<Arc<RenderImage>> {
     let mut options = resvg::usvg::Options::default();
     options.image_href_resolver = resvg::usvg::ImageHrefResolver {
         resolve_data: Box::new(|_, _, _| None),
@@ -31,8 +35,9 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         return None;
     }
     let size = tree.size();
-    let scale = 48. / size.width().max(size.height());
-    let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48)?;
+    let dim = dimension as f32;
+    let scale = dim / size.width().max(size.height());
+    let mut pixels = resvg::tiny_skia::Pixmap::new(dimension, dimension)?;
     resvg::render(
         &tree,
         resvg::tiny_skia::Transform::from_row(
@@ -40,8 +45,8 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
             0.,
             0.,
             scale,
-            (48. - size.width() * scale) / 2.,
-            (48. - size.height() * scale) / 2.,
+            (dim - size.width() * scale) / 2.,
+            (dim - size.height() * scale) / 2.,
         ),
         &mut pixels.as_mut(),
     );
@@ -56,7 +61,7 @@ pub fn decode(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
         }
         pixel.swap(0, 2);
     }
-    let buffer = image::RgbaImage::from_raw(48, 48, bytes)?;
+    let buffer = image::RgbaImage::from_raw(dimension, dimension, bytes)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
@@ -184,7 +189,7 @@ pub fn avatar(
 }
 
 pub fn provider(account: &Account, hidden: bool) -> Div {
-    provider_sized(account, hidden, 16.)
+    provider_sized(account, hidden, 15.)
 }
 
 pub fn provider_sized(account: &Account, hidden: bool, icon_size: f32) -> Div {
@@ -194,47 +199,8 @@ pub fn provider_sized(account: &Account, hidden: bool, icon_size: f32) -> Div {
     } else {
         account.provider.as_str()
     };
-    static GMAIL: OnceLock<Arc<Image>> = OnceLock::new();
-    static ICLOUD: OnceLock<Arc<Image>> = OnceLock::new();
-    static OUTLOOK: OnceLock<Arc<Image>> = OnceLock::new();
-    let mark = match provider {
-        "gmail" | "gmail-imap" => Some(
-            GMAIL
-                .get_or_init(|| {
-                    svg_image(
-                        "<path fill='#4285F4' d='M2 18.5C2 19.33 2.67 20 3.5 20H6V11.2L2 8.2V18.5Z'/>\
-                         <path fill='#34A853' d='M18 20H20.5C21.33 20 22 19.33 22 18.5V8.2L18 11.2V20Z'/>\
-                         <path fill='#FBBC04' d='M18 4.7V11.2L22 8.2V6.2C22 4.35 19.89 3.29 18.4 4.4L18 4.7Z'/>\
-                         <path fill='#EA4335' d='M6 11.2V4.7L12 9.2L18 4.7V11.2L12 15.7L6 11.2Z'/>\
-                         <path fill='#C5221F' d='M2 6.2V8.2L6 11.2V4.7L5.6 4.4C4.11 3.29 2 4.35 2 6.2Z'/>",
-                    )
-                })
-                .clone(),
-        ),
-        "icloud" => Some(
-            ICLOUD
-                .get_or_init(|| {
-                    svg_image(
-                        "<path fill='#369CF4' d='M6.5 19H18C20.21 19 22 17.21 22 15C22 12.96 20.47 11.28 18.49 11.03C17.85 7.6 14.84 5 11.22 5C7.17 5 3.89 8.28 3.89 12.33C3.89 12.56 3.9 12.78 3.93 13C2.8 13.56 2 14.72 2 16.06C2 17.68 3.32 19 4.94 19H6.5Z'/>",
-                    )
-                })
-                .clone(),
-        ),
-        "microsoft" => Some(
-            OUTLOOK
-                .get_or_init(|| {
-                    svg_image(
-                        "<rect x='8' y='4' width='14' height='16' rx='2' fill='#28A8EA'/>\
-                         <path fill='#0078D4' d='M8 9.5L15 14L22 9.5V18C22 19.1 21.1 20 20 20H10C8.9 20 8 19.1 8 18V9.5Z'/>\
-                         <rect x='2' y='6' width='12' height='12' rx='2' fill='#0364B8'/>\
-                         <circle cx='8' cy='12' r='3.2' fill='none' stroke='#FFFFFF' stroke-width='1.8'/>",
-                    )
-                })
-                .clone(),
-        ),
-        _ => None,
-    };
-    let cell_size = icon_size + 2.;
+    let mark = provider_mark(provider);
+    let cell_size = icon_size.max(16.);
     div()
         .size(px(cell_size))
         .flex_none()
@@ -245,12 +211,88 @@ pub fn provider_sized(account: &Account, hidden: bool, icon_size: f32) -> Div {
             cell.child(img(mark).size(px(icon_size)).object_fit(ObjectFit::Contain))
         })
         .when(mark.is_none(), |cell| {
-            cell.child(theme::icon("read").size(px((icon_size - 1.).max(12.))))
+            cell.child(theme::icon("read").size(px(icon_size.max(12.))))
         })
 }
 
-fn svg_image(markup: &str) -> Arc<Image> {
-    Arc::new(Image::from_bytes(ImageFormat::Svg, format!("<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>{markup}</svg>").into_bytes()))
+fn provider_mark(provider: &str) -> Option<Arc<RenderImage>> {
+    static GMAIL: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    static ICLOUD: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    static OUTLOOK: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    static FASTMAIL: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    static YAHOO: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    match provider {
+        "gmail" | "gmail-imap" => Some(
+            GMAIL
+                .get_or_init(|| {
+                    provider_svg(
+                        "-4 -4 96 74",
+                        "<path fill='#4285F4' d='M6 66h14V32L0 17v43c0 3.32 2.69 6 6 6'/>\
+                         <path fill='#34A853' d='M68 66h14c3.32 0 6-2.69 6-6V17L68 32'/>\
+                         <path fill='#FBBC04' d='M68 6v26l20-15V9c0-7.42-8.47-11.65-14.4-7.2'/>\
+                         <path fill='#EA4335' d='M20 32V6l24 18L68 6v26L44 50'/>\
+                         <path fill='#C5221F' d='M0 9v8l20 15V6l-5.6-4.2C8.46-2.65 0 1.58 0 9'/>",
+                    )
+                })
+                .clone(),
+        ),
+        "icloud" => Some(
+            ICLOUD
+                .get_or_init(|| {
+                    provider_svg(
+                        "0 0 24 24",
+                        "<path fill='#369CF4' d='M6.5 19H18.2C20.3 19 22 17.3 22 15.2C22 13.26 20.54 11.66 18.66 11.43C18.06 7.82 14.95 5 11.18 5C7 5 3.62 8.38 3.62 12.56C3.62 12.78 3.63 13 3.66 13.21C2.65 13.78 2 14.87 2 16.11C2 17.71 3.29 19 4.89 19H6.5Z'/>",
+                    )
+                })
+                .clone(),
+        ),
+        "microsoft" => Some(
+            OUTLOOK
+                .get_or_init(|| {
+                    provider_svg(
+                        "0 0 24 24",
+                        "<rect x='8' y='4' width='14' height='16' rx='2' fill='#28A8EA'/>\
+                         <path fill='#0078D4' d='M8 9.8L15 14.2L22 9.8V18C22 19.1 21.1 20 20 20H10C8.9 20 8 19.1 8 18V9.8Z'/>\
+                         <rect x='1.5' y='5.5' width='12' height='13' rx='2' fill='#0364B8'/>\
+                         <ellipse cx='7.5' cy='12' rx='3' ry='3.5' fill='none' stroke='#FFFFFF' stroke-width='1.9'/>",
+                    )
+                })
+                .clone(),
+        ),
+        "fastmail" => Some(
+            FASTMAIL
+                .get_or_init(|| {
+                    provider_svg(
+                        "0 0 24 24",
+                        "<rect x='2' y='4' width='20' height='16' rx='3' fill='#2854C5'/>\
+                         <path fill='#F5B700' d='M2 7c0-1.66 1.34-3 3-3h14c1.66 0 3 1.34 3 3v.5L12 13.6 2 7.5V7z'/>\
+                         <path fill='#1A3B8F' d='M2 17V9l10 6 10-6v8c0 1.66-1.34 3-3 3H5c-1.66 0-3-1.34-3-3z'/>",
+                    )
+                })
+                .clone(),
+        ),
+        "yahoo" => Some(
+            YAHOO
+                .get_or_init(|| {
+                    provider_svg(
+                        "0 0 24 24",
+                        "<rect x='2' y='2' width='20' height='20' rx='5' fill='#6001D2'/>\
+                         <path fill='#FFFFFF' d='M5.5 7.5h3.1l2.1 4.9 2.2-4.9h2.9l-4.5 9.6H8.5l1.1-2.3-4.1-7.3zm11.2-.8h2.5l-.8 6.4h-1.8l.1-6.4zm-.2 8.1a1.4 1.4 0 1 1 2.8 0 1.4 1.4 0 0 1-2.8 0z'/>",
+                    )
+                })
+                .clone(),
+        ),
+        _ => None,
+    }
+}
+
+/// Rasterizes built-in provider SVGs through `resvg` into straight BGRA
+/// `RenderImage`s so GPUI preserves brand colors without RGBA/BGRA channel swap.
+fn provider_svg(view_box: &str, markup: &str) -> Arc<RenderImage> {
+    let svg = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='{view_box}'>{markup}</svg>"
+    );
+    rasterize_svg(svg.as_bytes(), 64).expect("built-in provider SVG should rasterize")
 }
 
 #[cfg(test)]
@@ -332,5 +374,32 @@ mod tests {
         assert_eq!(logo.as_bytes(0).unwrap().len(), 48 * 48 * 4);
         assert!(decode("image/svg+xml", b"not an svg").is_none());
         assert!(decode("text/html", b"<script/>").is_none());
+    }
+
+    #[test]
+    fn provider_logos_rasterize_in_straight_bgra_without_channel_swap() {
+        for id in ["gmail", "gmail-imap", "icloud", "microsoft", "fastmail", "yahoo"] {
+            let mark = provider_mark(id).expect("known provider should have a brand mark");
+            assert_eq!(mark.as_bytes(0).unwrap().len(), 64 * 64 * 4);
+        }
+        assert!(provider_mark("imap").is_none());
+        assert!(provider_mark("").is_none());
+
+        // Verify Gmail brand pixels are stored as BGRA (blue left leg has B > R,
+        // red center V has R > B), preventing the RGBA/BGRA swap bug.
+        let gmail = provider_mark("gmail").unwrap();
+        let bytes = gmail.as_bytes(0).unwrap();
+        let has_bgra = |target: [u8; 3]| {
+            bytes.chunks_exact(4).any(|px| {
+                px[3] == 255
+                    && px[0].abs_diff(target[0]) <= 2
+                    && px[1].abs_diff(target[1]) <= 2
+                    && px[2].abs_diff(target[2]) <= 2
+            })
+        };
+        assert!(has_bgra([0xf4, 0x85, 0x42]), "Gmail #4285F4 blue missing");
+        assert!(has_bgra([0x35, 0x43, 0xea]), "Gmail #EA4335 red missing");
+        assert!(has_bgra([0x53, 0xa8, 0x34]), "Gmail #34A853 green missing");
+        assert!(has_bgra([0x04, 0xbc, 0xfb]), "Gmail #FBBC04 yellow missing");
     }
 }
