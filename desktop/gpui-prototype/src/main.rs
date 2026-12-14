@@ -2208,7 +2208,11 @@ impl Render for Inbox {
                     }
                 }),
             )
-            .when(self.sidebar.open, |root| root.child(self.source_rail(cx)))
+            .child(ui::animated_sidebar(
+                self.sidebar.open,
+                theme::SIDEBAR_WIDTH,
+                self.source_rail(cx),
+            ))
             .child(
                 div()
                     .relative()

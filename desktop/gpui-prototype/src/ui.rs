@@ -25,6 +25,7 @@ const SEGMENT_ANIMATION_MS: u64 = 160;
 const DISCLOSURE_ANIMATION_MS: u64 = 180;
 const DROPDOWN_ANIMATION_MS: u64 = 180;
 const REVEAL_ANIMATION_MS: u64 = 200;
+const SIDEBAR_ANIMATION_MS: u64 = 220;
 
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -720,6 +721,83 @@ pub(crate) fn animated_reveal(
             |el, delta| el.opacity(delta).mt(px(-8. * (1. - delta))),
         )
         .into_any_element()
+}
+
+/// Smoothly slides and fades the navigation sidebar open and closed.
+pub(crate) fn animated_sidebar(
+    open: bool,
+    width: f32,
+    rail: impl IntoElement,
+) -> AnyElement {
+    if let Some(generation) = toggle_transition("sidebar-rail", open) {
+        let anim_id = ElementId::Name(format!("sidebar-rail:anim:{generation}").into());
+        div()
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .child(rail)
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(SIDEBAR_ANIMATION_MS))
+                    .with_easing(ease_out_quint()),
+                move |el, delta| {
+                    let t = if open { delta } else { 1. - delta };
+                    el.w(px(width * t)).opacity(t)
+                },
+            )
+            .into_any_element()
+    } else if open {
+        div()
+            .w(px(width))
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .child(rail)
+            .into_any_element()
+    } else {
+        div()
+            .w(px(0.))
+            .flex_none()
+            .h_full()
+            .overflow_hidden()
+            .into_any_element()
+    }
+}
+
+/// Smoothly reveals a collapsible section body when toggled open while staying still on initial mount.
+pub(crate) fn animated_section(
+    id: impl Into<ElementId>,
+    open: bool,
+    body: impl IntoElement,
+) -> AnyElement {
+    let elem_id = id.into();
+    let key = format!("section:{elem_id}");
+    let generation = toggle_transition(&key, open);
+    if !open {
+        return div().into_any_element();
+    }
+    if let Some(generation) = generation {
+        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
+                    .with_easing(ease_out_quint()),
+                |el, delta| el.opacity(delta).mt(px(-6. * (1. - delta))),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .into_any_element()
+    }
 }
 
 /// Chevron icon for expandable disclosures: smoothly rotates 90 degrees open and closed.

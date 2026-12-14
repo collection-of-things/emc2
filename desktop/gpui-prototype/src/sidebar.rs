@@ -253,14 +253,21 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Workspace, "Workspace", cx))
-                .when(!self.sidebar.folded(Heading::Workspace), |group| {
-                    group.children(WorkPage::ALL.into_iter().map(|page| {
-                        rail_item(
-                            page.icon(),
-                            page.icon(),
-                            page.label(),
-                            self.work_page == Some(page),
-                        )
+                .child(crate::ui::animated_section(
+                    "rail-section-workspace",
+                    !self.sidebar.folded(Heading::Workspace),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .children(WorkPage::ALL.into_iter().map(|page| {
+                            rail_item(
+                                page.icon(),
+                                page.icon(),
+                                page.label(),
+                                self.work_page == Some(page),
+                            )
                             .when(ready, |row| {
                                 row.tab_index(0)
                                     .border_1()
@@ -271,8 +278,8 @@ impl Inbox {
                                     }))
                             })
                             .when(!ready, |row| row.cursor_default())
-                    }))
-                }),
+                        })),
+                )),
         );
         nav = nav.child(
             div()
@@ -281,8 +288,15 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Mail, "Mail", cx))
-                .when(!self.sidebar.folded(Heading::Mail), |mail| {
-                    mail.when(ready, |mail| {
+                .child(crate::ui::animated_section(
+                    "rail-section-mail",
+                    !self.sidebar.folded(Heading::Mail),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .when(ready, |mail| {
                         mail.child(self.mail_view_row(
                             MailView::Attention,
                             "star",
@@ -417,11 +431,13 @@ impl Inbox {
                                     )
                                 }),
                         )
-                    })
-                }),
+                    }),
+                )),
         );
         // Keep Accounts inside the main nav flow (Workspace -> Mail -> Accounts)
         // matching the Electron sidebar so it sits naturally below Mail.
+        let all_active = self.account_filter.is_none();
+        let accounts_palette = theme::palette();
         nav = nav.child(
             div()
                 .mt_4()
@@ -429,11 +445,16 @@ impl Inbox {
                 .flex_col()
                 .gap_0p5()
                 .child(self.rail_section(Heading::Accounts, "Accounts", cx))
-                .when(!self.sidebar.folded(Heading::Accounts), |group| {
-                    let all_active = self.account_filter.is_none();
-                    let palette = theme::palette();
-                    group
+                .child(crate::ui::animated_section(
+                    "rail-section-accounts",
+                    !self.sidebar.folded(Heading::Accounts),
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
                         .when(!accounts.is_empty(), |group| {
+                            let palette = accounts_palette;
                             let icon_color = if all_active {
                                 palette.accent
                             } else {
@@ -477,6 +498,7 @@ impl Inbox {
                             )
                         })
                         .children(accounts.iter().enumerate().map(|(index, account)| {
+                            let palette = accounts_palette;
                             let label = self.account_label(index, account);
                             let id = account.id.clone();
                             let active = self.account_filter.as_ref() == Some(&account.id);
@@ -558,18 +580,36 @@ impl Inbox {
                                 )
                         }))
                         .when(ready, |group| {
+                            let palette = accounts_palette;
                             group.child(
-                                rail_control("account-add", "add", "Add account")
-                                    .track_focus(&self.account_buttons[0])
+                                keep_pointer_focus(div().id("account-add"))
+                                    .w_full()
+                                    .h(px(theme::nav_height()))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(theme::CONTROL_RADIUS))
                                     .border_1()
                                     .border_color(gpui::transparent_black())
+                                    .cursor_pointer()
+                                    .hover(move |row| row.bg(rgba(palette.nav_selected)))
+                                    .track_focus(&self.account_buttons[0])
+                                    .tab_index(0)
                                     .focus(theme::focus_ring)
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| crate::ControlTooltip("Add account")).into()
+                                    })
                                     .on_click(cx.listener(|inbox, _, window, cx| {
                                         inbox.show_account_form(window, cx)
-                                    })),
+                                    }))
+                                    .child(
+                                        theme::icon("add")
+                                            .size(px(NAV_ICON_SIZE))
+                                            .text_color(rgb(palette.nav_ink)),
+                                    ),
                             )
-                        })
-                }),
+                        }),
+                )),
         );
         div()
             .w(px(theme::SIDEBAR_WIDTH))
@@ -596,7 +636,7 @@ impl Inbox {
                             brand.pl(px(inset))
                         },
                     )
-                    .when(self.preview, |header| {
+                    .when(self.preview && self.sidebar.open, |header| {
                         header.child(
                             icon_control(
                                 "sidebar-toggle",
