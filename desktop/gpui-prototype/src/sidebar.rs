@@ -38,10 +38,8 @@ pub(crate) fn rail_control(
     label: &'static str,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink).hover(move |row| {
-        row.bg(rgba(palette.nav_selected))
-            .text_color(rgb(palette.ink))
-    })
+    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink)
+        .hover(move |row| row.bg(rgba(palette.nav_selected)))
 }
 
 fn rail_item(
@@ -51,16 +49,12 @@ fn rail_item(
     active: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    let color = if active { palette.ink } else { palette.nav_ink };
-    rail_row_styled(id, icon, label, color, color)
+    rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink)
         .when(active, |row| {
             row.bg(rgba(palette.nav_selected))
                 .font_weight(FontWeight::MEDIUM)
         })
-        .hover(move |row| {
-            row.bg(rgba(palette.nav_selected))
-                .text_color(rgb(palette.ink))
-        })
+        .hover(move |row| row.bg(rgba(palette.nav_selected)))
 }
 
 fn rail_row_styled(
@@ -114,7 +108,7 @@ impl Inbox {
             .cursor_pointer()
             .hover(move |row| {
                 row.bg(rgba(palette.nav_selected))
-                    .text_color(rgb(palette.ink))
+                    .text_color(rgb(palette.nav_ink))
             })
             .tab_index(0)
             .border_1()
@@ -400,10 +394,7 @@ impl Inbox {
                                         .text_size(px(theme::LABEL_SIZE))
                                         .text_color(rgb(palette.nav_ink))
                                         .cursor_pointer()
-                                        .hover(move |row| {
-                                            row.bg(rgba(palette.nav_selected))
-                                                .text_color(rgb(palette.ink))
-                                        })
+                                        .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
                                         .child(nav_icon_slot("filter", palette.nav_ink))
@@ -443,10 +434,10 @@ impl Inbox {
                     let palette = theme::palette();
                     group
                         .when(!accounts.is_empty(), |group| {
-                            let (icon_color, text_color) = if all_active {
-                                (palette.accent, palette.ink)
+                            let icon_color = if all_active {
+                                palette.accent
                             } else {
-                                (palette.nav_ink, palette.nav_ink)
+                                palette.nav_ink
                             };
                             group.child(
                                 rail_row_styled(
@@ -454,13 +445,10 @@ impl Inbox {
                                     "accounts",
                                     "All accounts",
                                     icon_color,
-                                    text_color,
+                                    palette.nav_ink,
                                 )
                                     .relative()
-                                    .hover(move |row| {
-                                        row.bg(rgba(palette.nav_selected))
-                                            .text_color(rgb(palette.ink))
-                                    })
+                                    .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                     .when(all_active, |row| {
                                         row.bg(rgba(palette.nav_selected))
                                             .font_weight(FontWeight::MEDIUM)
@@ -508,7 +496,6 @@ impl Inbox {
                                 .text_color(rgb(palette.nav_ink))
                                 .when(active, |row| {
                                     row.bg(rgba(palette.nav_selected))
-                                        .text_color(rgb(palette.ink))
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(
                                             div()
@@ -523,10 +510,7 @@ impl Inbox {
                                 })
                                 .when(self.preview, |row| {
                                     row.cursor_pointer()
-                                        .hover(move |row| {
-                                            row.bg(rgba(palette.nav_selected))
-                                                .text_color(rgb(palette.ink))
-                                        })
+                                        .hover(move |row| row.bg(rgba(palette.nav_selected)))
                                         .tab_index(0)
                                         .focus(theme::focus_ring)
                                         .on_click(cx.listener(move |inbox, event, window, cx| {
