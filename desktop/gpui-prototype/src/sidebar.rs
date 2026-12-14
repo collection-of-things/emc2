@@ -100,8 +100,8 @@ fn rail_row_styled(
                 .flex_1()
                 .min_w_0()
                 .line_height(px(NAV_ICON_SLOT))
+                .line_clamp(1)
                 .overflow_hidden()
-                .whitespace_nowrap()
                 .text_ellipsis()
                 .child(label),
         )
@@ -431,8 +431,8 @@ impl Inbox {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .line_height(px(NAV_ICON_SLOT))
+                                                .line_clamp(1)
                                                 .overflow_hidden()
-                                                .whitespace_nowrap()
                                                 .text_ellipsis()
                                                 .child(label),
                                         )
@@ -574,8 +574,9 @@ impl Inbox {
                                         .child(
                                             div()
                                                 .w_full()
+                                                .min_w_0()
                                                 .line_height(px(NAV_ICON_SLOT))
-                                                .whitespace_nowrap()
+                                                .line_clamp(1)
                                                 .text_ellipsis()
                                                 .overflow_hidden()
                                                 .child(label),
