@@ -22,6 +22,32 @@ pub(crate) fn mac_controls_inline_after_brand(style: WindowControlsStyle, right:
     style == WindowControlsStyle::MacOs && !right
 }
 
+/// Marks a title-bar region as draggable on Windows (via `WindowControlArea::Drag`)
+/// and on Linux when client-side Mac window controls replace the native title bar.
+pub(crate) fn titlebar_drag_area(el: Div, linux_csd: bool) -> Div {
+    #[cfg(windows)]
+    {
+        let _ = linux_csd;
+        el.occlude()
+            .window_control_area(gpui::WindowControlArea::Drag)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if linux_csd {
+            el.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.start_window_move();
+            })
+        } else {
+            el
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = linux_csd;
+        el
+    }
+}
+
 // Both sides grow together, so search stays centred on the window. Only the
 // title side shrinks, after search reaches its minimum, so the trailing
 // controls are never clipped.
@@ -303,6 +329,11 @@ impl Inbox {
 
     /// A sidebar group heading that folds its rows; the fold is saved with the layout.
 
+    pub(crate) fn linux_client_decorations(&self) -> bool {
+        cfg!(target_os = "linux")
+            && self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs
+    }
+
     pub(crate) fn inline_mac_window_controls(&self) -> bool {
         !cfg!(target_os = "macos")
             && mac_controls_inline_after_brand(
@@ -427,17 +458,17 @@ impl Inbox {
             })
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
+                let linux_csd = self.linux_client_decorations();
                 bar.child(
-                    header_side(theme::HEADER_TITLE_SIDE_WIDTH, 1.)
-                        .min_w(px(theme::HEADER_TITLE_WIDTH))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .when(cfg!(windows), |side| {
-                            side.occlude()
-                                .window_control_area(gpui::WindowControlArea::Drag)
-                        })
-                        .child(title),
+                    titlebar_drag_area(
+                        header_side(theme::HEADER_TITLE_SIDE_WIDTH, 1.)
+                            .min_w(px(theme::HEADER_TITLE_WIDTH))
+                            .h_full()
+                            .flex()
+                            .items_center(),
+                        linux_csd,
+                    )
+                    .child(title),
                 )
                 .child(search)
                 .child(
@@ -452,18 +483,12 @@ impl Inbox {
             })
             .when(!self.preview, |bar| {
                 bar.child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .when(cfg!(windows), |space| {
-                            space
-                                .occlude()
-                                .window_control_area(gpui::WindowControlArea::Drag)
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.page_title()),
+                    titlebar_drag_area(
+                        div().flex_1().h_full().flex().items_center(),
+                        self.linux_client_decorations(),
+                    )
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.page_title()),
                 )
             })
             .when(!self.preview, |bar| bar.children(self.toolbar_settings(cx)))

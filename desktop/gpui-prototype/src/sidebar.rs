@@ -612,18 +612,16 @@ impl Inbox {
                         )
                     })
                     .child(
-                        div()
-                            .flex_none()
-                            .h_full()
-                            .pl_1()
-                            .flex()
-                            .items_center()
-                            .when(cfg!(windows), |brand| {
-                                brand
-                                    .occlude()
-                                    .window_control_area(gpui::WindowControlArea::Drag)
-                            })
-                            .child(theme::brand()),
+                        crate::shell::titlebar_drag_area(
+                            div()
+                                .flex_none()
+                                .h_full()
+                                .pl_1()
+                                .flex()
+                                .items_center(),
+                            self.linux_client_decorations(),
+                        )
+                        .child(theme::brand()),
                     )
                     .when(self.inline_mac_window_controls(), |header| {
                         #[cfg(not(target_os = "macos"))]
@@ -642,16 +640,10 @@ impl Inbox {
                             header
                         }
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .when(cfg!(windows), |spacer| {
-                                spacer
-                                    .occlude()
-                                    .window_control_area(gpui::WindowControlArea::Drag)
-                            }),
-                    ),
+                    .child(crate::shell::titlebar_drag_area(
+                        div().flex_1().h_full(),
+                        self.linux_client_decorations(),
+                    )),
             )
             .child(nav)
             .when_some(self.status.as_ref(), |rail, status| {
