@@ -155,6 +155,8 @@ struct Inbox {
     sidebar: SidebarLayout,
     sidebar_closing: bool,
     sidebar_close_token: u64,
+    #[cfg(not(target_os = "macos"))]
+    mac_controls_hovered: bool,
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
@@ -525,6 +527,8 @@ impl Inbox {
             sidebar,
             sidebar_closing: false,
             sidebar_close_token: 0,
+            #[cfg(not(target_os = "macos"))]
+            mac_controls_hovered: false,
             custom_themes,
             system_dark,
             pending_startup_saved_view,
@@ -937,17 +941,23 @@ impl Inbox {
         self.save_appearance(cx);
     }
 
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn set_window_controls(
         &mut self,
         style: emc2_gpui_prototype::sidebar_layout::WindowControlsStyle,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.appearance.window_controls = style;
-        self.save_appearance(cx);
+        if self.sidebar.appearance.window_controls != style {
+            self.sidebar.appearance.window_controls = style;
+            self.sidebar.appearance.window_controls_right = matches!(
+                style,
+                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::Windows
+            );
+            self.save_appearance(cx);
+        }
     }
 
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn toggle_window_controls_right(&mut self, cx: &mut Context<Self>) {
         self.sidebar.appearance.window_controls_right =
             !self.sidebar.appearance.window_controls_right;
@@ -2448,25 +2458,23 @@ impl Render for Inbox {
             .when(self.commands.visible(), |root| {
                 root.child(self.command_palette(cx))
             });
+        #[cfg(not(target_os = "macos"))]
+        let root = root.when_some(self.window_caption(window, cx), |root, caption| {
+            root.child(caption)
+        });
         #[cfg(windows)]
-        let root = root
-            .child(Self::window_caption(
-                window,
-                self.sidebar.appearance.window_controls,
-                self.sidebar.appearance.window_controls_right,
-            ))
-            .when(!window.is_maximized(), |root| {
-                root.child(
-                    div()
-                        .id("window-top-resize")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(theme::CAPTION_RESIZE_INSET))
-                        .occlude(),
-                )
-            });
+        let root = root.when(!window.is_maximized(), |root| {
+            root.child(
+                div()
+                    .id("window-top-resize")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(theme::CAPTION_RESIZE_INSET))
+                    .occlude(),
+            )
+        });
         root
     }
 }

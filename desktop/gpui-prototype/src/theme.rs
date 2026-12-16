@@ -717,13 +717,19 @@ pub const CAPTION_WIDTH: f32 = 46.;
 pub const CAPTION_RESIZE_INSET: f32 = 8.;
 #[cfg(any(windows, test))]
 pub const CAPTION_CLOSE_HOVER: u32 = 0xc42b1c;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_CLOSE: u32 = 0xff5f57;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_MIN: u32 = 0xfebc2e;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_MAX: u32 = 0x28c840;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
+pub const TRAFFIC_CLOSE_INK: u32 = 0x4d0000;
+#[cfg(not(target_os = "macos"))]
+pub const TRAFFIC_MIN_INK: u32 = 0x995700;
+#[cfg(not(target_os = "macos"))]
+pub const TRAFFIC_MAX_INK: u32 = 0x006500;
+#[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_CONTROLS_WIDTH: f32 = 76.;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
 pub const CONTROL_RADIUS: f32 = 6.;

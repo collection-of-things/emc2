@@ -1,7 +1,6 @@
 //! Window chrome, workspace toolbar, split layout math, account setup and modals.
 
 use emc2_gpui_prototype::mail::MailAction;
-#[cfg(windows)]
 use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 #[cfg(windows)]
 use gpui::WindowControlArea;
@@ -14,6 +13,14 @@ use crate::{
     Inbox, theme,
     ui::{ControlTooltip, control_base, focused_control, keep_pointer_focus},
 };
+#[cfg(not(target_os = "macos"))]
+use crate::ui::{animated_window_controls, traffic_light_glyph};
+
+/// Returns whether Mac traffic-light buttons should sit inline right after the
+/// Emc² brand lockup in the title bar instead of in an edge caption overlay.
+pub(crate) fn mac_controls_inline_after_brand(style: WindowControlsStyle, right: bool) -> bool {
+    style == WindowControlsStyle::MacOs && !right
+}
 
 // Both sides grow together, so search stays centred on the window. Only the
 // title side shrinks, after search reaches its minimum, so the trailing
@@ -296,7 +303,28 @@ impl Inbox {
 
     /// A sidebar group heading that folds its rows; the fold is saved with the layout.
 
-    #[cfg(windows)]
+    pub(crate) fn inline_mac_window_controls(&self) -> bool {
+        !cfg!(target_os = "macos")
+            && mac_controls_inline_after_brand(
+                self.sidebar.appearance.window_controls,
+                self.sidebar.appearance.window_controls_right,
+            )
+    }
+
+    pub(crate) fn left_caption_overlay_active(&self) -> bool {
+        cfg!(windows)
+            && !self.sidebar.appearance.window_controls_right
+            && self.sidebar.appearance.window_controls == WindowControlsStyle::Windows
+    }
+
+    pub(crate) fn right_caption_overlay_active(&self) -> bool {
+        !cfg!(target_os = "macos")
+            && self.sidebar.appearance.window_controls_right
+            && (cfg!(windows)
+                || self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn caption_reserved_width(&self) -> f32 {
         match self.sidebar.appearance.window_controls {
             WindowControlsStyle::Windows => theme::CAPTION_WIDTH * 3. + 8.,
@@ -304,17 +332,61 @@ impl Inbox {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn caption_reserved_width(&self) -> f32 {
+        0.0
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn mac_window_controls(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let hovered = self.mac_controls_hovered;
+        let group = div()
+            .id("mac-window-controls")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .on_hover(cx.listener(|inbox, is_hovered: &bool, _, cx| {
+                if inbox.mac_controls_hovered != *is_hovered {
+                    inbox.mac_controls_hovered = *is_hovered;
+                    cx.notify();
+                }
+            }))
+            .child(traffic_light_button(
+                "traffic-close",
+                "traffic-close",
+                "Close",
+                theme::TRAFFIC_CLOSE,
+                theme::TRAFFIC_CLOSE_INK,
+                hovered,
+                TrafficAction::Close,
+            ))
+            .child(traffic_light_button(
+                "traffic-min",
+                "traffic-min",
+                "Minimize",
+                theme::TRAFFIC_MIN,
+                theme::TRAFFIC_MIN_INK,
+                hovered,
+                TrafficAction::Minimize,
+            ))
+            .child(traffic_light_button(
+                "traffic-max",
+                "traffic-max",
+                "Maximize",
+                theme::TRAFFIC_MAX,
+                theme::TRAFFIC_MAX_INK,
+                hovered,
+                TrafficAction::Maximize,
+            ));
+        animated_window_controls("mac-window-controls-reveal", group)
+    }
+
     pub(crate) fn workspace_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        #[cfg(windows)]
-        let controls_right = self.sidebar.appearance.window_controls_right;
-        #[cfg(windows)]
         let controls_width = self.caption_reserved_width();
-        #[cfg(not(windows))]
-        let controls_right = true;
-        #[cfg(not(windows))]
-        let controls_width = 0.0_f32;
-        let left_caption_inset = cfg!(windows) && !controls_right && !self.sidebar.open;
-        let right_caption_inset = cfg!(windows) && controls_right;
+        let left_caption_inset = self.left_caption_overlay_active() && !self.sidebar.open;
+        let right_caption_inset = self.right_caption_overlay_active();
+        let inline_mac = !self.sidebar.open && self.inline_mac_window_controls();
         div()
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
@@ -339,6 +411,16 @@ impl Inbox {
                     )
                     .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_sidebar(cx))),
                 )
+            })
+            .when(inline_mac, |bar| {
+                #[cfg(not(target_os = "macos"))]
+                {
+                    bar.child(self.mac_window_controls(cx))
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    bar
+                }
             })
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
@@ -444,12 +526,12 @@ impl Inbox {
         items
     }
 
-    #[cfg(windows)]
-    pub(crate) fn window_caption(
-        window: &Window,
-        style: WindowControlsStyle,
-        right: bool,
-    ) -> Div {
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn window_caption(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let right = self.sidebar.appearance.window_controls_right;
+        if !(self.left_caption_overlay_active() || self.right_caption_overlay_active()) {
+            return None;
+        }
         let base = div()
             .absolute()
             .top_0()
@@ -457,63 +539,119 @@ impl Inbox {
             .when(!right, |bar| bar.left_0())
             .h(px(theme::HEADER_HEIGHT + theme::HEADER_TOP_INSET))
             .flex();
-        match style {
-            WindowControlsStyle::Windows => base
-                .child(caption_button(
-                    "caption-min",
-                    "caption-minimize",
-                    WindowControlArea::Min,
-                ))
-                .child(caption_button(
-                    "caption-max",
-                    if window.is_maximized() {
-                        "caption-restore"
-                    } else {
-                        "caption-maximize"
-                    },
-                    WindowControlArea::Max,
-                ))
-                .child(caption_button(
-                    "caption-close",
-                    "close",
-                    WindowControlArea::Close,
-                )),
-            WindowControlsStyle::MacOs => base
-                .px_3()
-                .items_center()
-                .gap_2()
-                .child(traffic_light_button(
-                    "traffic-close",
-                    theme::TRAFFIC_CLOSE,
-                    WindowControlArea::Close,
-                ))
-                .child(traffic_light_button(
-                    "traffic-min",
-                    theme::TRAFFIC_MIN,
-                    WindowControlArea::Min,
-                ))
-                .child(traffic_light_button(
-                    "traffic-max",
-                    theme::TRAFFIC_MAX,
-                    WindowControlArea::Max,
-                )),
+        match self.sidebar.appearance.window_controls {
+            WindowControlsStyle::Windows => {
+                #[cfg(windows)]
+                {
+                    Some(
+                        base.child(caption_button(
+                            "caption-min",
+                            "caption-minimize",
+                            WindowControlArea::Min,
+                        ))
+                        .child(caption_button(
+                            "caption-max",
+                            if window.is_maximized() {
+                                "caption-restore"
+                            } else {
+                                "caption-maximize"
+                            },
+                            WindowControlArea::Max,
+                        ))
+                        .child(caption_button(
+                            "caption-close",
+                            "close",
+                            WindowControlArea::Close,
+                        )),
+                    )
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (window, base);
+                    None
+                }
+            }
+            WindowControlsStyle::MacOs => {
+                let _ = window;
+                Some(
+                    base.px_3()
+                        .items_center()
+                        .child(self.mac_window_controls(cx)),
+                )
+            }
         }
     }
-
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, Copy)]
+enum TrafficAction {
+    Close,
+    Minimize,
+    Maximize,
+}
+
+#[cfg(not(target_os = "macos"))]
 fn traffic_light_button(
     id: &'static str,
+    icon: &'static str,
+    tooltip: &'static str,
     color: u32,
-    area: WindowControlArea,
+    ink: u32,
+    hovered: bool,
+    action: TrafficAction,
 ) -> gpui::Stateful<Div> {
-    div()
+    let button = div()
         .id(id)
         .size(px(12.))
         .rounded_full()
         .bg(rgb(color))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
-        .occlude()
-        .window_control_area(area)
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
+        .child(traffic_light_glyph(id, icon, ink, hovered));
+    #[cfg(windows)]
+    {
+        let area = match action {
+            TrafficAction::Close => WindowControlArea::Close,
+            TrafficAction::Minimize => WindowControlArea::Min,
+            TrafficAction::Maximize => WindowControlArea::Max,
+        };
+        button.window_control_area(area)
+    }
+    #[cfg(not(windows))]
+    {
+        button.on_click(move |_, window, _| match action {
+            TrafficAction::Close => window.remove_window(),
+            TrafficAction::Minimize => window.minimize_window(),
+            TrafficAction::Maximize => window.zoom_window(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_controls_sit_inline_after_brand_unless_pinned_right() {
+        assert!(mac_controls_inline_after_brand(
+            WindowControlsStyle::MacOs,
+            false
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::MacOs,
+            true
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::Windows,
+            false
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::Windows,
+            true
+        ));
+    }
 }

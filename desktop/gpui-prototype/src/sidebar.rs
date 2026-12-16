@@ -597,16 +597,9 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .when(
-                        cfg!(windows) && !self.sidebar.appearance.window_controls_right,
-                        |brand| {
-                            #[cfg(windows)]
-                            let inset = self.caption_reserved_width();
-                            #[cfg(not(windows))]
-                            let inset = 0.0_f32;
-                            brand.pl(px(inset))
-                        },
-                    )
+                    .when(self.left_caption_overlay_active(), |brand| {
+                        brand.pl(px(self.caption_reserved_width()))
+                    })
                     .when(self.preview && self.sidebar.open, |header| {
                         header.child(
                             icon_control(
@@ -620,9 +613,9 @@ impl Inbox {
                     })
                     .child(
                         div()
-                            .flex_1()
+                            .flex_none()
                             .h_full()
-                            .px_1()
+                            .pl_1()
                             .flex()
                             .items_center()
                             .when(cfg!(windows), |brand| {
@@ -631,6 +624,33 @@ impl Inbox {
                                     .window_control_area(gpui::WindowControlArea::Drag)
                             })
                             .child(theme::brand()),
+                    )
+                    .when(self.inline_mac_window_controls(), |header| {
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            header.child(
+                                div()
+                                    .pl_1()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .child(self.mac_window_controls(cx)),
+                            )
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            header
+                        }
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .when(cfg!(windows), |spacer| {
+                                spacer
+                                    .occlude()
+                                    .window_control_area(gpui::WindowControlArea::Drag)
+                            }),
                     ),
             )
             .child(nav)
