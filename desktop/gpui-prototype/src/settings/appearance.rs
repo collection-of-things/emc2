@@ -568,8 +568,8 @@ impl Inbox {
                         None,
                         prefs.window_controls == style,
                     )
-                    .on_click(cx.listener(move |inbox, _, _, cx| {
-                        inbox.set_window_controls(style, cx);
+                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                        inbox.set_window_controls(style, window, cx);
                     }))
                 })),
             ));

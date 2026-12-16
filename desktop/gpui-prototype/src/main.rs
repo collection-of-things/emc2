@@ -945,6 +945,7 @@ impl Inbox {
     fn set_window_controls(
         &mut self,
         style: emc2_gpui_prototype::sidebar_layout::WindowControlsStyle,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if self.sidebar.appearance.window_controls != style {
@@ -953,6 +954,17 @@ impl Inbox {
                 style,
                 emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::Windows
             );
+            #[cfg(target_os = "linux")]
+            window.request_decorations(match style {
+                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs => {
+                    gpui::WindowDecorations::Client
+                }
+                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::Windows => {
+                    gpui::WindowDecorations::Server
+                }
+            });
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
             self.save_appearance(cx);
         }
     }
@@ -2619,6 +2631,16 @@ fn run_window(
                         appears_transparent: cfg!(windows),
                         ..Default::default()
                     }),
+                    #[cfg(target_os = "linux")]
+                    window_decorations: Some(
+                        if initial_appearance.window_controls
+                            == emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                        {
+                            gpui::WindowDecorations::Client
+                        } else {
+                            gpui::WindowDecorations::Server
+                        },
+                    ),
                     #[cfg(target_os = "linux")]
                     app_id: Some("emc2".into()),
                     ..Default::default()
