@@ -547,8 +547,8 @@ impl Render for ComposeInput {
             .when(self.index == Self::QUICK_REPLY, |input| {
                 input
                     .font_family(theme::UI_FONT)
-                    .text_size(px(theme::LABEL_SIZE))
-                    .line_height(relative(1.55))
+                    .text_size(px(theme::MAIL_BODY_SIZE))
+                    .line_height(relative(1.65))
                     .text_color(rgb(theme::palette().body_ink))
                     .border_color(gpui::transparent_black())
                     .bg(rgb(theme::palette().pane))

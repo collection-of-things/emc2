@@ -233,7 +233,7 @@ impl Inbox {
                                 .justify_center()
                                 .bg(rgb(palette.soft))
                                 .font_family(theme::META_FONT)
-                                .text_size(px(10.5))
+                                .text_size(px(theme::META_SIZE))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(palette.muted))
                                 .child("C"),

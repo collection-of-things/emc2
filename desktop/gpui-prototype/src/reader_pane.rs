@@ -964,7 +964,7 @@ impl Inbox {
                                                 .items_center()
                                                 .text_size(px(theme::PREVIEW_SIZE))
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .when(has_draft, |btn| {
+                                                .when(has_draft && reply_ok, |btn| {
                                                     btn.cursor_pointer()
                                                         .bg(rgb(palette.primary))
                                                         .text_color(rgb(palette.primary_ink))
@@ -977,7 +977,7 @@ impl Inbox {
                                                             },
                                                         ))
                                                 })
-                                                .when(!has_draft, |btn| {
+                                                .when(!(has_draft && reply_ok), |btn| {
                                                     btn.bg(rgb(palette.soft))
                                                         .text_color(rgb(palette.control_disabled))
                                                 })

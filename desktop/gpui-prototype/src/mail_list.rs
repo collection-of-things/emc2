@@ -126,6 +126,7 @@ impl Inbox {
 
     /// Fetch at most four visible-domain logos at once. Failed lookups are
     /// remembered for this window; scrolling cannot repeatedly hit a sender.
+    #[allow(dead_code)]
     fn request_logo(&mut self, row: usize, cx: &mut Context<Self>) {
         if self.settings.privacy
             || !self.settings.images()
@@ -280,7 +281,6 @@ impl Inbox {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        self.request_logo(row, cx);
         let message = &self
             .snapshot
             .as_ref()

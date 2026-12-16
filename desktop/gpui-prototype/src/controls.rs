@@ -516,6 +516,16 @@ impl Inbox {
             );
             if show_single_actions && self.selected_mail().is_some() {
                 bar = bar.child(self.mail_controls(false, cx));
+            } else if show_single_actions
+                && self.undo.is_some()
+                && !self.action_pending
+                && !self.sync_pending
+                && !self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.syncing)
+            {
+                bar = bar.child(self.undo_control(false, cx));
             }
             return bar;
         }

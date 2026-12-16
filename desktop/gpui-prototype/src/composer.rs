@@ -944,12 +944,17 @@ impl Inbox {
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub fn needs_window_close_confirmation(&self, window: &Window, cx: &App) -> bool {
-        self.composer.as_ref().is_some_and(|form| {
-            form.busy
-                || form.blocked
-                || form.dirty(&self.compose_inputs, cx)
-                || self.compose_is_composing(window, cx)
-        })
+        let quick_reply = self.quick_reply_input.read(cx);
+        let has_quick_reply = !quick_reply.field.text.trim().is_empty()
+            || quick_reply.field.is_composing()
+            || !self.quick_reply_drafts.is_empty();
+        has_quick_reply
+            || self.composer.as_ref().is_some_and(|form| {
+                form.busy
+                    || form.blocked
+                    || form.dirty(&self.compose_inputs, cx)
+                    || self.compose_is_composing(window, cx)
+            })
     }
 
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
