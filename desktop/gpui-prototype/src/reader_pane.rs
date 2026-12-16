@@ -639,18 +639,7 @@ impl Inbox {
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .when(is_current, |item| {
-                                    item.bg(rgb(palette.selected)).child(
-                                        div()
-                                            .absolute()
-                                            .left(px(2.))
-                                            .top(px(6.))
-                                            .bottom(px(6.))
-                                            .rounded_full()
-                                            .w(px(theme::ROW_MARK_WIDTH))
-                                            .bg(rgb(palette.accent)),
-                                    )
-                                })
+                                .when(is_current, |item| item.bg(rgb(palette.selected)))
                                 .when(!is_current && row_pos.is_some(), |item| {
                                     item.cursor_pointer()
                                         .hover(|item| item.bg(theme::hover()))

@@ -80,10 +80,10 @@ UI work.
 
 ## Core principles
 
-- **Neutral frame, crisp reading surface.** Light mode pairs a `#f1f2f4` frame
-  with a `#ffffff` working pane and `#2459ba` blue accent. Dark mode uses a
-  near-black `#070709` frame, `#0c0c0f` pane, `#f5f5f7` white primary text, and
-  `#7aa2ff` blue accent.
+- **Neutral frame, crisp reading surface.** Light mode pairs a warm-neutral
+  `#f7f7f5` frame with a `#ffffff` working pane and `#1864b4` blue accent. Dark
+  mode uses a pure neutral `#141414` frame, `#191919` pane, `#ededed` primary
+  text, and `#529cca` blue accent.
 - **Concentric corner geometry.** The inset working pane uses a **12px** outer
   radius with a 1px edge inset and 7px inner padding (`8px` total inset),
   so the first category tab sits concentrically inside it at a **4px** radius
@@ -156,6 +156,6 @@ rather than duplicating styles inline:
 
 - **Sidebar group order:** Workspace, Mail, Accounts ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
-- **Mail rows:** Full width renders a single 38px row (unread dot/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders a 54px two-line row using the same flat surface, hover fill, and selected-mail treatment (`selected` fill + 2px left accent bar). Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
+- **Mail rows:** Full width renders a single 38px row (unread dot/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders a 54px two-line row using the same flat surface, hover fill, and subtle neutral rounded selected-mail highlight (`selected` fill, no left accent bar). Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#070709` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.
+- **Window chrome:** The outer frame is opaque (`#f7f7f5` light / `#141414` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.

@@ -105,7 +105,7 @@ impl Inbox {
                                         .bottom_0()
                                         .h(px(2.))
                                         .rounded_full()
-                                        .bg(rgb(theme::palette().accent)),
+                                        .bg(rgb(theme::palette().ink)),
                                 )
                             })
                             .when(self.preview, |tab| {
@@ -277,7 +277,7 @@ impl Inbox {
         &mut self,
         row: usize,
         split: bool,
-        list_focused: bool,
+        _list_focused: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -356,18 +356,6 @@ impl Inbox {
             })
             .when(selected || open, |this| {
                 this.bg(rgb(theme::palette().selected))
-            })
-            .when(open || (selected && list_focused), |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .left(px(2.))
-                        .top(px(8.))
-                        .bottom(px(8.))
-                        .rounded_full()
-                        .w(px(theme::ROW_MARK_WIDTH))
-                        .bg(rgb(theme::palette().accent)),
-                )
             })
             // Build controls only for the hovered row, not hidden toolbars
             // for every message in the viewport.

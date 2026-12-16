@@ -445,8 +445,8 @@ impl Inbox {
                     .focus(theme::focus_ring)
                     .when(active, |button| {
                         button
-                            .bg(rgb(palette.accent_wash))
-                            .text_color(rgb(palette.accent))
+                            .bg(rgb(palette.selected))
+                            .text_color(rgb(palette.ink))
                             .font_weight(FontWeight::MEDIUM)
                     })
                     .when(!active, |button| {

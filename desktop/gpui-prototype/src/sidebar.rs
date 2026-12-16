@@ -450,11 +450,7 @@ impl Inbox {
                         .gap(px(1.))
                         .when(!accounts.is_empty(), |group| {
                             let palette = accounts_palette;
-                            let icon_color = if all_active {
-                                palette.accent
-                            } else {
-                                palette.nav_ink
-                            };
+                            let icon_color = palette.nav_ink;
                             group.child(
                                 rail_row_styled(
                                     "account-all",
@@ -468,16 +464,6 @@ impl Inbox {
                                     .when(all_active, |row| {
                                         row.bg(rgba(palette.nav_selected))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .left_0()
-                                                    .top(px(6.))
-                                                    .bottom(px(6.))
-                                                    .w(px(2.))
-                                                    .rounded_full()
-                                                    .bg(rgb(palette.accent)),
-                                            )
                                     })
                                     .when(self.preview, |row| {
                                         row.tab_index(0)
@@ -514,16 +500,6 @@ impl Inbox {
                                 .when(active, |row| {
                                     row.bg(rgba(palette.nav_selected))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(px(6.))
-                                                .bottom(px(6.))
-                                                .w(px(2.))
-                                                .rounded_full()
-                                                .bg(rgb(palette.accent)),
-                                        )
                                 })
                                 .when(self.preview, |row| {
                                     row.cursor_pointer()
