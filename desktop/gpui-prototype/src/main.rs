@@ -132,7 +132,7 @@ struct Inbox {
     quick_reply_include_quote: bool,
     quick_reply_quote_preview_open: bool,
     quick_reply_input: gpui::Entity<compose_input::ComposeInput>,
-    quick_reply_drafts: HashMap<(String, String), String>,
+    quick_reply_drafts: HashMap<(String, String), (String, bool)>,
     sender_rail_open: bool,
     sender_rail_focus: FocusHandle,
     expanded_thread_messages: HashSet<String>,
@@ -1074,7 +1074,8 @@ impl Inbox {
         if text.trim().is_empty() {
             self.quick_reply_drafts.remove(&key);
         } else {
-            self.quick_reply_drafts.insert(key, text);
+            self.quick_reply_drafts
+                .insert(key, (text, self.quick_reply_include_quote));
         }
     }
 
@@ -1091,6 +1092,7 @@ impl Inbox {
         self.paper = false;
         self.attachments.clear();
         self.quick_reply_open = false;
+        self.quick_reply_include_quote = true;
         self.quick_reply_quote_preview_open = false;
         self.expanded_thread_messages.clear();
         self.image_request.store(true, Ordering::Relaxed);
@@ -1467,12 +1469,12 @@ impl Inbox {
             self.stash_quick_reply_draft(cx);
             self.paper = false;
             self.attachments.clear();
-            let restored = self
+            let (restored, include_quote) = self
                 .quick_reply_drafts
                 .remove(&(account.clone(), id.clone()))
-                .unwrap_or_default();
+                .unwrap_or_else(|| (String::new(), true));
             self.quick_reply_open = !restored.is_empty();
-            self.quick_reply_include_quote = true;
+            self.quick_reply_include_quote = include_quote;
             self.quick_reply_quote_preview_open = false;
             self.quick_reply_input
                 .update(cx, |input, cx| input.set_text(restored, cx));
