@@ -537,6 +537,7 @@ impl Inbox {
 
     fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
+        let prev_open_key = self.open_message_key();
         let mail_changed = self
             .snapshot
             .as_ref()
@@ -546,7 +547,7 @@ impl Inbox {
         } else {
             self.snapshot = Some(next);
         }
-        self.rebuild_rows(selected, opened, cx);
+        self.rebuild_rows(selected, opened, prev_open_key, cx);
         if mail_changed {
             self.refresh_search(cx);
         }
@@ -587,6 +588,7 @@ impl Inbox {
         &mut self,
         selected: Option<(String, String)>,
         opened: Option<(String, String)>,
+        prev_open_key: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
         let Some(snapshot) = self.snapshot.as_ref() else {
@@ -641,7 +643,6 @@ impl Inbox {
         } else {
             HashSet::new()
         };
-        let prev_open_key = self.open_message_key();
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
                 let mail = &snapshot.messages[index];
@@ -704,7 +705,8 @@ impl Inbox {
 
     pub(crate) fn refresh_inbox_scope(&mut self, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
-        self.rebuild_rows(selected, opened, cx);
+        let prev_open_key = self.open_message_key();
+        self.rebuild_rows(selected, opened, prev_open_key, cx);
     }
 
     pub(crate) fn apply_startup_saved_view_if_pending(&mut self, cx: &mut Context<Self>) {
@@ -1455,8 +1457,7 @@ impl Inbox {
             self.attachments.clear();
             let restored = self
                 .quick_reply_drafts
-                .get(&(account.clone(), id.clone()))
-                .cloned()
+                .remove(&(account.clone(), id.clone()))
                 .unwrap_or_default();
             self.quick_reply_open = !restored.is_empty();
             self.quick_reply_input

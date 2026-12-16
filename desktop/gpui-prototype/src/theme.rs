@@ -983,16 +983,52 @@ mod tests {
         }
 
         let design_md = include_str!("../../../DESIGN.md");
-        for token in [
-            "#f7f7f5",
-            "#141414",
-            "#191919",
-            "#1864b4",
-            "#529cca",
-            "Geist",
-            "Geist Mono",
-            ".SystemUIFont",
-        ] {
+        let frontmatter = design_md
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split("\n---\n").next())
+            .expect("DESIGN.md YAML frontmatter");
+        for (mode, p) in [("light", LIGHT), ("dark", DARK)] {
+            let section = frontmatter
+                .split(&format!("\n  {mode}:\n"))
+                .nth(1)
+                .expect("DESIGN.md palette section");
+            let block = section
+                .split("\n  dark:\n")
+                .next()
+                .unwrap_or(section)
+                .split("\nlayout:\n")
+                .next()
+                .unwrap_or(section);
+            for (field, value) in [
+                ("frame", p.frame),
+                ("pane", p.pane),
+                ("raised", p.raised),
+                ("soft", p.soft),
+                ("ink", p.ink),
+                ("body-ink", p.body_ink),
+                ("nav-ink", p.nav_ink),
+                ("read-ink", p.read_ink),
+                ("muted", p.muted),
+                ("rule", p.rule),
+                ("selected", p.selected),
+                ("accent", p.accent),
+                ("primary", p.primary),
+                ("primary-hover", p.primary_hover),
+                ("primary-ink", p.primary_ink),
+                ("control-border", p.control_border),
+                ("control-hover", p.control_hover),
+                ("danger", p.danger),
+                ("success", p.success),
+                ("warning", p.warning),
+            ] {
+                let expected = format!("    {field}: \"{}\"", hex(value));
+                assert!(
+                    block.lines().any(|line| line.trim_end() == expected),
+                    "DESIGN.md frontmatter ({mode}) missing {expected}"
+                );
+            }
+        }
+        for token in ["Geist", "Geist Mono", ".SystemUIFont"] {
             assert!(
                 design_md.contains(token),
                 "DESIGN.md missing canonical token {token}"

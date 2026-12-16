@@ -666,7 +666,8 @@ impl Inbox {
 
     fn apply_controls(&mut self, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
-        self.rebuild_rows(selected, opened, cx);
+        let prev_open_key = self.open_message_key();
+        self.rebuild_rows(selected, opened, prev_open_key, cx);
         self.reveal_mail_row(self.selected, ScrollStrategy::Center);
         cx.notify();
     }
