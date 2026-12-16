@@ -120,6 +120,7 @@ static TRANSPARENCY: AtomicU8 = AtomicU8::new(0); // WindowTransparency::Off
 static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_OPACITY);
 static FLUSH_VIEWPORT: AtomicBool = AtomicBool::new(false);
 static COMPACT_DENSITY: AtomicBool = AtomicBool::new(false);
+static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 // Like appearance, input modality belongs to the single native window. A
 // pointer click (including programmatic focus after it) must not draw a halo.
 static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -567,6 +568,12 @@ pub fn compact_density() -> bool {
 pub fn set_density(density: Density) {
     COMPACT_DENSITY.store(density == Density::Compact, Ordering::Relaxed);
 }
+pub fn animations_enabled() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+pub fn set_animations_enabled(enabled: bool) {
+    ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
+}
 pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_dark(prefs.mode.resolve_dark(system_dark));
     set_preset(prefs.theme);
@@ -575,6 +582,7 @@ pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_window_opacity(prefs.window_opacity);
     set_viewport_edges(prefs.viewport_edges);
     set_density(prefs.density);
+    set_animations_enabled(prefs.animations);
 }
 pub fn palette_for(dark: bool, preset: ThemePreset, accent: AccentColor) -> &'static Palette {
     &PALETTES[dark as usize][preset.index()][accent.index()]

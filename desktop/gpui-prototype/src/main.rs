@@ -802,7 +802,7 @@ impl Inbox {
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
         self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
-        if self.sidebar.open {
+        if self.sidebar.open || !theme::animations_enabled() {
             self.sidebar_closing = false;
         } else {
             self.sidebar_closing = true;
@@ -847,6 +847,7 @@ impl Inbox {
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {
         self.save_sidebar();
+        cx.notify();
         cx.refresh_windows();
     }
 
@@ -923,6 +924,12 @@ impl Inbox {
     fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
         self.sidebar.appearance.density = density;
         theme::set_density(density);
+        self.save_appearance(cx);
+    }
+
+    fn toggle_animations(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.appearance.animations = !self.sidebar.appearance.animations;
+        theme::set_animations_enabled(self.sidebar.appearance.animations);
         self.save_appearance(cx);
     }
 
