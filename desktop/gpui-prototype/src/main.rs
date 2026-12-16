@@ -1756,13 +1756,10 @@ impl Inbox {
             cx.notify();
             return;
         }
-        if self.preview && self.setup.is_none() && self.search_keys(event, window, cx) {
-            return;
-        }
-        if self.composer.is_some() {
-            return self.compose_shortcut(event, window, cx);
-        }
-        if self.quick_reply_open && self.quick_reply_input.read(cx).focus.is_focused(window) {
+        if self.composer.is_none()
+            && self.quick_reply_open
+            && self.quick_reply_input.read(cx).focus.is_focused(window)
+        {
             let key = &event.keystroke;
             let composing = self.quick_reply_input.read(cx).field.is_composing();
             if !composing && key.key == "escape" && !key.modifiers.modified() {
@@ -1775,6 +1772,12 @@ impl Inbox {
                 self.send_quick_reply(window, cx);
             }
             return;
+        }
+        if self.preview && self.setup.is_none() && self.search_keys(event, window, cx) {
+            return;
+        }
+        if self.composer.is_some() {
+            return self.compose_shortcut(event, window, cx);
         }
         let key = &event.keystroke;
         let is_macos = cfg!(target_os = "macos");
