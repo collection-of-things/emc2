@@ -117,7 +117,9 @@ impl Section {
             Self::Privacy => {
                 "Choose which names stay hidden or visible when personal information is hidden."
             }
-            Self::Appearance => "Choose a comfortable theme, reading layout and window style.",
+            Self::Appearance => {
+                "Choose a comfortable theme, animations, reading layout and window style."
+            }
             Self::Branding => "Fetch and cache company logos for senders.",
             Self::About => "Understand local storage, sync and what happens when the app closes.",
         }

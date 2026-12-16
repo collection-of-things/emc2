@@ -29,6 +29,7 @@ pub struct Composer {
     discard: bool,
     reply_to: Option<(String, String)>,
     expanded: bool,
+    pending_send: bool,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -453,6 +454,16 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.compose_from_reader_with_quote(forward, true, window, cx);
+    }
+
+    fn compose_from_reader_with_quote(
+        &mut self,
+        forward: bool,
+        include_quote: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.reply_available(forward) {
             return;
         }
@@ -501,18 +512,13 @@ impl Inbox {
             })
             .detach();
         } else {
-            let body = self.body.as_ref().unwrap();
             let subject = if mail.subject.to_lowercase().starts_with("re:") {
                 mail.subject.clone()
             } else {
                 format!("Re: {}", mail.subject)
             };
-            let quoted = body
-                .quote_text()
-                .lines()
-                .map(|line| format!("> {line}"))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let quoted = self.quick_reply_quoted_text();
+            let initial_body = combine_quick_reply_body("", quoted.as_deref(), include_quote);
             let mut references = mail.references.clone().unwrap_or_default();
             if let Some(id) = &mail.message_id {
                 references.retain(|entry| entry != id);
@@ -540,7 +546,7 @@ impl Inbox {
                 [
                     address,
                     subject,
-                    format!("\n\n{quoted}"),
+                    initial_body,
                     String::new(),
                     String::new(),
                 ],
@@ -553,6 +559,80 @@ impl Inbox {
             self.compose_inputs[2].read(cx).focus.focus(window);
             self.refresh_composer(cx);
         }
+        cx.notify();
+    }
+
+    /// Returns the formatted quoted parent text that will be appended to a reply, if any.
+    pub(crate) fn quick_reply_quoted_text(&self) -> Option<String> {
+        let raw = self.body.as_ref()?.quote_text();
+        if raw.trim().is_empty() {
+            return None;
+        }
+        Some(format_quoted_reply(&raw))
+    }
+
+    /// Moves any inline quick-reply text into the full floating reply composer.
+    pub fn pop_out_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reply_available(false) {
+            return;
+        }
+        // Read live `field.text` so any active IME composition is preserved before clearing.
+        let draft_text = self.quick_reply_input.read(cx).field.text.clone();
+        let include_quote = self.quick_reply_include_quote;
+        let quoted = self.quick_reply_quoted_text();
+        self.clear_current_quick_reply_draft();
+        self.quick_reply_open = false;
+        self.quick_reply_include_quote = true;
+        self.quick_reply_quote_preview_open = false;
+        self.quick_reply_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.compose_from_reader_with_quote(false, include_quote, window, cx);
+        if !draft_text.is_empty() {
+            let combined = combine_quick_reply_body(&draft_text, quoted.as_deref(), include_quote);
+            self.compose_inputs[2].update(cx, |input, cx| {
+                input.set_text(combined, cx);
+                input.field.place(draft_text.len(), false);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Sends the inline quick-reply text through the standard reply composer flow.
+    pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_reply_input.read(cx).field.is_composing() {
+            cx.notify();
+            return;
+        }
+        let draft_text = self
+            .quick_reply_input
+            .read(cx)
+            .field
+            .committed()
+            .trim()
+            .to_owned();
+        if draft_text.is_empty() || !self.reply_available(false) {
+            return;
+        }
+        self.pop_out_quick_reply(window, cx);
+        if let Some(form) = self.composer.as_mut() {
+            if form.busy {
+                form.pending_send = true;
+                cx.notify();
+            } else {
+                self.submit_compose(window, cx);
+            }
+        }
+    }
+
+    /// Discards the current inline quick-reply text and removes any stashed draft for this email.
+    pub fn discard_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_current_quick_reply_draft();
+        self.quick_reply_open = false;
+        self.quick_reply_include_quote = true;
+        self.quick_reply_quote_preview_open = false;
+        self.quick_reply_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.focus.focus(window);
         cx.notify();
     }
 
@@ -739,6 +819,10 @@ impl Inbox {
                     Ok(outbox) => form.outbox = outbox,
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
                 }
+                let should_send = std::mem::take(&mut form.pending_send);
+                if should_send {
+                    inbox.save_composer_body(true, None, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -758,6 +842,15 @@ impl Inbox {
             cx.notify();
             return;
         }
+        self.save_composer_body(queue, schedule_at, cx);
+    }
+
+    fn save_composer_body(
+        &mut self,
+        queue: bool,
+        schedule_at: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let form = self.composer.as_mut().unwrap();
         if form.busy || form.blocked {
             return;
@@ -870,12 +963,17 @@ impl Inbox {
 
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub fn needs_window_close_confirmation(&self, window: &Window, cx: &App) -> bool {
-        self.composer.as_ref().is_some_and(|form| {
-            form.busy
-                || form.blocked
-                || form.dirty(&self.compose_inputs, cx)
-                || self.compose_is_composing(window, cx)
-        })
+        let quick_reply = self.quick_reply_input.read(cx);
+        let has_quick_reply = !quick_reply.field.text.trim().is_empty()
+            || quick_reply.field.is_composing()
+            || !self.quick_reply_drafts.is_empty();
+        has_quick_reply
+            || self.composer.as_ref().is_some_and(|form| {
+                form.busy
+                    || form.blocked
+                    || form.dirty(&self.compose_inputs, cx)
+                    || self.compose_is_composing(window, cx)
+            })
     }
 
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1550,6 +1648,25 @@ fn compose_label(label: &'static str) -> Div {
         .child(label)
 }
 
+fn format_quoted_reply(raw: &str) -> String {
+    raw.lines()
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn combine_quick_reply_body(
+    draft_text: &str,
+    quoted: Option<&str>,
+    include_quote: bool,
+) -> String {
+    match quoted.filter(|q| include_quote && !q.is_empty()) {
+        Some(quoted) if draft_text.is_empty() => format!("\n\n{quoted}"),
+        Some(quoted) => format!("{draft_text}\n\n{quoted}"),
+        None => draft_text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1559,5 +1676,24 @@ mod tests {
         let _ = compose_button("save-draft", "Save draft");
         let _ = compose_button_base("queue-draft", "Send")
             .hover(|button| button.bg(rgb(theme::palette().primary_hover)));
+    }
+
+    #[test]
+    fn quick_reply_body_only_includes_quote_when_enabled() {
+        let quoted = format_quoted_reply("Line one\nLine two");
+        assert_eq!(quoted, "> Line one\n> Line two");
+        assert_eq!(
+            combine_quick_reply_body("Sounds good", Some(&quoted), true),
+            "Sounds good\n\n> Line one\n> Line two"
+        );
+        assert_eq!(
+            combine_quick_reply_body("Sounds good", Some(&quoted), false),
+            "Sounds good"
+        );
+        assert_eq!(
+            combine_quick_reply_body("", Some(&quoted), true),
+            "\n\n> Line one\n> Line two"
+        );
+        assert_eq!(combine_quick_reply_body("Sounds good", None, true), "Sounds good");
     }
 }

@@ -557,6 +557,7 @@ pub struct AppearancePrefs {
     pub reader_toolbar: ReaderToolbarMode,
     pub viewport_edges: ViewportEdges,
     pub density: Density,
+    pub animations: bool,
     pub window_controls: WindowControlsStyle,
     pub window_controls_right: bool,
 }
@@ -573,6 +574,7 @@ impl Default for AppearancePrefs {
             reader_toolbar: ReaderToolbarMode::default(),
             viewport_edges: ViewportEdges::default(),
             density: Density::default(),
+            animations: true,
             window_controls: WindowControlsStyle::default(),
             window_controls_right: true,
         }
@@ -804,6 +806,12 @@ impl SidebarLayout {
                 && let Some(density) = Density::parse(value)
             {
                 layout.appearance.density = density;
+            } else if let Some(value) = line.strip_prefix("appearance animations ") {
+                match value {
+                    "on" => layout.appearance.animations = true,
+                    "off" => layout.appearance.animations = false,
+                    _ => {}
+                }
             } else if let Some(value) = line.strip_prefix("appearance window_controls ")
                 && let Some(style) = WindowControlsStyle::parse(value)
             {
@@ -885,6 +893,9 @@ impl SidebarLayout {
         }
         if self.appearance.density != Density::default() {
             lines.push(format!("appearance density {}", self.appearance.density.id()));
+        }
+        if !self.appearance.animations {
+            lines.push("appearance animations off".to_owned());
         }
         if self.appearance.window_controls != WindowControlsStyle::default() {
             lines.push(format!(
@@ -1009,6 +1020,7 @@ mod tests {
         layout.appearance.reader_toolbar = ReaderToolbarMode::ActionsOnly;
         layout.appearance.viewport_edges = ViewportEdges::Flush;
         layout.appearance.density = Density::Compact;
+        layout.appearance.animations = false;
         layout.appearance.window_controls = WindowControlsStyle::MacOs;
         layout.appearance.window_controls_right = false;
         let text = layout.serialize();
@@ -1021,6 +1033,7 @@ mod tests {
                 "appearance reader_toolbar actions\n",
                 "appearance viewport_edges flush\n",
                 "appearance density compact\n",
+                "appearance animations off\n",
                 "appearance window_controls mac\n",
                 "appearance window_controls_side left"
             )
@@ -1037,6 +1050,7 @@ mod tests {
             "appearance reader_toolbar separate\n",
             "appearance viewport_edges nope\n",
             "appearance density compact\n",
+            "appearance animations maybe\n",
             "appearance window_controls unknown\n",
             "appearance window_controls_side center\n",
         ));
@@ -1046,6 +1060,7 @@ mod tests {
         assert_eq!(layout.appearance.reader_toolbar, ReaderToolbarMode::TwoRows);
         assert_eq!(layout.appearance.viewport_edges, ViewportEdges::Inset);
         assert_eq!(layout.appearance.density, Density::Compact);
+        assert!(layout.appearance.animations);
         assert_eq!(
             layout.appearance.window_controls,
             WindowControlsStyle::Windows

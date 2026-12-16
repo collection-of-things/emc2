@@ -52,60 +52,60 @@ pub struct Palette {
 }
 
 pub const LIGHT: Palette = Palette {
-    frame: 0xf1f2f4,
+    frame: 0xf7f7f5,
     pane: 0xffffff,
     raised: 0xffffff,
-    soft: 0xf3f4f6,
-    ink: 0x18191c,
-    body_ink: 0x2d3036,
-    nav_ink: 0x26292e,
-    read_ink: 0x454a54,
-    muted: 0x5c6370,
-    rule: 0xe6e8ec,
-    selected: 0xe8eef9,
-    nav_selected: 0x18191c0e,
-    accent: 0x2459ba,
-    link: 0x2459ba,
-    accent_wash: 0xe8eef9,
-    text_selection: 0xdce6f7,
-    primary: 0x2459ba,
-    primary_hover: 0x1c499c,
+    soft: 0xf1f1ef,
+    ink: 0x1f1f1e,
+    body_ink: 0x2c2c2a,
+    nav_ink: 0x2f2f2d,
+    read_ink: 0x52524f,
+    muted: 0x656461,
+    rule: 0xebebea,
+    selected: 0xebebea,
+    nav_selected: 0x1f1f1e0e,
+    accent: 0x1864b4,
+    link: 0x1864b4,
+    accent_wash: 0xebebea,
+    text_selection: 0xd8e8fa,
+    primary: 0x1864b4,
+    primary_hover: 0x135194,
     primary_ink: 0xffffff,
-    control_border: 0x7a828f,
-    quiet_border: 0xe6e8ec,
-    control_disabled: 0x676e7a,
-    control_hover: 0xedf0f4,
-    category_ink: [0x2459ba, 0x5b4db7, 0x8a5812, 0x2f6b55, 0x1d6878, 0xa8324a],
+    control_border: 0x787774,
+    quiet_border: 0xe6e6e3,
+    control_disabled: 0x73726e,
+    control_hover: 0xf1f1ef,
+    category_ink: [0x1864b4, 0x5b4db7, 0x8a5812, 0x2f6b55, 0x1d6878, 0xa8324a],
     danger: 0xb4233c,
     success: 0x216a4c,
     warning: 0x8a5812,
 };
 
 pub const DARK: Palette = Palette {
-    frame: 0x0b0c0e,
-    pane: 0x111215,
-    raised: 0x181a1f,
-    soft: 0x1e2027,
-    ink: 0xf5f5f7,
-    body_ink: 0xdcdde2,
-    nav_ink: 0xe2e3e8,
-    read_ink: 0xbec2cc,
-    muted: 0x9aa0ad,
-    rule: 0x23262d,
-    selected: 0x1a263b,
-    nav_selected: 0xf5f5f724,
-    accent: 0x7aa2ff,
-    link: 0x7aa2ff,
-    accent_wash: 0x1a263b,
-    text_selection: 0x283e63,
-    primary: 0x7aa2ff,
-    primary_hover: 0x96b6ff,
-    primary_ink: 0x0b0c0e,
-    control_border: 0x737a87,
-    quiet_border: 0x262932,
-    control_disabled: 0x8d93a1,
-    control_hover: 0x262933,
-    category_ink: [0x7aa2ff, 0xa899ff, 0xe8b974, 0x7fd4a8, 0x6ec9d8, 0xf28b9c],
+    frame: 0x141414,
+    pane: 0x191919,
+    raised: 0x202020,
+    soft: 0x252525,
+    ink: 0xededed,
+    body_ink: 0xe0e0e0,
+    nav_ink: 0xdcdcdc,
+    read_ink: 0xb4b4b4,
+    muted: 0x9c9c9c,
+    rule: 0x282828,
+    selected: 0x2a2a2a,
+    nav_selected: 0xffffff18,
+    accent: 0x529cca,
+    link: 0x529cca,
+    accent_wash: 0x262626,
+    text_selection: 0x2d4356,
+    primary: 0x529cca,
+    primary_hover: 0x68aed8,
+    primary_ink: 0x111111,
+    control_border: 0x7e7e7e,
+    quiet_border: 0x2c2c2c,
+    control_disabled: 0x8a8a8a,
+    control_hover: 0x242424,
+    category_ink: [0x529cca, 0xa899ff, 0xe8b974, 0x7fd4a8, 0x6ec9d8, 0xf28b9c],
     danger: 0xf28b9c,
     success: 0x7fd4a8,
     warning: 0xe8b974,
@@ -120,6 +120,7 @@ static TRANSPARENCY: AtomicU8 = AtomicU8::new(0); // WindowTransparency::Off
 static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_OPACITY);
 static FLUSH_VIEWPORT: AtomicBool = AtomicBool::new(false);
 static COMPACT_DENSITY: AtomicBool = AtomicBool::new(false);
+static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
 // Like appearance, input modality belongs to the single native window. A
 // pointer click (including programmatic focus after it) must not draw a halo.
 static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -567,6 +568,12 @@ pub fn compact_density() -> bool {
 pub fn set_density(density: Density) {
     COMPACT_DENSITY.store(density == Density::Compact, Ordering::Relaxed);
 }
+pub fn animations_enabled() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+pub fn set_animations_enabled(enabled: bool) {
+    ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
+}
 pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_dark(prefs.mode.resolve_dark(system_dark));
     set_preset(prefs.theme);
@@ -575,6 +582,7 @@ pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_window_opacity(prefs.window_opacity);
     set_viewport_edges(prefs.viewport_edges);
     set_density(prefs.density);
+    set_animations_enabled(prefs.animations);
 }
 pub fn palette_for(dark: bool, preset: ThemePreset, accent: AccentColor) -> &'static Palette {
     &PALETTES[dark as usize][preset.index()][accent.index()]
@@ -636,7 +644,7 @@ pub fn viewport_edge_inset() -> f32 {
 
 pub fn row_height(split: bool) -> f32 {
     if compact_density() {
-        if split { 46. } else { 32. }
+        if split { 54. } else { 32. }
     } else if split {
         ROW_HEIGHT
     } else {
@@ -645,7 +653,7 @@ pub fn row_height(split: bool) -> f32 {
 }
 
 pub fn nav_height() -> f32 {
-    if compact_density() { 26. } else { NAV_HEIGHT }
+    if compact_density() { 24. } else { NAV_HEIGHT }
 }
 
 pub fn row_inset() -> f32 {
@@ -700,7 +708,7 @@ pub const CAPTION_SPACER: f32 = CAPTION_WIDTH * 3. - 16.;
 pub const BRAND_WIDTH: f32 = 82.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
-pub const NAV_HEIGHT: f32 = 30.;
+pub const NAV_HEIGHT: f32 = 28.;
 pub const NAV_HEADING_HEIGHT: f32 = 24.;
 pub const CONTROL_HEIGHT: f32 = 30.;
 pub const TAB_HEIGHT: f32 = 28.;
@@ -718,7 +726,6 @@ pub const TRAFFIC_MAX: u32 = 0x28c840;
 #[cfg(windows)]
 pub const TRAFFIC_CONTROLS_WIDTH: f32 = 76.;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
-pub const ROW_MARK_WIDTH: f32 = 2.;
 pub const CONTROL_RADIUS: f32 = 6.;
 pub const SEGMENT_RADIUS: f32 = inner_radius(CONTROL_RADIUS, 2.);
 pub const CARD_RADIUS: f32 = 8.;
@@ -732,9 +739,11 @@ pub const SUBJECT_SIZE: f32 = 20.;
 pub const ROW_HEIGHT: f32 = 54.;
 pub const COMPACT_ROW_HEIGHT: f32 = 38.;
 pub const COMPACT_SENDER_WIDTH: f32 = 184.;
+#[allow(dead_code)]
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
 pub const READER_INSET: f32 = 28.;
+#[allow(dead_code)]
 pub const READER_TEXT_INDENT: f32 = READER_AVATAR_SIZE + 12.;
 pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
@@ -768,6 +777,7 @@ pub const SETTINGS_RAIL_WIDTH: f32 = 232.;
 pub const SETTINGS_MEASURE: f32 = 640.;
 pub const SWITCH_WIDTH: f32 = 34.;
 pub const SWITCH_HEIGHT: f32 = 20.;
+#[allow(dead_code)]
 pub const ACCOUNT_CARD_AVATAR: f32 = 32.;
 pub const BACKDROP: u32 = 0x000000a6;
 
@@ -980,17 +990,53 @@ mod tests {
             );
         }
 
-        let design_md = include_str!("../../../DESIGN.md");
-        for token in [
-            "#f1f2f4",
-            "#0b0c0e",
-            "#111215",
-            "#2459ba",
-            "#7aa2ff",
-            "Geist",
-            "Geist Mono",
-            ".SystemUIFont",
-        ] {
+        let design_md = include_str!("../../../DESIGN.md").replace("\r\n", "\n");
+        let frontmatter = design_md
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split("\n---\n").next())
+            .expect("DESIGN.md YAML frontmatter");
+        for (mode, p) in [("light", LIGHT), ("dark", DARK)] {
+            let section = frontmatter
+                .split(&format!("\n  {mode}:\n"))
+                .nth(1)
+                .expect("DESIGN.md palette section");
+            let block = section
+                .split("\n  dark:\n")
+                .next()
+                .unwrap_or(section)
+                .split("\nlayout:\n")
+                .next()
+                .unwrap_or(section);
+            for (field, value) in [
+                ("frame", p.frame),
+                ("pane", p.pane),
+                ("raised", p.raised),
+                ("soft", p.soft),
+                ("ink", p.ink),
+                ("body-ink", p.body_ink),
+                ("nav-ink", p.nav_ink),
+                ("read-ink", p.read_ink),
+                ("muted", p.muted),
+                ("rule", p.rule),
+                ("selected", p.selected),
+                ("accent", p.accent),
+                ("primary", p.primary),
+                ("primary-hover", p.primary_hover),
+                ("primary-ink", p.primary_ink),
+                ("control-border", p.control_border),
+                ("control-hover", p.control_hover),
+                ("danger", p.danger),
+                ("success", p.success),
+                ("warning", p.warning),
+            ] {
+                let expected = format!("    {field}: \"{}\"", hex(value));
+                assert!(
+                    block.lines().any(|line| line.trim_end() == expected),
+                    "DESIGN.md frontmatter ({mode}) missing {expected}"
+                );
+            }
+        }
+        for token in ["Geist", "Geist Mono", ".SystemUIFont"] {
             assert!(
                 design_md.contains(token),
                 "DESIGN.md missing canonical token {token}"

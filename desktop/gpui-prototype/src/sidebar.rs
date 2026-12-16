@@ -2,7 +2,6 @@
 
 use emc2_gpui_prototype::{
     mail::MailView,
-    settings_sections::Section,
     sidebar_layout::Heading,
     workspace::WorkPage,
 };
@@ -182,76 +181,72 @@ impl Inbox {
                 .is_some_and(|state| !state.accounts.is_empty());
             let compose_enabled = self.setup.is_none();
             let compose_shortcut = current && compose_enabled && has_account;
-            let keycap_bg = (palette.primary_ink << 8) | 0x1f;
-            let keycap_border = (palette.primary_ink << 8) | 0x36;
-            let button_border = (palette.primary_ink << 8) | 0x24;
             let compose_ink = if compose_enabled {
-                palette.primary_ink
+                palette.ink
             } else {
                 palette.control_disabled
             };
             nav = nav.child(
-                theme::mark_corners(
-                    control_base("compose", "")
-                        .w_full()
-                        .gap_2()
-                        .child(theme::icon("compose").text_color(rgb(compose_ink)))
-                        .child(div().flex_1().child("New message")),
-                    3.,
-                    12.,
-                )
-                .h(px(36.))
-                .px_2p5()
-                .font_weight(FontWeight::SEMIBOLD)
-                .border_1()
-                .when(compose_enabled, |button| {
-                    button
-                        .tab_index(0)
-                        .bg(rgb(palette.primary))
-                        .text_color(rgb(palette.primary_ink))
-                        .border_color(rgba(button_border))
-                        .shadow_sm()
-                        .hover(|button| button.bg(rgb(palette.primary_hover)))
-                        .focus(theme::focus_ring)
-                        .on_click(
-                            cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx)),
-                        )
-                })
-                .when(!compose_enabled, |button| {
-                    button
-                        .cursor_default()
-                        .bg(rgb(palette.soft))
-                        .text_color(rgb(palette.control_disabled))
-                        .border_color(rgb(palette.rule))
-                })
-                .when(compose_shortcut, |button| {
-                    button.child(
-                        theme::mark_corners(div(), 2., 6.)
-                            .flex_none()
-                            .h(px(19.))
-                            .min_w(px(19.))
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .border_1()
-                            .border_color(rgba(keycap_border))
-                            .bg(rgba(keycap_bg))
-                            .font_family(theme::META_FONT)
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.primary_ink))
-                            .child("C"),
+                control_base("compose", "")
+                    .w_full()
+                    .h(px(32.))
+                    .px_2p5()
+                    .gap_2()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .font_weight(FontWeight::MEDIUM)
+                    .border_1()
+                    .child(
+                        theme::icon("compose")
+                            .size(px(15.))
+                            .text_color(rgb(compose_ink)),
                     )
-                }),
+                    .child(div().flex_1().child("New message"))
+                    .when(compose_enabled, |button| {
+                        button
+                            .tab_index(0)
+                            .bg(rgb(palette.raised))
+                            .text_color(rgb(palette.ink))
+                            .border_color(rgb(palette.rule))
+                            .hover(|button| button.bg(rgb(palette.control_hover)))
+                            .focus(theme::focus_ring)
+                            .on_click(
+                                cx.listener(|inbox, _, window, cx| inbox.show_composer(window, cx)),
+                            )
+                    })
+                    .when(!compose_enabled, |button| {
+                        button
+                            .cursor_default()
+                            .bg(rgb(palette.soft))
+                            .text_color(rgb(palette.control_disabled))
+                            .border_color(rgb(palette.rule))
+                    })
+                    .when(compose_shortcut, |button| {
+                        button.child(
+                            div()
+                                .flex_none()
+                                .h(px(18.))
+                                .min_w(px(18.))
+                                .px_1()
+                                .rounded(px(theme::SEGMENT_RADIUS))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(rgb(palette.soft))
+                                .font_family(theme::META_FONT)
+                                .text_size(px(theme::META_SIZE))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(palette.muted))
+                                .child("C"),
+                        )
+                    }),
             );
         }
         nav = nav.child(
             div()
-                .mt_4()
+                .mt_2p5()
                 .flex()
                 .flex_col()
-                .gap_0p5()
+                .gap(px(1.))
                 .child(self.rail_section(Heading::Workspace, "Workspace", cx))
                 .child(crate::ui::animated_section(
                     "rail-section-workspace",
@@ -260,7 +255,7 @@ impl Inbox {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .gap(px(1.))
                         .children(WorkPage::ALL.into_iter().map(|page| {
                             rail_item(
                                 page.icon(),
@@ -283,10 +278,10 @@ impl Inbox {
         );
         nav = nav.child(
             div()
-                .mt_4()
+                .mt_2p5()
                 .flex()
                 .flex_col()
-                .gap_0p5()
+                .gap(px(1.))
                 .child(self.rail_section(Heading::Mail, "Mail", cx))
                 .child(crate::ui::animated_section(
                     "rail-section-mail",
@@ -295,7 +290,7 @@ impl Inbox {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .gap(px(1.))
                         .when(ready, |mail| {
                         mail.child(self.mail_view_row(
                             MailView::Attention,
@@ -440,10 +435,10 @@ impl Inbox {
         let accounts_palette = theme::palette();
         nav = nav.child(
             div()
-                .mt_4()
+                .mt_2p5()
                 .flex()
                 .flex_col()
-                .gap_0p5()
+                .gap(px(1.))
                 .child(self.rail_section(Heading::Accounts, "Accounts", cx))
                 .child(crate::ui::animated_section(
                     "rail-section-accounts",
@@ -452,14 +447,10 @@ impl Inbox {
                         .w_full()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .gap(px(1.))
                         .when(!accounts.is_empty(), |group| {
                             let palette = accounts_palette;
-                            let icon_color = if all_active {
-                                palette.accent
-                            } else {
-                                palette.nav_ink
-                            };
+                            let icon_color = palette.nav_ink;
                             group.child(
                                 rail_row_styled(
                                     "account-all",
@@ -473,16 +464,6 @@ impl Inbox {
                                     .when(all_active, |row| {
                                         row.bg(rgba(palette.nav_selected))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .left_0()
-                                                    .top(px(6.))
-                                                    .bottom(px(6.))
-                                                    .w(px(2.))
-                                                    .rounded_full()
-                                                    .bg(rgb(palette.accent)),
-                                            )
                                     })
                                     .when(self.preview, |row| {
                                         row.tab_index(0)
@@ -519,16 +500,6 @@ impl Inbox {
                                 .when(active, |row| {
                                     row.bg(rgba(palette.nav_selected))
                                         .font_weight(FontWeight::MEDIUM)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(px(6.))
-                                                .bottom(px(6.))
-                                                .w(px(2.))
-                                                .rounded_full()
-                                                .bg(rgb(palette.accent)),
-                                        )
                                 })
                                 .when(self.preview, |row| {
                                     row.cursor_pointer()
@@ -672,112 +643,6 @@ impl Inbox {
                         .text_size(px(theme::PREVIEW_SIZE))
                         .text_color(rgb(theme::palette().muted))
                         .child(status.clone()),
-                )
-            })
-            .when(ready, |rail| {
-                let selected = self.account_filter.as_ref().and_then(|filter| {
-                    accounts
-                        .iter()
-                        .position(|account| &account.id == filter)
-                        .map(|index| (index, accounts[index]))
-                });
-                let card_label = selected.map_or_else(
-                    || "Accounts".to_owned(),
-                    |(index, account)| self.account_label(index, account),
-                );
-                let card_detail = match accounts.len() {
-                    0 => "Connect an account".to_owned(),
-                    1 => "1 connected account".to_owned(),
-                    count => format!("{count} connected accounts"),
-                };
-                rail.child(
-                    div()
-                        .flex_none()
-                        .mx_3()
-                        .py_1p5()
-                        .border_t_1()
-                        .border_color(rgb(theme::palette().rule))
-                        .child(
-                            keep_pointer_focus(div().id("account-card"))
-                                .track_focus(&self.rail_focus[2])
-                                .w_full()
-                                .px_2()
-                                .py_1()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .rounded(px(theme::CONTROL_RADIUS))
-                                .cursor_pointer()
-                                .hover(|card| card.bg(rgba(theme::palette().nav_selected)))
-                                .border_1()
-                                .border_color(gpui::transparent_black())
-                                .focus(theme::focus_ring)
-                                .on_click(cx.listener(|inbox, _, window, cx| {
-                                    inbox.select_settings_section(Section::Accounts, cx);
-                                    inbox.work_page = None;
-                                    inbox.drafts_page = false;
-                                    inbox.confirm_trash = None;
-                                    inbox.focus.focus(window);
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .size(px(theme::ACCOUNT_CARD_AVATAR))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(theme::CONTROL_RADIUS))
-                                        .border_1()
-                                        .border_color(rgb(theme::palette().rule))
-                                        .bg(rgb(theme::palette().raised))
-                                        .child(match selected {
-                                            Some((_, account)) => sender_visual::provider_sized(
-                                                account,
-                                                self.settings.privacy,
-                                                18.,
-                                            )
-                                            .into_any_element(),
-                                            None if accounts.len() == 1 => {
-                                                sender_visual::provider_sized(
-                                                    accounts[0],
-                                                    self.settings.privacy,
-                                                    18.,
-                                                )
-                                                .into_any_element()
-                                            }
-                                            None => theme::icon("accounts")
-                                                .size(px(16.))
-                                                .text_color(rgb(theme::palette().muted))
-                                                .into_any_element(),
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            div()
-                                                .text_size(px(theme::PREVIEW_SIZE))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(theme::palette().ink))
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .overflow_hidden()
-                                                .child(card_label),
-                                        )
-                                        .child(
-                                            div()
-                                                .font_family(theme::META_FONT)
-                                                .text_size(px(theme::META_SIZE))
-                                                .text_color(rgb(theme::palette().muted))
-                                                .child(card_detail),
-                                        ),
-                                ),
-                        ),
                 )
             })
             .when(ready, |rail| {

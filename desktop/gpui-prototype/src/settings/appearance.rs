@@ -361,6 +361,14 @@ impl Inbox {
         );
         card_rows.push(sidebar_row);
 
+        let animations_row = setting_row(
+            "Animations",
+            Some("Animate toggles, tabs, menus, and sidebar transitions.".into()),
+            switch("appearance-animations", prefs.animations)
+                .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_animations(cx))),
+        );
+        card_rows.push(animations_row);
+
         let mut window_rows: Vec<AnyElement> = Vec::new();
 
         window_rows.push(setting_row(

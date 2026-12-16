@@ -3,44 +3,44 @@ name: Emc²
 source: desktop/gpui-prototype/src/theme.rs; desktop/gpui-prototype/src/ui.rs
 colors:
   light:
-    frame: "#f1f2f4"
+    frame: "#f7f7f5"
     pane: "#ffffff"
     raised: "#ffffff"
-    soft: "#f3f4f6"
-    ink: "#18191c"
-    body-ink: "#2d3036"
-    nav-ink: "#26292e"
-    read-ink: "#454a54"
-    muted: "#5c6370"
-    rule: "#e6e8ec"
-    selected: "#e8eef9"
-    accent: "#2459ba"
-    primary: "#2459ba"
-    primary-hover: "#1c499c"
+    soft: "#f1f1ef"
+    ink: "#1f1f1e"
+    body-ink: "#2c2c2a"
+    nav-ink: "#2f2f2d"
+    read-ink: "#52524f"
+    muted: "#656461"
+    rule: "#ebebea"
+    selected: "#ebebea"
+    accent: "#1864b4"
+    primary: "#1864b4"
+    primary-hover: "#135194"
     primary-ink: "#ffffff"
-    control-border: "#7a828f"
-    control-hover: "#edf0f4"
+    control-border: "#787774"
+    control-hover: "#f1f1ef"
     danger: "#b4233c"
     success: "#216a4c"
     warning: "#8a5812"
   dark:
-    frame: "#0b0c0e"
-    pane: "#111215"
-    raised: "#181a1f"
-    soft: "#1e2027"
-    ink: "#f5f5f7"
-    body-ink: "#dcdde2"
-    nav-ink: "#e2e3e8"
-    read-ink: "#bec2cc"
-    muted: "#9aa0ad"
-    rule: "#23262d"
-    selected: "#1a263b"
-    accent: "#7aa2ff"
-    primary: "#7aa2ff"
-    primary-hover: "#96b6ff"
-    primary-ink: "#0b0c0e"
-    control-border: "#737a87"
-    control-hover: "#262933"
+    frame: "#141414"
+    pane: "#191919"
+    raised: "#202020"
+    soft: "#252525"
+    ink: "#ededed"
+    body-ink: "#e0e0e0"
+    nav-ink: "#dcdcdc"
+    read-ink: "#b4b4b4"
+    muted: "#9c9c9c"
+    rule: "#282828"
+    selected: "#2a2a2a"
+    accent: "#529cca"
+    primary: "#529cca"
+    primary-hover: "#68aed8"
+    primary-ink: "#111111"
+    control-border: "#7e7e7e"
+    control-hover: "#242424"
     danger: "#f28b9c"
     success: "#7fd4a8"
     warning: "#e8b974"
@@ -80,10 +80,10 @@ UI work.
 
 ## Core principles
 
-- **Neutral frame, crisp reading surface.** Light mode pairs a `#f1f2f4` frame
-  with a `#ffffff` working pane and `#2459ba` blue accent. Dark mode uses a
-  near-black `#0b0c0e` frame, `#111215` pane, `#f5f5f7` white primary text, and
-  `#7aa2ff` blue accent.
+- **Neutral frame, crisp reading surface.** Light mode pairs a warm-neutral
+  `#f7f7f5` frame with a `#ffffff` working pane and `#1864b4` blue accent. Dark
+  mode uses a pure neutral `#141414` frame, `#191919` pane, `#ededed` primary
+  text, and `#529cca` blue accent.
 - **Concentric corner geometry.** The inset working pane uses a **12px** outer
   radius with a 1px edge inset and 7px inner padding (`8px` total inset),
   so the first category tab sits concentrically inside it at a **4px** radius
@@ -124,11 +124,11 @@ UI work.
 | `FRAME_GAP` | `8px` | Gap around the inset working viewport |
 | `VIEWPORT_RADIUS` | `12px` | Outer corner radius of the working pane |
 | `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane (`12px - 8px`) |
-| `NAV_HEIGHT` | `30px` | Sidebar navigation row height |
+| `NAV_HEIGHT` | `28px` | Sidebar navigation row height |
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |
 | `COMPACT_ROW_HEIGHT` | `38px` | Full-width single-line mail row |
-| `ROW_HEIGHT` | `54px` | Split-pane two-line mail card |
+| `ROW_HEIGHT` | `54px` | Split-pane two-line mail row |
 | `READER_MEASURE` | `620px` | Centered maximum reading measure |
 | `SETTINGS_RAIL_WIDTH` | `232px` | Settings section navigation rail |
 | `SETTINGS_MEASURE` | `640px` | Settings content column max width |
@@ -156,6 +156,6 @@ rather than duplicating styles inline:
 
 - **Sidebar group order:** Workspace, Mail, Accounts ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
-- **Mail rows:** Full width renders a single 38px row (avatar/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders 54px two-line cards. Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
+- **Mail rows:** Full width renders a single 38px row (unread dot/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders a 54px two-line row using the same flat surface, hover fill, and subtle neutral rounded selected-mail highlight (`selected` fill, no left accent bar). Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#0b0c0e` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.
+- **Window chrome:** The outer frame is opaque (`#f7f7f5` light / `#141414` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.

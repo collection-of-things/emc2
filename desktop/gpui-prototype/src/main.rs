@@ -128,6 +128,14 @@ struct Inbox {
     search_input: gpui::Entity<compose_input::ComposeInput>,
     commands: commands::Commands,
     schedule_input: gpui::Entity<compose_input::ComposeInput>,
+    quick_reply_open: bool,
+    quick_reply_include_quote: bool,
+    quick_reply_quote_preview_open: bool,
+    quick_reply_input: gpui::Entity<compose_input::ComposeInput>,
+    quick_reply_drafts: HashMap<(String, String), (String, bool)>,
+    sender_rail_open: bool,
+    sender_rail_focus: FocusHandle,
+    expanded_thread_messages: HashSet<String>,
     controls: controls::Controls,
     /// The sidebar account filter; `None` shows every account.
     account_filter: Option<String>,
@@ -356,6 +364,24 @@ impl Inbox {
                 .schedule_input
                 .update(cx, |input, cx| input.blur(window, cx));
         }));
+        let quick_reply_focus = cx.focus_handle().tab_stop(true);
+        let quick_reply_input = cx.new(|_| {
+            compose_input::ComposeInput::new(
+                owner.clone(),
+                quick_reply_focus.clone(),
+                compose_input::ComposeInput::QUICK_REPLY,
+            )
+        });
+        compose_subscriptions.push(cx.observe(&quick_reply_input, |_, _, cx| cx.notify()));
+        compose_subscriptions.push(cx.on_blur(
+            &quick_reply_focus,
+            window,
+            |inbox, window, cx| {
+                inbox
+                    .quick_reply_input
+                    .update(cx, |input, cx| input.blur(window, cx));
+            },
+        ));
         let (commands, command_subscriptions) = commands::Commands::new(owner, window, cx);
         compose_subscriptions.extend(command_subscriptions);
         let preview = preference.is_some();
@@ -477,6 +503,14 @@ impl Inbox {
             search_input,
             commands,
             schedule_input,
+            quick_reply_open: false,
+            quick_reply_include_quote: true,
+            quick_reply_quote_preview_open: false,
+            quick_reply_input,
+            quick_reply_drafts: HashMap::new(),
+            sender_rail_open: true,
+            sender_rail_focus: cx.focus_handle().tab_stop(true),
+            expanded_thread_messages: HashSet::new(),
             controls: controls::Controls::new(cx),
             account_filter: None,
             paper: false,
@@ -507,6 +541,7 @@ impl Inbox {
 
     fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
+        let prev_open_key = self.open_message_key();
         let mail_changed = self
             .snapshot
             .as_ref()
@@ -516,7 +551,7 @@ impl Inbox {
         } else {
             self.snapshot = Some(next);
         }
-        self.rebuild_rows(selected, opened, cx);
+        self.rebuild_rows(selected, opened, prev_open_key, cx);
         if mail_changed {
             self.refresh_search(cx);
         }
@@ -557,6 +592,7 @@ impl Inbox {
         &mut self,
         selected: Option<(String, String)>,
         opened: Option<(String, String)>,
+        prev_open_key: Option<(String, String)>,
         cx: &mut Context<Self>,
     ) {
         let Some(snapshot) = self.snapshot.as_ref() else {
@@ -643,12 +679,20 @@ impl Inbox {
                 if self.open != Some(row) && self.body.is_none()
                     || snapshot.messages[self.rows[row]].content_version != version
                 {
+                    if let Some(key) = prev_open_key {
+                        self.stash_quick_reply_draft_for(key, cx);
+                    }
+                    self.open = None;
                     self.open_row(row, cx);
                 } else {
                     self.open = Some(row);
                 }
             } else {
-                self.close_reader();
+                if let Some(key) = prev_open_key {
+                    self.stash_quick_reply_draft_for(key, cx);
+                }
+                self.open = None;
+                self.close_reader(cx);
             }
         }
     }
@@ -665,7 +709,8 @@ impl Inbox {
 
     pub(crate) fn refresh_inbox_scope(&mut self, cx: &mut Context<Self>) {
         let (selected, opened) = self.row_identities();
-        self.rebuild_rows(selected, opened, cx);
+        let prev_open_key = self.open_message_key();
+        self.rebuild_rows(selected, opened, prev_open_key, cx);
     }
 
     pub(crate) fn apply_startup_saved_view_if_pending(&mut self, cx: &mut Context<Self>) {
@@ -761,7 +806,7 @@ impl Inbox {
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
         self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
-        if self.sidebar.open {
+        if self.sidebar.open || !theme::animations_enabled() {
             self.sidebar_closing = false;
         } else {
             self.sidebar_closing = true;
@@ -806,6 +851,7 @@ impl Inbox {
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {
         self.save_sidebar();
+        cx.notify();
         cx.refresh_windows();
     }
 
@@ -882,6 +928,12 @@ impl Inbox {
     fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
         self.sidebar.appearance.density = density;
         theme::set_density(density);
+        self.save_appearance(cx);
+    }
+
+    fn toggle_animations(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.appearance.animations = !self.sidebar.appearance.animations;
+        theme::set_animations_enabled(self.sidebar.appearance.animations);
         self.save_appearance(cx);
     }
 
@@ -1004,11 +1056,45 @@ impl Inbox {
         }
     }
 
-    fn close_reader(&mut self) {
+    fn open_message_key(&self) -> Option<(String, String)> {
+        let row = self.open?;
+        let index = *self.rows.get(row)?;
+        let mail = self.snapshot.as_ref()?.messages.get(index)?;
+        Some((mail.account_id.clone(), mail.id.clone()))
+    }
+
+    pub(crate) fn clear_current_quick_reply_draft(&mut self) {
+        if let Some(key) = self.open_message_key() {
+            self.quick_reply_drafts.remove(&key);
+        }
+    }
+
+    fn stash_quick_reply_draft_for(&mut self, key: (String, String), cx: &App) {
+        let text = self.quick_reply_input.read(cx).field.text.clone();
+        if text.trim().is_empty() {
+            self.quick_reply_drafts.remove(&key);
+        } else {
+            self.quick_reply_drafts
+                .insert(key, (text, self.quick_reply_include_quote));
+        }
+    }
+
+    fn stash_quick_reply_draft(&mut self, cx: &App) {
+        if let Some(key) = self.open_message_key() {
+            self.stash_quick_reply_draft_for(key, cx);
+        }
+    }
+
+    fn close_reader(&mut self, cx: &App) {
+        self.stash_quick_reply_draft(cx);
         self.open = None;
         self.body = None;
         self.paper = false;
         self.attachments.clear();
+        self.quick_reply_open = false;
+        self.quick_reply_include_quote = true;
+        self.quick_reply_quote_preview_open = false;
+        self.expanded_thread_messages.clear();
         self.image_request.store(true, Ordering::Relaxed);
         self.images.clear();
         self.confirm_trash = None;
@@ -1050,7 +1136,7 @@ impl Inbox {
         self.settings_page = None;
         self.work_page = None;
         self.drafts_page = false;
-        self.close_reader();
+        self.close_reader(cx);
         self.selected = 0;
         self.view = view;
         if let Some(snapshot) = self.snapshot.take() {
@@ -1380,8 +1466,19 @@ impl Inbox {
             self.reveal_mail_row(row, ScrollStrategy::Center);
         }
         if self.open != Some(row) {
+            self.stash_quick_reply_draft(cx);
             self.paper = false;
             self.attachments.clear();
+            let (restored, include_quote) = self
+                .quick_reply_drafts
+                .remove(&(account.clone(), id.clone()))
+                .unwrap_or_else(|| (String::new(), true));
+            self.quick_reply_open = !restored.is_empty();
+            self.quick_reply_include_quote = include_quote;
+            self.quick_reply_quote_preview_open = false;
+            self.quick_reply_input
+                .update(cx, |input, cx| input.set_text(restored, cx));
+            self.expanded_thread_messages.clear();
         }
         self.selected = row;
         self.open = Some(row);
@@ -1668,6 +1765,23 @@ impl Inbox {
             cx.notify();
             return;
         }
+        if self.composer.is_none()
+            && self.quick_reply_open
+            && self.quick_reply_input.read(cx).focus.is_focused(window)
+        {
+            let key = &event.keystroke;
+            let composing = self.quick_reply_input.read(cx).field.is_composing();
+            if !composing && key.key == "escape" && !key.modifiers.modified() {
+                self.focus.focus(window);
+                cx.notify();
+            } else if !composing
+                && key.key == "enter"
+                && (key.modifiers.platform || key.modifiers.control)
+            {
+                self.send_quick_reply(window, cx);
+            }
+            return;
+        }
         if self.preview && self.setup.is_none() && self.search_keys(event, window, cx) {
             return;
         }
@@ -1688,7 +1802,7 @@ impl Inbox {
         if key.key == "escape" && !key.modifiers.modified() {
             self.pending_sequence = None;
             if self.open.is_some() {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
                 self.focus.focus(window);
                 cx.notify();
@@ -1701,7 +1815,7 @@ impl Inbox {
                 return;
             }
             if self.confirm_trash.take().is_none() {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
             }
             cx.notify();
@@ -1822,7 +1936,7 @@ impl Inbox {
                 return true;
             }
             InteractionAction::ReturnToList => {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
                 self.focus.focus(window);
                 cx.notify();

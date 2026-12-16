@@ -20,8 +20,8 @@ use gpui::{
 
 use crate::theme;
 
-const SWITCH_ANIMATION_MS: u64 = 180;
-const SEGMENT_ANIMATION_MS: u64 = 160;
+const SWITCH_ANIMATION_MS: u64 = 240;
+const SEGMENT_ANIMATION_MS: u64 = 180;
 const DISCLOSURE_ANIMATION_MS: u64 = 180;
 const DROPDOWN_ANIMATION_MS: u64 = 180;
 const REVEAL_ANIMATION_MS: u64 = 200;
@@ -30,9 +30,20 @@ pub(crate) const SIDEBAR_ANIMATION_MS: u64 = 220;
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Smooth cubic ease-out curve that keeps mid-flight switch travel clearly visible.
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - inv * inv * inv
+}
+
 /// Tracks boolean state transitions by control key so controls animate smoothly
-/// on every user toggle while staying still on initial mount.
+/// on every user toggle while staying still on initial mount and when animations
+/// are turned off globally.
 fn toggle_transition(key: &str, state: bool) -> Option<u64> {
+    toggle_transition_with(key, state, theme::animations_enabled())
+}
+
+fn toggle_transition_with(key: &str, state: bool, enabled: bool) -> Option<u64> {
     let mut map = TOGGLE_TRANSITIONS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -41,6 +52,11 @@ fn toggle_transition(key: &str, state: bool) -> Option<u64> {
     }
     match map.get_mut(key) {
         Some((prev, generation)) => {
+            if !enabled {
+                *prev = state;
+                *generation = 0;
+                return None;
+            }
             if *prev != state {
                 *prev = state;
                 *generation = generation.saturating_add(1);
@@ -320,42 +336,97 @@ pub(crate) fn toggle_chip(
     selected: bool,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    keep_pointer_focus(div().id(id.into()))
+    let elem_id = id.into();
+    let key = format!("chip:{elem_id}");
+    let label_str = label.into();
+    let from_bg = if selected {
+        palette.soft
+    } else {
+        palette.selected
+    };
+    let to_bg = if selected {
+        palette.selected
+    } else {
+        palette.soft
+    };
+    let from_text = if selected { palette.muted } else { palette.ink };
+    let to_text = if selected { palette.ink } else { palette.muted };
+    let body: AnyElement = if let Some(generation) = toggle_transition(&key, selected) {
+        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
+        div()
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .border_1()
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .child(label_str)
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(SEGMENT_ANIMATION_MS))
+                    .with_easing(ease_out_cubic),
+                move |chip, delta| {
+                    let border_from = if selected { palette.soft } else { palette.accent };
+                    let border_to = if selected { palette.accent } else { palette.soft };
+                    chip.bg(lerp_rgb(from_bg, to_bg, delta))
+                        .text_color(lerp_rgb(from_text, to_text, delta))
+                        .border_color(if !selected && delta >= 0.99 {
+                            gpui::transparent_black()
+                        } else {
+                            lerp_rgb(border_from, border_to, delta).into()
+                        })
+                },
+            )
+            .into_any_element()
+    } else {
+        div()
+            .h_full()
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded(px(theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(if selected {
+                rgb(palette.accent).into()
+            } else {
+                gpui::transparent_black()
+            })
+            .bg(rgb(to_bg))
+            .font_weight(if selected {
+                FontWeight::MEDIUM
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(rgb(to_text))
+            .hover(move |chip| {
+                if selected {
+                    chip
+                } else {
+                    chip.bg(rgb(palette.control_hover))
+                        .text_color(rgb(palette.ink))
+                }
+            })
+            .child(label_str)
+            .into_any_element()
+    };
+
+    keep_pointer_focus(div().id(elem_id))
         .h(px(theme::CONTROL_HEIGHT))
-        .px_3()
         .flex()
         .items_center()
         .rounded(px(theme::CONTROL_RADIUS))
         .border_1()
-        .border_color(if selected {
-            rgb(palette.accent).into()
-        } else {
-            gpui::transparent_black()
-        })
-        .bg(rgb(if selected {
-            palette.selected
-        } else {
-            palette.soft
-        }))
+        .border_color(gpui::transparent_black())
         .text_size(px(theme::PREVIEW_SIZE))
-        .font_weight(if selected {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(rgb(if selected { palette.ink } else { palette.muted }))
-        .hover(move |chip| {
-            if selected {
-                chip
-            } else {
-                chip.bg(rgb(palette.control_hover))
-                    .text_color(rgb(palette.ink))
-            }
-        })
         .cursor_pointer()
         .tab_index(0)
         .focus(theme::focus_ring)
-        .child(label.into())
+        .child(body)
 }
 
 /// Sub-section heading inside Settings pages.
@@ -452,19 +523,22 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
             .with_animation(
                 anim_id,
                 Animation::new(Duration::from_millis(SWITCH_ANIMATION_MS))
-                    .with_easing(ease_out_quint()),
+                    .with_easing(ease_out_cubic),
                 move |track, delta| {
+                    let knob_w = 14. + 3. * (PI * delta).sin();
+                    let available = (travel - (knob_w - 14.)).max(0.);
                     let offset = if on {
-                        travel * delta
+                        available * delta
                     } else {
-                        travel * (1. - delta)
+                        available * (1. - delta)
                     };
                     track
                         .bg(lerp_rgb(from_track, to_track, delta))
                         .child(
                             div()
                                 .ml(px(offset))
-                                .size(px(14.))
+                                .w(px(knob_w))
+                                .h(px(14.))
                                 .rounded_full()
                                 .shadow_xs()
                                 .bg(lerp_rgb(from_knob, to_knob, delta)),
@@ -711,18 +785,17 @@ pub(crate) fn animated_reveal(
     id: impl Into<ElementId>,
     child: impl IntoElement,
 ) -> AnyElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .child(child)
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
-                .with_easing(ease_out_quint()),
-            |el, delta| el.opacity(delta).mt(px(-8. * (1. - delta))),
-        )
-        .into_any_element()
+    let base = div().w_full().flex().flex_col().child(child);
+    if !theme::animations_enabled() {
+        return base.into_any_element();
+    }
+    base.with_animation(
+        id,
+        Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
+            .with_easing(ease_out_quint()),
+        |el, delta| el.opacity(delta).mt(px(-8. * (1. - delta))),
+    )
+    .into_any_element()
 }
 
 /// Smoothly slides and fades the navigation sidebar open and closed,
@@ -1170,11 +1243,34 @@ mod tests {
     #[test]
     fn toggle_transition_skips_initial_mount_and_increments_on_flips() {
         let key = "test:switch-transition";
-        assert_eq!(toggle_transition(key, false), None);
-        assert_eq!(toggle_transition(key, false), None);
-        assert_eq!(toggle_transition(key, true), Some(1));
-        assert_eq!(toggle_transition(key, true), Some(1));
-        assert_eq!(toggle_transition(key, false), Some(2));
+        assert_eq!(toggle_transition_with(key, false, true), None);
+        assert_eq!(toggle_transition_with(key, false, true), None);
+        assert_eq!(toggle_transition_with(key, true, true), Some(1));
+        assert_eq!(toggle_transition_with(key, true, true), Some(1));
+        assert_eq!(toggle_transition_with(key, false, true), Some(2));
+    }
+
+    #[test]
+    fn toggle_transition_respects_global_animations_setting() {
+        let key = "test:switch-animations-toggle";
+        assert_eq!(toggle_transition_with(key, false, true), None);
+        assert_eq!(toggle_transition_with(key, true, true), Some(1));
+
+        assert_eq!(toggle_transition_with(key, false, false), None);
+        assert_eq!(toggle_transition_with(key, true, false), None);
+
+        // Re-enabling keeps the latest state without replaying a stale flip,
+        // then animates again on the next user toggle.
+        assert_eq!(toggle_transition_with(key, true, true), None);
+        assert_eq!(toggle_transition_with(key, false, true), Some(1));
+    }
+
+    #[test]
+    fn ease_out_cubic_hits_endpoints_and_stays_visible_mid_flight() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        let mid = ease_out_cubic(0.25);
+        assert!(mid > 0.5 && mid < 0.65, "expected visible mid-flight progress, got {mid}");
     }
 
     #[test]

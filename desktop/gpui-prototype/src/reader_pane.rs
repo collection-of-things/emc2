@@ -14,7 +14,7 @@ use gpui::{
 use crate::{
     AttachmentState, ControlTooltip, Inbox, PRIVATE_SAVE_TYPES, download_dir, now_millis, reader,
     shell::{icon_control, toolbar_icon, toolbar_toggle},
-    theme, write_download,
+    theme, ui, write_download,
 };
 
 pub(crate) fn reader_icon(
@@ -44,7 +44,7 @@ impl Inbox {
                     &self.mail_control_focus[7],
                 )
                 .on_click(cx.listener(|inbox, _, window, cx| {
-                    inbox.close_reader();
+                    inbox.close_reader(cx);
                     inbox.reveal_mail_row(inbox.selected, ScrollStrategy::Center);
                     inbox.focus.focus(window);
                     cx.notify();
@@ -353,6 +353,775 @@ impl Inbox {
 
     /// Fetches the selected message without changing its read state.
 
+    fn normalize_subject(subject: &str) -> String {
+        let mut s = subject.trim();
+        loop {
+            let lower = s.to_ascii_lowercase();
+            if lower.starts_with("re:") {
+                s = s[3..].trim_start();
+            } else if lower.starts_with("fwd:") {
+                s = s[4..].trim_start();
+            } else if lower.starts_with("fw:") {
+                s = s[3..].trim_start();
+            } else {
+                break;
+            }
+        }
+        s.to_ascii_lowercase()
+    }
+
+    fn older_thread_indices<'a>(snapshot: &'a emc2_gpui_prototype::mail::Snapshot, current: &Summary) -> Vec<usize> {
+        let norm_subject = Self::normalize_subject(&current.subject);
+        let mut indices: Vec<usize> = snapshot
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, other)| {
+                if other.id == current.id || other.account_id != current.account_id {
+                    return false;
+                }
+                let current_thread = current
+                    .thread_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let other_thread = other
+                    .thread_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let same_conversation = match (current_thread, other_thread) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => {
+                        !norm_subject.is_empty()
+                            && Self::normalize_subject(&other.subject) == norm_subject
+                    }
+                };
+                same_conversation && other.date <= current.date
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        indices.sort_by_key(|&idx| snapshot.messages[idx].date);
+        indices
+    }
+
+    fn sender_context_rail(
+        &self,
+        message: &Summary,
+        account_index: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let palette = theme::palette();
+        let hidden = self.settings.privacy;
+        let sender_name = if hidden {
+            "••••••••".to_owned()
+        } else {
+            message.sender.clone()
+        };
+        let sender_addr = if hidden {
+            "••••••••@••••".to_owned()
+        } else {
+            message.address.clone().unwrap_or_default()
+        };
+        let domain = if hidden {
+            None
+        } else {
+            message
+                .address
+                .as_deref()
+                .and_then(|addr| addr.split_once('@').map(|(_, d)| d.to_owned()))
+        };
+        let normalized_addr = message
+            .address
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let mut total_count = 0usize;
+        let mut unread_count = 0usize;
+        let mut recent: Vec<(String, String, u64, bool, Option<usize>)> = Vec::new();
+        if let Some(snapshot) = &self.snapshot {
+            let mut matching: Vec<usize> = snapshot
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    !normalized_addr.is_empty()
+                        && m.address
+                            .as_deref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(&normalized_addr))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            matching.sort_by(|&a, &b| snapshot.messages[b].date.cmp(&snapshot.messages[a].date));
+            total_count = matching.len();
+            unread_count = matching
+                .iter()
+                .filter(|&&i| snapshot.messages[i].unread)
+                .count();
+            for msg_idx in matching.into_iter().take(6) {
+                let m = &snapshot.messages[msg_idx];
+                let row_pos = self.rows.iter().position(|&r| r == msg_idx);
+                recent.push((
+                    m.id.clone(),
+                    if hidden {
+                        "••••••••".to_owned()
+                    } else {
+                        m.subject.clone()
+                    },
+                    m.date,
+                    m.unread,
+                    row_pos,
+                ));
+            }
+        }
+        div()
+            .id("sender-context-rail")
+            .w(px(228.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(rgb(palette.rule))
+            .bg(rgb(palette.pane))
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(theme::META_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child("CONTACT"),
+                    )
+                    .child(
+                        div()
+                            .id("close-sender-rail")
+                            .size(px(22.))
+                            .rounded(px(theme::SEGMENT_RADIUS))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|b| b.bg(rgb(palette.control_hover)))
+                            .tooltip(|_, cx| cx.new(|_| ControlTooltip("Hide sender info")).into())
+                            .child(
+                                theme::icon("close")
+                                    .size(px(12.))
+                                    .text_color(rgb(palette.muted)),
+                            )
+                            .on_click(cx.listener(|inbox, _, _, cx| {
+                                inbox.sender_rail_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(theme::CARD_RADIUS))
+                    .bg(rgb(palette.raised))
+                    .border_1()
+                    .border_color(rgb(palette.rule))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(theme::avatar(
+                                sender_name.chars().next().unwrap_or(' ').to_string(),
+                                account_index,
+                                32.,
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_size(px(theme::LABEL_SIZE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(palette.ink))
+                                            .text_ellipsis()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(sender_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(theme::META_SIZE))
+                                            .text_color(rgb(palette.muted))
+                                            .text_ellipsis()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(sender_addr),
+                                    ),
+                            ),
+                    )
+                    .when_some(domain, |card, domain| {
+                        card.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .pt_1()
+                                .border_t_1()
+                                .border_color(rgb(palette.rule))
+                                .child(
+                                    div()
+                                        .font_family(theme::META_FONT)
+                                        .text_size(px(theme::META_SIZE))
+                                        .text_color(rgb(palette.muted))
+                                        .child(domain),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .pt_1()
+                            .font_family(theme::META_FONT)
+                            .text_size(px(theme::META_SIZE))
+                            .text_color(rgb(palette.muted))
+                            .child(format!("{total_count} threads"))
+                            .when(unread_count > 0, |row| {
+                                row.child(
+                                    div()
+                                        .text_color(rgb(palette.accent))
+                                        .child(format!("{unread_count} unread")),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(theme::META_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child("RECENT THREADS"),
+                    )
+                    .children(recent.into_iter().enumerate().map(
+                        |(idx, (id, subject, date, unread, row_pos))| {
+                            let is_current = id == message.id;
+                            let date_label = if hidden {
+                                String::new()
+                            } else {
+                                theme::relative_date(date, now_millis())
+                            };
+                            div()
+                                .id(("sender-thread", idx))
+                                .relative()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .pl(px(10.))
+                                .pr_2()
+                                .py_1p5()
+                                .rounded(px(theme::CONTROL_RADIUS))
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .when(is_current, |item| item.bg(rgb(palette.selected)))
+                                .when(!is_current && row_pos.is_some(), |item| {
+                                    item.cursor_pointer()
+                                        .hover(|item| item.bg(theme::hover()))
+                                })
+                                .when_some(
+                                    row_pos.filter(|_| !is_current),
+                                    |item, target_row| {
+                                        item.on_click(cx.listener(move |inbox, _, _, cx| {
+                                            inbox.open_row(target_row, cx);
+                                            inbox.reveal_mail_row(
+                                                target_row,
+                                                ScrollStrategy::Center,
+                                            );
+                                        }))
+                                    },
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .when(unread, |row| {
+                                            row.child(
+                                                div()
+                                                    .size(px(5.))
+                                                    .flex_none()
+                                                    .rounded_full()
+                                                    .bg(rgb(palette.accent)),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .text_color(rgb(if is_current || unread {
+                                                    palette.ink
+                                                } else {
+                                                    palette.read_ink
+                                                }))
+                                                .when(is_current || unread, |s| {
+                                                    s.font_weight(FontWeight::MEDIUM)
+                                                })
+                                                .text_ellipsis()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(subject),
+                                        ),
+                                )
+                                .when(!date_label.is_empty(), |item| {
+                                    item.child(
+                                        div()
+                                            .font_family(theme::META_FONT)
+                                            .text_size(px(theme::META_SIZE))
+                                            .text_color(rgb(palette.muted))
+                                            .child(date_label),
+                                    )
+                                })
+                        },
+                    )),
+            )
+    }
+
+    fn sticky_quick_reply_bar(&self, reply_target: &str, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette();
+        let reply_ok = self.reply_available(false);
+        let forward_ok = self.reply_available(true);
+        let recipient_label = if self.settings.privacy {
+            "Reply…".to_owned()
+        } else {
+            format!("Reply to {reply_target}…")
+        };
+        let has_draft = !self
+            .quick_reply_input
+            .read(cx)
+            .field
+            .text
+            .trim()
+            .is_empty();
+        div()
+            .flex_none()
+            .w_full()
+            .border_t_1()
+            .border_color(rgb(palette.rule))
+            .bg(rgb(palette.pane))
+            .px(px(theme::READER_INSET))
+            .py_3()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(theme::READER_MEASURE))
+                    .when(!self.quick_reply_open, |container| {
+                        container.child(
+                            div()
+                                .id("quick-reply-collapsed")
+                                .w_full()
+                                .h(px(38.))
+                                .px_3()
+                                .rounded(px(theme::CARD_RADIUS))
+                                .bg(rgb(palette.raised))
+                                .border_1()
+                                .border_color(rgb(palette.rule))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .when(reply_ok, |bar| {
+                                    bar.cursor_pointer()
+                                        .hover(|b| b.border_color(rgb(palette.quiet_border)))
+                                        .on_click(cx.listener(|inbox, _, window, cx| {
+                                            inbox.quick_reply_open = true;
+                                            inbox
+                                                .quick_reply_input
+                                                .read(cx)
+                                                .focus
+                                                .focus(window);
+                                            cx.notify();
+                                        }))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .min_w_0()
+                                        .child(
+                                            theme::icon("reply")
+                                                .size(px(14.))
+                                                .text_color(rgb(palette.muted)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(theme::LABEL_SIZE))
+                                                .text_color(rgb(palette.muted))
+                                                .text_ellipsis()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(recipient_label),
+                                        ),
+                                )
+                                .when(forward_ok, |bar| {
+                                    bar.child(
+                                        div()
+                                            .id("quick-reply-forward")
+                                            .px_2()
+                                            .h(px(24.))
+                                            .rounded(px(theme::SEGMENT_RADIUS))
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .cursor_pointer()
+                                            .text_size(px(theme::PREVIEW_SIZE))
+                                            .text_color(rgb(palette.muted))
+                                            .hover(|b| {
+                                                b.bg(rgb(palette.control_hover))
+                                                    .text_color(rgb(palette.ink))
+                                            })
+                                            .child(
+                                                theme::icon("forward")
+                                                    .size(px(12.))
+                                                    .text_color(rgb(palette.muted)),
+                                            )
+                                            .child("Forward")
+                                            .on_click(cx.listener(|inbox, _, window, cx| {
+                                                cx.stop_propagation();
+                                                inbox.compose_from_reader(true, window, cx);
+                                            })),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(self.quick_reply_open, |container| {
+                        container.child(
+                            div()
+                                .id("quick-reply-expanded")
+                                .w_full()
+                                .rounded(px(theme::CARD_RADIUS))
+                                .bg(rgb(palette.raised))
+                                .border_1()
+                                .border_color(rgb(palette.quiet_border))
+                                .p_3()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .text_color(rgb(palette.muted))
+                                                .child(
+                                                    theme::icon("reply")
+                                                        .size(px(13.))
+                                                        .text_color(rgb(palette.muted)),
+                                                )
+                                                .child(if self.settings.privacy {
+                                                    "Replying…".to_owned()
+                                                } else {
+                                                    format!("Replying to {reply_target}")
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .id("quick-reply-popout")
+                                                        .px_2()
+                                                        .h(px(22.))
+                                                        .rounded(px(theme::SEGMENT_RADIUS))
+                                                        .flex()
+                                                        .items_center()
+                                                        .cursor_pointer()
+                                                        .text_size(px(theme::META_SIZE))
+                                                        .text_color(rgb(palette.muted))
+                                                        .hover(|b| {
+                                                            b.bg(rgb(palette.control_hover))
+                                                                .text_color(rgb(palette.ink))
+                                                        })
+                                                        .child("Pop out")
+                                                        .on_click(cx.listener(
+                                                            |inbox, _, window, cx| {
+                                                                inbox.pop_out_quick_reply(
+                                                                    window, cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("quick-reply-close")
+                                                        .size(px(22.))
+                                                        .rounded(px(theme::SEGMENT_RADIUS))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .cursor_pointer()
+                                                        .hover(|b| {
+                                                            b.bg(rgb(palette.control_hover))
+                                                        })
+                                                        .child(
+                                                            theme::icon("close")
+                                                                .size(px(12.))
+                                                                .text_color(rgb(palette.muted)),
+                                                        )
+                                                        .on_click(cx.listener(
+                                                            |inbox, _, window, cx| {
+                                                                inbox.quick_reply_open = false;
+                                                                inbox.focus.focus(window);
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("quick-reply-editor-scroll")
+                                        .w_full()
+                                        .max_h(px(160.))
+                                        .overflow_y_scroll()
+                                        .child(self.quick_reply_input.clone()),
+                                )
+                                .when_some(self.quick_reply_quoted_text(), |dock, quoted_text| {
+                                    let include_quote = self.quick_reply_include_quote;
+                                    let preview_open =
+                                        include_quote && self.quick_reply_quote_preview_open;
+                                    let preview_body = if self.settings.privacy {
+                                        "Quoted message hidden while Privacy Mode is on.".to_owned()
+                                    } else {
+                                        quoted_text
+                                    };
+                                    dock.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .pt_1()
+                                            .border_t_1()
+                                            .border_color(rgb(palette.rule))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                ui::switch(
+                                                                    "quick-reply-include-quote",
+                                                                    include_quote,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |inbox, _, _, cx| {
+                                                                        inbox.quick_reply_include_quote =
+                                                                            !inbox.quick_reply_include_quote;
+                                                                        if !inbox.quick_reply_include_quote {
+                                                                            inbox.quick_reply_quote_preview_open =
+                                                                                false;
+                                                                        }
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(theme::META_SIZE))
+                                                                    .text_color(rgb(if include_quote {
+                                                                        palette.ink
+                                                                    } else {
+                                                                        palette.muted
+                                                                    }))
+                                                                    .child(if include_quote {
+                                                                        "Include quoted message"
+                                                                    } else {
+                                                                        "Quoted message excluded"
+                                                                    }),
+                                                            ),
+                                                    )
+                                                    .when(include_quote, |row| {
+                                                        row.child(
+                                                            div()
+                                                                .id("quick-reply-quote-preview-toggle")
+                                                                .px_2()
+                                                                .h(px(22.))
+                                                                .rounded(px(theme::SEGMENT_RADIUS))
+                                                                .border_1()
+                                                                .border_color(gpui::transparent_black())
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .cursor_pointer()
+                                                                .tab_index(0)
+                                                                .focus(theme::focus_ring)
+                                                                .text_size(px(theme::META_SIZE))
+                                                                .text_color(rgb(palette.muted))
+                                                                .hover(|b| {
+                                                                    b.bg(rgb(palette.control_hover))
+                                                                        .text_color(rgb(palette.ink))
+                                                                })
+                                                                .child(if preview_open {
+                                                                    "Hide quote"
+                                                                } else {
+                                                                    "Show quote"
+                                                                })
+                                                                .child(ui::disclosure_chevron(
+                                                                    "quick-reply-quote-disclosure",
+                                                                    preview_open,
+                                                                    palette.muted,
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    |inbox, _, _, cx| {
+                                                                        inbox.quick_reply_quote_preview_open =
+                                                                            !inbox.quick_reply_quote_preview_open;
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(preview_open, |col| {
+                                                let lines = preview_body
+                                                    .lines()
+                                                    .map(|line| {
+                                                        div()
+                                                            .w_full()
+                                                            .text_size(px(theme::META_SIZE))
+                                                            .line_height(px(theme::META_SIZE * 1.45))
+                                                            .text_color(rgb(palette.muted))
+                                                            .child(if line.is_empty() {
+                                                                " ".to_owned()
+                                                            } else {
+                                                                line.to_owned()
+                                                            })
+                                                    })
+                                                    .collect::<Vec<_>>();
+                                                col.child(
+                                                    div()
+                                                        .w_full()
+                                                        .rounded(px(theme::CONTROL_RADIUS))
+                                                        .bg(rgb(palette.soft))
+                                                        .border_l_2()
+                                                        .border_color(rgb(palette.quiet_border))
+                                                        .px_2p5()
+                                                        .py_2()
+                                                        .child(
+                                                            div()
+                                                                .id("quick-reply-quote-preview-scroll")
+                                                                .w_full()
+                                                                .max_h(px(108.))
+                                                                .overflow_y_scroll()
+                                                                .child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .flex()
+                                                                        .flex_col()
+                                                                        .children(lines),
+                                                                ),
+                                                        ),
+                                                )
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt_1()
+                                        .child(
+                                            div()
+                                                .id("quick-reply-discard")
+                                                .px_2p5()
+                                                .h(px(28.))
+                                                .rounded(px(theme::CONTROL_RADIUS))
+                                                .flex()
+                                                .items_center()
+                                                .cursor_pointer()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .text_color(rgb(palette.muted))
+                                                .hover(|b| {
+                                                    b.bg(rgb(palette.control_hover))
+                                                        .text_color(rgb(palette.ink))
+                                                })
+                                                .child("Discard")
+                                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                                    inbox.discard_quick_reply(window, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("quick-reply-send")
+                                                .px_3()
+                                                .h(px(28.))
+                                                .rounded(px(theme::CONTROL_RADIUS))
+                                                .flex()
+                                                .items_center()
+                                                .text_size(px(theme::PREVIEW_SIZE))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .when(has_draft && reply_ok, |btn| {
+                                                    btn.cursor_pointer()
+                                                        .bg(rgb(palette.primary))
+                                                        .text_color(rgb(palette.primary_ink))
+                                                        .hover(|b| {
+                                                            b.bg(rgb(palette.primary_hover))
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            |inbox, _, window, cx| {
+                                                                inbox.send_quick_reply(window, cx);
+                                                            },
+                                                        ))
+                                                })
+                                                .when(!(has_draft && reply_ok), |btn| {
+                                                    btn.bg(rgb(palette.soft))
+                                                        .text_color(rgb(palette.control_disabled))
+                                                })
+                                                .child("Send"),
+                                        ),
+                                ),
+                        )
+                    }),
+            )
+    }
+
     pub(crate) fn reader(
         &mut self,
         list_width: Option<Pixels>,
@@ -363,15 +1132,41 @@ impl Inbox {
             Some(list_width) => self.working_width(window) - list_width - px(theme::SPLITTER_WIDTH),
             None => self.working_width(window),
         };
-        let text_indent = if reader_width >= px(600.) {
-            theme::READER_TEXT_INDENT
-        } else {
-            0.
-        };
+        let show_rail = self.sender_rail_open && self.open.is_some() && reader_width >= px(580.);
+        let palette = theme::palette();
+        let mut quick_reply_sender: Option<String> = None;
+        let mut rail_element: Option<gpui::Stateful<Div>> = None;
         let content = match (self.open, &self.snapshot) {
             (Some(row), Some(snapshot)) => {
                 let message = &snapshot.messages[self.rows[row]];
+                let account_index = snapshot
+                    .accounts
+                    .iter()
+                    .position(|account| account.id == message.account_id)
+                    .unwrap_or(0);
+                if show_rail {
+                    rail_element = Some(self.sender_context_rail(message, account_index, cx));
+                }
+                let older_indices = Self::older_thread_indices(snapshot, message);
                 let body = self.body.as_ref();
+                if body.is_some() && self.preview {
+                    let reply_to = message
+                        .reply_to
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let from_addr = message
+                        .address
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let target = match (reply_to, from_addr) {
+                        (Some(rt), Some(from)) if !rt.eq_ignore_ascii_case(from) => rt.to_owned(),
+                        (Some(rt), None) => rt.to_owned(),
+                        _ => message.sender.clone(),
+                    };
+                    quick_reply_sender = Some(target);
+                }
                 let paper = self.paper && theme::is_dark();
                 let content = body.map(|body| {
                     reader::content(
@@ -384,177 +1179,379 @@ impl Inbox {
                         },
                     )
                 });
+                let tab_label = if message.inbox_tab.is_empty() {
+                    "Primary"
+                } else {
+                    message.inbox_tab.as_str()
+                };
                 div()
                     .w_full()
                     .max_w(px(theme::READER_MEASURE))
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_3()
                     .child(
-                        div().flex().items_start().gap_2().child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(theme::SUBJECT_SIZE))
-                                .line_height(relative(1.25))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(body.map(|body| body.subject.clone()).unwrap_or_default()),
-                        ),
-                    )
-                    .child(div().flex().flex_wrap().items_start().gap_3().when_some(
-                        body,
-                        |line, body| {
-                            let index = snapshot
-                                .accounts
-                                .iter()
-                                .position(|account| account.id == message.account_id)
-                                .unwrap_or(0);
-                            line.child(theme::avatar(
-                                body.sender.chars().next().unwrap_or(' ').to_string(),
-                                index,
-                                theme::READER_AVATAR_SIZE,
-                            ))
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .pb_1()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .text_size(px(theme::LABEL_SIZE))
+                                    .items_start()
+                                    .gap_2()
                                     .child(
                                         div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap_2()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(theme::SUBJECT_SIZE))
+                                            .line_height(relative(1.25))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(palette.ink))
                                             .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .child(body.sender.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(theme::palette().muted))
-                                                    .text_size(px(theme::PREVIEW_SIZE))
-                                                    .child(body.address.clone()),
-                                            ),
-                                    )
-                                    .when_some(
-                                        message.to.as_deref().filter(|to| !to.trim().is_empty()),
-                                        |column, to| {
-                                            column.child(
-                                                div()
-                                                    .text_color(rgb(theme::palette().muted))
-                                                    .font_family(theme::META_FONT)
-                                                    .text_size(px(theme::META_SIZE))
-                                                    .child(if self.settings.privacy {
-                                                        "To ••••••••".to_owned()
-                                                    } else {
-                                                        format!("To {to}")
+                                                body.map(|body| body.subject.clone())
+                                                    .unwrap_or_else(|| {
+                                                        if self.settings.privacy {
+                                                            "••••••••".to_owned()
+                                                        } else {
+                                                            message.subject.clone()
+                                                        }
                                                     }),
-                                            )
-                                        },
+                                            ),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
-                                    .flex_none()
-                                    .flex_wrap()
                                     .items_center()
-                                    .gap_1()
-                                    .when(reader_width < px(600.), |actions| {
-                                        actions.w_full().justify_end()
-                                    })
-                                    .when(!self.settings.privacy, |actions| {
-                                        actions.child(
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(theme::SEGMENT_RADIUS))
+                                            .bg(rgb(palette.soft))
+                                            .font_family(theme::META_FONT)
+                                            .text_size(px(theme::META_SIZE))
+                                            .text_color(rgb(palette.muted))
+                                            .child(tab_label.to_owned()),
+                                    )
+                                    .when(!older_indices.is_empty(), |meta| {
+                                        meta.child(
                                             div()
-                                                .flex_none()
-                                                .mr_2()
+                                                .font_family(theme::META_FONT)
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(palette.muted))
+                                                .child(format!(
+                                                    "{} messages in thread",
+                                                    older_indices.len() + 1
+                                                )),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .children(older_indices.into_iter().enumerate().map(|(idx, msg_idx)| {
+                        let older = &snapshot.messages[msg_idx];
+                        let older_id = older.id.clone();
+                        let expanded = self.expanded_thread_messages.contains(&older_id);
+                        let older_sender = if self.settings.privacy {
+                            "••••••••".to_owned()
+                        } else {
+                            older.sender.clone()
+                        };
+                        let older_preview = if self.settings.privacy {
+                            "••••••••".to_owned()
+                        } else {
+                            older.preview.clone()
+                        };
+                        let older_date = if self.settings.privacy {
+                            String::new()
+                        } else {
+                            theme::relative_date(older.date, now_millis())
+                        };
+                        div()
+                            .id(("older-thread-card", idx))
+                            .w_full()
+                            .rounded(px(theme::CARD_RADIUS))
+                            .bg(rgb(palette.raised))
+                            .border_1()
+                            .border_color(rgb(palette.rule))
+                            .px_4()
+                            .py_2p5()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .cursor_pointer()
+                            .hover(|card| card.border_color(rgb(palette.quiet_border)))
+                            .on_click(cx.listener(move |inbox, _, _, cx| {
+                                if !inbox.expanded_thread_messages.remove(&older_id) {
+                                    inbox.expanded_thread_messages.insert(older_id.clone());
+                                }
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(theme::avatar(
+                                        older_sender.chars().next().unwrap_or(' ').to_string(),
+                                        account_index,
+                                        22.,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(theme::LABEL_SIZE))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(palette.ink))
+                                            .child(older_sender),
+                                    )
+                                    .when(!expanded, |row| {
+                                        row.child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_size(px(theme::PREVIEW_SIZE))
-                                                .text_color(rgb(theme::palette().muted))
-                                                .child(mail_date::full_date(message.date)),
+                                                .text_color(rgb(palette.muted))
+                                                .text_ellipsis()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(older_preview.clone()),
                                         )
                                     })
-                                    .when(self.preview, |actions| {
-                                        actions.children(self.reader_heading(row, message, cx))
-                                    })
-                                    .when(theme::is_dark() && !body.nodes.is_empty(), |actions| {
-                                        actions.child(
-                                            toolbar_toggle(
-                                                "reader-paper",
-                                                "paper",
-                                                if paper {
-                                                    "Use dark background"
-                                                } else {
-                                                    "Use light background"
-                                                },
-                                                &self.paper_focus,
-                                                paper,
-                                            )
-                                            .on_click(
-                                                cx.listener(|inbox, _, _, cx| {
-                                                    inbox.paper = !inbox.paper;
-                                                    cx.notify();
-                                                }),
-                                            ),
+                                    .when(expanded, |row| row.child(div().flex_1()))
+                                    .when(!older_date.is_empty(), |row| {
+                                        row.child(
+                                            div()
+                                                .flex_none()
+                                                .font_family(theme::META_FONT)
+                                                .text_size(px(theme::META_SIZE))
+                                                .text_color(rgb(palette.muted))
+                                                .child(older_date),
                                         )
                                     }),
                             )
-                        },
-                    ))
-                    .when_some(content, |this, (element, _)| {
-                        this.child(div().min_w_0().pl(px(text_indent)).child(if paper {
-                            div()
-                                .p(px(theme::PAPER_INSET))
-                                .rounded(px(theme::PRIMARY_RADIUS))
-                                .bg(rgb(theme::LIGHT.raised))
-                                .border_1()
-                                .border_color(rgb(theme::DARK.quiet_border))
-                                .child(element)
-                        } else {
-                            div().child(element)
-                        }))
-                    })
-                    .when(body.is_some() && !message.attachments.is_empty(), |this| {
-                        this.child(
-                            div()
-                                .pl(px(text_indent))
-                                .child(self.attachment_list(message, cx)),
-                        )
-                    })
-                    .when(body.is_some() && self.preview, |this| {
-                        this.child(
-                            div()
-                                .pl(px(text_indent))
-                                .child(self.reader_reply_actions(cx)),
-                        )
-                    })
-                    .when(self.body.is_none(), |this| {
-                        this.child(
-                            self.body_error
-                                .clone()
-                                .unwrap_or_else(|| "Loading message…".into()),
-                        )
-                    })
+                            .when(expanded, |card| {
+                                card.child(
+                                    div()
+                                        .pt_2()
+                                        .border_t_1()
+                                        .border_color(rgb(palette.rule))
+                                        .text_size(px(theme::LABEL_SIZE))
+                                        .line_height(relative(1.55))
+                                        .text_color(rgb(palette.body_ink))
+                                        .child(older_preview),
+                                )
+                            })
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .rounded(px(theme::CARD_RADIUS))
+                            .bg(rgb(palette.raised))
+                            .border_1()
+                            .border_color(rgb(palette.rule))
+                            .p_5()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1p5()
+                                    .pb_3()
+                                    .border_b_1()
+                                    .border_color(rgb(palette.rule))
+                                    .when_some(body, |header, body| {
+                                        header
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .child(theme::avatar(
+                                                        body.sender
+                                                            .chars()
+                                                            .next()
+                                                            .unwrap_or(' ')
+                                                            .to_string(),
+                                                        account_index,
+                                                        28.,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .flex()
+                                                            .flex_col()
+                                                            .gap_0p5()
+                                                            .text_size(px(theme::LABEL_SIZE))
+                                                            .child(
+                                                                div()
+                                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                                    .text_color(rgb(palette.ink))
+                                                                    .text_ellipsis()
+                                                                    .overflow_hidden()
+                                                                    .whitespace_nowrap()
+                                                                    .child(body.sender.clone()),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_color(rgb(palette.muted))
+                                                                    .text_size(px(theme::PREVIEW_SIZE))
+                                                                    .text_ellipsis()
+                                                                    .overflow_hidden()
+                                                                    .whitespace_nowrap()
+                                                                    .child(body.address.clone()),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .flex_none()
+                                                            .flex_wrap()
+                                                            .items_center()
+                                                            .gap_0p5()
+                                                            .when(!self.settings.privacy, |actions| {
+                                                                actions.child(
+                                                                    div()
+                                                                        .flex_none()
+                                                                        .mr_1p5()
+                                                                        .font_family(theme::META_FONT)
+                                                                        .text_size(px(theme::META_SIZE))
+                                                                        .text_color(rgb(palette.muted))
+                                                                        .child(mail_date::full_date(
+                                                                            message.date,
+                                                                        )),
+                                                                )
+                                                            })
+                                                            .when(self.preview, |actions| {
+                                                                actions.children(
+                                                                    self.reader_heading(
+                                                                        row, message, cx,
+                                                                    ),
+                                                                )
+                                                            })
+                                                            .when(
+                                                                theme::is_dark()
+                                                                    && !body.nodes.is_empty(),
+                                                                |actions| {
+                                                                    actions.child(
+                                                                        toolbar_toggle(
+                                                                            "reader-paper",
+                                                                            "paper",
+                                                                            if paper {
+                                                                                "Use dark background"
+                                                                            } else {
+                                                                                "Use light background"
+                                                                            },
+                                                                            &self.paper_focus,
+                                                                            paper,
+                                                                        )
+                                                                        .on_click(cx.listener(
+                                                                            |inbox, _, _, cx| {
+                                                                                inbox.paper =
+                                                                                    !inbox.paper;
+                                                                                cx.notify();
+                                                                            },
+                                                                        )),
+                                                                    )
+                                                                },
+                                                            ),
+                                                    ),
+                                            )
+                                            .when_some(
+                                                message
+                                                    .to
+                                                    .as_deref()
+                                                    .filter(|to| !to.trim().is_empty()),
+                                                |header, to| {
+                                                    header.child(
+                                                        div()
+                                                            .pl(px(38.))
+                                                            .text_color(rgb(palette.muted))
+                                                            .font_family(theme::META_FONT)
+                                                            .text_size(px(theme::META_SIZE))
+                                                            .text_ellipsis()
+                                                            .overflow_hidden()
+                                                            .whitespace_nowrap()
+                                                            .child(if self.settings.privacy {
+                                                                "To ••••••••".to_owned()
+                                                            } else {
+                                                                format!("To {to}")
+                                                            }),
+                                                    )
+                                                },
+                                            )
+                                    }),
+                            )
+                            .when_some(content, |this, (element, _)| {
+                                this.child(div().min_w_0().child(if paper {
+                                    div()
+                                        .p(px(theme::PAPER_INSET))
+                                        .rounded(px(theme::PRIMARY_RADIUS))
+                                        .bg(rgb(theme::LIGHT.raised))
+                                        .border_1()
+                                        .border_color(rgb(theme::DARK.quiet_border))
+                                        .child(element)
+                                } else {
+                                    div().child(element)
+                                }))
+                            })
+                            .when(body.is_some() && !message.attachments.is_empty(), |this| {
+                                this.child(self.attachment_list(message, cx))
+                            })
+                            .when(self.body.is_none(), |this| {
+                                this.child(
+                                    div()
+                                        .text_color(rgb(palette.muted))
+                                        .child(
+                                            self.body_error
+                                                .clone()
+                                                .unwrap_or_else(|| "Loading message…".into()),
+                                        ),
+                                )
+                            }),
+                    )
             }
             _ => div()
-                .text_color(rgb(theme::palette().muted))
+                .text_color(rgb(palette.muted))
                 .child("Open a message to read it here."),
         };
-        div().flex_1().min_w_0().min_h_0().child(
-            div()
-                .id("reader")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&self.reader_scroll)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_4()
-                .p(px(theme::READER_INSET))
-                .child(content.flex_none()),
-        )
+        let main_column = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("reader")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.reader_scroll)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_4()
+                    .p(px(theme::READER_INSET))
+                    .child(content.flex_none()),
+            )
+            .when_some(quick_reply_sender, |col, sender| {
+                col.child(self.sticky_quick_reply_bar(&sender, cx))
+            });
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .child(main_column)
+            .when_some(rail_element, |pane, rail| pane.child(rail))
     }
 }
