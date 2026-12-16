@@ -641,6 +641,7 @@ impl Inbox {
         } else {
             HashSet::new()
         };
+        let prev_open_key = self.open_message_key();
         self.rows = (0..snapshot.messages.len())
             .filter(|&index| {
                 let mail = &snapshot.messages[index];
@@ -673,11 +674,19 @@ impl Inbox {
                 if self.open != Some(row) && self.body.is_none()
                     || snapshot.messages[self.rows[row]].content_version != version
                 {
+                    if let Some(key) = prev_open_key {
+                        self.stash_quick_reply_draft_for(key, cx);
+                    }
+                    self.open = None;
                     self.open_row(row, cx);
                 } else {
                     self.open = Some(row);
                 }
             } else {
+                if let Some(key) = prev_open_key {
+                    self.stash_quick_reply_draft_for(key, cx);
+                }
+                self.open = None;
                 self.close_reader(cx);
             }
         }
@@ -1047,15 +1056,18 @@ impl Inbox {
         }
     }
 
-    fn stash_quick_reply_draft(&mut self, cx: &App) {
-        let Some(key) = self.open_message_key() else {
-            return;
-        };
+    fn stash_quick_reply_draft_for(&mut self, key: (String, String), cx: &App) {
         let text = self.quick_reply_input.read(cx).field.text.clone();
         if text.trim().is_empty() {
             self.quick_reply_drafts.remove(&key);
         } else {
             self.quick_reply_drafts.insert(key, text);
+        }
+    }
+
+    fn stash_quick_reply_draft(&mut self, cx: &App) {
+        if let Some(key) = self.open_message_key() {
+            self.stash_quick_reply_draft_for(key, cx);
         }
     }
 
