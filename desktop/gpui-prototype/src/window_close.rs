@@ -56,47 +56,59 @@ pub fn install_native_quit_guard() {
     assert_eq!(installed, YES, "install AppKit quit guard");
 }
 
+thread_local! {
+    static PROMPTING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn confirm_or_close(window: &mut Window, cx: &mut App, needs_confirmation: bool) -> bool {
+    if PROMPTING.with(Cell::get) {
+        return false;
+    }
+    if !needs_confirmation {
+        finish(window, false);
+        return true;
+    }
+    PROMPTING.with(|flag| flag.set(true));
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        "Close with unsaved changes?",
+        Some("Saved drafts remain on this device. Changes not yet saved will be lost. If the send status is unknown, this message may already have been sent."),
+        &[PromptButton::cancel("Keep editing"), PromptButton::new("Close anyway")],
+        cx,
+    );
+    window
+        .to_async(cx)
+        .spawn(async move |cx| {
+            let discard = matches!(answer.await, Ok(1));
+            PROMPTING.with(|flag| flag.set(false));
+            let _ = cx.update(|window, _| {
+                finish(window, !discard);
+                if discard {
+                    window.remove_window();
+                }
+            });
+        })
+        .detach();
+    false
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn request_close(window: &mut Window, cx: &mut App, needs_confirmation: bool) {
+    if confirm_or_close(window, cx, needs_confirmation) {
+        window.remove_window();
+    }
+}
+
 pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
-    let prompting = Rc::new(Cell::new(false));
     let needs_confirmation = move |window: &Window, cx: &App| {
         inbox
             .upgrade()
             .is_some_and(|inbox| inbox.read(cx).needs_window_close_confirmation(window, cx))
     };
     #[cfg(target_os = "macos")]
-    let (native_prompting, native_needs_confirmation) =
-        (prompting.clone(), needs_confirmation.clone());
+    let native_needs_confirmation = needs_confirmation.clone();
     let close = Rc::new(move |window: &mut Window, cx: &mut App| {
-        if prompting.get() {
-            return false;
-        }
-        if !needs_confirmation(window, cx) {
-            finish(window, false);
-            return true;
-        }
-        prompting.set(true);
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Close with unsaved changes?",
-            Some("Saved drafts remain on this device. Changes not yet saved will be lost. If the send status is unknown, this message may already have been sent."),
-            &[PromptButton::cancel("Keep editing"), PromptButton::new("Close anyway")],
-            cx,
-        );
-        let prompting = prompting.clone();
-        window
-            .to_async(cx)
-            .spawn(async move |cx| {
-                let discard = matches!(answer.await, Ok(1));
-                prompting.set(false);
-                let _ = cx.update(|window, _| {
-                    finish(window, !discard);
-                    if discard {
-                        window.remove_window();
-                    }
-                });
-            })
-            .detach();
-        false
+        confirm_or_close(window, cx, needs_confirmation(window, cx))
     });
     let titlebar_close = close.clone();
     window.on_window_should_close(cx, move |window, cx| titlebar_close(window, cx));
@@ -126,7 +138,7 @@ pub fn guard(window: &mut Window, cx: &mut App, inbox: WeakEntity<Inbox>) {
             *handler.borrow_mut() = Some(Box::new(move || {
                 let can_terminate = handle
                     .update(&mut native_cx.clone(), |_, window, cx| {
-                        !native_prompting.get() && !native_needs_confirmation(window, cx)
+                        !PROMPTING.with(Cell::get) && !native_needs_confirmation(window, cx)
                     })
                     .unwrap_or(false);
                 if !can_terminate {

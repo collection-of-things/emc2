@@ -360,6 +360,7 @@ impl Inbox {
                 theme::TRAFFIC_CLOSE_INK,
                 hovered,
                 TrafficAction::Close,
+                cx,
             ))
             .child(traffic_light_button(
                 "traffic-min",
@@ -369,6 +370,7 @@ impl Inbox {
                 theme::TRAFFIC_MIN_INK,
                 hovered,
                 TrafficAction::Minimize,
+                cx,
             ))
             .child(traffic_light_button(
                 "traffic-max",
@@ -378,6 +380,7 @@ impl Inbox {
                 theme::TRAFFIC_MAX_INK,
                 hovered,
                 TrafficAction::Maximize,
+                cx,
             ));
         animated_window_controls("mac-window-controls-reveal", group)
     }
@@ -600,6 +603,7 @@ fn traffic_light_button(
     ink: u32,
     hovered: bool,
     action: TrafficAction,
+    cx: &mut Context<Inbox>,
 ) -> gpui::Stateful<Div> {
     let button = div()
         .id(id)
@@ -614,6 +618,7 @@ fn traffic_light_button(
         .child(traffic_light_glyph(id, icon, ink, hovered));
     #[cfg(windows)]
     {
+        let _ = cx;
         let area = match action {
             TrafficAction::Close => WindowControlArea::Close,
             TrafficAction::Minimize => WindowControlArea::Min,
@@ -623,11 +628,14 @@ fn traffic_light_button(
     }
     #[cfg(not(windows))]
     {
-        button.on_click(move |_, window, _| match action {
-            TrafficAction::Close => window.remove_window(),
-            TrafficAction::Minimize => window.minimize_window(),
-            TrafficAction::Maximize => window.zoom_window(),
-        })
+        match action {
+            TrafficAction::Close => button.on_click(cx.listener(|inbox, _, window, cx| {
+                let needs_confirmation = inbox.needs_window_close_confirmation(window, cx);
+                crate::window_close::request_close(window, cx, needs_confirmation);
+            })),
+            TrafficAction::Minimize => button.on_click(|_, window, _| window.minimize_window()),
+            TrafficAction::Maximize => button.on_click(|_, window, _| window.zoom_window()),
+        }
     }
 }
 
