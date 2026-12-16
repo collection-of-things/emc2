@@ -780,7 +780,7 @@ impl Inbox {
                     .get(row)
                     .map(|&index| snapshot.messages[index].id.clone())
             });
-            self.close_reader();
+            self.close_reader(cx);
             self.reveal_mail_row(self.selected, ScrollStrategy::Center);
             self.focus.focus(window);
             cx.notify();

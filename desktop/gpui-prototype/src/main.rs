@@ -678,7 +678,7 @@ impl Inbox {
                     self.open = Some(row);
                 }
             } else {
-                self.close_reader();
+                self.close_reader(cx);
             }
         }
     }
@@ -1059,7 +1059,8 @@ impl Inbox {
         }
     }
 
-    fn close_reader(&mut self) {
+    fn close_reader(&mut self, cx: &App) {
+        self.stash_quick_reply_draft(cx);
         self.open = None;
         self.body = None;
         self.paper = false;
@@ -1107,7 +1108,7 @@ impl Inbox {
         self.settings_page = None;
         self.work_page = None;
         self.drafts_page = false;
-        self.close_reader();
+        self.close_reader(cx);
         self.selected = 0;
         self.view = view;
         if let Some(snapshot) = self.snapshot.take() {
@@ -1769,7 +1770,7 @@ impl Inbox {
         if key.key == "escape" && !key.modifiers.modified() {
             self.pending_sequence = None;
             if self.open.is_some() {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
                 self.focus.focus(window);
                 cx.notify();
@@ -1782,7 +1783,7 @@ impl Inbox {
                 return;
             }
             if self.confirm_trash.take().is_none() {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
             }
             cx.notify();
@@ -1903,7 +1904,7 @@ impl Inbox {
                 return true;
             }
             InteractionAction::ReturnToList => {
-                self.close_reader();
+                self.close_reader(cx);
                 self.reveal_mail_row(self.selected, ScrollStrategy::Center);
                 self.focus.focus(window);
                 cx.notify();

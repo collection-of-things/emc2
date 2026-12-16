@@ -44,7 +44,7 @@ impl Inbox {
                     &self.mail_control_focus[7],
                 )
                 .on_click(cx.listener(|inbox, _, window, cx| {
-                    inbox.close_reader();
+                    inbox.close_reader(cx);
                     inbox.reveal_mail_row(inbox.selected, ScrollStrategy::Center);
                     inbox.focus.focus(window);
                     cx.notify();
