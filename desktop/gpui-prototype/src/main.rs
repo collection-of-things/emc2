@@ -130,6 +130,7 @@ struct Inbox {
     schedule_input: gpui::Entity<compose_input::ComposeInput>,
     quick_reply_open: bool,
     quick_reply_input: gpui::Entity<compose_input::ComposeInput>,
+    quick_reply_drafts: HashMap<(String, String), String>,
     sender_rail_open: bool,
     sender_rail_focus: FocusHandle,
     expanded_thread_messages: HashSet<String>,
@@ -502,6 +503,7 @@ impl Inbox {
             schedule_input,
             quick_reply_open: false,
             quick_reply_input,
+            quick_reply_drafts: HashMap::new(),
             sender_rail_open: true,
             sender_rail_focus: cx.focus_handle().tab_stop(true),
             expanded_thread_messages: HashSet::new(),
@@ -1032,6 +1034,31 @@ impl Inbox {
         }
     }
 
+    fn open_message_key(&self) -> Option<(String, String)> {
+        let row = self.open?;
+        let index = *self.rows.get(row)?;
+        let mail = self.snapshot.as_ref()?.messages.get(index)?;
+        Some((mail.account_id.clone(), mail.id.clone()))
+    }
+
+    pub(crate) fn clear_current_quick_reply_draft(&mut self) {
+        if let Some(key) = self.open_message_key() {
+            self.quick_reply_drafts.remove(&key);
+        }
+    }
+
+    fn stash_quick_reply_draft(&mut self, cx: &App) {
+        let Some(key) = self.open_message_key() else {
+            return;
+        };
+        let text = self.quick_reply_input.read(cx).field.text.clone();
+        if text.trim().is_empty() {
+            self.quick_reply_drafts.remove(&key);
+        } else {
+            self.quick_reply_drafts.insert(key, text);
+        }
+    }
+
     fn close_reader(&mut self) {
         self.open = None;
         self.body = None;
@@ -1410,11 +1437,17 @@ impl Inbox {
             self.reveal_mail_row(row, ScrollStrategy::Center);
         }
         if self.open != Some(row) {
+            self.stash_quick_reply_draft(cx);
             self.paper = false;
             self.attachments.clear();
-            self.quick_reply_open = false;
+            let restored = self
+                .quick_reply_drafts
+                .get(&(account.clone(), id.clone()))
+                .cloned()
+                .unwrap_or_default();
+            self.quick_reply_open = !restored.is_empty();
             self.quick_reply_input
-                .update(cx, |input, cx| input.set_text(String::new(), cx));
+                .update(cx, |input, cx| input.set_text(restored, cx));
             self.expanded_thread_messages.clear();
         }
         self.selected = row;
@@ -1707,6 +1740,20 @@ impl Inbox {
         }
         if self.composer.is_some() {
             return self.compose_shortcut(event, window, cx);
+        }
+        if self.quick_reply_open && self.quick_reply_input.read(cx).focus.is_focused(window) {
+            let key = &event.keystroke;
+            let composing = self.quick_reply_input.read(cx).field.is_composing();
+            if !composing && key.key == "escape" && !key.modifiers.modified() {
+                self.focus.focus(window);
+                cx.notify();
+            } else if !composing
+                && key.key == "enter"
+                && (key.modifiers.platform || key.modifiers.control)
+            {
+                self.send_quick_reply(window, cx);
+            }
+            return;
         }
         let key = &event.keystroke;
         let is_macos = cfg!(target_os = "macos");

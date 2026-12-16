@@ -29,6 +29,7 @@ pub struct Composer {
     discard: bool,
     reply_to: Option<(String, String)>,
     expanded: bool,
+    pending_send: bool,
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -561,7 +562,9 @@ impl Inbox {
         if !self.reply_available(false) {
             return;
         }
-        let draft_text = self.quick_reply_input.read(cx).field.committed().to_owned();
+        // Read live `field.text` so any active IME composition is preserved before clearing.
+        let draft_text = self.quick_reply_input.read(cx).field.text.clone();
+        self.clear_current_quick_reply_draft();
         self.quick_reply_open = false;
         self.quick_reply_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
@@ -579,12 +582,29 @@ impl Inbox {
 
     /// Sends the inline quick-reply text through the standard reply composer flow.
     pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft_text = self.quick_reply_input.read(cx).field.committed().trim().to_owned();
+        let draft_text = self.quick_reply_input.read(cx).field.text.trim().to_owned();
         if draft_text.is_empty() || !self.reply_available(false) {
             return;
         }
         self.pop_out_quick_reply(window, cx);
-        self.submit_compose(window, cx);
+        if let Some(form) = self.composer.as_mut() {
+            if form.busy {
+                form.pending_send = true;
+                cx.notify();
+            } else {
+                self.submit_compose(window, cx);
+            }
+        }
+    }
+
+    /// Discards the current inline quick-reply text and removes any stashed draft for this email.
+    pub fn discard_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_current_quick_reply_draft();
+        self.quick_reply_open = false;
+        self.quick_reply_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.focus.focus(window);
+        cx.notify();
     }
 
     fn compose_is_composing(&self, window: &Window, cx: &App) -> bool {
@@ -770,6 +790,10 @@ impl Inbox {
                     Ok(outbox) => form.outbox = outbox,
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
                 }
+                let should_send = std::mem::take(&mut form.pending_send);
+                if should_send {
+                    inbox.save_composer_body(true, None, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -789,6 +813,15 @@ impl Inbox {
             cx.notify();
             return;
         }
+        self.save_composer_body(queue, schedule_at, cx);
+    }
+
+    fn save_composer_body(
+        &mut self,
+        queue: bool,
+        schedule_at: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
         let form = self.composer.as_mut().unwrap();
         if form.busy || form.blocked {
             return;

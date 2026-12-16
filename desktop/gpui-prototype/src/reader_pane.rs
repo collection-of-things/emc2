@@ -380,14 +380,24 @@ impl Inbox {
                 if other.id == current.id || other.account_id != current.account_id {
                     return false;
                 }
-                let same_thread = current
+                let current_thread = current
                     .thread_id
                     .as_deref()
-                    .filter(|t| !t.trim().is_empty())
-                    .is_some_and(|t| other.thread_id.as_deref() == Some(t));
-                let same_subject = !norm_subject.is_empty()
-                    && Self::normalize_subject(&other.subject) == norm_subject;
-                (same_thread || same_subject) && other.date <= current.date
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let other_thread = other
+                    .thread_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty());
+                let same_conversation = match (current_thread, other_thread) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => {
+                        !norm_subject.is_empty()
+                            && Self::normalize_subject(&other.subject) == norm_subject
+                    }
+                };
+                same_conversation && other.date <= current.date
             })
             .map(|(idx, _)| idx)
             .collect();
@@ -694,20 +704,20 @@ impl Inbox {
             )
     }
 
-    fn sticky_quick_reply_bar(&self, sender: &str, cx: &mut Context<Self>) -> Div {
+    fn sticky_quick_reply_bar(&self, reply_target: &str, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette();
         let reply_ok = self.reply_available(false);
         let forward_ok = self.reply_available(true);
         let recipient_label = if self.settings.privacy {
             "Reply…".to_owned()
         } else {
-            format!("Reply to {sender}…")
+            format!("Reply to {reply_target}…")
         };
         let has_draft = !self
             .quick_reply_input
             .read(cx)
             .field
-            .committed()
+            .text
             .trim()
             .is_empty();
         div()
@@ -838,7 +848,7 @@ impl Inbox {
                                                 .child(if self.settings.privacy {
                                                     "Replying…".to_owned()
                                                 } else {
-                                                    format!("Replying to {sender}")
+                                                    format!("Replying to {reply_target}")
                                                 }),
                                         )
                                         .child(
@@ -897,7 +907,14 @@ impl Inbox {
                                                 ),
                                         ),
                                 )
-                                .child(self.quick_reply_input.clone())
+                                .child(
+                                    div()
+                                        .id("quick-reply-editor-scroll")
+                                        .w_full()
+                                        .max_h(px(160.))
+                                        .overflow_y_scroll()
+                                        .child(self.quick_reply_input.clone()),
+                                )
                                 .child(
                                     div()
                                         .flex()
@@ -921,15 +938,7 @@ impl Inbox {
                                                 })
                                                 .child("Discard")
                                                 .on_click(cx.listener(|inbox, _, window, cx| {
-                                                    inbox.quick_reply_open = false;
-                                                    inbox.quick_reply_input.update(
-                                                        cx,
-                                                        |input, cx| {
-                                                            input.set_text(String::new(), cx)
-                                                        },
-                                                    );
-                                                    inbox.focus.focus(window);
-                                                    cx.notify();
+                                                    inbox.discard_quick_reply(window, cx);
                                                 })),
                                         )
                                         .child(
@@ -995,7 +1004,22 @@ impl Inbox {
                 let older_indices = Self::older_thread_indices(snapshot, message);
                 let body = self.body.as_ref();
                 if body.is_some() && self.preview {
-                    quick_reply_sender = Some(message.sender.clone());
+                    let reply_to = message
+                        .reply_to
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let from_addr = message
+                        .address
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let target = match (reply_to, from_addr) {
+                        (Some(rt), Some(from)) if !rt.eq_ignore_ascii_case(from) => rt.to_owned(),
+                        (Some(rt), None) => rt.to_owned(),
+                        _ => message.sender.clone(),
+                    };
+                    quick_reply_sender = Some(target);
                 }
                 let paper = self.paper && theme::is_dark();
                 let content = body.map(|body| {
