@@ -628,19 +628,32 @@ impl Inbox {
                             };
                             div()
                                 .id(("sender-thread", idx))
+                                .relative()
                                 .w_full()
                                 .min_w_0()
                                 .overflow_hidden()
-                                .px_2()
+                                .pl(px(10.))
+                                .pr_2()
                                 .py_1p5()
                                 .rounded(px(theme::CONTROL_RADIUS))
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
-                                .when(is_current, |item| item.bg(rgb(palette.selected)))
+                                .when(is_current, |item| {
+                                    item.bg(rgb(palette.selected)).child(
+                                        div()
+                                            .absolute()
+                                            .left(px(2.))
+                                            .top(px(6.))
+                                            .bottom(px(6.))
+                                            .rounded_full()
+                                            .w(px(theme::ROW_MARK_WIDTH))
+                                            .bg(rgb(palette.accent)),
+                                    )
+                                })
                                 .when(!is_current && row_pos.is_some(), |item| {
                                     item.cursor_pointer()
-                                        .hover(|item| item.bg(rgb(palette.control_hover)))
+                                        .hover(|item| item.bg(theme::hover()))
                                 })
                                 .when_some(
                                     row_pos.filter(|_| !is_current),

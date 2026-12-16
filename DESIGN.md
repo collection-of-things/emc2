@@ -128,7 +128,7 @@ UI work.
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |
 | `COMPACT_ROW_HEIGHT` | `38px` | Full-width single-line mail row |
-| `ROW_HEIGHT` | `62px` | Split-pane two-line mail card |
+| `ROW_HEIGHT` | `54px` | Split-pane two-line mail row |
 | `READER_MEASURE` | `620px` | Centered maximum reading measure |
 | `SETTINGS_RAIL_WIDTH` | `232px` | Settings section navigation rail |
 | `SETTINGS_MEASURE` | `640px` | Settings content column max width |
@@ -156,6 +156,6 @@ rather than duplicating styles inline:
 
 - **Sidebar group order:** Workspace, Mail, Accounts ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
-- **Mail rows:** Full width renders a single 38px row (avatar/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders 54px two-line cards. Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
+- **Mail rows:** Full width renders a single 38px row (unread dot/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders a 54px two-line row using the same flat surface, hover fill, and selected-mail treatment (`selected` fill + 2px left accent bar). Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
 - **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#070709` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.

@@ -729,7 +729,7 @@ pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 11.;
 pub const SUBJECT_SIZE: f32 = 20.;
-pub const ROW_HEIGHT: f32 = 62.;
+pub const ROW_HEIGHT: f32 = 54.;
 pub const COMPACT_ROW_HEIGHT: f32 = 38.;
 pub const COMPACT_SENDER_WIDTH: f32 = 184.;
 #[allow(dead_code)]

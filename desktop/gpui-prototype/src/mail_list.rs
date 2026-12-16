@@ -344,35 +344,16 @@ impl Inbox {
             .id(("message", row))
             .relative()
             .w_full()
-            .when(split, |this| {
-                this.h(px(theme::row_height(true) - 6.))
-                    .my(px(3.))
-                    .px(px(theme::row_inset()))
-                    .rounded(px(theme::CARD_RADIUS))
-                    .border_1()
-                    .border_color(if selected || open {
-                        rgb(theme::palette().quiet_border).into()
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(!selected && !open, |card| {
-                        card.bg(rgb(theme::palette().raised))
-                            .border_color(rgb(theme::palette().rule))
-                            .hover(|card| card.bg(rgb(theme::palette().control_hover)))
-                    })
-            })
-            .when(!split, |this| {
-                this.h(px(theme::row_height(false)))
-                    .px(px(theme::row_inset()))
-                    .rounded(px(theme::CONTROL_RADIUS))
-                    .when(!selected && !open, |item| {
-                        item.hover(|item| item.bg(theme::hover()))
-                    })
-            })
+            .h(px(theme::row_height(split)))
+            .px(px(theme::row_inset()))
+            .rounded(px(theme::CONTROL_RADIUS))
             .flex()
             .items_center()
             .gap_2()
             .cursor_pointer()
+            .when(!selected && !open, |item| {
+                item.hover(|item| item.bg(theme::hover()))
+            })
             .when(selected || open, |this| {
                 this.bg(rgb(theme::palette().selected))
             })
