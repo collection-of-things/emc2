@@ -582,7 +582,17 @@ impl Inbox {
 
     /// Sends the inline quick-reply text through the standard reply composer flow.
     pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let draft_text = self.quick_reply_input.read(cx).field.text.trim().to_owned();
+        if self.quick_reply_input.read(cx).field.is_composing() {
+            cx.notify();
+            return;
+        }
+        let draft_text = self
+            .quick_reply_input
+            .read(cx)
+            .field
+            .committed()
+            .trim()
+            .to_owned();
         if draft_text.is_empty() || !self.reply_available(false) {
             return;
         }
