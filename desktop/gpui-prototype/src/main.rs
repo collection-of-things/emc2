@@ -950,10 +950,6 @@ impl Inbox {
     ) {
         if self.sidebar.appearance.window_controls != style {
             self.sidebar.appearance.window_controls = style;
-            self.sidebar.appearance.window_controls_right = matches!(
-                style,
-                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::Windows
-            );
             #[cfg(target_os = "linux")]
             window.request_decorations(match style {
                 emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs => {
