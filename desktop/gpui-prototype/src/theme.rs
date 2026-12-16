@@ -982,7 +982,7 @@ mod tests {
             );
         }
 
-        let design_md = include_str!("../../../DESIGN.md");
+        let design_md = include_str!("../../../DESIGN.md").replace("\r\n", "\n");
         let frontmatter = design_md
             .strip_prefix("---\n")
             .and_then(|rest| rest.split("\n---\n").next())
