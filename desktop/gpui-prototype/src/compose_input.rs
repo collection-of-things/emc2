@@ -89,6 +89,7 @@ impl ComposeInput {
     pub const SEARCH: usize = 5;
     pub const COMMANDS: usize = 6;
     pub const SCHEDULE: usize = 7;
+    pub const QUICK_REPLY: usize = 8;
     pub fn new(owner: WeakEntity<Inbox>, focus: FocusHandle, index: usize) -> Self {
         Self {
             owner,
@@ -137,7 +138,7 @@ impl ComposeInput {
     }
 
     fn editable(&self, cx: &App) -> bool {
-        if matches!(self.index, Self::SEARCH | Self::COMMANDS) {
+        if matches!(self.index, Self::SEARCH | Self::COMMANDS | Self::QUICK_REPLY) {
             return true;
         }
         self.owner
@@ -192,7 +193,13 @@ impl ComposeInput {
                 _ => 10_000,
             };
             self.field
-                .replace(range, text, limit, self.index == 2, composition);
+                .replace(
+                    range,
+                    text,
+                    limit,
+                    matches!(self.index, 2 | Self::QUICK_REPLY),
+                    composition,
+                );
             self.layout = None;
             self.reset_caret(cx);
             cx.notify();
@@ -449,6 +456,7 @@ impl Render for ComposeInput {
             Self::SEARCH => "Search all mail",
             Self::COMMANDS => "Search commands",
             Self::SCHEDULE => "YYYY-MM-DDTHH:MM",
+            Self::QUICK_REPLY => "Write a reply…",
             _ => "",
         };
         let placeholder = !hint.is_empty() && display.is_empty();
@@ -478,7 +486,7 @@ impl Render for ComposeInput {
             .id("compose-input")
             .key_context(match self.index {
                 Self::COMMANDS => "ComposeInput CommandsInput",
-                2 => "ComposeInput ComposeBody",
+                2 | Self::QUICK_REPLY => "ComposeInput ComposeBody",
                 _ => "ComposeInput",
             })
             .track_focus(&self.focus)
@@ -486,6 +494,8 @@ impl Render for ComposeInput {
             .cursor(CursorStyle::IBeam)
             .min_h(px(if self.index == 2 {
                 theme::COMPOSE_BODY_MIN
+            } else if self.index == Self::QUICK_REPLY {
+                68.
             } else {
                 theme::NAV_HEIGHT
             }))
@@ -526,10 +536,28 @@ impl Render for ComposeInput {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .border_color(if focused {
+                        rgb(theme::palette().quiet_border).into()
+                    } else {
+                        gpui::transparent_black()
+                    })
                     .bg(rgb(theme::palette().raised))
                     .hover(|field| field.bg(rgb(theme::palette().control_hover)))
             })
-            .when(self.index != 2, |input| input.focus(theme::focus_ring))
+            .when(self.index == Self::QUICK_REPLY, |input| {
+                input
+                    .font_family(theme::UI_FONT)
+                    .text_size(px(theme::LABEL_SIZE))
+                    .line_height(relative(1.55))
+                    .text_color(rgb(theme::palette().body_ink))
+                    .border_color(gpui::transparent_black())
+                    .bg(rgb(theme::palette().pane))
+                    .px_2p5()
+                    .py_2()
+            })
+            .when(self.index != 2 && self.index != Self::QUICK_REPLY, |input| {
+                input.focus(theme::focus_ring)
+            })
             .on_action(navigation!(Left, Left, false))
             .on_action(navigation!(Right, Right, false))
             .on_action(cx.listener(|input, _: &Up, _, cx| input.vertical(false, false, cx)))

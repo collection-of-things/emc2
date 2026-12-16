@@ -13,7 +13,7 @@ colors:
     read-ink: "#454a54"
     muted: "#5c6370"
     rule: "#e6e8ec"
-    selected: "#e8eef9"
+    selected: "#edf0f5"
     accent: "#2459ba"
     primary: "#2459ba"
     primary-hover: "#1c499c"
@@ -24,23 +24,23 @@ colors:
     success: "#216a4c"
     warning: "#8a5812"
   dark:
-    frame: "#0b0c0e"
-    pane: "#111215"
-    raised: "#181a1f"
-    soft: "#1e2027"
+    frame: "#070709"
+    pane: "#0c0c0f"
+    raised: "#131317"
+    soft: "#1b1b21"
     ink: "#f5f5f7"
     body-ink: "#dcdde2"
     nav-ink: "#e2e3e8"
     read-ink: "#bec2cc"
     muted: "#9aa0ad"
-    rule: "#23262d"
-    selected: "#1a263b"
+    rule: "#1f2026"
+    selected: "#191b22"
     accent: "#7aa2ff"
     primary: "#7aa2ff"
     primary-hover: "#96b6ff"
-    primary-ink: "#0b0c0e"
+    primary-ink: "#070709"
     control-border: "#737a87"
-    control-hover: "#262933"
+    control-hover: "#202129"
     danger: "#f28b9c"
     success: "#7fd4a8"
     warning: "#e8b974"
@@ -82,7 +82,7 @@ UI work.
 
 - **Neutral frame, crisp reading surface.** Light mode pairs a `#f1f2f4` frame
   with a `#ffffff` working pane and `#2459ba` blue accent. Dark mode uses a
-  near-black `#0b0c0e` frame, `#111215` pane, `#f5f5f7` white primary text, and
+  near-black `#070709` frame, `#0c0c0f` pane, `#f5f5f7` white primary text, and
   `#7aa2ff` blue accent.
 - **Concentric corner geometry.** The inset working pane uses a **12px** outer
   radius with a 1px edge inset and 7px inner padding (`8px` total inset),
@@ -124,11 +124,11 @@ UI work.
 | `FRAME_GAP` | `8px` | Gap around the inset working viewport |
 | `VIEWPORT_RADIUS` | `12px` | Outer corner radius of the working pane |
 | `VIEWPORT_TAB_RADIUS` | `4px` | Concentric corner radius of category tabs inside the pane (`12px - 8px`) |
-| `NAV_HEIGHT` | `30px` | Sidebar navigation row height |
+| `NAV_HEIGHT` | `28px` | Sidebar navigation row height |
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |
 | `COMPACT_ROW_HEIGHT` | `38px` | Full-width single-line mail row |
-| `ROW_HEIGHT` | `54px` | Split-pane two-line mail card |
+| `ROW_HEIGHT` | `62px` | Split-pane two-line mail card |
 | `READER_MEASURE` | `620px` | Centered maximum reading measure |
 | `SETTINGS_RAIL_WIDTH` | `232px` | Settings section navigation rail |
 | `SETTINGS_MEASURE` | `640px` | Settings content column max width |
@@ -158,4 +158,4 @@ rather than duplicating styles inline:
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
 - **Mail rows:** Full width renders a single 38px row (avatar/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders 54px two-line cards. Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#0b0c0e` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.
+- **Window chrome:** The outer frame is opaque (`#f1f2f4` light / `#070709` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.

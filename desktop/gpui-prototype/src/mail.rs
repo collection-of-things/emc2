@@ -747,6 +747,12 @@ impl MailView {
     /// Whether `mail` belongs in this view. Waiting lists reminder sources, so
     /// the caller matches it against the snapshot's reminders instead.
     pub fn includes(self, mail: &Summary, now: u64) -> bool {
+        self.includes_with_archived(mail, now, false)
+    }
+
+    /// Like `includes`, optionally including archived messages in inbox views
+    /// when the quick-filter `Show archived` pill is active.
+    pub fn includes_with_archived(self, mail: &Summary, now: u64, include_archived: bool) -> bool {
         if self == Self::Waiting {
             return false;
         }
@@ -763,11 +769,11 @@ impl MailView {
             Self::Done => mail.archived,
             Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
             Self::Attention => {
-                Self::Primary.includes(mail, now)
+                Self::Primary.includes_with_archived(mail, now, include_archived)
                     && (mail.unread || mail.relevance == 3 || mail.pinned)
             }
             tab => {
-                !mail.archived
+                (include_archived || !mail.archived)
                     && !snoozed
                     && mail.handled.is_none()
                     && tab.inbox_tab() == Some(mail.inbox_tab.as_str())

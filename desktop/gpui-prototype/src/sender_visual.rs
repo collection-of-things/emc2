@@ -119,6 +119,7 @@ fn supported_svg(group: &resvg::usvg::Group, depth: usize, budget: &mut usize) -
     })
 }
 
+#[allow(dead_code)]
 pub fn avatar(
     name: &str,
     address: &str,

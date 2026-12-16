@@ -13,24 +13,24 @@
       "bodyText": "#2d3036",
       "textMuted": "#5c6370",
       "separator": "#e6e8ec",
-      "selectedRow": "#e8eef9",
+      "selectedRow": "#edf0f5",
       "accent": "#2459ba",
       "controlBorder": "#7a828f",
       "controlHover": "#edf0f4"
     },
     "dark": {
-      "frame": "#0b0c0e",
-      "pane": "#111215",
-      "raised": "#181a1f",
-      "soft": "#1e2027",
+      "frame": "#070709",
+      "pane": "#0c0c0f",
+      "raised": "#131317",
+      "soft": "#1b1b21",
       "text": "#f5f5f7",
       "bodyText": "#dcdde2",
       "textMuted": "#9aa0ad",
-      "separator": "#23262d",
-      "selectedRow": "#1a263b",
+      "separator": "#1f2026",
+      "selectedRow": "#191b22",
       "accent": "#7aa2ff",
       "controlBorder": "#737a87",
-      "controlHover": "#262933"
+      "controlHover": "#202129"
     }
   },
   "typography": {
@@ -49,10 +49,10 @@
     "header": 40,
     "frameGap": 8,
     "footer": 42,
-    "navRow": 30,
+    "navRow": 28,
     "listToolbar": 38,
     "compactMailRow": 38,
-    "splitMailRow": 54,
+    "splitMailRow": 62,
     "readerMeasure": 620,
     "settingsRail": 232,
     "settingsColumn": 640

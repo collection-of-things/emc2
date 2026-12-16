@@ -556,6 +556,37 @@ impl Inbox {
         cx.notify();
     }
 
+    /// Moves any inline quick-reply text into the full floating reply composer.
+    pub fn pop_out_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reply_available(false) {
+            return;
+        }
+        let draft_text = self.quick_reply_input.read(cx).field.committed().to_owned();
+        self.quick_reply_open = false;
+        self.quick_reply_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.compose_from_reader(false, window, cx);
+        if !draft_text.is_empty() {
+            self.compose_inputs[2].update(cx, |input, cx| {
+                let existing = input.field.committed().to_owned();
+                let combined = format!("{draft_text}{existing}");
+                input.set_text(combined, cx);
+                input.field.place(draft_text.len(), false);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Sends the inline quick-reply text through the standard reply composer flow.
+    pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft_text = self.quick_reply_input.read(cx).field.committed().trim().to_owned();
+        if draft_text.is_empty() || !self.reply_available(false) {
+            return;
+        }
+        self.pop_out_quick_reply(window, cx);
+        self.submit_compose(window, cx);
+    }
+
     fn compose_is_composing(&self, window: &Window, cx: &App) -> bool {
         self.compose_inputs
             .iter()

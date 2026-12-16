@@ -22,6 +22,8 @@ pub(super) struct Controls {
     filter_open: bool,
     unread: bool,
     pinned: bool,
+    has_file: bool,
+    show_archived: bool,
     relevance: u8,
     sort: Sort,
     checked: HashSet<(String, String)>,
@@ -44,6 +46,8 @@ impl Controls {
             filter_open: false,
             unread: false,
             pinned: false,
+            has_file: false,
+            show_archived: false,
             relevance: 0,
             sort: Sort::Newest,
             checked: HashSet::new(),
@@ -79,7 +83,7 @@ impl Controls {
 
     pub fn includes(&self, view: MailView, mail: &Summary, now: u64) -> bool {
         let scope = if self.query.is_empty() {
-            view.includes(mail, now)
+            view.includes_with_archived(mail, now, self.show_archived)
         } else {
             self.matches.as_ref().is_some_and(|matches| {
                 matches.contains(&(mail.account_id.clone(), mail.id.clone()))
@@ -88,6 +92,7 @@ impl Controls {
         scope
             && (!self.unread || mail.unread)
             && (!self.pinned || mail.pinned)
+            && (!self.has_file || !mail.attachments.is_empty())
             && (self.relevance == 0 || self.relevance == mail.relevance)
     }
 
@@ -146,56 +151,24 @@ impl Inbox {
                 ),
             );
         }
+        if self.reply_available(true) {
+            buttons.push(
+                toolbar_button("reader-forward", "", "Forward", true)
+                    .size(px(theme::ICON_CELL))
+                    .p_0()
+                    .justify_center()
+                    .tab_index(0)
+                    .child(
+                        theme::icon("forward")
+                            .size(px(15.))
+                            .text_color(rgb(theme::palette().nav_ink)),
+                    )
+                    .on_click(cx.listener(|inbox, _, window, cx| {
+                        inbox.compose_from_reader(true, window, cx);
+                    })),
+            );
+        }
         buttons
-    }
-
-    pub fn reader_reply_actions(&self, cx: &mut Context<Self>) -> Div {
-        let reply = self.reply_available(false);
-        let forward = self.reply_available(true);
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .when(reply || forward, |actions| actions.pt_2())
-            .when(reply, |actions| {
-                actions.child(Self::reader_reply_button(
-                    "reply-prompt",
-                    "Reply".into(),
-                    false,
-                    cx,
-                ))
-            })
-            .when(forward, |actions| {
-                actions.child(
-                    Self::reader_reply_button("forward-under-body", "Forward".into(), true, cx)
-                        .flex_none(),
-                )
-            })
-    }
-
-    fn reader_reply_button(
-        id: &'static str,
-        label: String,
-        forward: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        toolbar_button(id, "", if forward { "Forward" } else { "Reply" }, true)
-            .tab_index(0)
-            .h(px(theme::ICON_CELL))
-            .px_3()
-            .gap_2()
-            .text_color(rgb(theme::palette().nav_ink))
-            .child(theme::icon(if forward { "forward" } else { "reply" }))
-            .child(
-                div()
-                    .min_w_0()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(label),
-            )
-            .on_click(cx.listener(move |inbox, _, window, cx| {
-                inbox.compose_from_reader(forward, window, cx);
-            }))
     }
 
     pub fn reader_navigation(&self, cx: &mut Context<Self>) -> Div {
@@ -265,6 +238,23 @@ impl Inbox {
                             row + 1 < self.rows.len(),
                         )
                         .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
+                    )
+                    .child(
+                        toolbar_toggle(
+                            "reader-sender-rail",
+                            "contacts",
+                            if self.sender_rail_open {
+                                "Hide sender info"
+                            } else {
+                                "Show sender info"
+                            },
+                            &self.sender_rail_focus,
+                            self.sender_rail_open,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.sender_rail_open = !inbox.sender_rail_open;
+                            cx.notify();
+                        })),
                     ),
             )
     }
@@ -361,20 +351,22 @@ impl Inbox {
             .flex_wrap()
             .flex_none()
             .items_center()
-            .gap_2()
+            .gap_1p5()
             .min_h(px(theme::LIST_TOOLBAR_HEIGHT))
             .px(px(theme::row_inset()))
-            .py_1p5()
+            .py_1()
             .border_b_1()
             .border_color(rgb(theme::palette().rule))
             .child(
                 control_base("bulk-select-all", "")
-                    .pl_0()
-                    .gap_2()
+                    .size(px(26.))
+                    .p_0()
+                    .justify_center()
+                    .tooltip(|_, cx| cx.new(|_| ControlTooltip("Select all")).into())
                     .child({
                         let palette = theme::palette();
                         div()
-                            .size(px(18.))
+                            .size(px(16.))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -387,7 +379,7 @@ impl Inbox {
                                     .border_color(rgb(palette.accent))
                                     .child(
                                         theme::icon("check")
-                                            .size(px(13.))
+                                            .size(px(12.))
                                             .text_color(rgb(palette.primary_ink)),
                                     )
                             })
@@ -397,7 +389,6 @@ impl Inbox {
                                     .border_color(rgb(palette.control_border))
                             })
                     })
-                    .child("Select all")
                     .when(!can_select, |button| {
                         button
                             .cursor_default()
@@ -436,8 +427,97 @@ impl Inbox {
                             }))
                     }),
             );
-        if count == 0 && show_single_actions && self.selected_mail().is_some() {
-            return bar.child(self.mail_controls(false, cx));
+        if count == 0 {
+            let all_active = !self.controls.unread
+                && !self.controls.pinned
+                && !self.controls.has_file
+                && !self.controls.show_archived;
+            let pill = |id: &'static str, label: &'static str, active: bool| {
+                let palette = theme::palette();
+                control_base(id, label)
+                    .h(px(24.))
+                    .px_2()
+                    .rounded(px(theme::CONTROL_RADIUS))
+                    .text_size(px(theme::PREVIEW_SIZE))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .tab_index(0)
+                    .focus(theme::focus_ring)
+                    .when(active, |button| {
+                        button
+                            .bg(rgb(palette.accent_wash))
+                            .text_color(rgb(palette.accent))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .when(!active, |button| {
+                        button
+                            .text_color(rgb(palette.muted))
+                            .hover(|button| {
+                                button
+                                    .bg(rgb(palette.control_hover))
+                                    .text_color(rgb(palette.ink))
+                            })
+                    })
+            };
+            bar = bar.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        pill("quick-filter-all", "All", all_active).on_click(cx.listener(
+                            |inbox, _, _, cx| {
+                                inbox.controls.unread = false;
+                                inbox.controls.pinned = false;
+                                inbox.controls.has_file = false;
+                                inbox.controls.show_archived = false;
+                                inbox.apply_controls(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        pill("quick-filter-unread", "Unread", self.controls.unread).on_click(
+                            cx.listener(|inbox, _, _, cx| {
+                                inbox.controls.unread = !inbox.controls.unread;
+                                inbox.apply_controls(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        pill("quick-filter-starred", "Starred", self.controls.pinned).on_click(
+                            cx.listener(|inbox, _, _, cx| {
+                                inbox.controls.pinned = !inbox.controls.pinned;
+                                inbox.apply_controls(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        pill("quick-filter-has-file", "Has file", self.controls.has_file).on_click(
+                            cx.listener(|inbox, _, _, cx| {
+                                inbox.controls.has_file = !inbox.controls.has_file;
+                                inbox.apply_controls(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        pill(
+                            "quick-filter-archived",
+                            "Show archived",
+                            self.controls.show_archived,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.controls.show_archived = !inbox.controls.show_archived;
+                            inbox.apply_controls(cx);
+                        })),
+                    ),
+            );
+            if show_single_actions && self.selected_mail().is_some() {
+                bar = bar.child(self.mail_controls(false, cx));
+            }
+            return bar;
         }
         let mut actions = div().flex().items_center().gap_1();
         for (id, icon, label, action) in [
@@ -581,10 +661,12 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Drops search and the Unread, Pinned and relevance filters so the view lists every email.
+    /// Drops search and the Unread, Pinned, Has file, Archived and relevance filters so the view lists every email.
     pub fn show_all_mail(&mut self, cx: &mut Context<Self>) {
         self.controls.unread = false;
         self.controls.pinned = false;
+        self.controls.has_file = false;
+        self.controls.show_archived = false;
         self.controls.relevance = 0;
         if self.controls.query.is_empty() {
             self.apply_controls(cx);
@@ -620,6 +702,8 @@ impl Inbox {
         self.controls.error = None;
         self.controls.checked.clear();
         self.controls.pinned = false;
+        self.controls.has_file = false;
+        self.controls.show_archived = false;
         self.controls.unread = def.read_filter == "unread";
         self.controls.relevance = match def.relevance_filter.as_str() {
             "high" | "3" => 3,
@@ -798,6 +882,8 @@ impl Inbox {
         let filter = controls.filter_open
             || controls.unread
             || controls.pinned
+            || controls.has_file
+            || controls.show_archived
             || controls.relevance > 0
             || controls.sort != Sort::Newest;
         let title = div()
@@ -966,6 +1052,8 @@ impl Inbox {
                             cx.listener(|inbox, _, _, cx| {
                                 inbox.controls.unread = false;
                                 inbox.controls.pinned = false;
+                                inbox.controls.has_file = false;
+                                inbox.controls.show_archived = false;
                                 inbox.controls.relevance = 0;
                                 inbox.controls.sort = Sort::Newest;
                                 inbox.apply_controls(cx);

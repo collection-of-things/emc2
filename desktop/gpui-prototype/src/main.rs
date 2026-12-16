@@ -128,6 +128,11 @@ struct Inbox {
     search_input: gpui::Entity<compose_input::ComposeInput>,
     commands: commands::Commands,
     schedule_input: gpui::Entity<compose_input::ComposeInput>,
+    quick_reply_open: bool,
+    quick_reply_input: gpui::Entity<compose_input::ComposeInput>,
+    sender_rail_open: bool,
+    sender_rail_focus: FocusHandle,
+    expanded_thread_messages: HashSet<String>,
     controls: controls::Controls,
     /// The sidebar account filter; `None` shows every account.
     account_filter: Option<String>,
@@ -356,6 +361,24 @@ impl Inbox {
                 .schedule_input
                 .update(cx, |input, cx| input.blur(window, cx));
         }));
+        let quick_reply_focus = cx.focus_handle().tab_stop(true);
+        let quick_reply_input = cx.new(|_| {
+            compose_input::ComposeInput::new(
+                owner.clone(),
+                quick_reply_focus.clone(),
+                compose_input::ComposeInput::QUICK_REPLY,
+            )
+        });
+        compose_subscriptions.push(cx.observe(&quick_reply_input, |_, _, cx| cx.notify()));
+        compose_subscriptions.push(cx.on_blur(
+            &quick_reply_focus,
+            window,
+            |inbox, window, cx| {
+                inbox
+                    .quick_reply_input
+                    .update(cx, |input, cx| input.blur(window, cx));
+            },
+        ));
         let (commands, command_subscriptions) = commands::Commands::new(owner, window, cx);
         compose_subscriptions.extend(command_subscriptions);
         let preview = preference.is_some();
@@ -477,6 +500,11 @@ impl Inbox {
             search_input,
             commands,
             schedule_input,
+            quick_reply_open: false,
+            quick_reply_input,
+            sender_rail_open: true,
+            sender_rail_focus: cx.focus_handle().tab_stop(true),
+            expanded_thread_messages: HashSet::new(),
             controls: controls::Controls::new(cx),
             account_filter: None,
             paper: false,
@@ -1009,6 +1037,8 @@ impl Inbox {
         self.body = None;
         self.paper = false;
         self.attachments.clear();
+        self.quick_reply_open = false;
+        self.expanded_thread_messages.clear();
         self.image_request.store(true, Ordering::Relaxed);
         self.images.clear();
         self.confirm_trash = None;
@@ -1382,6 +1412,10 @@ impl Inbox {
         if self.open != Some(row) {
             self.paper = false;
             self.attachments.clear();
+            self.quick_reply_open = false;
+            self.quick_reply_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.expanded_thread_messages.clear();
         }
         self.selected = row;
         self.open = Some(row);

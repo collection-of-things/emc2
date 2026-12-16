@@ -62,7 +62,7 @@ pub const LIGHT: Palette = Palette {
     read_ink: 0x454a54,
     muted: 0x5c6370,
     rule: 0xe6e8ec,
-    selected: 0xe8eef9,
+    selected: 0xedf0f5,
     nav_selected: 0x18191c0e,
     accent: 0x2459ba,
     link: 0x2459ba,
@@ -82,29 +82,29 @@ pub const LIGHT: Palette = Palette {
 };
 
 pub const DARK: Palette = Palette {
-    frame: 0x0b0c0e,
-    pane: 0x111215,
-    raised: 0x181a1f,
-    soft: 0x1e2027,
+    frame: 0x070709,
+    pane: 0x0c0c0f,
+    raised: 0x131317,
+    soft: 0x1b1b21,
     ink: 0xf5f5f7,
     body_ink: 0xdcdde2,
     nav_ink: 0xe2e3e8,
     read_ink: 0xbec2cc,
     muted: 0x9aa0ad,
-    rule: 0x23262d,
-    selected: 0x1a263b,
-    nav_selected: 0xf5f5f724,
+    rule: 0x1f2026,
+    selected: 0x191b22,
+    nav_selected: 0xf5f5f71c,
     accent: 0x7aa2ff,
     link: 0x7aa2ff,
-    accent_wash: 0x1a263b,
+    accent_wash: 0x171e2e,
     text_selection: 0x283e63,
     primary: 0x7aa2ff,
     primary_hover: 0x96b6ff,
-    primary_ink: 0x0b0c0e,
+    primary_ink: 0x070709,
     control_border: 0x737a87,
-    quiet_border: 0x262932,
+    quiet_border: 0x24252d,
     control_disabled: 0x8d93a1,
-    control_hover: 0x262933,
+    control_hover: 0x202129,
     category_ink: [0x7aa2ff, 0xa899ff, 0xe8b974, 0x7fd4a8, 0x6ec9d8, 0xf28b9c],
     danger: 0xf28b9c,
     success: 0x7fd4a8,
@@ -636,7 +636,7 @@ pub fn viewport_edge_inset() -> f32 {
 
 pub fn row_height(split: bool) -> f32 {
     if compact_density() {
-        if split { 46. } else { 32. }
+        if split { 54. } else { 32. }
     } else if split {
         ROW_HEIGHT
     } else {
@@ -645,7 +645,7 @@ pub fn row_height(split: bool) -> f32 {
 }
 
 pub fn nav_height() -> f32 {
-    if compact_density() { 26. } else { NAV_HEIGHT }
+    if compact_density() { 24. } else { NAV_HEIGHT }
 }
 
 pub fn row_inset() -> f32 {
@@ -700,7 +700,7 @@ pub const CAPTION_SPACER: f32 = CAPTION_WIDTH * 3. - 16.;
 pub const BRAND_WIDTH: f32 = 82.;
 pub const BRAND_HEIGHT: f32 = BRAND_WIDTH * 82.6 / 323.18;
 pub const FOOTER_HEIGHT: f32 = 42.;
-pub const NAV_HEIGHT: f32 = 30.;
+pub const NAV_HEIGHT: f32 = 28.;
 pub const NAV_HEADING_HEIGHT: f32 = 24.;
 pub const CONTROL_HEIGHT: f32 = 30.;
 pub const TAB_HEIGHT: f32 = 28.;
@@ -729,12 +729,14 @@ pub const LABEL_SIZE: f32 = 13.;
 pub const PREVIEW_SIZE: f32 = 12.;
 pub const META_SIZE: f32 = 11.;
 pub const SUBJECT_SIZE: f32 = 20.;
-pub const ROW_HEIGHT: f32 = 54.;
+pub const ROW_HEIGHT: f32 = 62.;
 pub const COMPACT_ROW_HEIGHT: f32 = 38.;
 pub const COMPACT_SENDER_WIDTH: f32 = 184.;
+#[allow(dead_code)]
 pub const READER_AVATAR_SIZE: f32 = 36.;
 pub const READER_MEASURE: f32 = 620.;
 pub const READER_INSET: f32 = 28.;
+#[allow(dead_code)]
 pub const READER_TEXT_INDENT: f32 = READER_AVATAR_SIZE + 12.;
 pub const READER_MIN: f32 = 300.;
 pub const LIST_MIN: f32 = 320.;
@@ -768,6 +770,7 @@ pub const SETTINGS_RAIL_WIDTH: f32 = 232.;
 pub const SETTINGS_MEASURE: f32 = 640.;
 pub const SWITCH_WIDTH: f32 = 34.;
 pub const SWITCH_HEIGHT: f32 = 20.;
+#[allow(dead_code)]
 pub const ACCOUNT_CARD_AVATAR: f32 = 32.;
 pub const BACKDROP: u32 = 0x000000a6;
 
@@ -983,8 +986,8 @@ mod tests {
         let design_md = include_str!("../../../DESIGN.md");
         for token in [
             "#f1f2f4",
-            "#0b0c0e",
-            "#111215",
+            "#070709",
+            "#0c0c0f",
             "#2459ba",
             "#7aa2ff",
             "Geist",
