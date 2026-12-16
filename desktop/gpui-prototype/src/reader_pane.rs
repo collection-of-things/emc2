@@ -14,7 +14,7 @@ use gpui::{
 use crate::{
     AttachmentState, ControlTooltip, Inbox, PRIVATE_SAVE_TYPES, download_dir, now_millis, reader,
     shell::{icon_control, toolbar_icon, toolbar_toggle},
-    theme, write_download,
+    theme, ui, write_download,
 };
 
 pub(crate) fn reader_icon(
@@ -917,6 +917,146 @@ impl Inbox {
                                         .overflow_y_scroll()
                                         .child(self.quick_reply_input.clone()),
                                 )
+                                .when_some(self.quick_reply_quoted_text(), |dock, quoted_text| {
+                                    let include_quote = self.quick_reply_include_quote;
+                                    let preview_open =
+                                        include_quote && self.quick_reply_quote_preview_open;
+                                    let preview_body = if self.settings.privacy {
+                                        "Quoted message hidden while Privacy Mode is on.".to_owned()
+                                    } else {
+                                        quoted_text
+                                    };
+                                    dock.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1p5()
+                                            .pt_1()
+                                            .border_t_1()
+                                            .border_color(rgb(palette.rule))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                ui::switch(
+                                                                    "quick-reply-include-quote",
+                                                                    include_quote,
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    |inbox, _, _, cx| {
+                                                                        inbox.quick_reply_include_quote =
+                                                                            !inbox.quick_reply_include_quote;
+                                                                        if !inbox.quick_reply_include_quote {
+                                                                            inbox.quick_reply_quote_preview_open =
+                                                                                false;
+                                                                        }
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(px(theme::META_SIZE))
+                                                                    .text_color(rgb(if include_quote {
+                                                                        palette.ink
+                                                                    } else {
+                                                                        palette.muted
+                                                                    }))
+                                                                    .child(if include_quote {
+                                                                        "Include quoted message"
+                                                                    } else {
+                                                                        "Quoted message excluded"
+                                                                    }),
+                                                            ),
+                                                    )
+                                                    .when(include_quote, |row| {
+                                                        row.child(
+                                                            div()
+                                                                .id("quick-reply-quote-preview-toggle")
+                                                                .px_2()
+                                                                .h(px(22.))
+                                                                .rounded(px(theme::SEGMENT_RADIUS))
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .cursor_pointer()
+                                                                .text_size(px(theme::META_SIZE))
+                                                                .text_color(rgb(palette.muted))
+                                                                .hover(|b| {
+                                                                    b.bg(rgb(palette.control_hover))
+                                                                        .text_color(rgb(palette.ink))
+                                                                })
+                                                                .child(if preview_open {
+                                                                    "Hide quote"
+                                                                } else {
+                                                                    "Show quote"
+                                                                })
+                                                                .child(ui::disclosure_chevron(
+                                                                    "quick-reply-quote-disclosure",
+                                                                    preview_open,
+                                                                    palette.muted,
+                                                                ))
+                                                                .on_click(cx.listener(
+                                                                    |inbox, _, _, cx| {
+                                                                        inbox.quick_reply_quote_preview_open =
+                                                                            !inbox.quick_reply_quote_preview_open;
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                        )
+                                                    }),
+                                            )
+                                            .when(preview_open, |col| {
+                                                let lines = preview_body
+                                                    .lines()
+                                                    .map(|line| {
+                                                        div()
+                                                            .w_full()
+                                                            .text_size(px(theme::META_SIZE))
+                                                            .line_height(px(theme::META_SIZE * 1.45))
+                                                            .text_color(rgb(palette.muted))
+                                                            .child(if line.is_empty() {
+                                                                " ".to_owned()
+                                                            } else {
+                                                                line.to_owned()
+                                                            })
+                                                    })
+                                                    .collect::<Vec<_>>();
+                                                col.child(
+                                                    div()
+                                                        .w_full()
+                                                        .rounded(px(theme::CONTROL_RADIUS))
+                                                        .bg(rgb(palette.soft))
+                                                        .border_l_2()
+                                                        .border_color(rgb(palette.quiet_border))
+                                                        .px_2p5()
+                                                        .py_2()
+                                                        .child(
+                                                            div()
+                                                                .id("quick-reply-quote-preview-scroll")
+                                                                .w_full()
+                                                                .max_h(px(108.))
+                                                                .overflow_y_scroll()
+                                                                .child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .flex()
+                                                                        .flex_col()
+                                                                        .children(lines),
+                                                                ),
+                                                        ),
+                                                )
+                                            }),
+                                    )
+                                })
                                 .child(
                                     div()
                                         .flex()

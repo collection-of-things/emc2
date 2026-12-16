@@ -129,6 +129,8 @@ struct Inbox {
     commands: commands::Commands,
     schedule_input: gpui::Entity<compose_input::ComposeInput>,
     quick_reply_open: bool,
+    quick_reply_include_quote: bool,
+    quick_reply_quote_preview_open: bool,
     quick_reply_input: gpui::Entity<compose_input::ComposeInput>,
     quick_reply_drafts: HashMap<(String, String), String>,
     sender_rail_open: bool,
@@ -502,6 +504,8 @@ impl Inbox {
             commands,
             schedule_input,
             quick_reply_open: false,
+            quick_reply_include_quote: true,
+            quick_reply_quote_preview_open: false,
             quick_reply_input,
             quick_reply_drafts: HashMap::new(),
             sender_rail_open: true,
@@ -1087,6 +1091,7 @@ impl Inbox {
         self.paper = false;
         self.attachments.clear();
         self.quick_reply_open = false;
+        self.quick_reply_quote_preview_open = false;
         self.expanded_thread_messages.clear();
         self.image_request.store(true, Ordering::Relaxed);
         self.images.clear();
@@ -1467,6 +1472,8 @@ impl Inbox {
                 .remove(&(account.clone(), id.clone()))
                 .unwrap_or_default();
             self.quick_reply_open = !restored.is_empty();
+            self.quick_reply_include_quote = true;
+            self.quick_reply_quote_preview_open = false;
             self.quick_reply_input
                 .update(cx, |input, cx| input.set_text(restored, cx));
             self.expanded_thread_messages.clear();
