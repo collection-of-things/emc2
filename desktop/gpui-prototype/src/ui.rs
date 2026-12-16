@@ -420,6 +420,8 @@ pub(crate) fn toggle_chip(
         .flex()
         .items_center()
         .rounded(px(theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .text_size(px(theme::PREVIEW_SIZE))
         .cursor_pointer()
         .tab_index(0)
