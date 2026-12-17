@@ -817,6 +817,18 @@ fn unique_temp_path(dir: &Path, prefix: &str) -> PathBuf {
     dir.join(format!("{prefix}-{}-{sequence}", std::process::id()))
 }
 
+fn unique_temp_path_for_asset(dir: &Path, prefix: &str, asset_name: &str) -> PathBuf {
+    let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let ext = Path::new(asset_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match ext {
+        Some(ext) => dir.join(format!("{prefix}-{}-{sequence}.{ext}", std::process::id())),
+        None => dir.join(format!("{prefix}-{}-{sequence}", std::process::id())),
+    }
+}
+
 /// Parses a `SHA256SUMS.txt` manifest and returns the lowercase 64-char SHA-256
 /// digest for `asset_name`. Rejects malformed lines, duplicate entries, or
 /// missing digests.
@@ -956,7 +968,8 @@ where
         .call()
         .map_err(|error| UpdateError::Network(error.to_string()))?;
 
-    let staged_path = unique_temp_path(destination_dir, ".emc2-update-payload");
+    let staged_path =
+        unique_temp_path_for_asset(destination_dir, ".emc2-update-payload", &payload.asset_name);
     let download_result = (|| -> Result<String, UpdateError> {
         let mut file = create_private_temp_file(&staged_path).map_err(|error| {
             UpdateError::Install(format!("Could not create download file: {error}"))
@@ -1951,6 +1964,7 @@ mod tests {
             stages,
             vec![UpdateInstallStage::Downloading, UpdateInstallStage::Verifying]
         );
+        assert_eq!(staged.extension().and_then(|e| e.to_str()), Some("AppImage"));
         assert_eq!(fs::read(&staged).unwrap(), content);
         let _ = fs::remove_file(&staged);
 
