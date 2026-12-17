@@ -2,6 +2,14 @@
 //! Rendered on a 256x256 optical grid with pre-outlined crisp strokes, tinted by GPUI via `text_color`.
 
 pub(crate) fn svg_bytes(name: &str) -> Option<Vec<u8>> {
+    if let Some(traffic) = traffic_markup(name) {
+        return Some(
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'>{traffic}</svg>"
+            )
+            .into_bytes(),
+        );
+    }
     if let Some(caption) = caption_markup(name) {
         return Some(
             format!(
@@ -17,6 +25,15 @@ pub(crate) fn svg_bytes(name: &str) -> Option<Vec<u8>> {
         )
         .into_bytes(),
     )
+}
+
+fn traffic_markup(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "traffic-close" => "<path d='M7 7l10 10M17 7L7 17'/>",
+        "traffic-min" => "<path d='M6 12h12'/>",
+        "traffic-max" => "<path d='M12 6v12M6 12h12'/>",
+        _ => return None,
+    })
 }
 
 fn caption_markup(name: &str) -> Option<&'static str> {
@@ -164,6 +181,9 @@ mod tests {
             "caption-minimize",
             "caption-maximize",
             "caption-restore",
+            "traffic-close",
+            "traffic-min",
+            "traffic-max",
         ] {
             let bytes = svg_bytes(name).unwrap_or_else(|| panic!("missing icon {name}"));
             let text = String::from_utf8(bytes).expect("utf-8 svg");

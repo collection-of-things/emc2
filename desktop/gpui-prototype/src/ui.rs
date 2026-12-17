@@ -25,6 +25,7 @@ const SEGMENT_ANIMATION_MS: u64 = 180;
 const DISCLOSURE_ANIMATION_MS: u64 = 180;
 const DROPDOWN_ANIMATION_MS: u64 = 180;
 const REVEAL_ANIMATION_MS: u64 = 200;
+const TRAFFIC_GLYPH_ANIMATION_MS: u64 = 140;
 pub(crate) const SIDEBAR_ANIMATION_MS: u64 = 220;
 
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
@@ -780,6 +781,64 @@ pub(crate) fn text_line(text: impl Into<SharedString>, size: f32, color: u32) ->
         .child(text.into())
 }
 
+/// Smoothly fades a Mac window-control glyph on group hover when global
+/// animations are enabled, or snaps immediately when animations are off.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn traffic_light_glyph(
+    id: &'static str,
+    icon: &'static str,
+    ink: u32,
+    hovered: bool,
+) -> AnyElement {
+    let glyph = theme::icon(icon).size(px(8.)).text_color(rgb(ink));
+    let key = format!("traffic-glyph:{id}");
+    if let Some(generation) = toggle_transition(&key, hovered) {
+        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
+        return div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph)
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(TRAFFIC_GLYPH_ANIMATION_MS))
+                    .with_easing(ease_out_cubic),
+                move |el, delta| {
+                    let opacity = if hovered { delta } else { 1.0 - delta };
+                    el.opacity(opacity)
+                },
+            )
+            .into_any_element();
+    }
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(if hovered { 1.0 } else { 0.0 })
+        .child(glyph)
+        .into_any_element()
+}
+
+/// Smoothly fades and glides a newly revealed window-control group when global
+/// animations are enabled, or renders immediately when animations are off.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn animated_window_controls(
+    id: impl Into<ElementId>,
+    child: impl IntoElement,
+) -> AnyElement {
+    let base = div().flex_none().flex().items_center().child(child);
+    if !theme::animations_enabled() {
+        return base.into_any_element();
+    }
+    base.with_animation(
+        id,
+        Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
+            .with_easing(ease_out_cubic),
+        |el, delta| el.opacity(delta).ml(px(-4. * (1. - delta))),
+    )
+    .into_any_element()
+}
+
 /// Smoothly fades and glides a newly revealed dropdown menu or disclosure body.
 pub(crate) fn animated_reveal(
     id: impl Into<ElementId>,
@@ -1263,6 +1322,19 @@ mod tests {
         // then animates again on the next user toggle.
         assert_eq!(toggle_transition_with(key, true, true), None);
         assert_eq!(toggle_transition_with(key, false, true), Some(1));
+    }
+
+    #[test]
+    fn traffic_glyph_hover_transition_respects_global_animations() {
+        let key = "test:traffic-glyph:traffic-close";
+        // Initial mount stays still.
+        assert_eq!(toggle_transition_with(key, false, true), None);
+        // Hovering with animations enabled starts a transition.
+        assert_eq!(toggle_transition_with(key, true, true), Some(1));
+        assert_eq!(toggle_transition_with(key, false, true), Some(2));
+        // Turning global animations off suppresses all glyph hover transitions.
+        assert_eq!(toggle_transition_with(key, true, false), None);
+        assert_eq!(toggle_transition_with(key, false, false), None);
     }
 
     #[test]

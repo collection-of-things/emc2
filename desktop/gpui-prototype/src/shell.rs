@@ -1,7 +1,6 @@
 //! Window chrome, workspace toolbar, split layout math, account setup and modals.
 
 use emc2_gpui_prototype::mail::MailAction;
-#[cfg(windows)]
 use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 #[cfg(windows)]
 use gpui::WindowControlArea;
@@ -14,6 +13,43 @@ use crate::{
     Inbox, theme,
     ui::{ControlTooltip, control_base, focused_control, keep_pointer_focus},
 };
+#[cfg(not(target_os = "macos"))]
+use crate::ui::{animated_window_controls, traffic_light_glyph};
+
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_RESIZE_BORDER: f32 = 6.;
+
+/// Returns whether Mac traffic-light buttons should sit inline right after the
+/// Emc² brand lockup in the title bar instead of in an edge caption overlay.
+pub(crate) fn mac_controls_inline_after_brand(style: WindowControlsStyle, right: bool) -> bool {
+    style == WindowControlsStyle::MacOs && !right
+}
+
+/// Marks a title-bar region as draggable on Windows (via `WindowControlArea::Drag`)
+/// and on Linux when client-side Mac window controls replace the native title bar.
+pub(crate) fn titlebar_drag_area(el: Div, linux_csd: bool) -> Div {
+    #[cfg(windows)]
+    {
+        let _ = linux_csd;
+        el.occlude()
+            .window_control_area(gpui::WindowControlArea::Drag)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if linux_csd {
+            el.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.start_window_move();
+            })
+        } else {
+            el
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = linux_csd;
+        el
+    }
+}
 
 // Both sides grow together, so search stays centred on the window. Only the
 // title side shrinks, after search reaches its minimum, so the trailing
@@ -296,7 +332,64 @@ impl Inbox {
 
     /// A sidebar group heading that folds its rows; the fold is saved with the layout.
 
-    #[cfg(windows)]
+    pub(crate) fn linux_client_decorations(&self, window: &Window) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs
+                && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window;
+            false
+        }
+    }
+
+    pub(crate) fn inline_mac_window_controls(&self, window: &Window) -> bool {
+        let wants_inline = mac_controls_inline_after_brand(
+            self.sidebar.appearance.window_controls,
+            self.sidebar.appearance.window_controls_right,
+        );
+        #[cfg(windows)]
+        {
+            let _ = window;
+            wants_inline
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_client_decorations(window) && wants_inline
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = (window, wants_inline);
+            false
+        }
+    }
+
+    pub(crate) fn left_caption_overlay_active(&self) -> bool {
+        cfg!(windows)
+            && !self.sidebar.appearance.window_controls_right
+            && self.sidebar.appearance.window_controls == WindowControlsStyle::Windows
+    }
+
+    pub(crate) fn right_caption_overlay_active(&self, window: &Window) -> bool {
+        #[cfg(windows)]
+        {
+            let _ = window;
+            self.sidebar.appearance.window_controls_right
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_client_decorations(window) && self.sidebar.appearance.window_controls_right
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = window;
+            false
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn caption_reserved_width(&self) -> f32 {
         match self.sidebar.appearance.window_controls {
             WindowControlsStyle::Windows => theme::CAPTION_WIDTH * 3. + 8.,
@@ -304,17 +397,65 @@ impl Inbox {
         }
     }
 
-    pub(crate) fn workspace_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        #[cfg(windows)]
-        let controls_right = self.sidebar.appearance.window_controls_right;
-        #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    pub(crate) fn caption_reserved_width(&self) -> f32 {
+        0.0
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn mac_window_controls(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let hovered = self.mac_controls_hovered;
+        let group = div()
+            .id("mac-window-controls")
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .on_hover(cx.listener(|inbox, is_hovered: &bool, _, cx| {
+                if inbox.mac_controls_hovered != *is_hovered {
+                    inbox.mac_controls_hovered = *is_hovered;
+                    cx.notify();
+                }
+            }))
+            .child(traffic_light_button(
+                "traffic-close",
+                "traffic-close",
+                "Close",
+                theme::TRAFFIC_CLOSE,
+                theme::TRAFFIC_CLOSE_INK,
+                hovered,
+                TrafficAction::Close,
+                cx,
+            ))
+            .child(traffic_light_button(
+                "traffic-min",
+                "traffic-min",
+                "Minimize",
+                theme::TRAFFIC_MIN,
+                theme::TRAFFIC_MIN_INK,
+                hovered,
+                TrafficAction::Minimize,
+                cx,
+            ))
+            .child(traffic_light_button(
+                "traffic-max",
+                "traffic-max",
+                "Maximize",
+                theme::TRAFFIC_MAX,
+                theme::TRAFFIC_MAX_INK,
+                hovered,
+                TrafficAction::Maximize,
+                cx,
+            ));
+        animated_window_controls("mac-window-controls-reveal", group)
+    }
+
+    pub(crate) fn workspace_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let controls_width = self.caption_reserved_width();
-        #[cfg(not(windows))]
-        let controls_right = true;
-        #[cfg(not(windows))]
-        let controls_width = 0.0_f32;
-        let left_caption_inset = cfg!(windows) && !controls_right && !self.sidebar.open;
-        let right_caption_inset = cfg!(windows) && controls_right;
+        let left_caption_inset = self.left_caption_overlay_active() && !self.sidebar.open;
+        let right_caption_inset = self.right_caption_overlay_active(window);
+        let inline_mac = !self.sidebar.open && self.inline_mac_window_controls(window);
+        let linux_csd = self.linux_client_decorations(window);
         div()
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
@@ -340,19 +481,28 @@ impl Inbox {
                     .on_click(cx.listener(|inbox, _, _, cx| inbox.toggle_sidebar(cx))),
                 )
             })
+            .when(inline_mac, |bar| {
+                #[cfg(not(target_os = "macos"))]
+                {
+                    bar.child(self.mac_window_controls(cx))
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    bar
+                }
+            })
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
                 bar.child(
-                    header_side(theme::HEADER_TITLE_SIDE_WIDTH, 1.)
-                        .min_w(px(theme::HEADER_TITLE_WIDTH))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .when(cfg!(windows), |side| {
-                            side.occlude()
-                                .window_control_area(gpui::WindowControlArea::Drag)
-                        })
-                        .child(title),
+                    titlebar_drag_area(
+                        header_side(theme::HEADER_TITLE_SIDE_WIDTH, 1.)
+                            .min_w(px(theme::HEADER_TITLE_WIDTH))
+                            .h_full()
+                            .flex()
+                            .items_center(),
+                        linux_csd,
+                    )
+                    .child(title),
                 )
                 .child(search)
                 .child(
@@ -367,18 +517,12 @@ impl Inbox {
             })
             .when(!self.preview, |bar| {
                 bar.child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .when(cfg!(windows), |space| {
-                            space
-                                .occlude()
-                                .window_control_area(gpui::WindowControlArea::Drag)
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.page_title()),
+                    titlebar_drag_area(
+                        div().flex_1().h_full().flex().items_center(),
+                        linux_csd,
+                    )
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.page_title()),
                 )
             })
             .when(!self.preview, |bar| bar.children(self.toolbar_settings(cx)))
@@ -444,12 +588,91 @@ impl Inbox {
         items
     }
 
-    #[cfg(windows)]
-    pub(crate) fn window_caption(
-        window: &Window,
-        style: WindowControlsStyle,
-        right: bool,
-    ) -> Div {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn linux_resize_handles(&self, window: &Window) -> Vec<gpui::AnyElement> {
+        if !self.linux_client_decorations(window) || window.is_maximized() {
+            return Vec::new();
+        }
+        let edge = LINUX_RESIZE_BORDER;
+        let corner = LINUX_RESIZE_BORDER * 2.;
+        let handle = |id: &'static str,
+                      resize: gpui::ResizeEdge,
+                      cursor: gpui::CursorStyle,
+                      el: Div| {
+            el.id(id)
+                .absolute()
+                .cursor(cursor)
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
+                    window.start_window_resize(resize);
+                })
+                .into_any_element()
+        };
+        vec![
+            handle(
+                "linux-resize-top",
+                gpui::ResizeEdge::Top,
+                gpui::CursorStyle::ResizeUpDown,
+                div().top_0().left(px(corner)).right(px(corner)).h(px(edge)),
+            ),
+            handle(
+                "linux-resize-bottom",
+                gpui::ResizeEdge::Bottom,
+                gpui::CursorStyle::ResizeUpDown,
+                div()
+                    .bottom_0()
+                    .left(px(corner))
+                    .right(px(corner))
+                    .h(px(edge)),
+            ),
+            handle(
+                "linux-resize-left",
+                gpui::ResizeEdge::Left,
+                gpui::CursorStyle::ResizeLeftRight,
+                div().left_0().top(px(corner)).bottom(px(corner)).w(px(edge)),
+            ),
+            handle(
+                "linux-resize-right",
+                gpui::ResizeEdge::Right,
+                gpui::CursorStyle::ResizeLeftRight,
+                div()
+                    .right_0()
+                    .top(px(corner))
+                    .bottom(px(corner))
+                    .w(px(edge)),
+            ),
+            handle(
+                "linux-resize-top-left",
+                gpui::ResizeEdge::TopLeft,
+                gpui::CursorStyle::ResizeUpLeftDownRight,
+                div().top_0().left_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-top-right",
+                gpui::ResizeEdge::TopRight,
+                gpui::CursorStyle::ResizeUpRightDownLeft,
+                div().top_0().right_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-bottom-left",
+                gpui::ResizeEdge::BottomLeft,
+                gpui::CursorStyle::ResizeUpRightDownLeft,
+                div().bottom_0().left_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-bottom-right",
+                gpui::ResizeEdge::BottomRight,
+                gpui::CursorStyle::ResizeUpLeftDownRight,
+                div().bottom_0().right_0().size(px(corner)),
+            ),
+        ]
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn window_caption(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let right = self.sidebar.appearance.window_controls_right;
+        if !(self.left_caption_overlay_active() || self.right_caption_overlay_active(window)) {
+            return None;
+        }
         let base = div()
             .absolute()
             .top_0()
@@ -457,63 +680,124 @@ impl Inbox {
             .when(!right, |bar| bar.left_0())
             .h(px(theme::HEADER_HEIGHT + theme::HEADER_TOP_INSET))
             .flex();
-        match style {
-            WindowControlsStyle::Windows => base
-                .child(caption_button(
-                    "caption-min",
-                    "caption-minimize",
-                    WindowControlArea::Min,
-                ))
-                .child(caption_button(
-                    "caption-max",
-                    if window.is_maximized() {
-                        "caption-restore"
-                    } else {
-                        "caption-maximize"
-                    },
-                    WindowControlArea::Max,
-                ))
-                .child(caption_button(
-                    "caption-close",
-                    "close",
-                    WindowControlArea::Close,
-                )),
-            WindowControlsStyle::MacOs => base
-                .px_3()
-                .items_center()
-                .gap_2()
-                .child(traffic_light_button(
-                    "traffic-close",
-                    theme::TRAFFIC_CLOSE,
-                    WindowControlArea::Close,
-                ))
-                .child(traffic_light_button(
-                    "traffic-min",
-                    theme::TRAFFIC_MIN,
-                    WindowControlArea::Min,
-                ))
-                .child(traffic_light_button(
-                    "traffic-max",
-                    theme::TRAFFIC_MAX,
-                    WindowControlArea::Max,
-                )),
+        match self.sidebar.appearance.window_controls {
+            WindowControlsStyle::Windows => {
+                #[cfg(windows)]
+                {
+                    Some(
+                        base.child(caption_button(
+                            "caption-min",
+                            "caption-minimize",
+                            WindowControlArea::Min,
+                        ))
+                        .child(caption_button(
+                            "caption-max",
+                            if window.is_maximized() {
+                                "caption-restore"
+                            } else {
+                                "caption-maximize"
+                            },
+                            WindowControlArea::Max,
+                        ))
+                        .child(caption_button(
+                            "caption-close",
+                            "close",
+                            WindowControlArea::Close,
+                        )),
+                    )
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = (window, base);
+                    None
+                }
+            }
+            WindowControlsStyle::MacOs => {
+                let _ = window;
+                Some(
+                    base.px_3()
+                        .items_center()
+                        .child(self.mac_window_controls(cx)),
+                )
+            }
         }
     }
-
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, Copy)]
+enum TrafficAction {
+    Close,
+    Minimize,
+    Maximize,
+}
+
+#[cfg(not(target_os = "macos"))]
 fn traffic_light_button(
     id: &'static str,
+    icon: &'static str,
+    tooltip: &'static str,
     color: u32,
-    area: WindowControlArea,
+    ink: u32,
+    hovered: bool,
+    action: TrafficAction,
+    cx: &mut Context<Inbox>,
 ) -> gpui::Stateful<Div> {
-    div()
+    let button = div()
         .id(id)
         .size(px(12.))
         .rounded_full()
         .bg(rgb(color))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
-        .occlude()
-        .window_control_area(area)
+        .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
+        .child(traffic_light_glyph(id, icon, ink, hovered));
+    #[cfg(windows)]
+    {
+        let _ = cx;
+        let area = match action {
+            TrafficAction::Close => WindowControlArea::Close,
+            TrafficAction::Minimize => WindowControlArea::Min,
+            TrafficAction::Maximize => WindowControlArea::Max,
+        };
+        button.window_control_area(area)
+    }
+    #[cfg(not(windows))]
+    {
+        match action {
+            TrafficAction::Close => button.on_click(cx.listener(|inbox, _, window, cx| {
+                let needs_confirmation = inbox.needs_window_close_confirmation(window, cx);
+                crate::window_close::request_close(window, cx, needs_confirmation);
+            })),
+            TrafficAction::Minimize => button.on_click(|_, window, _| window.minimize_window()),
+            TrafficAction::Maximize => button.on_click(|_, window, _| window.zoom_window()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_controls_sit_inline_after_brand_unless_pinned_right() {
+        assert!(mac_controls_inline_after_brand(
+            WindowControlsStyle::MacOs,
+            false
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::MacOs,
+            true
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::Windows,
+            false
+        ));
+        assert!(!mac_controls_inline_after_brand(
+            WindowControlsStyle::Windows,
+            true
+        ));
+    }
 }

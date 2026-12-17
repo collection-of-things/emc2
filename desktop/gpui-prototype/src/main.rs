@@ -155,6 +155,10 @@ struct Inbox {
     sidebar: SidebarLayout,
     sidebar_closing: bool,
     sidebar_close_token: u64,
+    #[cfg(not(target_os = "macos"))]
+    mac_controls_hovered: bool,
+    #[cfg(target_os = "linux")]
+    linux_inset_state: Option<(gpui::Pixels, gpui::Tiling)>,
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
@@ -525,6 +529,10 @@ impl Inbox {
             sidebar,
             sidebar_closing: false,
             sidebar_close_token: 0,
+            #[cfg(not(target_os = "macos"))]
+            mac_controls_hovered: false,
+            #[cfg(target_os = "linux")]
+            linux_inset_state: None,
             custom_themes,
             system_dark,
             pending_startup_saved_view,
@@ -937,17 +945,41 @@ impl Inbox {
         self.save_appearance(cx);
     }
 
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn set_window_controls(
         &mut self,
         style: emc2_gpui_prototype::sidebar_layout::WindowControlsStyle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar.appearance.window_controls = style;
-        self.save_appearance(cx);
+        if self.sidebar.appearance.window_controls != style {
+            self.sidebar.appearance.window_controls = style;
+            #[cfg(target_os = "linux")]
+            {
+                let client = matches!(
+                    style,
+                    emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                );
+                window.request_decorations(if client {
+                    gpui::WindowDecorations::Client
+                } else {
+                    gpui::WindowDecorations::Server
+                });
+                window.set_client_inset(px(if client
+                    && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+                {
+                    shell::LINUX_RESIZE_BORDER
+                } else {
+                    0.
+                }));
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
+            self.save_appearance(cx);
+        }
     }
 
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn toggle_window_controls_right(&mut self, cx: &mut Context<Self>) {
         self.sidebar.appearance.window_controls_right =
             !self.sidebar.appearance.window_controls_right;
@@ -2353,7 +2385,7 @@ impl Render for Inbox {
                 self.sidebar.open,
                 self.sidebar_closing,
                 theme::SIDEBAR_WIDTH,
-                || self.source_rail(cx),
+                || self.source_rail(window, cx),
             ))
             .child(
                 div()
@@ -2363,7 +2395,7 @@ impl Render for Inbox {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(self.workspace_toolbar(cx))
+                    .child(self.workspace_toolbar(window, cx))
                     .when_some(self.startup_warning, |workspace, warning| {
                         workspace.child(
                             div()
@@ -2448,25 +2480,39 @@ impl Render for Inbox {
             .when(self.commands.visible(), |root| {
                 root.child(self.command_palette(cx))
             });
+        #[cfg(not(target_os = "macos"))]
+        let root = root.when_some(self.window_caption(window, cx), |root, caption| {
+            root.child(caption)
+        });
+        #[cfg(target_os = "linux")]
+        let root = {
+            let (desired_inset, tiling) = match window.window_decorations() {
+                gpui::Decorations::Client { tiling }
+                    if self.linux_client_decorations(window) && !window.is_maximized() =>
+                {
+                    (px(shell::LINUX_RESIZE_BORDER), tiling)
+                }
+                _ => (px(0.), gpui::Tiling::default()),
+            };
+            if self.linux_inset_state != Some((desired_inset, tiling)) {
+                window.set_client_inset(desired_inset);
+                self.linux_inset_state = Some((desired_inset, tiling));
+            }
+            root.children(self.linux_resize_handles(window))
+        };
         #[cfg(windows)]
-        let root = root
-            .child(Self::window_caption(
-                window,
-                self.sidebar.appearance.window_controls,
-                self.sidebar.appearance.window_controls_right,
-            ))
-            .when(!window.is_maximized(), |root| {
-                root.child(
-                    div()
-                        .id("window-top-resize")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(theme::CAPTION_RESIZE_INSET))
-                        .occlude(),
-                )
-            });
+        let root = root.when(!window.is_maximized(), |root| {
+            root.child(
+                div()
+                    .id("window-top-resize")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(theme::CAPTION_RESIZE_INSET))
+                    .occlude(),
+            )
+        });
         root
     }
 }
@@ -2612,12 +2658,33 @@ fn run_window(
                         ..Default::default()
                     }),
                     #[cfg(target_os = "linux")]
+                    window_decorations: Some(
+                        if initial_appearance.window_controls
+                            == emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                        {
+                            gpui::WindowDecorations::Client
+                        } else {
+                            gpui::WindowDecorations::Server
+                        },
+                    ),
+                    #[cfg(target_os = "linux")]
                     app_id: Some("emc2".into()),
                     ..Default::default()
                 },
                 move |window, cx| {
                     #[cfg(target_os = "linux")]
-                    linux_icon::set();
+                    {
+                        linux_icon::set();
+                        if initial_appearance.window_controls
+                            == emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                            && matches!(
+                                window.window_decorations(),
+                                gpui::Decorations::Client { .. }
+                            )
+                        {
+                            window.set_client_inset(px(shell::LINUX_RESIZE_BORDER));
+                        }
+                    }
                     let inbox = cx.new(|cx| Inbox::new(api, preference, warning, window, cx));
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     window_close::guard(window, cx, inbox.downgrade());

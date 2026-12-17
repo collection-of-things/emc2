@@ -1,4 +1,4 @@
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 use emc2_gpui_prototype::{
     custom_themes::{CustomTheme, MAX_CUSTOM_THEMES, PaletteField, ThemeScheme},
@@ -550,11 +550,17 @@ impl Inbox {
             })),
         ));
 
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
             window_rows.push(setting_row(
                 "Window controls",
-                Some("Choose macOS traffic lights or Windows caption buttons.".into()),
+                Some(if cfg!(windows) {
+                    "Choose macOS traffic lights after the Emc² logo or Windows caption buttons."
+                        .into()
+                } else {
+                    "Choose macOS traffic lights after the Emc² logo or your desktop's native controls."
+                        .into()
+                }),
                 segmented_group(WindowControlsStyle::ALL.into_iter().map(|style| {
                     segment_tab(
                         SharedString::from(format!("appearance-window-controls-{}", style.id())),
@@ -562,43 +568,39 @@ impl Inbox {
                         None,
                         prefs.window_controls == style,
                     )
-                    .on_click(cx.listener(move |inbox, _, _, cx| {
-                        inbox.set_window_controls(style, cx);
+                    .on_click(cx.listener(move |inbox, _, window, cx| {
+                        inbox.set_window_controls(style, window, cx);
                     }))
                 })),
             ));
-            window_rows.push(setting_row(
-                "Show on the right",
-                Some("Place window controls in the top-right corner of the frame.".into()),
-                switch(
-                    "appearance-window-controls-right",
-                    prefs.window_controls_right,
-                )
-                .on_click(cx.listener(|inbox, _, _, cx| {
-                    inbox.toggle_window_controls_right(cx);
-                })),
-            ));
+            if cfg!(windows) || prefs.window_controls == WindowControlsStyle::MacOs {
+                let right_desc = if prefs.window_controls == WindowControlsStyle::MacOs {
+                    "Place Mac window buttons in the top-right corner instead of after the Emc² logo."
+                } else {
+                    "Place window controls in the top-right corner of the frame."
+                };
+                window_rows.push(setting_row(
+                    "Show on the right",
+                    Some(right_desc.into()),
+                    switch(
+                        "appearance-window-controls-right",
+                        prefs.window_controls_right,
+                    )
+                    .on_click(cx.listener(|inbox, _, _, cx| {
+                        inbox.toggle_window_controls_right(cx);
+                    })),
+                ));
+            }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
-            let (desc, label) = if cfg!(target_os = "macos") {
-                (
-                    "macOS uses native traffic lights in the top-left corner.",
-                    "Native macOS",
-                )
-            } else {
-                (
-                    "Linux uses your desktop environment's native window controls.",
-                    "Native Linux",
-                )
-            };
             window_rows.push(setting_row(
                 "Window controls",
-                Some(desc.into()),
+                Some("macOS uses native traffic lights in the top-left corner.".into()),
                 div()
                     .text_size(px(theme::PREVIEW_SIZE))
                     .text_color(rgb(palette.muted))
-                    .child(label),
+                    .child("Native macOS"),
             ));
         }
 

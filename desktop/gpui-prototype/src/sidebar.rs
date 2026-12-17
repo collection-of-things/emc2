@@ -144,7 +144,7 @@ impl Inbox {
     }
 
 
-    pub(crate) fn source_rail(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn source_rail(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         let ready = self.preview && self.snapshot.is_some();
         let running =
             self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
@@ -597,16 +597,9 @@ impl Inbox {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .when(
-                        cfg!(windows) && !self.sidebar.appearance.window_controls_right,
-                        |brand| {
-                            #[cfg(windows)]
-                            let inset = self.caption_reserved_width();
-                            #[cfg(not(windows))]
-                            let inset = 0.0_f32;
-                            brand.pl(px(inset))
-                        },
-                    )
+                    .when(self.left_caption_overlay_active(), |brand| {
+                        brand.pl(px(self.caption_reserved_width()))
+                    })
                     .when(self.preview && self.sidebar.open, |header| {
                         header.child(
                             icon_control(
@@ -619,19 +612,38 @@ impl Inbox {
                         )
                     })
                     .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .px_1()
-                            .flex()
-                            .items_center()
-                            .when(cfg!(windows), |brand| {
-                                brand
-                                    .occlude()
-                                    .window_control_area(gpui::WindowControlArea::Drag)
-                            })
-                            .child(theme::brand()),
-                    ),
+                        crate::shell::titlebar_drag_area(
+                            div()
+                                .flex_none()
+                                .h_full()
+                                .pl_1()
+                                .flex()
+                                .items_center(),
+                            self.linux_client_decorations(window),
+                        )
+                        .child(theme::brand()),
+                    )
+                    .when(self.inline_mac_window_controls(window), |header| {
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            header.child(
+                                div()
+                                    .pl_1()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .child(self.mac_window_controls(cx)),
+                            )
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            header
+                        }
+                    })
+                    .child(crate::shell::titlebar_drag_area(
+                        div().flex_1().h_full(),
+                        self.linux_client_decorations(window),
+                    )),
             )
             .child(nav)
             .when_some(self.status.as_ref(), |rail, status| {
