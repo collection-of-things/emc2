@@ -87,11 +87,38 @@ fn is_active_received(mail: &Value, now: i64) -> bool {
     mail["snoozedUntil"].as_i64().unwrap_or(0) <= now
 }
 
+fn first_reference(mail: &Value) -> Option<&str> {
+    if let Some(items) = mail["references"].as_array() {
+        return items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .find(|value| !value.is_empty());
+    }
+    mail["references"]
+        .as_str()
+        .and_then(|value| value.split_whitespace().find(|token| !token.is_empty()))
+}
+
 fn thread_key(mail: &Value) -> String {
     let account = mail["accountId"].as_str().unwrap_or_default();
     let thread = mail["threadId"]
         .as_str()
-        .filter(|value| !value.trim().is_empty())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| first_reference(mail))
+        .or_else(|| {
+            mail["inReplyTo"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .or_else(|| {
+            mail["messageId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
         .or_else(|| mail["id"].as_str())
         .unwrap_or_default();
     format!("{account}:{thread}")
@@ -316,6 +343,24 @@ impl Store {
         let mut by_id: HashMap<&str, &TriageDecision> = HashMap::new();
         for decision in decisions {
             by_id.insert(decision.mail_id.as_str(), decision);
+        }
+        let mut scanned_threads = HashSet::new();
+        for mail_id in scanned_ids {
+            if let Some(mail) = get(&self.cipher, &db, "mail", mail_id)? {
+                scanned_threads.insert(thread_key(&mail));
+            }
+        }
+        if !scanned_threads.is_empty() {
+            for existing in all(&self.cipher, &db, "attentionTriage")? {
+                let Some(existing_id) = existing["mailId"].as_str() else {
+                    continue;
+                };
+                if let Some(mail) = get(&self.cipher, &db, "mail", existing_id)?
+                    && scanned_threads.contains(&thread_key(&mail))
+                {
+                    remove_record(&db, "attentionTriage", existing_id)?;
+                }
+            }
         }
         for mail_id in scanned_ids {
             match by_id.get(mail_id.as_str()) {
@@ -677,5 +722,140 @@ mod tests {
             .filter_map(|v| v["mailId"].as_str())
             .collect();
         assert_eq!(flagged_ids, vec!["m-acc2", "m-acc1"]);
+    }
+
+    #[test]
+    fn attention_triage_dedupes_imap_references_and_clears_stale_thread_flags() {
+        let profile = tempdir().unwrap();
+        let seed = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        seed.execute_batch(
+            "CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                    PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        drop(seed);
+        let store = Store::open(profile.path(), &[11; 32]).unwrap();
+
+        {
+            let mut writer = store.open_writer().unwrap();
+            let db = writer.transaction().unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agent",
+                    "agent-1",
+                    &json!({
+                        "id": "agent-1",
+                        "name": "IMAP Triage",
+                        "accountIds": ["imap-1"],
+                        "tools": ["read_email"],
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agentProvider",
+                    "agent-1",
+                    &json!({
+                        "provider": "openai",
+                        "model": "gpt-4.1-mini",
+                        "apiKey": "sk-synthetic-imap",
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    "imap-root",
+                    &json!({
+                        "id": "imap-root",
+                        "accountId": "imap-1",
+                        "messageId": "<root@acme.test>",
+                        "sender": "Maya Lin",
+                        "address": "maya@acme.test",
+                        "subject": "Contract draft",
+                        "preview": "Can you sign?",
+                        "date": 100,
+                        "unread": true,
+                        "archived": false,
+                        "direction": "received",
+                        "handled": Value::Null,
+                        "snoozedUntil": Value::Null,
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    "imap-reply",
+                    &json!({
+                        "id": "imap-reply",
+                        "accountId": "imap-1",
+                        "messageId": "<reply@acme.test>",
+                        "inReplyTo": "<root@acme.test>",
+                        "references": ["<root@acme.test>"],
+                        "sender": "Maya Lin",
+                        "address": "maya@acme.test",
+                        "subject": "Re: Contract draft",
+                        "preview": "Never mind, already handled!",
+                        "date": 200,
+                        "unread": true,
+                        "archived": false,
+                        "direction": "received",
+                        "handled": Value::Null,
+                        "snoozedUntil": Value::Null,
+                    }),
+                )
+                .unwrap();
+            db.commit().unwrap();
+        }
+
+        // First flag the older root message.
+        store
+            .save_attention_triage(
+                &["imap-root".into()],
+                &[TriageDecision {
+                    mail_id: "imap-root".into(),
+                    needs_attention: true,
+                    reason: "Needs signature.".into(),
+                    next_step: "reply".into(),
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            store.attention_triage_state(false).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Next scan deduplicates both IMAP messages into one candidate (the newest reply).
+        let (_, candidates) = store.prepare_attention_triage(None).unwrap();
+        let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["imap-reply"]);
+
+        // Rescanning the newer reply as not needing attention clears the stale flag on imap-root.
+        store
+            .save_attention_triage(
+                &["imap-reply".into()],
+                &[TriageDecision {
+                    mail_id: "imap-reply".into(),
+                    needs_attention: false,
+                    reason: String::new(),
+                    next_step: "done".into(),
+                }],
+            )
+            .unwrap();
+        assert_eq!(
+            store.attention_triage_state(false).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
     }
 }
