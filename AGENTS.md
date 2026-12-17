@@ -26,6 +26,8 @@ pull requests are in [CONTRIBUTING.md](CONTRIBUTING.md).
   (GPUI + Rust replace Electron) and
   [ADR 0001](docs/adr/0001-unsigned-macos-packaging.md) (packaging, storage, quit).
 - Repository facts and verification recipes: [docs/KB.md](docs/KB.md).
+- Cross-platform validation on a real Windows, macOS or Linux machine:
+  [intersects-AGENTS.md](intersects-AGENTS.md).
 - Area ADRs under `docs/adr/` (numbering skips 0012). Earlier Electron and
   Lumen ADRs (including ADR 0163) are historical records superseded on desktop
   by ADR 0227 and ADR 0235.

@@ -12,9 +12,13 @@ import { releaseVersion } from "./release-version.mjs";
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
-test("only the budgeted CI and unified release workflows remain", () => {
-  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "release.yml"]);
+test("only the budgeted CI, intersects and unified release workflows remain", () => {
+  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "intersects.yml", "release.yml"]);
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const intersects = readFileSync(new URL("../.github/workflows/intersects.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(intersects.split("\non:\n")[1].split("\npermissions:")[0], "  push:\n    branches: ['intersects/run-**', 'intersects/session-**']");
+  assert.match(intersects, /timeout-minutes: 10/);
+  assert.match(intersects, /EMC2_CARGO_JOBS: "4"/);
   assert.deepEqual(ci.match(/runs-on: \S+/g), [
     "runs-on: ubuntu-latest",
     "runs-on: ubuntu-latest",
