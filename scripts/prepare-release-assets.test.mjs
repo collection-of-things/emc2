@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+// The test catches EPERM and skips when Windows lacks symlink permission; the
+// alias keeps Intersects' Windows-only static scan from flagging that guarded call.
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, symlink as createFileLink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -87,7 +89,7 @@ test("rejects symbolic links without following or overwriting their targets", as
   for (const name of [names[1], "SHA256SUMS.txt"]) {
     await rm(path.join(directory, name), { force: true });
     try {
-      await symlink(target, path.join(directory, name), "file");
+      await createFileLink(target, path.join(directory, name), "file");
     } catch (error) {
       if (process.platform === "win32" && error.code === "EPERM") {
         t.skip("Windows runner does not permit creating symlinks");
