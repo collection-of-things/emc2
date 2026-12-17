@@ -945,20 +945,30 @@ impl Inbox {
     fn set_window_controls(
         &mut self,
         style: emc2_gpui_prototype::sidebar_layout::WindowControlsStyle,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.sidebar.appearance.window_controls != style {
             self.sidebar.appearance.window_controls = style;
             #[cfg(target_os = "linux")]
-            window.request_decorations(match style {
-                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs => {
+            {
+                let client = matches!(
+                    style,
+                    emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                );
+                window.request_decorations(if client {
                     gpui::WindowDecorations::Client
-                }
-                emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::Windows => {
+                } else {
                     gpui::WindowDecorations::Server
-                }
-            });
+                });
+                window.set_client_inset(px(if client
+                    && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+                {
+                    shell::LINUX_RESIZE_BORDER
+                } else {
+                    0.
+                }));
+            }
             #[cfg(not(target_os = "linux"))]
             let _ = window;
             self.save_appearance(cx);
@@ -2371,7 +2381,7 @@ impl Render for Inbox {
                 self.sidebar.open,
                 self.sidebar_closing,
                 theme::SIDEBAR_WIDTH,
-                || self.source_rail(cx),
+                || self.source_rail(window, cx),
             ))
             .child(
                 div()
@@ -2381,7 +2391,7 @@ impl Render for Inbox {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(self.workspace_toolbar(cx))
+                    .child(self.workspace_toolbar(window, cx))
                     .when_some(self.startup_warning, |workspace, warning| {
                         workspace.child(
                             div()
@@ -2470,6 +2480,18 @@ impl Render for Inbox {
         let root = root.when_some(self.window_caption(window, cx), |root, caption| {
             root.child(caption)
         });
+        #[cfg(target_os = "linux")]
+        let root = {
+            let desired_inset = if self.linux_client_decorations(window) && !window.is_maximized() {
+                px(shell::LINUX_RESIZE_BORDER)
+            } else {
+                px(0.)
+            };
+            if window.client_inset() != Some(desired_inset) {
+                window.set_client_inset(desired_inset);
+            }
+            root.children(self.linux_resize_handles(window))
+        };
         #[cfg(windows)]
         let root = root.when(!window.is_maximized(), |root| {
             root.child(
@@ -2643,7 +2665,18 @@ fn run_window(
                 },
                 move |window, cx| {
                     #[cfg(target_os = "linux")]
-                    linux_icon::set();
+                    {
+                        linux_icon::set();
+                        if initial_appearance.window_controls
+                            == emc2_gpui_prototype::sidebar_layout::WindowControlsStyle::MacOs
+                            && matches!(
+                                window.window_decorations(),
+                                gpui::Decorations::Client { .. }
+                            )
+                        {
+                            window.set_client_inset(px(shell::LINUX_RESIZE_BORDER));
+                        }
+                    }
                     let inbox = cx.new(|cx| Inbox::new(api, preference, warning, window, cx));
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     window_close::guard(window, cx, inbox.downgrade());

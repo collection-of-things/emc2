@@ -16,6 +16,9 @@ use crate::{
 #[cfg(not(target_os = "macos"))]
 use crate::ui::{animated_window_controls, traffic_light_glyph};
 
+#[cfg(target_os = "linux")]
+pub(crate) const LINUX_RESIZE_BORDER: f32 = 6.;
+
 /// Returns whether Mac traffic-light buttons should sit inline right after the
 /// Emc² brand lockup in the title bar instead of in an edge caption overlay.
 pub(crate) fn mac_controls_inline_after_brand(style: WindowControlsStyle, right: bool) -> bool {
@@ -329,17 +332,38 @@ impl Inbox {
 
     /// A sidebar group heading that folds its rows; the fold is saved with the layout.
 
-    pub(crate) fn linux_client_decorations(&self) -> bool {
-        cfg!(target_os = "linux")
-            && self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs
+    pub(crate) fn linux_client_decorations(&self, window: &Window) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs
+                && matches!(window.window_decorations(), gpui::Decorations::Client { .. })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = window;
+            false
+        }
     }
 
-    pub(crate) fn inline_mac_window_controls(&self) -> bool {
-        !cfg!(target_os = "macos")
-            && mac_controls_inline_after_brand(
-                self.sidebar.appearance.window_controls,
-                self.sidebar.appearance.window_controls_right,
-            )
+    pub(crate) fn inline_mac_window_controls(&self, window: &Window) -> bool {
+        let wants_inline = mac_controls_inline_after_brand(
+            self.sidebar.appearance.window_controls,
+            self.sidebar.appearance.window_controls_right,
+        );
+        #[cfg(windows)]
+        {
+            let _ = window;
+            wants_inline
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_client_decorations(window) && wants_inline
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = (window, wants_inline);
+            false
+        }
     }
 
     pub(crate) fn left_caption_overlay_active(&self) -> bool {
@@ -348,11 +372,21 @@ impl Inbox {
             && self.sidebar.appearance.window_controls == WindowControlsStyle::Windows
     }
 
-    pub(crate) fn right_caption_overlay_active(&self) -> bool {
-        !cfg!(target_os = "macos")
-            && self.sidebar.appearance.window_controls_right
-            && (cfg!(windows)
-                || self.sidebar.appearance.window_controls == WindowControlsStyle::MacOs)
+    pub(crate) fn right_caption_overlay_active(&self, window: &Window) -> bool {
+        #[cfg(windows)]
+        {
+            let _ = window;
+            self.sidebar.appearance.window_controls_right
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_client_decorations(window) && self.sidebar.appearance.window_controls_right
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            let _ = window;
+            false
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -416,11 +450,12 @@ impl Inbox {
         animated_window_controls("mac-window-controls-reveal", group)
     }
 
-    pub(crate) fn workspace_toolbar(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn workspace_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let controls_width = self.caption_reserved_width();
         let left_caption_inset = self.left_caption_overlay_active() && !self.sidebar.open;
-        let right_caption_inset = self.right_caption_overlay_active();
-        let inline_mac = !self.sidebar.open && self.inline_mac_window_controls();
+        let right_caption_inset = self.right_caption_overlay_active(window);
+        let inline_mac = !self.sidebar.open && self.inline_mac_window_controls(window);
+        let linux_csd = self.linux_client_decorations(window);
         div()
             .h(px(theme::HEADER_HEIGHT))
             .flex_none()
@@ -458,7 +493,6 @@ impl Inbox {
             })
             .when(self.preview, |bar| {
                 let (title, search, trailing) = self.header_controls(cx);
-                let linux_csd = self.linux_client_decorations();
                 bar.child(
                     titlebar_drag_area(
                         header_side(theme::HEADER_TITLE_SIDE_WIDTH, 1.)
@@ -485,7 +519,7 @@ impl Inbox {
                 bar.child(
                     titlebar_drag_area(
                         div().flex_1().h_full().flex().items_center(),
-                        self.linux_client_decorations(),
+                        linux_csd,
                     )
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.page_title()),
@@ -554,10 +588,89 @@ impl Inbox {
         items
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn linux_resize_handles(&self, window: &Window) -> Vec<gpui::AnyElement> {
+        if !self.linux_client_decorations(window) || window.is_maximized() {
+            return Vec::new();
+        }
+        let edge = LINUX_RESIZE_BORDER;
+        let corner = LINUX_RESIZE_BORDER * 2.;
+        let handle = |id: &'static str,
+                      resize: gpui::ResizeEdge,
+                      cursor: gpui::CursorStyle,
+                      el: Div| {
+            el.id(id)
+                .absolute()
+                .cursor(cursor)
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, _| {
+                    window.start_window_resize(resize);
+                })
+                .into_any_element()
+        };
+        vec![
+            handle(
+                "linux-resize-top",
+                gpui::ResizeEdge::Top,
+                gpui::CursorStyle::ResizeUpDown,
+                div().top_0().left(px(corner)).right(px(corner)).h(px(edge)),
+            ),
+            handle(
+                "linux-resize-bottom",
+                gpui::ResizeEdge::Bottom,
+                gpui::CursorStyle::ResizeUpDown,
+                div()
+                    .bottom_0()
+                    .left(px(corner))
+                    .right(px(corner))
+                    .h(px(edge)),
+            ),
+            handle(
+                "linux-resize-left",
+                gpui::ResizeEdge::Left,
+                gpui::CursorStyle::ResizeLeftRight,
+                div().left_0().top(px(corner)).bottom(px(corner)).w(px(edge)),
+            ),
+            handle(
+                "linux-resize-right",
+                gpui::ResizeEdge::Right,
+                gpui::CursorStyle::ResizeLeftRight,
+                div()
+                    .right_0()
+                    .top(px(corner))
+                    .bottom(px(corner))
+                    .w(px(edge)),
+            ),
+            handle(
+                "linux-resize-top-left",
+                gpui::ResizeEdge::TopLeft,
+                gpui::CursorStyle::ResizeUpLeftDownRight,
+                div().top_0().left_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-top-right",
+                gpui::ResizeEdge::TopRight,
+                gpui::CursorStyle::ResizeUpRightDownLeft,
+                div().top_0().right_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-bottom-left",
+                gpui::ResizeEdge::BottomLeft,
+                gpui::CursorStyle::ResizeUpRightDownLeft,
+                div().bottom_0().left_0().size(px(corner)),
+            ),
+            handle(
+                "linux-resize-bottom-right",
+                gpui::ResizeEdge::BottomRight,
+                gpui::CursorStyle::ResizeUpLeftDownRight,
+                div().bottom_0().right_0().size(px(corner)),
+            ),
+        ]
+    }
+
     #[cfg(not(target_os = "macos"))]
     pub(crate) fn window_caption(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let right = self.sidebar.appearance.window_controls_right;
-        if !(self.left_caption_overlay_active() || self.right_caption_overlay_active()) {
+        if !(self.left_caption_overlay_active() || self.right_caption_overlay_active(window)) {
             return None;
         }
         let base = div()

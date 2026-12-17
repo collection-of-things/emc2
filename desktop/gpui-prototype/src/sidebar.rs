@@ -144,7 +144,7 @@ impl Inbox {
     }
 
 
-    pub(crate) fn source_rail(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn source_rail(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         let ready = self.preview && self.snapshot.is_some();
         let running =
             self.sync_pending || self.snapshot.as_ref().is_some_and(|state| state.syncing);
@@ -619,11 +619,11 @@ impl Inbox {
                                 .pl_1()
                                 .flex()
                                 .items_center(),
-                            self.linux_client_decorations(),
+                            self.linux_client_decorations(window),
                         )
                         .child(theme::brand()),
                     )
-                    .when(self.inline_mac_window_controls(), |header| {
+                    .when(self.inline_mac_window_controls(window), |header| {
                         #[cfg(not(target_os = "macos"))]
                         {
                             header.child(
@@ -642,7 +642,7 @@ impl Inbox {
                     })
                     .child(crate::shell::titlebar_drag_area(
                         div().flex_1().h_full(),
-                        self.linux_client_decorations(),
+                        self.linux_client_decorations(window),
                     )),
             )
             .child(nav)
