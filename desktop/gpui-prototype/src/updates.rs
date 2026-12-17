@@ -1381,7 +1381,7 @@ if ! mv -- "$staged" "$target"; then
 fi
 if /usr/bin/open -n "$target"; then
   sleep 2
-  if /usr/bin/pgrep -f -- "$target/Contents/MacOS/Emc2" >/dev/null 2>&1; then
+  if /bin/ps -axo command= | /usr/bin/grep -Fq -- "$target/Contents/MacOS/Emc2"; then
     rm -rf -- "$stage_dir"
     exit 0
   fi
