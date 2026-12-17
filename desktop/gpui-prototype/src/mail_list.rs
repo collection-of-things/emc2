@@ -605,23 +605,27 @@ impl Inbox {
         let scanning = self.attention_scan_pending || triage.is_some_and(|state| state.scanning);
         let scanned_before = triage.is_some_and(|state| state.last_scan_at.is_some());
 
-        let (title, body) = if !configured {
+        let (icon, title, body) = if !configured {
             (
+                "agents",
                 "Needs attention requires an AI agent",
                 "Configure an AI provider in Settings to scan recent mail and surface only threads that need action.",
             )
         } else if scanning {
             (
+                "agents",
                 "Scanning recent mail…",
                 "Your AI agent is reviewing recent threads to find what needs a reply, snooze, or decision.",
             )
         } else if !scanned_before {
             (
+                "agents",
                 "Ready to triage your inbox",
                 "Run an AI scan to surface only recent threads that actually need action, with a short reason and next step.",
             )
         } else {
             (
+                "done",
                 "Nothing needs attention",
                 "Your AI agent reviewed recent mail and found no threads waiting on your action.",
             )
@@ -630,42 +634,57 @@ impl Inbox {
         div()
             .flex_1()
             .min_h_0()
-            .px(px(theme::VIEWPORT_PADDING))
-            .py(px(36.))
+            .w_full()
             .flex()
             .flex_col()
-            .items_start()
-            .gap_3()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .pb_10()
             .child(
                 div()
-                    .max_w(px(440.))
-                    .p(px(20.))
-                    .rounded(px(theme::CARD_RADIUS))
-                    .bg(rgb(palette.raised))
+                    .w_full()
                     .flex()
                     .flex_col()
-                    .items_start()
-                    .gap_2p5()
+                    .items_center()
+                    .justify_center()
+                    .py_6()
+                    .gap_2()
                     .child(
                         div()
-                            .text_size(px(theme::MAIL_BODY_SIZE))
+                            .size(px(40.))
+                            .mb_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(palette.selected))
+                            .text_color(rgb(palette.muted))
+                            .child(theme::icon(icon)),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(theme::BODY_SIZE + 1.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.ink))
                             .child(title),
                     )
                     .child(
                         div()
+                            .max_w(px(360.))
+                            .text_center()
                             .text_size(px(theme::LABEL_SIZE))
                             .text_color(rgb(palette.muted))
                             .child(body),
                     )
-                    .when(!configured, |card| {
-                        card.child(
-                            div().pt_1().child(
+                    .when(!configured, |stack| {
+                        stack.child(
+                            div().pt_2().child(
                                 ui::compact_button(
                                     "attention-empty-open-ai-settings",
                                     "Open AI settings",
-                                    ui::ActionKind::Primary,
+                                    ui::ActionKind::Secondary,
                                     true,
                                 )
                                 .on_click(cx.listener(|inbox, _, window, cx| {
@@ -674,9 +693,9 @@ impl Inbox {
                             ),
                         )
                     })
-                    .when(configured && !scanning, |card| {
-                        card.child(
-                            div().pt_1().child(
+                    .when(configured && !scanning, |stack| {
+                        stack.child(
+                            div().pt_2().child(
                                 ui::compact_button(
                                     "attention-empty-scan",
                                     if scanned_before {
@@ -684,7 +703,7 @@ impl Inbox {
                                     } else {
                                         "Scan recent mail"
                                     },
-                                    ui::ActionKind::Primary,
+                                    ui::ActionKind::Secondary,
                                     true,
                                 )
                                 .on_click(cx.listener(|inbox, _, _, cx| {
