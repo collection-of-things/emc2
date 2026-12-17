@@ -558,6 +558,16 @@ impl Inbox {
             .snapshot
             .as_ref()
             .is_none_or(|snapshot| snapshot.mail_cursor != next.mail_cursor);
+        let prev_triage_scan = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.attention_triage.last_scan_at);
+        if next.attention_triage.last_error.is_none()
+            && next.attention_triage.last_scan_at.is_some()
+            && next.attention_triage.last_scan_at != prev_triage_scan
+        {
+            self.attention_scan_error = None;
+        }
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.merge(next);
         } else {
@@ -680,7 +690,8 @@ impl Inbox {
                         waiting.contains(&index)
                             && self.controls.includes(MailView::Cached, mail, now)
                     } else if self.view == MailView::Attention {
-                        attention_ids.contains(mail.id.as_str())
+                        (self.controls.is_searching()
+                            || attention_ids.contains(mail.id.as_str()))
                             && self.controls.includes(MailView::Attention, mail, now)
                     } else {
                         self.controls.includes(self.view, mail, now)
@@ -1204,9 +1215,10 @@ impl Inbox {
         self.attention_scan_error = None;
         cx.notify();
         let api = self.api.clone();
+        let account_id = self.account_filter.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { api.scan_attention_triage(&csrf) });
+            .spawn(async move { api.scan_attention_triage(&csrf, account_id.as_deref()) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {

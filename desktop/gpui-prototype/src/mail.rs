@@ -1572,20 +1572,28 @@ impl MailApi {
         self.write("POST", &route, csrf, &serde_json::json!({}))
     }
 
-    pub fn scan_attention_triage(&self, csrf: &str) -> Result<AttentionTriageScanResult> {
+    pub fn scan_attention_triage(
+        &self,
+        csrf: &str,
+        account_id: Option<&str>,
+    ) -> Result<AttentionTriageScanResult> {
         let client = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(65)))
+            .timeout_global(Some(Duration::from_secs(100)))
             .build()
             .new_agent();
         let url = format!("http://127.0.0.1:{}/api/attention/triage/scan", self.port);
+        let payload = match account_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => serde_json::json!({ "accountId": id }),
+            None => serde_json::json!({}),
+        };
         let mut response = client
             .post(&url)
             .header("X-Desktop-Token", &self.token)
             .header("X-CSRF-Token", csrf)
             .header("Origin", &format!("http://127.0.0.1:{}", self.port))
-            .send_json(&serde_json::json!({}))?;
+            .send_json(&payload)?;
         let text = response
             .body_mut()
             .with_config()

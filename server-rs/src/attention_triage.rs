@@ -116,7 +116,14 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
         dispatch.events.changed();
         return match tokio::task::spawn_blocking(move || store.attention_triage_state(false)).await
         {
-            Ok(Ok(state)) => json_body(wire_json::encode(&state)),
+            Ok(Ok(state)) => {
+                let body = json!({
+                    "scanned": 0,
+                    "flagged": state["items"].as_array().map_or(0, Vec::len),
+                    "attentionTriage": state,
+                });
+                json_body(wire_json::encode(&body))
+            }
             _ => unreadable_store(),
         };
     }
@@ -140,6 +147,8 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
         }
     };
 
+    let scanned_count = scanned_ids.len();
+    let flagged_count = decisions.iter().filter(|d| d.needs_attention).count();
     if tokio::task::spawn_blocking({
         let store = store.clone();
         move || store.save_attention_triage(&scanned_ids, &decisions)
@@ -157,7 +166,14 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
     drop(_guard);
     dispatch.events.changed();
     match tokio::task::spawn_blocking(move || store.attention_triage_state(false)).await {
-        Ok(Ok(state)) => json_body(wire_json::encode(&state)),
+        Ok(Ok(state)) => {
+            let body = json!({
+                "scanned": scanned_count,
+                "flagged": flagged_count,
+                "attentionTriage": state,
+            });
+            json_body(wire_json::encode(&body))
+        }
         _ => unreadable_store(),
     }
 }
