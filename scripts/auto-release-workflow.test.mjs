@@ -228,7 +228,7 @@ test("installer steps ship zero Electron installers and verify Windows updater i
   assert.ok(steps.indexOf("npm run package:gpui") < steps.indexOf("scripts/check-release-assets.ts"));
   assert.ok(steps.indexOf("scripts/check-release-assets.ts") < steps.indexOf("name: Upload installer"));
   assert.match(steps, /if-no-files-found: error\n          retention-days: 1\n          compression-level: 0\n          overwrite: true/);
-  assert.match(job("windows"), /release\/\*\.exe\n        release\/latest.yml/);
+  assert.match(job("windows"), /release\/\*\.exe\n        release\/\*\.zip\n        release\/latest.yml/);
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(pkg.scripts.test, /^node --test --test-concurrency=1 --test-timeout=120000 /);
   assert.equal(pkg.build, undefined);
@@ -251,7 +251,7 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.ok(publish.indexOf("name: Create the release tag") < publish.indexOf("gh release create"));
   assert.match(publish, /test "\$sha" = "\$GITHUB_SHA"/);
   assert.match(publish, /gh release create "\$\{TAG\}"/);
-  assert.match(publish, /\.\/\*\.exe \.\/\*\.dmg \.\/\*\.AppImage latest.yml SHA256SUMS.txt/);
+  assert.match(publish, /\.\/\*\.exe \.\/\*\.zip \.\/\*\.dmg \.\/\*\.AppImage latest.yml SHA256SUMS.txt/);
   assert.match(publish, /--verify-tag/);
   assert.doesNotMatch(publish, /sha256sum/);
   assert.match(workflow, /group: .*'nightly' \|\| 'release'/);

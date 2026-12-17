@@ -298,6 +298,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       ARTIFACT: |
         release/*.exe
+        release/*.zip
         release/latest.yml
     steps:
       - name: Require successful checks
@@ -502,7 +503,7 @@ jobs:
             args=(--prerelease --latest=false --notes "Nightly build of main at ${GITHUB_SHA}. It uses the same local data as stable. Back up your data before trying it; to keep receiving nightlies, opt in under Settings → About and storage.")
           fi
           gh release create "${TAG}" \
-            ./*.exe ./*.dmg ./*.AppImage latest.yml SHA256SUMS.txt \
+            ./*.exe ./*.zip ./*.dmg ./*.AppImage latest.yml SHA256SUMS.txt \
             --repo "${GITHUB_REPOSITORY}" --verify-tag \
             --title "${TAG}" \
             "${args[@]}"

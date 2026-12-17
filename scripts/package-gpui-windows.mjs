@@ -4,14 +4,126 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { deflateRawSync } from "node:zlib";
 
 const root = path.resolve(import.meta.dirname, "..");
+const WINDOWS_UPDATE_FILES = [
+  "Emc2.exe",
+  "emc2-gpui-prototype.exe",
+  "emc2-mail-service.exe",
+  "icon.ico",
+];
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buffer.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 export function gpuiInstallerName(version) {
   if (typeof version !== "string" || !version.trim()) {
     throw new Error("Expected a non-empty version for the Windows GPUI installer.");
   }
   return `Emc2-${version}-win-x64.exe`;
+}
+
+export function gpuiUpdateZipName(version) {
+  if (typeof version !== "string" || !version.trim()) {
+    throw new Error("Expected a non-empty version for the Windows GPUI update archive.");
+  }
+  return `Emc2-${version}-win-x64.zip`;
+}
+
+/** Write a deterministic standard ZIP archive of the staged Windows GPUI bundle for direct in-place updates. */
+export function writeWindowsUpdateZip(outDir, {
+  version,
+  stageDir,
+  zipName = gpuiUpdateZipName(version),
+}) {
+  mkdirSync(outDir, { recursive: true });
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const name of WINDOWS_UPDATE_FILES) {
+    const filePath = path.join(stageDir, name);
+    if (!existsSync(filePath)) {
+      throw new Error(`Missing staged GPUI file for update archive: ${filePath}`);
+    }
+    const raw = readFileSync(filePath);
+    if (raw.length === 0) {
+      throw new Error(`Staged GPUI file is empty: ${filePath}`);
+    }
+    const compressed = deflateRawSync(raw, { level: 6 });
+    const nameBytes = Buffer.from(name, "utf8");
+    const checksum = crc32(raw);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4); // version needed: 2.0
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+    localHeader.writeUInt16LE(8, 8); // deflate
+    localHeader.writeUInt16LE(0, 10); // mod time
+    localHeader.writeUInt16LE(0x21, 12); // mod date (1980-01-01)
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(raw.length, 22);
+    localHeader.writeUInt16LE(nameBytes.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    localParts.push(localHeader, nameBytes, compressed);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(20, 6); // version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 filename flag
+    centralHeader.writeUInt16LE(8, 10); // deflate
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(0x21, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(raw.length, 24);
+    centralHeader.writeUInt16LE(nameBytes.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, nameBytes);
+
+    offset += localHeader.length + nameBytes.length + compressed.length;
+  }
+
+  const centralDirSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const endOfCentral = Buffer.alloc(22);
+  endOfCentral.writeUInt32LE(0x06054b50, 0);
+  endOfCentral.writeUInt16LE(0, 4);
+  endOfCentral.writeUInt16LE(0, 6);
+  endOfCentral.writeUInt16LE(WINDOWS_UPDATE_FILES.length, 8);
+  endOfCentral.writeUInt16LE(WINDOWS_UPDATE_FILES.length, 10);
+  endOfCentral.writeUInt32LE(centralDirSize, 12);
+  endOfCentral.writeUInt32LE(offset, 16);
+  endOfCentral.writeUInt16LE(0, 20);
+
+  const zipPath = path.join(outDir, zipName);
+  const archive = Buffer.concat([...localParts, ...centralParts, endOfCentral]);
+  writeFileSync(zipPath, archive);
+  return { zipPath, size: archive.length };
 }
 
 export function findMakensis({
@@ -137,6 +249,7 @@ export function packageGpuiWindows({
   const installerScript = path.join(repoRoot, "desktop", "gpui-prototype", "installer.nsi");
   mkdirSync(outDir, { recursive: true });
   const installerName = gpuiInstallerName(version);
+  const zipName = gpuiUpdateZipName(version);
   const outFile = path.join(outDir, installerName);
   const makensis = findMakensis();
 
@@ -148,6 +261,7 @@ export function packageGpuiWindows({
       service: serviceBinary,
       icon: iconPath,
     });
+    writeWindowsUpdateZip(outDir, { version, stageDir, zipName });
     execFileSync(makensis, nsisInstallerArgs({ version, stageDir, outFile, iconPath, installerScript }),
       { cwd: repoRoot, stdio: "inherit" });
   } finally {
@@ -158,7 +272,7 @@ export function packageGpuiWindows({
     throw new Error(`GPUI installer was not produced: ${outFile}`);
   }
   writeWindowsManifest(outDir, { version, installerName, installerPath: outFile });
-  console.log(`PASS: packaged ${installerName} and latest.yml`);
+  console.log(`PASS: packaged ${installerName}, ${zipName} and latest.yml`);
   return outFile;
 }
 

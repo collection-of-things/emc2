@@ -6,12 +6,53 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { findMakensis, gpuiInstallerName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest } from "./package-gpui-windows.mjs";
+import { findMakensis, gpuiInstallerName, gpuiUpdateZipName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest, writeWindowsUpdateZip } from "./package-gpui-windows.mjs";
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
   const name = gpuiInstallerName("0.4.1");
   assert.equal(name, "Emc2-0.4.1-win-x64.exe");
   assert.throws(() => gpuiInstallerName(""), /non-empty version/);
+});
+
+test("gpuiUpdateZipName matches the canonical Windows x64 direct update archive name", () => {
+  const name = gpuiUpdateZipName("0.4.1");
+  assert.equal(name, "Emc2-0.4.1-win-x64.zip");
+  assert.throws(() => gpuiUpdateZipName(""), /non-empty version/);
+});
+
+test("writeWindowsUpdateZip creates a valid ZIP with all four staged GPUI files", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "emc2-gpui-zip-test-"));
+  try {
+    const inputs = {
+      tray: path.join(root, "emc2-preview-tray.exe"),
+      frontend: path.join(root, "emc2-gpui-prototype.exe"),
+      service: path.join(root, "emc2-mail-service.exe"),
+      icon: path.join(root, "icon.ico"),
+    };
+    for (const [label, file] of Object.entries(inputs)) writeFileSync(file, `synthetic-${label}-payload`);
+    const stageDir = path.join(root, "stage");
+    stageGpuiBundle(stageDir, inputs);
+    const outDir = path.join(root, "out");
+    const { zipPath, size } = writeWindowsUpdateZip(outDir, { version: "0.4.1", stageDir });
+    assert.equal(path.basename(zipPath), "Emc2-0.4.1-win-x64.zip");
+    assert.ok(size > 0);
+    const archive = readFileSync(zipPath);
+    assert.equal(archive.readUInt32LE(0), 0x04034b50);
+    if (process.platform !== "win32") {
+      const extractDir = path.join(root, "extracted");
+      execFileSync("python3", ["-m", "zipfile", "-e", zipPath, extractDir]);
+      assert.deepEqual(readdirSync(extractDir).sort(), [
+        "Emc2.exe",
+        "emc2-gpui-prototype.exe",
+        "emc2-mail-service.exe",
+        "icon.ico",
+      ]);
+      assert.equal(readFileSync(path.join(extractDir, "Emc2.exe"), "utf8"), "synthetic-tray-payload");
+      assert.equal(readFileSync(path.join(extractDir, "emc2-mail-service.exe"), "utf8"), "synthetic-service-payload");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("findMakensis prefers explicit env, system NSIS, electron-builder cache, then PATH", () => {

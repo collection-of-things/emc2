@@ -12,6 +12,7 @@ export function releaseAssetNames(version) {
   }
   return [
     `Emc2-${version}-win-x64.exe`,
+    `Emc2-${version}-win-x64.zip`,
     `Emc2-${version}-mac-arm64-gpui.dmg`,
     `Emc2-${version}-mac-x64-gpui.dmg`,
     `Emc2-${version}-linux-x86_64.AppImage`,
