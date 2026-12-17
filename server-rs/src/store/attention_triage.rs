@@ -281,25 +281,28 @@ impl Store {
         let mut mail = Vec::new();
         {
             let mut statement = db.prepare_cached(
-                "SELECT m.id, s.value FROM records m LEFT JOIN records s \
+                "SELECT m.id, m.value, s.value FROM records m LEFT JOIN records s \
                  ON s.kind = 'mailSummary' AND s.id = m.id WHERE m.kind = 'mail'",
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
                 let id = row.get_ref(0)?.as_str()?;
+                let source = row.get_ref(1)?.as_str()?;
+                let source_digest = super::digest(source.as_bytes());
                 let summary = row
-                    .get_ref(1)?
+                    .get_ref(2)?
                     .as_str_or_null()?
                     .filter(|value| !value.is_empty())
                     .map(|value| decrypt(&self.cipher, value))
                     .transpose()?
+                    .filter(|entry| {
+                        entry["summary"]["id"] == wire_json::literal(id)
+                            && entry["sourceDigest"] == source_digest
+                    })
                     .and_then(|entry| entry.get("summary").filter(|s| s.is_object()).cloned());
                 let item = match summary {
                     Some(summary) => summary,
-                    None => match get(&self.cipher, &db, "mail", id)? {
-                        Some(full) => full,
-                        None => continue,
-                    },
+                    None => decrypt(&self.cipher, source)?,
                 };
                 if !is_active_received(&item, now) {
                     continue;
@@ -378,6 +381,9 @@ impl Store {
         let mut scanned_threads: HashMap<String, i64> = HashMap::new();
         let mut existing_mail_ids = HashSet::new();
         for mail_id in scanned_ids {
+            if !by_id.contains_key(mail_id.as_str()) {
+                continue;
+            }
             if let Some(mail) = get(&self.cipher, &db, "mail", mail_id)? {
                 existing_mail_ids.insert(mail_id.as_str());
                 let key = thread_key(&mail);
@@ -413,27 +419,27 @@ impl Store {
             }
         }
         for mail_id in scanned_ids {
+            let Some(decision) = by_id.get(mail_id.as_str()) else {
+                continue;
+            };
             if !existing_mail_ids.contains(mail_id.as_str()) {
                 remove_record(&db, "attentionTriage", mail_id)?;
                 continue;
             }
-            match by_id.get(mail_id.as_str()) {
-                Some(decision) if decision.needs_attention => {
-                    self.put_record(
-                        &db,
-                        "attentionTriage",
-                        mail_id,
-                        &json!({
-                            "mailId": mail_id,
-                            "reason": decision.reason,
-                            "nextStep": decision.next_step,
-                            "triagedAt": now,
-                        }),
-                    )?;
-                }
-                _ => {
-                    remove_record(&db, "attentionTriage", mail_id)?;
-                }
+            if decision.needs_attention {
+                self.put_record(
+                    &db,
+                    "attentionTriage",
+                    mail_id,
+                    &json!({
+                        "mailId": mail_id,
+                        "reason": decision.reason,
+                        "nextStep": decision.next_step,
+                        "triagedAt": now,
+                    }),
+                )?;
+            } else {
+                remove_record(&db, "attentionTriage", mail_id)?;
             }
         }
         self.put_record(
