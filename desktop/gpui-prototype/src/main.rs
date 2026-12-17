@@ -112,6 +112,8 @@ struct Inbox {
     preview: bool,
     refresh_busy: bool,
     sync_pending: bool,
+    attention_scan_pending: bool,
+    attention_scan_error: Option<String>,
     status: Option<String>,
     setup: Option<AccountForm>,
     setup_pending: bool,
@@ -491,6 +493,8 @@ impl Inbox {
             preview,
             refresh_busy: false,
             sync_pending: false,
+            attention_scan_pending: false,
+            attention_scan_error: None,
             status: None,
             setup: None,
             setup_pending: false,
@@ -554,6 +558,16 @@ impl Inbox {
             .snapshot
             .as_ref()
             .is_none_or(|snapshot| snapshot.mail_cursor != next.mail_cursor);
+        let prev_triage_scan = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.attention_triage.last_scan_at);
+        if next.attention_triage.last_error.is_none()
+            && next.attention_triage.last_scan_at.is_some()
+            && next.attention_triage.last_scan_at != prev_triage_scan
+        {
+            self.attention_scan_error = None;
+        }
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.merge(next);
         } else {
@@ -615,6 +629,16 @@ impl Inbox {
         }
         let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
+        let attention_ids: HashSet<&str> = if snapshot.attention_triage.configured {
+            snapshot
+                .attention_triage
+                .items
+                .iter()
+                .map(|item| item.mail_id.as_str())
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let mut counts = ViewCounts::default();
         for mail in &snapshot.messages {
             let inbox_tab = MailView::INBOX.iter().position(|tab| tab.includes(mail, now));
@@ -628,7 +652,9 @@ impl Inbox {
                 if inbox_tab.is_some() && self.in_unified_inbox(mail) {
                     counts.inbox += 1;
                 }
-                if MailView::Attention.includes(mail, now) {
+                if MailView::Attention.includes(mail, now)
+                    && attention_ids.contains(mail.id.as_str())
+                {
                     counts.attention += 1;
                 }
                 if MailView::Snoozed.includes(mail, now) {
@@ -663,6 +689,10 @@ impl Inbox {
                     && if self.view == MailView::Waiting {
                         waiting.contains(&index)
                             && self.controls.includes(MailView::Cached, mail, now)
+                    } else if self.view == MailView::Attention {
+                        (self.controls.is_searching()
+                            || attention_ids.contains(mail.id.as_str()))
+                            && self.controls.includes(MailView::Attention, mail, now)
                     } else {
                         self.controls.includes(self.view, mail, now)
                     }
@@ -1140,7 +1170,7 @@ impl Inbox {
         };
         let mut previous_day = None;
         for (row, &index) in self.rows.iter().enumerate() {
-            if !self.settings.privacy {
+            if !self.settings.privacy && self.view != MailView::Attention {
                 let day = mail_date::day(snapshot.messages[index].date);
                 if previous_day != Some(day) {
                     self.list_rows.push(ListRow::Date(day));
@@ -1150,6 +1180,66 @@ impl Inbox {
             self.list_positions.push(self.list_rows.len());
             self.list_rows.push(ListRow::Mail(row));
         }
+    }
+
+    pub(crate) fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.work_page = None;
+        self.drafts_page = false;
+        self.confirm_trash = None;
+        self.select_settings_section(Section::Agents, cx);
+        self.focus.focus(window);
+        cx.notify();
+    }
+
+    pub(crate) fn open_reply_for_row(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected = row;
+        self.open_row(row, cx);
+        self.quick_reply_open = true;
+        self.quick_reply_input.read(cx).focus.focus(window);
+        cx.notify();
+    }
+
+    pub(crate) fn scan_attention_triage(&mut self, cx: &mut Context<Self>) {
+        if self.attention_scan_pending {
+            return;
+        }
+        let Some(csrf) = self.snapshot.as_ref().map(|s| s.csrf.clone()) else {
+            return;
+        };
+        self.attention_scan_pending = true;
+        self.attention_scan_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let account_id = self.account_filter.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { api.scan_attention_triage(&csrf, account_id.as_deref()) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            this.update(cx, |inbox, cx| {
+                inbox.attention_scan_pending = false;
+                match result {
+                    Ok(scan) => {
+                        if let Some(snapshot) = inbox.snapshot.as_mut() {
+                            snapshot.attention_triage = scan.attention_triage;
+                        }
+                        inbox.attention_scan_error = None;
+                        inbox.refresh_inbox_scope(cx);
+                    }
+                    Err(error) => {
+                        inbox.attention_scan_error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn reveal_mail_row(&self, row: usize, strategy: ScrollStrategy) {
@@ -2156,19 +2246,28 @@ impl Render for Inbox {
             .h_full()
             .flex()
             .flex_col()
-            .when(self.view.inbox_tab().is_none(), |list| {
-                list.child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(rgb(theme::palette().rule))
-                        .child(self.view.label()),
-                )
+            .when(self.view == MailView::Attention, |list| {
+                list.child(self.attention_header(cx))
             })
-            .when(self.preview && self.setup.is_none(), |list| {
-                list.child(self.batch_bar(!split, cx))
-            })
+            .when(
+                self.view.inbox_tab().is_none() && self.view != MailView::Attention,
+                |list| {
+                    list.child(
+                        div()
+                            .px_4()
+                            .py_2()
+                            .border_b_1()
+                            .border_color(rgb(theme::palette().rule))
+                            .child(self.view.label()),
+                    )
+                },
+            )
+            .when(
+                self.preview
+                    && self.setup.is_none()
+                    && (self.view != MailView::Attention || self.controls.is_searching()),
+                |list| list.child(self.batch_bar(!split, cx)),
+            )
             .when(self.snapshot.is_none(), |this| {
                 this.child(
                     div().p_4().child(
@@ -2180,22 +2279,39 @@ impl Render for Inbox {
             })
             .when(self.snapshot.is_some(), |this| {
                 if self.rows.is_empty() {
+                    if self.view == MailView::Attention && !self.controls.has_active_filters() {
+                        return this.child(self.attention_empty_state(cx));
+                    }
+                    let empty_text = if self.controls.has_active_filters() {
+                        "No messages match your search or filters."
+                    } else {
+                        "No messages in this view."
+                    };
                     return this.child(
                         div()
                             .px(px(theme::row_inset()))
                             .py_5()
                             .text_color(rgb(theme::palette().muted))
-                            .child("No messages in this view."),
+                            .child(empty_text),
                     );
                 }
+                let attention_view =
+                    self.view == MailView::Attention && !self.controls.is_searching();
                 this.child(
                     uniform_list(
-                        "messages",
+                        if attention_view {
+                            "attention-messages"
+                        } else {
+                            "messages"
+                        },
                         self.list_rows.len(),
                         cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                             let today = mail_date::day(now_millis());
                             range
                                 .map(|index| match this.list_rows[index] {
+                                    ListRow::Mail(row) if attention_view => this
+                                        .attention_row(row, split, list_focused, window, cx)
+                                        .into_any_element(),
                                     ListRow::Mail(row) => this
                                         .row(row, split, list_focused, window, cx)
                                         .into_any_element(),

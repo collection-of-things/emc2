@@ -64,6 +64,58 @@ pub struct Snapshot {
     pub auto_labels: Vec<AutoLabel>,
     #[serde(default)]
     pub auto_label_runs: Vec<AutoLabelRun>,
+    #[serde(default)]
+    pub attention_triage: AttentionTriageState,
+}
+
+#[derive(Deserialize, Clone, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionTriageState {
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub agent_name: Option<String>,
+    #[serde(default)]
+    pub provider_label: Option<String>,
+    #[serde(default)]
+    pub scanning: bool,
+    #[serde(default)]
+    pub last_scan_at: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub scanned_count: usize,
+    #[serde(default)]
+    pub items: Vec<AttentionTriageItem>,
+}
+
+impl AttentionTriageState {
+    pub fn item_for(&self, mail_id: &str) -> Option<&AttentionTriageItem> {
+        self.items.iter().find(|item| item.mail_id == mail_id)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionTriageItem {
+    pub mail_id: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub next_step: String,
+    #[serde(default, alias = "triagedAt")]
+    pub updated_at: u64,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionTriageScanResult {
+    #[serde(default)]
+    pub scanned: usize,
+    #[serde(default)]
+    pub flagged: usize,
+    #[serde(default)]
+    pub attention_triage: AttentionTriageState,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq, Eq)]
@@ -768,10 +820,7 @@ impl MailView {
             Self::Snoozed => !mail.archived && snoozed,
             Self::Done => mail.archived,
             Self::Handled => !mail.archived && !snoozed && mail.handled.is_some(),
-            Self::Attention => {
-                Self::Primary.includes_with_archived(mail, now, include_archived)
-                    && (mail.unread || mail.relevance == 3 || mail.pinned)
-            }
+            Self::Attention => !mail.archived && !snoozed && mail.handled.is_none(),
             tab => {
                 (include_archived || !mail.archived)
                     && !snoozed
@@ -1521,6 +1570,52 @@ impl MailApi {
     pub fn scan_agent_automation(&self, csrf: &str, id: &str) -> Result<AgentAutomationScanResult> {
         let route = format!("agent/grants/{}/automation/scan", segment(id)?);
         self.write("POST", &route, csrf, &serde_json::json!({}))
+    }
+
+    pub fn scan_attention_triage(
+        &self,
+        csrf: &str,
+        account_id: Option<&str>,
+    ) -> Result<AttentionTriageScanResult> {
+        let client = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(100)))
+            .build()
+            .new_agent();
+        let url = format!("http://127.0.0.1:{}/api/attention/triage/scan", self.port);
+        let payload = match account_id.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => serde_json::json!({ "accountId": id }),
+            None => serde_json::json!({}),
+        };
+        let mut response = client
+            .post(&url)
+            .header("X-Desktop-Token", &self.token)
+            .header("X-CSRF-Token", csrf)
+            .header("Origin", &format!("http://127.0.0.1:{}", self.port))
+            .send_json(&payload)?;
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(response
+                .body_mut()
+                .with_config()
+                .limit(8192)
+                .read_json::<ApiError>()
+                .map(|body| body.error)
+                .unwrap_or_else(|_| format!("Mail service returned {status}."))
+                .into());
+        }
+        let mut body = response
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()?;
+        match serde_json::from_slice(&body) {
+            Ok(value) => Ok(value),
+            Err(_) if replace_unpaired_surrogates(&mut body) => Ok(serde_json::from_slice(&body)?),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn export_workspace_backup(
@@ -2809,5 +2904,55 @@ mod tests {
         assert!(preview.inbox_skipped.any());
         assert_eq!(preview.inbox_skipped.message, 1);
         assert_eq!(preview.preview_token, "tok-abc");
+    }
+
+    #[test]
+    fn attention_triage_state_parses_and_filters_active_received_mail() {
+        let state: super::AttentionTriageState = serde_json::from_value(serde_json::json!({
+            "configured": true,
+            "agentName": "Inbox Triage",
+            "providerLabel": "openai / gpt-4.1-mini",
+            "scanning": false,
+            "lastScanAt": 1700000000000_u64,
+            "scannedCount": 6,
+            "items": [
+                {
+                    "mailId": "acc-1:m1",
+                    "reason": "Maya asked for Q2 budget sign-off by 4pm.",
+                    "nextStep": "reply",
+                    "updatedAt": 1700000000000_u64
+                }
+            ]
+        }))
+        .unwrap();
+        assert!(state.configured);
+        assert_eq!(state.agent_name.as_deref(), Some("Inbox Triage"));
+        let item = state.item_for("acc-1:m1").unwrap();
+        assert_eq!(item.next_step, "reply");
+        assert!(state.item_for("acc-1:m2").is_none());
+
+        let active: Summary = serde_json::from_value(serde_json::json!({
+            "id": "acc-1:m1", "accountId": "acc-1", "contentVersion": "v1",
+            "sender": "Maya", "subject": "Sign-off", "preview": "", "date": 100,
+            "unread": false, "archived": false, "inboxTab": "updates"
+        }))
+        .unwrap();
+        assert!(MailView::Attention.includes(&active, 200));
+
+        let archived: Summary = serde_json::from_value(serde_json::json!({
+            "id": "acc-1:m2", "accountId": "acc-1", "contentVersion": "v1",
+            "sender": "Maya", "subject": "Done", "preview": "", "date": 100,
+            "unread": true, "archived": true, "inboxTab": "primary"
+        }))
+        .unwrap();
+        assert!(!MailView::Attention.includes(&archived, 200));
+
+        let snoozed: Summary = serde_json::from_value(serde_json::json!({
+            "id": "acc-1:m3", "accountId": "acc-1", "contentVersion": "v1",
+            "sender": "Maya", "subject": "Later", "preview": "", "date": 100,
+            "unread": true, "archived": false, "snoozedUntil": 500, "inboxTab": "primary"
+        }))
+        .unwrap();
+        assert!(!MailView::Attention.includes(&snoozed, 200));
     }
 }

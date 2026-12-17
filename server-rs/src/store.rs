@@ -20,6 +20,7 @@ use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire
 mod accounts;
 mod agents;
 pub(crate) use agents::Preparation;
+pub mod attention_triage;
 mod attachments;
 mod google_calendar;
 pub mod auto_labels;
@@ -1551,6 +1552,7 @@ impl Store {
             for key in keys {
                 if kind == "mail" {
                     remove_record(&db, "mailSummary", &key)?;
+                    remove_record(&db, "attentionTriage", &key)?;
                 }
                 if kind == "upload" {
                     db.execute("DELETE FROM attachment_chunks WHERE id = ?", [&key])?;

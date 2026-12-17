@@ -159,6 +159,8 @@ pub async fn mail_state(
         });
         status["removedMailIds"] = json!([]);
         status["replyReminders"] = Value::Array(store.reply_reminders()?);
+        status["attentionTriage"] =
+            store.attention_triage_state(crate::attention_triage::is_scanning())?;
         let mut body = wire_json::encode(&status);
         body.pop();
         body.push_str(",\"messages\":");
