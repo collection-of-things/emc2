@@ -157,6 +157,8 @@ struct Inbox {
     sidebar_close_token: u64,
     #[cfg(not(target_os = "macos"))]
     mac_controls_hovered: bool,
+    #[cfg(target_os = "linux")]
+    linux_inset_state: Option<(gpui::Pixels, gpui::Tiling)>,
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
@@ -529,6 +531,8 @@ impl Inbox {
             sidebar_close_token: 0,
             #[cfg(not(target_os = "macos"))]
             mac_controls_hovered: false,
+            #[cfg(target_os = "linux")]
+            linux_inset_state: None,
             custom_themes,
             system_dark,
             pending_startup_saved_view,
@@ -2482,13 +2486,17 @@ impl Render for Inbox {
         });
         #[cfg(target_os = "linux")]
         let root = {
-            let desired_inset = if self.linux_client_decorations(window) && !window.is_maximized() {
-                px(shell::LINUX_RESIZE_BORDER)
-            } else {
-                px(0.)
+            let (desired_inset, tiling) = match window.window_decorations() {
+                gpui::Decorations::Client { tiling }
+                    if self.linux_client_decorations(window) && !window.is_maximized() =>
+                {
+                    (px(shell::LINUX_RESIZE_BORDER), tiling)
+                }
+                _ => (px(0.), gpui::Tiling::default()),
             };
-            if window.client_inset() != Some(desired_inset) {
+            if self.linux_inset_state != Some((desired_inset, tiling)) {
                 window.set_client_inset(desired_inset);
+                self.linux_inset_state = Some((desired_inset, tiling));
             }
             root.children(self.linux_resize_handles(window))
         };
