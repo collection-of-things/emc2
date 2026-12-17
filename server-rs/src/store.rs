@@ -20,6 +20,7 @@ use crate::{calendar, contacts, drafts, mail_actions, mail_summary, outbox, wire
 mod accounts;
 mod agents;
 pub(crate) use agents::Preparation;
+pub mod attention_triage;
 mod attachments;
 mod google_calendar;
 pub mod auto_labels;

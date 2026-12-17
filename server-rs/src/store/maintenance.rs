@@ -22,6 +22,8 @@ const KINDS: &[&str] = &[
     "agent",
     "agentProvider",
     "agentAutomation",
+    "attentionTriage",
+    "attentionTriageMeta",
     "attachment",
     "config",
     "maintenance",

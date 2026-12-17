@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{ControlTooltip, Inbox, controls, now_millis, sender_visual, theme};
+use crate::{ControlTooltip, Inbox, controls, now_millis, sender_visual, theme, ui};
 
 fn subject_line(
     subject: &str,
@@ -475,6 +475,556 @@ impl Inbox {
                         )
                     })
                 })
+        }
+    }
+
+    pub(crate) fn attention_header(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette();
+        let triage = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.attention_triage);
+        let configured = triage.is_some_and(|state| state.configured);
+        let scanning = self.attention_scan_pending || triage.is_some_and(|state| state.scanning);
+        let subtitle = if !configured {
+            "Requires an AI agent".to_owned()
+        } else if scanning {
+            "Scanning recent mail…".to_owned()
+        } else {
+            let agent = triage
+                .and_then(|state| state.agent_name.as_deref())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("AI agent");
+            let count = self.rows.len();
+            let noun = if count == 1 { "thread" } else { "threads" };
+            if let Some(last_scan_at) = triage.and_then(|state| state.last_scan_at) {
+                format!(
+                    "{agent} · {count} {noun} · updated {}",
+                    theme::relative_date(last_scan_at, now_millis())
+                )
+            } else {
+                format!("{agent} · not scanned yet")
+            }
+        };
+        let error = self
+            .attention_scan_error
+            .as_deref()
+            .or_else(|| triage.and_then(|state| state.last_error.as_deref()));
+
+        div()
+            .px(px(theme::VIEWPORT_PADDING))
+            .py(px(10.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(rgb(palette.rule))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(theme::LABEL_SIZE))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(palette.ink))
+                                    .child("Needs attention"),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(1)
+                                    .text_ellipsis()
+                                    .font_family(theme::META_FONT)
+                                    .text_size(px(theme::META_SIZE))
+                                    .text_color(rgb(palette.muted))
+                                    .child(subtitle),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .when(configured, |bar| {
+                                bar.child(
+                                    ui::compact_button(
+                                        "attention-scan-now",
+                                        if scanning { "Scanning…" } else { "Scan now" },
+                                        ui::ActionKind::Secondary,
+                                        !scanning,
+                                    )
+                                    .on_click(cx.listener(|inbox, _, _, cx| {
+                                        inbox.scan_attention_triage(cx);
+                                    })),
+                                )
+                            })
+                            .child(
+                                ui::compact_button(
+                                    "attention-open-settings",
+                                    "AI settings",
+                                    ui::ActionKind::Ghost,
+                                    true,
+                                )
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.open_ai_settings(window, cx);
+                                })),
+                            ),
+                    ),
+            )
+            .when_some(error, |header, message| {
+                header.child(
+                    div()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(palette.danger))
+                        .child(message.to_owned()),
+                )
+            })
+    }
+
+    pub(crate) fn attention_empty_state(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette();
+        let triage = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| &snapshot.attention_triage);
+        let configured = triage.is_some_and(|state| state.configured);
+        let scanning = self.attention_scan_pending || triage.is_some_and(|state| state.scanning);
+        let scanned_before = triage.is_some_and(|state| state.last_scan_at.is_some());
+
+        let (title, body) = if !configured {
+            (
+                "Needs attention requires an AI agent",
+                "Configure an AI provider in Settings to scan recent mail and surface only threads that need action.",
+            )
+        } else if scanning {
+            (
+                "Scanning recent mail…",
+                "Your AI agent is reviewing recent threads to find what needs a reply, snooze, or decision.",
+            )
+        } else if !scanned_before {
+            (
+                "Ready to triage your inbox",
+                "Run an AI scan to surface only recent threads that actually need action, with a short reason and next step.",
+            )
+        } else {
+            (
+                "Nothing needs attention",
+                "Your AI agent reviewed recent mail and found no threads waiting on your action.",
+            )
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .px(px(theme::VIEWPORT_PADDING))
+            .py(px(36.))
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_3()
+            .child(
+                div()
+                    .max_w(px(440.))
+                    .p(px(20.))
+                    .rounded(px(theme::CARD_RADIUS))
+                    .bg(rgb(palette.raised))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .text_size(px(theme::MAIL_BODY_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.ink))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(rgb(palette.muted))
+                            .child(body),
+                    )
+                    .when(!configured, |card| {
+                        card.child(
+                            div().pt_1().child(
+                                ui::compact_button(
+                                    "attention-empty-open-ai-settings",
+                                    "Open AI settings",
+                                    ui::ActionKind::Primary,
+                                    true,
+                                )
+                                .on_click(cx.listener(|inbox, _, window, cx| {
+                                    inbox.open_ai_settings(window, cx);
+                                })),
+                            ),
+                        )
+                    })
+                    .when(configured && !scanning, |card| {
+                        card.child(
+                            div().pt_1().child(
+                                ui::compact_button(
+                                    "attention-empty-scan",
+                                    if scanned_before {
+                                        "Scan again"
+                                    } else {
+                                        "Scan recent mail"
+                                    },
+                                    ui::ActionKind::Primary,
+                                    true,
+                                )
+                                .on_click(cx.listener(|inbox, _, _, cx| {
+                                    inbox.scan_attention_triage(cx);
+                                })),
+                            ),
+                        )
+                    }),
+            )
+    }
+
+    fn attention_quick_actions(
+        &self,
+        row: usize,
+        mail: &Summary,
+        recommended_step: &str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let enabled = !self.action_pending
+            && !self.sync_pending
+            && !self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.syncing);
+        let identity = (mail.id.clone(), mail.account_id.clone());
+        let kind_for = |step: &str| {
+            if recommended_step == step {
+                ui::ActionKind::Secondary
+            } else {
+                ui::ActionKind::Ghost
+            }
+        };
+
+        let reply_id = identity.clone();
+        let snooze_id = identity.clone();
+        let done_id = identity;
+
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                ui::compact_button(
+                    ("attention-reply", row),
+                    "Reply",
+                    kind_for("reply"),
+                    enabled,
+                )
+                .on_click(cx.listener(move |inbox, _, window, cx| {
+                    cx.stop_propagation();
+                    if !enabled {
+                        return;
+                    }
+                    let valid = inbox.snapshot.as_ref().and_then(|snapshot| {
+                        emc2_gpui_prototype::mail::row_target(
+                            &snapshot.messages,
+                            &inbox.rows,
+                            row,
+                            (&reply_id.0, &reply_id.1),
+                        )
+                    });
+                    if valid.is_some() {
+                        inbox.open_reply_for_row(row, window, cx);
+                    }
+                })),
+            )
+            .child(
+                ui::compact_button(
+                    ("attention-snooze", row),
+                    "Snooze",
+                    kind_for("snooze"),
+                    enabled,
+                )
+                .on_click(cx.listener(move |inbox, _, window, cx| {
+                    cx.stop_propagation();
+                    if !enabled {
+                        return;
+                    }
+                    let valid = inbox.snapshot.as_ref().and_then(|snapshot| {
+                        emc2_gpui_prototype::mail::row_target(
+                            &snapshot.messages,
+                            &inbox.rows,
+                            row,
+                            (&snooze_id.0, &snooze_id.1),
+                        )
+                    });
+                    if valid.is_some() {
+                        inbox.focus.focus(window);
+                        inbox.act_on(
+                            row,
+                            MailAction::Snooze {
+                                until: now_millis() + 3_600_000,
+                            },
+                            cx,
+                        );
+                    }
+                })),
+            )
+            .child(
+                ui::compact_button(
+                    ("attention-done", row),
+                    "Done",
+                    kind_for("done"),
+                    enabled,
+                )
+                .on_click(cx.listener(move |inbox, _, window, cx| {
+                    cx.stop_propagation();
+                    if !enabled {
+                        return;
+                    }
+                    let valid = inbox.snapshot.as_ref().and_then(|snapshot| {
+                        emc2_gpui_prototype::mail::row_target(
+                            &snapshot.messages,
+                            &inbox.rows,
+                            row,
+                            (&done_id.0, &done_id.1),
+                        )
+                    });
+                    if valid.is_some() {
+                        inbox.focus.focus(window);
+                        inbox.act_on(row, MailAction::Archive, cx);
+                    }
+                })),
+            )
+    }
+
+    pub(crate) fn attention_row(
+        &mut self,
+        row: usize,
+        split: bool,
+        _list_focused: bool,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let palette = theme::palette();
+        let snapshot = self.snapshot.as_ref().expect("rows require a snapshot");
+        let message = &snapshot.messages[self.rows[row]];
+        let triage_item = snapshot.attention_triage.item_for(&message.id);
+        let hidden = self.settings.privacy;
+        let sender = if hidden {
+            "••••••••".into()
+        } else {
+            message.sender.clone()
+        };
+        let subject = if hidden {
+            "••••••••".into()
+        } else {
+            message.subject.clone()
+        };
+        let reason = if hidden {
+            "Hidden in privacy mode".to_owned()
+        } else {
+            triage_item
+                .map(|item| item.reason.trim())
+                .filter(|reason| !reason.is_empty())
+                .unwrap_or("Flagged by AI triage as needing action.")
+                .to_owned()
+        };
+        let next_step = triage_item
+            .map(|item| item.next_step.as_str())
+            .unwrap_or("reply");
+        let date = (!hidden).then(|| theme::relative_date(message.date, now_millis()));
+        let selected = self.selected == row;
+        let open = self.open == Some(row);
+        let weight = if message.unread {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
+        let ink = rgb(if message.unread {
+            palette.ink
+        } else {
+            palette.read_ink
+        });
+        let quick_actions = self.attention_quick_actions(row, message, next_step, cx);
+        let row_height = if split { 98. } else { 70. };
+
+        let leading = div()
+            .w(px(14.))
+            .h(px(18.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(message.unread, |slot| {
+                slot.child(
+                    div()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(palette.accent)),
+                )
+            });
+
+        let container = div()
+            .id(("attention-message", row))
+            .w_full()
+            .h(px(row_height))
+            .px(px(theme::row_inset()))
+            .py(px(8.))
+            .rounded(px(theme::CONTROL_RADIUS))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(4.))
+            .cursor_pointer()
+            .when(!selected && !open, |item| {
+                item.hover(|item| item.bg(theme::hover()))
+            })
+            .when(selected || open, |this| this.bg(rgb(palette.selected)))
+            .on_click(cx.listener(move |inbox, event: &ClickEvent, window, cx| {
+                inbox.focus.focus(window);
+                inbox.confirm_trash = None;
+                inbox.selected = row;
+                let should_open = match inbox.interaction.opening {
+                    emc2_gpui_prototype::interaction::OpeningMode::Single => {
+                        event.click_count() >= 1
+                    }
+                    emc2_gpui_prototype::interaction::OpeningMode::Double => {
+                        event.click_count() == 2
+                    }
+                };
+                if should_open {
+                    inbox.open_row(row, cx);
+                } else {
+                    cx.notify();
+                }
+            }));
+
+        if split {
+            container
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(leading)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(1)
+                                .text_ellipsis()
+                                .text_size(px(theme::LABEL_SIZE))
+                                .font_weight(weight)
+                                .text_color(ink)
+                                .child(sender),
+                        )
+                        .when_some(date, |line, date| {
+                            line.child(
+                                div()
+                                    .flex_none()
+                                    .font_family(theme::META_FONT)
+                                    .text_size(px(theme::META_SIZE))
+                                    .text_color(rgb(palette.muted))
+                                    .child(date),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .pl(px(20.))
+                        .min_w_0()
+                        .line_clamp(1)
+                        .text_ellipsis()
+                        .text_size(px(theme::LABEL_SIZE))
+                        .text_color(ink)
+                        .child(subject),
+                )
+                .child(
+                    div()
+                        .pl(px(20.))
+                        .min_w_0()
+                        .line_clamp(1)
+                        .text_ellipsis()
+                        .text_size(px(theme::PREVIEW_SIZE))
+                        .text_color(rgb(palette.muted))
+                        .child(reason),
+                )
+                .child(div().pl(px(20.)).child(quick_actions))
+        } else {
+            container
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(leading)
+                        .child(
+                            div()
+                                .w(px(theme::COMPACT_SENDER_WIDTH))
+                                .flex_none()
+                                .line_clamp(1)
+                                .text_ellipsis()
+                                .text_size(px(theme::LABEL_SIZE))
+                                .font_weight(weight)
+                                .text_color(ink)
+                                .child(sender),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(1)
+                                .text_ellipsis()
+                                .text_size(px(theme::LABEL_SIZE))
+                                .font_weight(weight)
+                                .text_color(ink)
+                                .child(subject),
+                        )
+                        .when_some(date, |line, date| {
+                            line.child(
+                                div()
+                                    .flex_none()
+                                    .font_family(theme::META_FONT)
+                                    .text_size(px(theme::META_SIZE))
+                                    .text_color(rgb(palette.muted))
+                                    .child(date),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .pl(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_clamp(1)
+                                .text_ellipsis()
+                                .text_size(px(theme::PREVIEW_SIZE))
+                                .text_color(rgb(palette.muted))
+                                .child(reason),
+                        )
+                        .child(quick_actions),
+                )
         }
     }
 }

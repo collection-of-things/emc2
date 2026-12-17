@@ -22,6 +22,7 @@ pub fn api(route: &mut Router) {
     crate::reply_reminders::routes(route);
     crate::attachments::routes(route);
     crate::agents::routes(route);
+    crate::attention_triage::routes(route);
     crate::messages::routes(route);
     crate::notification_policy::routes(route);
     crate::imap_folders::routes(route);

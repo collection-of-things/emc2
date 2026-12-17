@@ -2,6 +2,7 @@ mod agent_provider;
 mod agents;
 mod app;
 mod attachments;
+mod attention_triage;
 mod auto_labels;
 mod calendar;
 mod compose_markup;
