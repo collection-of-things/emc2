@@ -15,6 +15,7 @@ pub struct TriageProvider {
     pub provider_label: String,
     pub config: Value,
     pub account_ids: Vec<String>,
+    pub can_read_body: bool,
 }
 
 pub struct TriageCandidate {
@@ -40,6 +41,12 @@ fn has_triage_tools(grant: &Value) -> bool {
             .iter()
             .any(|tool| matches!(tool.as_str(), Some("read_email" | "list_emails")))
     })
+}
+
+fn has_read_email_tool(grant: &Value) -> bool {
+    grant["tools"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|tool| tool.as_str() == Some("read_email")))
 }
 
 fn provider_display_name(provider: &str) -> &str {
@@ -91,7 +98,7 @@ fn thread_key(mail: &Value) -> String {
 }
 
 impl Store {
-    fn resolve_triage_provider(&self, db: &Connection) -> Result<Option<TriageProvider>> {
+    fn resolve_triage_providers(&self, db: &Connection) -> Result<Vec<TriageProvider>> {
         let mut grants = all(&self.cipher, db, "agent")?;
         grants.sort_by(|a, b| {
             let a_created = a["createdAt"].as_i64().unwrap_or(0);
@@ -100,6 +107,7 @@ impl Store {
                 .cmp(&b_created)
                 .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
         });
+        let mut providers = Vec::new();
         for grant in grants {
             let Some(id) = grant["id"].as_str() else {
                 continue;
@@ -125,19 +133,39 @@ impl Store {
                     items
                         .iter()
                         .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
                         .map(str::to_owned)
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            return Ok(Some(TriageProvider {
+            if account_ids.is_empty() {
+                continue;
+            }
+            providers.push(TriageProvider {
                 agent_id: id.to_owned(),
                 agent_name: grant["name"].as_str().unwrap_or("Assistant").to_owned(),
                 provider_label: format_provider_label(&config),
                 config,
                 account_ids,
-            }));
+                can_read_body: has_read_email_tool(&grant),
+            });
         }
-        Ok(None)
+        Ok(providers)
+    }
+
+    fn resolve_triage_provider(
+        &self,
+        db: &Connection,
+        account_id: Option<&str>,
+    ) -> Result<Option<TriageProvider>> {
+        let providers = self.resolve_triage_providers(db)?;
+        if let Some(target) = account_id.map(str::trim).filter(|value| !value.is_empty()) {
+            return Ok(providers
+                .into_iter()
+                .find(|provider| provider.account_ids.iter().any(|id| id == target)));
+        }
+        Ok(providers.into_iter().next())
     }
 
     /// Returns the public Needs attention AI triage snapshot included in `/api/state`.
@@ -145,7 +173,8 @@ impl Store {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let now = now_millis()? as i64;
-        let Some(provider) = self.resolve_triage_provider(&db)? else {
+        let providers = self.resolve_triage_providers(&db)?;
+        let Some(provider) = providers.first() else {
             return Ok(json!({
                 "configured": false,
                 "scanning": false,
@@ -155,7 +184,10 @@ impl Store {
         let meta = get(&self.cipher, &db, "attentionTriageMeta", META_ID)?.unwrap_or_default();
         let records = all(&self.cipher, &db, "attentionTriage")?;
         let mut items: Vec<(i64, Value)> = Vec::new();
-        let allowed: HashSet<&str> = provider.account_ids.iter().map(String::as_str).collect();
+        let allowed: HashSet<&str> = providers
+            .iter()
+            .flat_map(|item| item.account_ids.iter().map(String::as_str))
+            .collect();
         for record in records {
             let Some(mail_id) = record["mailId"].as_str() else {
                 continue;
@@ -167,7 +199,7 @@ impl Store {
                 continue;
             }
             let account_id = mail["accountId"].as_str().unwrap_or_default();
-            if !allowed.is_empty() && !allowed.contains(account_id) {
+            if !allowed.contains(account_id) {
                 continue;
             }
             let date = mail["date"].as_i64().unwrap_or(0);
@@ -202,16 +234,21 @@ impl Store {
     }
 
     /// Loads the configured AI triage provider and deduplicated recent active threads to triage.
-    pub fn prepare_attention_triage(&self) -> Result<(TriageProvider, Vec<TriageCandidate>)> {
+    pub fn prepare_attention_triage(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<(TriageProvider, Vec<TriageCandidate>)> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let now = now_millis()? as i64;
-        let Some(provider) = self.resolve_triage_provider(&db)? else {
-            return Err(Rejected(
-                StatusCode::BAD_REQUEST,
-                "Configure an AI provider in Settings > AI and agents to triage Needs attention.",
-            )
-            .into());
+        let target_account = account_id.map(str::trim).filter(|value| !value.is_empty());
+        let Some(provider) = self.resolve_triage_provider(&db, target_account)? else {
+            let message = if target_account.is_some() {
+                "No AI assistant is configured for the selected account in Settings > AI and agents."
+            } else {
+                "Configure an AI provider in Settings > AI and agents to triage Needs attention."
+            };
+            return Err(Rejected(StatusCode::BAD_REQUEST, message).into());
         };
         let allowed: HashSet<&str> = provider.account_ids.iter().map(String::as_str).collect();
         let mut mail = all(&self.cipher, &db, "mail")?;
@@ -219,8 +256,12 @@ impl Store {
             if !is_active_received(item, now) {
                 return false;
             }
-            let account_id = item["accountId"].as_str().unwrap_or_default();
-            allowed.is_empty() || allowed.contains(account_id)
+            let item_account = item["accountId"].as_str().unwrap_or_default();
+            if let Some(target) = target_account {
+                item_account == target && allowed.contains(item_account)
+            } else {
+                allowed.contains(item_account)
+            }
         });
         mail.sort_by(|a, b| {
             b["date"]
@@ -241,17 +282,21 @@ impl Store {
             if !seen_threads.insert(thread_key(&item)) {
                 continue;
             }
-            let body = item["body"]
-                .as_str()
-                .filter(|value| !value.trim().is_empty())
-                .or_else(|| item["preview"].as_str())
-                .unwrap_or_default();
+            let excerpt = if provider.can_read_body {
+                item["body"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| item["preview"].as_str())
+                    .unwrap_or_default()
+            } else {
+                item["preview"].as_str().unwrap_or_default()
+            };
             candidates.push(TriageCandidate {
                 id: id.to_owned(),
                 sender: item["sender"].as_str().unwrap_or_default().to_owned(),
                 address: item["address"].as_str().unwrap_or_default().to_owned(),
                 subject: item["subject"].as_str().unwrap_or_default().to_owned(),
-                excerpt: body.to_owned(),
+                excerpt: excerpt.to_owned(),
                 unread: item["unread"].as_bool().unwrap_or(false),
                 date: item["date"].as_i64().unwrap_or(0),
             });
@@ -404,7 +449,7 @@ mod tests {
             db.commit().unwrap();
         }
 
-        let (provider, candidates) = store.prepare_attention_triage().unwrap();
+        let (provider, candidates) = store.prepare_attention_triage(None).unwrap();
         assert_eq!(provider.agent_name, "Triage Agent");
         let ids: Vec<&str> = candidates.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["m1", "m2"]);
@@ -437,5 +482,200 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["mailId"], json!("m1"));
         assert_eq!(items[0]["nextStep"], json!("reply"));
+    }
+
+    #[test]
+    fn attention_triage_enforces_account_grants_list_scope_and_multi_assistant() {
+        let profile = tempdir().unwrap();
+        let seed = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        seed.execute_batch(
+            "CREATE TABLE records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
+                                    PRIMARY KEY (kind, id));",
+        )
+        .unwrap();
+        drop(seed);
+        let store = Store::open(profile.path(), &[9; 32]).unwrap();
+
+        {
+            let mut writer = store.open_writer().unwrap();
+            let db = writer.transaction().unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agent",
+                    "agent-empty",
+                    &json!({
+                        "id": "agent-empty",
+                        "name": "Removed Account Agent",
+                        "accountIds": [],
+                        "tools": ["read_email"],
+                        "createdAt": 1,
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agentProvider",
+                    "agent-empty",
+                    &json!({
+                        "provider": "openai",
+                        "model": "gpt-4.1-mini",
+                        "apiKey": "sk-synthetic-empty",
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    "m-acc1",
+                    &json!({
+                        "id": "m-acc1",
+                        "accountId": "acc-1",
+                        "sender": "Maya Lin",
+                        "address": "maya@acme.test",
+                        "subject": "Budget review",
+                        "preview": "Summary only preview",
+                        "body": "Private full body text",
+                        "date": 300,
+                        "unread": true,
+                        "archived": false,
+                        "direction": "received",
+                        "handled": Value::Null,
+                        "snoozedUntil": Value::Null,
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "mail",
+                    "m-acc2",
+                    &json!({
+                        "id": "m-acc2",
+                        "accountId": "acc-2",
+                        "sender": "Devon Park",
+                        "address": "devon@acme.test",
+                        "subject": "Account 2 approval",
+                        "preview": "Account 2 preview",
+                        "body": "Account 2 full body",
+                        "date": 310,
+                        "unread": true,
+                        "archived": false,
+                        "direction": "received",
+                        "handled": Value::Null,
+                        "snoozedUntil": Value::Null,
+                    }),
+                )
+                .unwrap();
+            db.commit().unwrap();
+        }
+
+        assert_eq!(store.attention_triage_state(false).unwrap()["configured"], json!(false));
+        assert!(store.prepare_attention_triage(None).is_err());
+
+        {
+            let mut writer = store.open_writer().unwrap();
+            let db = writer.transaction().unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agent",
+                    "agent-list",
+                    &json!({
+                        "id": "agent-list",
+                        "name": "List Only Agent",
+                        "accountIds": ["acc-1"],
+                        "tools": ["list_emails"],
+                        "createdAt": 10,
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agentProvider",
+                    "agent-list",
+                    &json!({
+                        "provider": "openai",
+                        "model": "gpt-4.1-mini",
+                        "apiKey": "sk-synthetic-list",
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agent",
+                    "agent-acc2",
+                    &json!({
+                        "id": "agent-acc2",
+                        "name": "Account 2 Agent",
+                        "accountIds": ["acc-2"],
+                        "tools": ["read_email"],
+                        "createdAt": 20,
+                    }),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "agentProvider",
+                    "agent-acc2",
+                    &json!({
+                        "provider": "openai",
+                        "model": "gpt-4.1-mini",
+                        "apiKey": "sk-synthetic-acc2",
+                    }),
+                )
+                .unwrap();
+            db.commit().unwrap();
+        }
+
+        let (p1, c1) = store.prepare_attention_triage(Some("acc-1")).unwrap();
+        assert_eq!(p1.agent_id, "agent-list");
+        assert!(!p1.can_read_body);
+        assert_eq!(c1.len(), 1);
+        assert_eq!(c1[0].id, "m-acc1");
+        assert_eq!(c1[0].excerpt, "Summary only preview");
+
+        let (p2, c2) = store.prepare_attention_triage(Some("acc-2")).unwrap();
+        assert_eq!(p2.agent_id, "agent-acc2");
+        assert!(p2.can_read_body);
+        assert_eq!(c2.len(), 1);
+        assert_eq!(c2[0].id, "m-acc2");
+        assert_eq!(c2[0].excerpt, "Account 2 full body");
+
+        store
+            .save_attention_triage(
+                &["m-acc1".into()],
+                &[TriageDecision {
+                    mail_id: "m-acc1".into(),
+                    needs_attention: true,
+                    reason: "Budget needs review".into(),
+                    next_step: "reply".into(),
+                }],
+            )
+            .unwrap();
+        store
+            .save_attention_triage(
+                &["m-acc2".into()],
+                &[TriageDecision {
+                    mail_id: "m-acc2".into(),
+                    needs_attention: true,
+                    reason: "Approval needed".into(),
+                    next_step: "reply".into(),
+                }],
+            )
+            .unwrap();
+        let state = store.attention_triage_state(false).unwrap();
+        let flagged_ids: Vec<&str> = state["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["mailId"].as_str())
+            .collect();
+        assert_eq!(flagged_ids, vec!["m-acc2", "m-acc1"]);
     }
 }

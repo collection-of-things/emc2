@@ -7,7 +7,7 @@ use std::{
 
 use laravel::{
     container::Inject,
-    http::{Response, StatusCode},
+    http::{Request, Response, StatusCode},
     routing::Router,
 };
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ use url::{Host, Url};
 use crate::{
     agents,
     compose_markup::js_whitespace,
+    drafts::json_input,
     http::handlers::{error, json_body, unreadable_store},
     outbox::{Dispatch, PAUSED},
     store::{
@@ -48,7 +49,16 @@ pub fn routes(router: &mut Router) {
     router.post("/api/attention/triage/scan", scan);
 }
 
-async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
+async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {
+    let account_id = json_input(&request)
+        .and_then(|input| {
+            input
+                .get("accountId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        });
     let _work = match dispatch.admit() {
         Ok(work) => work,
         Err(message) => {
@@ -76,7 +86,8 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>) -> Response {
 
     let (provider, candidates) = match tokio::task::spawn_blocking({
         let store = store.clone();
-        move || store.prepare_attention_triage()
+        let account_id = account_id.clone();
+        move || store.prepare_attention_triage(account_id.as_deref())
     })
     .await
     {
@@ -559,6 +570,7 @@ mod tests {
                 "apiKey": "sk-synthetic",
             }),
             account_ids: vec!["acc-1".into()],
+            can_read_body: true,
         };
         let decisions = run_triage_provider(&provider, &sample_candidates(), true)
             .await
