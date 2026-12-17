@@ -791,6 +791,7 @@ impl Inbox {
         self.controls.unread = false;
         self.controls.pinned = false;
         self.controls.has_file = false;
+        self.controls.show_archived = false;
         self.controls.relevance = 0;
         self.apply_controls(cx);
     }
