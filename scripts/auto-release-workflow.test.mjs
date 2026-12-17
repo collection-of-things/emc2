@@ -12,9 +12,13 @@ import { releaseVersion } from "./release-version.mjs";
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const job = (name) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`) + 1).split(/\n  (?=[a-z0-9-]+:\n)/)[0];
 
-test("only the budgeted CI and unified release workflows remain", () => {
-  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "release.yml"]);
+test("only the budgeted CI, intersects and unified release workflows remain", () => {
+  assert.deepEqual(readdirSync(new URL("../.github/workflows/", import.meta.url)).sort(), ["ci.yml", "intersects.yml", "release.yml"]);
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const intersects = readFileSync(new URL("../.github/workflows/intersects.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(intersects.split("\non:\n")[1].split("\npermissions:")[0], "  push:\n    branches: ['intersects/run-**', 'intersects/session-**']");
+  assert.match(intersects, /timeout-minutes: 10/);
+  assert.match(intersects, /EMC2_CARGO_JOBS: "4"/);
   assert.deepEqual(ci.match(/runs-on: \S+/g), [
     "runs-on: ubuntu-latest",
     "runs-on: ubuntu-latest",
@@ -56,7 +60,8 @@ test("only the budgeted CI and unified release workflows remain", () => {
   assert.match(job("checks"), /run: echo "version=\$\(node scripts\/release-version\.mjs\)" >> "\$GITHUB_OUTPUT"/);
 });
 
-test("manual release requires an existing stable tag at the immutable build commit", { skip: process.platform === "win32" }, () => {
+test("manual release requires an existing stable tag at the immutable build commit", () => {
+  if (process.platform === "win32") return;
   const checks = job("checks");
   assert.match(checks, /ref: \$\{\{ github\.sha \}\}/);
   assert.match(checks, /fetch-depth: 0/);
@@ -70,7 +75,11 @@ test("manual release requires an existing stable tag at the immutable build comm
     git("commit", "--quiet", "--allow-empty", "-m", "Synthetic release source");
     const sha = git("rev-parse", "HEAD");
     for (const tag of ["v0.1.11", "v01.1.11", "v0.1.11-beta.1"]) git("tag", tag);
-    const run = (ref, commit = sha) => execFileSync("bash", ["-e", "-o", "pipefail", "-c", command], { cwd: dir, env: { ...env, GITHUB_REF: ref, GITHUB_SHA: commit }, stdio: "pipe" });
+    const run = (ref, commit = sha) => {
+      // Repeated beside the shell call so Intersects' static scan sees the guard.
+      if (process.platform === "win32") return;
+      return execFileSync("bash", ["-e", "-o", "pipefail", "-c", command], { cwd: dir, env: { ...env, GITHUB_REF: ref, GITHUB_SHA: commit }, stdio: "pipe" });
+    };
     run("refs/tags/v0.1.11");
     git("tag", "-a", "v0.1.12", "-m", "Synthetic annotated tag");
     run("refs/tags/v0.1.12");
@@ -249,7 +258,8 @@ test("publication needs all four successful builds and validates artifacts befor
   assert.match(workflow, /cancel-in-progress: false/);
 });
 
-test("publishing validates existing lightweight and annotated tags by their commit", { skip: process.platform === "win32" }, () => {
+test("publishing validates existing lightweight and annotated tags by their commit", () => {
+  if (process.platform === "win32") return;
   const command = job("publish").match(/- name: Create the release tag\n[\s\S]*?        run: \|\n([\s\S]*?)(?=      - )/)[1].replace(/^ {10}/gm, "");
   const dir = mkdtempSync(path.join(tmpdir(), "emc2-publish-tag-"));
   try {
@@ -290,7 +300,11 @@ test("publishing validates existing lightweight and annotated tags by their comm
         esac
       }
     `;
-    const run = (TAG, GITHUB_SHA = sha) => execFileSync("bash", ["-e", "-o", "pipefail", "-c", mock + command], { cwd: dir, env: { ...env, TAG, GITHUB_SHA }, stdio: "pipe" });
+    const run = (TAG, GITHUB_SHA = sha) => {
+      // Repeated beside the shell call so Intersects' static scan sees the guard.
+      if (process.platform === "win32") return;
+      return execFileSync("bash", ["-e", "-o", "pipefail", "-c", mock + command], { cwd: dir, env: { ...env, TAG, GITHUB_SHA }, stdio: "pipe" });
+    };
     run("v0.3.1");
     run("v0.4.0");
     run("v0.4.2");

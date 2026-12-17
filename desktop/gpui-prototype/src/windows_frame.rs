@@ -18,11 +18,12 @@ use windows_sys::Win32::{
         HiDpi::GetDpiForWindow,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            DefWindowProcW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT,
-            HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsZoomed,
-            NCCALCSIZE_PARAMS, PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_APP, WM_DPICHANGED, WM_NCCALCSIZE,
-            WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_SIZE,
+            DefWindowProcW, GetWindowLongPtrW, GetWindowRect, GWL_STYLE, HTBOTTOM, HTBOTTOMLEFT,
+            HTBOTTOMRIGHT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTRIGHT, HTTOPLEFT,
+            HTTOPRIGHT, IsIconic, IsZoomed, NCCALCSIZE_PARAMS, PostMessageW, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+            WM_APP, WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+            WM_SIZE, WS_CAPTION,
         },
     },
 };
@@ -36,6 +37,11 @@ pub fn extend_client_area(window: WindowHandle<'_>) {
         return;
     };
     let hwnd = window.hwnd.get() as HWND;
+    // GPUI hides the native title bar and draws its own caption buttons. The
+    // native WS_CAPTION style still exposes an empty title bar with 1px-high
+    // Minimize/Maximize/Close accessibility targets, so strip only that style
+    // and keep resize, minimize and maximize working.
+    strip_native_caption(hwnd);
     // SAFETY: the current UI thread owns this window; the subclass owns no pointers.
     unsafe {
         // Windows 11 owns its antialiased rounding, shadows and maximize policy.
@@ -135,6 +141,16 @@ unsafe extern "system" fn frame_subclass(
     }
 }
 
+/// Removes the native caption style while preserving the window's other frame
+/// flags. GPUI redraws the frame on the following REFRAME message.
+fn strip_native_caption(hwnd: HWND) {
+    // SAFETY: hwnd is the live window owned by this UI thread.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_CAPTION as isize));
+    }
+}
+
 /// Legacy Windows has no compositor corner preference. Clip the native window,
 /// not just the GPUI fill, so acrylic cannot leak through square corner pixels.
 fn round_fallback(hwnd: HWND) {
@@ -219,8 +235,9 @@ mod tests {
     use windows_sys::Win32::{
         Graphics::Gdi::{CreateRectRgn, DeleteObject, GetRgnBox, GetWindowRgn, PtInRegion},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GWL_STYLE, SendMessageW, SetWindowLongPtrW, WM_SIZE,
-            WS_MAXIMIZE, WS_POPUP,
+            CreateWindowExW, DestroyWindow, GWL_STYLE, GetWindowLongPtrW, SendMessageW,
+            SetWindowLongPtrW, WM_SIZE, WS_CAPTION, WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+            WS_POPUP, WS_THICKFRAME,
         },
     };
 
@@ -264,6 +281,35 @@ mod tests {
             assert!(
                 edges.into_iter().all(|inside| inside != 0),
                 "straight edges must not be clipped"
+            );
+        }
+    }
+
+    #[test]
+    fn strips_only_the_native_caption_style() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
+                0,
+                0,
+                320,
+                240,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let _window = TestWindow(hwnd);
+            strip_native_caption(hwnd);
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            assert_eq!(style & WS_CAPTION, 0);
+            assert_eq!(
+                style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
+                WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
             );
         }
     }

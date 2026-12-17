@@ -1,0 +1,44 @@
+{
+  "allow_commands": [],
+  "budget": {
+    "idle_minutes": 3,
+    "monthly_usd": 12.0,
+    "session_minutes": 8,
+    "warn_percent": 80
+  },
+  "gui": [
+    {
+      "name": "gpui-dev",
+      "run": "npm run dev",
+      "seconds": 1200,
+      "window": "Emc² (Dev)"
+    }
+  ],
+  "launch": [
+    {
+      "expect": "exit0",
+      "name": "GPUI service startup",
+      "run": "npm run dev -- --check-startup",
+      "seconds": 1200
+    }
+  ],
+  "mcp": [],
+  "platforms": [
+    "windows",
+    "macos",
+    "linux"
+  ],
+  "setup": [
+    {
+      "name": "install",
+      "run": "npm ci"
+    }
+  ],
+  "step_timeout_minutes": 20,
+  "tests": [
+    {
+      "name": "test",
+      "run": "npm run test"
+    }
+  ]
+}
