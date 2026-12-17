@@ -1381,7 +1381,7 @@ if ! mv -- "$staged" "$target"; then
 fi
 if /usr/bin/open -n "$target"; then
   sleep 2
-  if /bin/ps -axo command= | /usr/bin/grep -Fq -- "$target/Contents/MacOS/Emc2"; then
+  if EMC2_EXPECTED_BIN="$target/Contents/MacOS/Emc2" /bin/ps -axo command= | /usr/bin/awk 'BEGIN { b = ENVIRON["EMC2_EXPECTED_BIN"] } $0 == b || index($0, b " ") == 1 { found = 1; exit } END { exit(found ? 0 : 1) }'; then
     rm -rf -- "$stage_dir"
     exit 0
   fi
