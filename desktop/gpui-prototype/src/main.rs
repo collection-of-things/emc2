@@ -2263,7 +2263,9 @@ impl Render for Inbox {
                 },
             )
             .when(
-                self.preview && self.setup.is_none() && self.view != MailView::Attention,
+                self.preview
+                    && self.setup.is_none()
+                    && (self.view != MailView::Attention || self.controls.is_searching()),
                 |list| list.child(self.batch_bar(!split, cx)),
             )
             .when(self.snapshot.is_none(), |this| {
