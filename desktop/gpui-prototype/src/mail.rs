@@ -1580,6 +1580,7 @@ impl MailApi {
         let client = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(100)))
             .build()
             .new_agent();
@@ -1594,12 +1595,27 @@ impl MailApi {
             .header("X-CSRF-Token", csrf)
             .header("Origin", &format!("http://127.0.0.1:{}", self.port))
             .send_json(&payload)?;
-        let text = response
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(response
+                .body_mut()
+                .with_config()
+                .limit(8192)
+                .read_json::<ApiError>()
+                .map(|body| body.error)
+                .unwrap_or_else(|_| format!("Mail service returned {status}."))
+                .into());
+        }
+        let mut body = response
             .body_mut()
             .with_config()
             .limit(4 * 1024 * 1024)
-            .read_to_string()?;
-        Ok(serde_json::from_str(&text)?)
+            .read_to_vec()?;
+        match serde_json::from_slice(&body) {
+            Ok(value) => Ok(value),
+            Err(_) if replace_unpaired_surrogates(&mut body) => Ok(serde_json::from_slice(&body)?),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn export_workspace_backup(

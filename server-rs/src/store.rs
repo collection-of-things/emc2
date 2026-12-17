@@ -1552,6 +1552,7 @@ impl Store {
             for key in keys {
                 if kind == "mail" {
                     remove_record(&db, "mailSummary", &key)?;
+                    remove_record(&db, "attentionTriage", &key)?;
                 }
                 if kind == "upload" {
                     db.execute("DELETE FROM attachment_chunks WHERE id = ?", [&key])?;

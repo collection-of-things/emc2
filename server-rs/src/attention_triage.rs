@@ -18,7 +18,7 @@ use crate::{
     compose_markup::js_whitespace,
     drafts::json_input,
     http::handlers::{error, json_body, unreadable_store},
-    outbox::{Dispatch, PAUSED},
+    outbox::Dispatch,
     store::{
         Store,
         attention_triage::{TriageCandidate, TriageDecision, TriageProvider},
@@ -49,28 +49,40 @@ pub fn routes(router: &mut Router) {
     router.post("/api/attention/triage/scan", scan);
 }
 
-async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {
-    let account_id = json_input(&request)
-        .and_then(|input| {
-            input
-                .get("accountId")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        });
-    let _work = match dispatch.admit() {
-        Ok(work) => work,
-        Err(message) => {
-            return error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                if message == PAUSED {
-                    "An update is being installed. Scan again after the app restarts."
-                } else {
-                    message
-                },
-            );
+fn parse_account_scope(request: &Request) -> Result<Option<String>, &'static str> {
+    if request.content().is_none_or(|bytes| bytes.is_empty()) {
+        return Ok(None);
+    }
+    let Some(input) = json_input(request) else {
+        return Err("Enter a valid scan request body.");
+    };
+    let Some(object) = input.as_object() else {
+        return Err("Enter a valid scan request body.");
+    };
+    match object.get("accountId") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Err("Select a valid account to scan.")
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
         }
+        Some(_) => Err("Select a valid account to scan."),
+    }
+}
+
+async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {
+    let account_id = match parse_account_scope(&request) {
+        Ok(account_id) => account_id,
+        Err(message) => return error(StatusCode::BAD_REQUEST, message),
+    };
+    let Some(_work) = dispatch.track_mcp() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "An update is being installed. Scan again after the app restarts.",
+        );
     };
     if SCANNING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -93,6 +105,7 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
     {
         Ok(Ok(prepared)) => prepared,
         Ok(Err(problem)) => {
+            drop(_guard);
             dispatch.events.changed();
             return match problem.downcast::<Rejected>() {
                 Ok(Rejected(code, message)) => error(code, message),
@@ -100,6 +113,7 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
             };
         }
         Err(_) => {
+            drop(_guard);
             dispatch.events.changed();
             return unreadable_store();
         }
@@ -107,11 +121,19 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
 
     let scanned_ids: Vec<String> = candidates.iter().map(|item| item.id.clone()).collect();
     if candidates.is_empty() {
-        let _ = tokio::task::spawn_blocking({
+        if tokio::task::spawn_blocking({
             let store = store.clone();
             move || store.save_attention_triage(&[], &[])
         })
-        .await;
+        .await
+        .map_err(|_| ())
+        .and_then(|res| res.map_err(|_| ()))
+        .is_err()
+        {
+            drop(_guard);
+            dispatch.events.changed();
+            return unreadable_store();
+        }
         drop(_guard);
         dispatch.events.changed();
         return match tokio::task::spawn_blocking(move || store.attention_triage_state(false)).await
@@ -119,7 +141,7 @@ async fn scan(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request
             Ok(Ok(state)) => {
                 let body = json!({
                     "scanned": 0,
-                    "flagged": state["items"].as_array().map_or(0, Vec::len),
+                    "flagged": 0,
                     "attentionTriage": state,
                 });
                 json_body(wire_json::encode(&body))
@@ -261,7 +283,9 @@ pub fn parse_triage_decisions(
         if !seen.insert(id) {
             continue;
         }
-        let needs_attention = entry["needsAttention"].as_bool().unwrap_or(false);
+        let Some(needs_attention) = entry["needsAttention"].as_bool() else {
+            return Err(invalid().into());
+        };
         let reason_raw = entry["reason"].as_str().unwrap_or_default();
         let Some(mut reason) = normalize_reason(reason_raw, api_key) else {
             return Err(invalid().into());
@@ -277,6 +301,9 @@ pub fn parse_triage_decisions(
             next_step,
         });
     }
+    if seen.len() != valid_ids.len() {
+        return Err(invalid().into());
+    }
     Ok(decisions)
 }
 
@@ -290,6 +317,7 @@ async fn run_triage_provider(
     let config = &provider.config;
     let anthropic = config["provider"] == "anthropic";
     let deadline = Duration::from_secs(if anthropic { 90 } else { 45 });
+    let deadline_at = tokio::time::Instant::now() + deadline;
 
     let base_raw = config["baseURL"].as_str().ok_or_else(failure)?;
     let base = if allow_loopback_http {
@@ -329,8 +357,9 @@ async fn run_triage_provider(
     if !allow_loopback_http
         && let Host::Domain(host) = target.host().ok_or_else(failure)?
     {
-        let addresses = tokio::net::lookup_host((host, port))
+        let addresses = tokio::time::timeout_at(deadline_at, tokio::net::lookup_host((host, port)))
             .await
+            .map_err(|_| Rejected(StatusCode::GATEWAY_TIMEOUT, TIMEOUT))?
             .map_err(|_| failure())?
             .take(65)
             .collect::<Vec<SocketAddr>>();
@@ -403,8 +432,8 @@ async fn run_triage_provider(
             failure()
         }
     };
-    let mut response = tokio::time::timeout(
-        deadline,
+    let mut response = tokio::time::timeout_at(
+        deadline_at,
         builder.body(wire_json::encode(&payload)).send(),
     )
     .await

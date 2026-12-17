@@ -85,6 +85,14 @@ impl Controls {
         !self.query.is_empty()
     }
 
+    pub fn has_active_filters(&self) -> bool {
+        !self.query.is_empty()
+            || self.unread
+            || self.pinned
+            || self.has_file
+            || self.relevance != 0
+    }
+
     pub fn includes(&self, view: MailView, mail: &Summary, now: u64) -> bool {
         let scope = if self.query.is_empty() {
             view.includes_with_archived(mail, now, self.show_archived)

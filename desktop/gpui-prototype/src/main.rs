@@ -2279,15 +2279,20 @@ impl Render for Inbox {
             })
             .when(self.snapshot.is_some(), |this| {
                 if self.rows.is_empty() {
-                    if self.view == MailView::Attention {
+                    if self.view == MailView::Attention && !self.controls.has_active_filters() {
                         return this.child(self.attention_empty_state(cx));
                     }
+                    let empty_text = if self.controls.has_active_filters() {
+                        "No messages match your search or filters."
+                    } else {
+                        "No messages in this view."
+                    };
                     return this.child(
                         div()
                             .px(px(theme::row_inset()))
                             .py_5()
                             .text_color(rgb(theme::palette().muted))
-                            .child("No messages in this view."),
+                            .child(empty_text),
                     );
                 }
                 let attention_view =

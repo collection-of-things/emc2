@@ -278,18 +278,43 @@ impl Store {
             return Err(Rejected(StatusCode::BAD_REQUEST, message).into());
         };
         let allowed: HashSet<&str> = provider.account_ids.iter().map(String::as_str).collect();
-        let mut mail = all(&self.cipher, &db, "mail")?;
-        mail.retain(|item| {
-            if !is_active_received(item, now) {
-                return false;
+        let mut mail = Vec::new();
+        {
+            let mut statement = db.prepare_cached(
+                "SELECT m.id, s.value FROM records m LEFT JOIN records s \
+                 ON s.kind = 'mailSummary' AND s.id = m.id WHERE m.kind = 'mail'",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get_ref(0)?.as_str()?;
+                let summary = row
+                    .get_ref(1)?
+                    .as_str_or_null()?
+                    .filter(|value| !value.is_empty())
+                    .map(|value| decrypt(&self.cipher, value))
+                    .transpose()?
+                    .and_then(|entry| entry.get("summary").filter(|s| s.is_object()).cloned());
+                let item = match summary {
+                    Some(summary) => summary,
+                    None => match get(&self.cipher, &db, "mail", id)? {
+                        Some(full) => full,
+                        None => continue,
+                    },
+                };
+                if !is_active_received(&item, now) {
+                    continue;
+                }
+                let item_account = item["accountId"].as_str().unwrap_or_default();
+                let matches = if let Some(target) = target_account {
+                    item_account == target && allowed.contains(item_account)
+                } else {
+                    allowed.contains(item_account)
+                };
+                if matches {
+                    mail.push(item);
+                }
             }
-            let item_account = item["accountId"].as_str().unwrap_or_default();
-            if let Some(target) = target_account {
-                item_account == target && allowed.contains(item_account)
-            } else {
-                allowed.contains(item_account)
-            }
-        });
+        }
         mail.sort_by(|a, b| {
             b["date"]
                 .as_i64()
@@ -309,14 +334,20 @@ impl Store {
             if !seen_threads.insert(thread_key(&item)) {
                 continue;
             }
+            let full_mail = if provider.can_read_body && item["body"].as_str().is_none() {
+                get(&self.cipher, &db, "mail", id)?
+            } else {
+                None
+            };
+            let source = full_mail.as_ref().unwrap_or(&item);
             let excerpt = if provider.can_read_body {
-                item["body"]
+                source["body"]
                     .as_str()
                     .filter(|value| !value.trim().is_empty())
-                    .or_else(|| item["preview"].as_str())
+                    .or_else(|| source["preview"].as_str())
                     .unwrap_or_default()
             } else {
-                item["preview"].as_str().unwrap_or_default()
+                source["preview"].as_str().unwrap_or_default()
             };
             candidates.push(TriageCandidate {
                 id: id.to_owned(),
@@ -344,10 +375,21 @@ impl Store {
         for decision in decisions {
             by_id.insert(decision.mail_id.as_str(), decision);
         }
-        let mut scanned_threads = HashSet::new();
+        let mut scanned_threads: HashMap<String, i64> = HashMap::new();
+        let mut existing_mail_ids = HashSet::new();
         for mail_id in scanned_ids {
             if let Some(mail) = get(&self.cipher, &db, "mail", mail_id)? {
-                scanned_threads.insert(thread_key(&mail));
+                existing_mail_ids.insert(mail_id.as_str());
+                let key = thread_key(&mail);
+                let date = mail["date"].as_i64().unwrap_or(0);
+                scanned_threads
+                    .entry(key)
+                    .and_modify(|max_date| {
+                        if date > *max_date {
+                            *max_date = date;
+                        }
+                    })
+                    .or_insert(date);
             }
         }
         if !scanned_threads.is_empty() {
@@ -355,15 +397,26 @@ impl Store {
                 let Some(existing_id) = existing["mailId"].as_str() else {
                     continue;
                 };
-                if let Some(mail) = get(&self.cipher, &db, "mail", existing_id)?
-                    && is_active_received(&mail, now as i64)
-                    && scanned_threads.contains(&thread_key(&mail))
-                {
+                if let Some(mail) = get(&self.cipher, &db, "mail", existing_id)? {
+                    let key = thread_key(&mail);
+                    if let Some(&max_scanned_date) = scanned_threads.get(&key) {
+                        let existing_date = mail["date"].as_i64().unwrap_or(0);
+                        if is_active_received(&mail, now as i64)
+                            || existing_date <= max_scanned_date
+                        {
+                            remove_record(&db, "attentionTriage", existing_id)?;
+                        }
+                    }
+                } else {
                     remove_record(&db, "attentionTriage", existing_id)?;
                 }
             }
         }
         for mail_id in scanned_ids {
+            if !existing_mail_ids.contains(mail_id.as_str()) {
+                remove_record(&db, "attentionTriage", mail_id)?;
+                continue;
+            }
             match by_id.get(mail_id.as_str()) {
                 Some(decision) if decision.needs_attention => {
                     self.put_record(
