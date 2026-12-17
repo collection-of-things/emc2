@@ -103,7 +103,7 @@ pub struct AttentionTriageItem {
     pub reason: String,
     #[serde(default)]
     pub next_step: String,
-    #[serde(default)]
+    #[serde(default, alias = "triagedAt")]
     pub updated_at: u64,
 }
 

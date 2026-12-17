@@ -2288,7 +2288,8 @@ impl Render for Inbox {
                             .child("No messages in this view."),
                     );
                 }
-                let attention_view = self.view == MailView::Attention;
+                let attention_view =
+                    self.view == MailView::Attention && !self.controls.is_searching();
                 this.child(
                     uniform_list(
                         if attention_view {

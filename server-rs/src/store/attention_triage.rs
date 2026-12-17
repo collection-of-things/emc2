@@ -356,6 +356,7 @@ impl Store {
                     continue;
                 };
                 if let Some(mail) = get(&self.cipher, &db, "mail", existing_id)?
+                    && is_active_received(&mail, now as i64)
                     && scanned_threads.contains(&thread_key(&mail))
                 {
                     remove_record(&db, "attentionTriage", existing_id)?;
