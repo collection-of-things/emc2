@@ -781,6 +781,87 @@ pub(crate) fn text_line(text: impl Into<SharedString>, size: f32, color: u32) ->
         .child(text.into())
 }
 
+/// Full-pane centered empty state with a 40px neutral icon circle, centered title
+/// and muted body copy.
+pub(crate) fn empty_state(
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+) -> Div {
+    empty_state_with_actions(icon, title, body, std::iter::empty::<AnyElement>())
+}
+
+/// Full-pane centered empty state with one or more optional action buttons beneath
+/// the copy.
+pub(crate) fn empty_state_with_actions(
+    icon: &'static str,
+    title: impl Into<SharedString>,
+    body: impl Into<SharedString>,
+    actions: impl IntoIterator<Item = AnyElement>,
+) -> Div {
+    let palette = theme::palette();
+    let actions: Vec<AnyElement> = actions.into_iter().collect();
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .px_6()
+        .pb_10()
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .py_6()
+                .gap_2()
+                .child(
+                    div()
+                        .size(px(40.))
+                        .mb_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(rgb(palette.selected))
+                        .text_color(rgb(palette.muted))
+                        .child(theme::icon(icon)),
+                )
+                .child(
+                    div()
+                        .text_center()
+                        .text_size(px(theme::BODY_SIZE + 1.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.ink))
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .max_w(px(360.))
+                        .text_center()
+                        .text_size(px(theme::LABEL_SIZE))
+                        .text_color(rgb(palette.muted))
+                        .child(body.into()),
+                )
+                .when(!actions.is_empty(), |stack| {
+                    stack.child(
+                        div()
+                            .pt_2()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .children(actions),
+                    )
+                }),
+        )
+}
+
 /// Smoothly fades a Mac window-control glyph on group hover when global
 /// animations are enabled, or snaps immediately when animations are off.
 #[cfg(not(target_os = "macos"))]

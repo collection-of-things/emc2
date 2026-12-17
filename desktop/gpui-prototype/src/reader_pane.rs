@@ -1518,17 +1518,20 @@ impl Inbox {
                             }),
                     )
             }
-            _ => div()
-                .text_color(rgb(palette.muted))
-                .child("Open a message to read it here."),
+            _ => ui::empty_state(
+                "inbox",
+                "No message selected",
+                "Open a message from the list to read it here.",
+            ),
         };
+        let has_open_message = self.open.is_some() && self.snapshot.is_some();
         let main_column = div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(
+            .child(if has_open_message {
                 div()
                     .id("reader")
                     .flex_1()
@@ -1541,8 +1544,17 @@ impl Inbox {
                     .items_center()
                     .gap_4()
                     .p(px(theme::READER_INSET))
-                    .child(content.flex_none()),
-            )
+                    .child(content.flex_none())
+            } else {
+                div()
+                    .id("reader")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(content)
+            })
             .when_some(quick_reply_sender, |col, sender| {
                 col.child(self.sticky_quick_reply_bar(&sender, cx))
             });

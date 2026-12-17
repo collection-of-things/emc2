@@ -2269,31 +2269,52 @@ impl Render for Inbox {
                 |list| list.child(self.batch_bar(!split, cx)),
             )
             .when(self.snapshot.is_none(), |this| {
-                this.child(
-                    div().p_4().child(
-                        self.load_error
-                            .clone()
-                            .unwrap_or_else(|| "Loading inbox…".into()),
-                    ),
-                )
+                if let Some(error) = &self.load_error {
+                    this.child(ui::empty_state(
+                        "inbox",
+                        "Could not load inbox",
+                        error.clone(),
+                    ))
+                } else {
+                    this.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(rgb(theme::palette().muted))
+                            .child("Loading inbox…"),
+                    )
+                }
             })
             .when(self.snapshot.is_some(), |this| {
                 if self.rows.is_empty() {
                     if self.view == MailView::Attention && !self.controls.has_active_filters() {
                         return this.child(self.attention_empty_state(cx));
                     }
-                    let empty_text = if self.controls.has_active_filters() {
-                        "No messages match your search or filters."
-                    } else {
-                        "No messages in this view."
-                    };
-                    return this.child(
-                        div()
-                            .px(px(theme::row_inset()))
-                            .py_5()
-                            .text_color(rgb(theme::palette().muted))
-                            .child(empty_text),
-                    );
+                    if self.controls.has_active_filters() {
+                        let clear = ui::compact_button(
+                            "mail-empty-clear-filters",
+                            "Clear filters",
+                            ui::ActionKind::Secondary,
+                            true,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.clear_active_filters(cx);
+                        }))
+                        .into_any_element();
+                        return this.child(ui::empty_state_with_actions(
+                            "search",
+                            "No matching messages",
+                            "Try a different search or clear your active filters.",
+                            [clear],
+                        ));
+                    }
+                    let (icon, title, body) = self.view.empty_copy();
+                    return this.child(ui::empty_state(icon, title, body));
                 }
                 let attention_view =
                     self.view == MailView::Attention && !self.controls.is_searching();

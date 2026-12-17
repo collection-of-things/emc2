@@ -596,7 +596,6 @@ impl Inbox {
     }
 
     pub(crate) fn attention_empty_state(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette();
         let triage = self
             .snapshot
             .as_ref()
@@ -624,95 +623,44 @@ impl Inbox {
                 "Run an AI scan to surface only recent threads that actually need action, with a short reason and next step.",
             )
         } else {
-            (
-                "done",
-                "Nothing needs attention",
-                "Your AI agent reviewed recent mail and found no threads waiting on your action.",
-            )
+            MailView::Attention.empty_copy()
         };
 
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .px_6()
-            .pb_10()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .py_6()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(40.))
-                            .mb_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(rgb(palette.selected))
-                            .text_color(rgb(palette.muted))
-                            .child(theme::icon(icon)),
-                    )
-                    .child(
-                        div()
-                            .text_center()
-                            .text_size(px(theme::BODY_SIZE + 1.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(palette.ink))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(360.))
-                            .text_center()
-                            .text_size(px(theme::LABEL_SIZE))
-                            .text_color(rgb(palette.muted))
-                            .child(body),
-                    )
-                    .when(!configured, |stack| {
-                        stack.child(
-                            div().pt_2().child(
-                                ui::compact_button(
-                                    "attention-empty-open-ai-settings",
-                                    "Open AI settings",
-                                    ui::ActionKind::Secondary,
-                                    true,
-                                )
-                                .on_click(cx.listener(|inbox, _, window, cx| {
-                                    inbox.open_ai_settings(window, cx);
-                                })),
-                            ),
-                        )
-                    })
-                    .when(configured && !scanning, |stack| {
-                        stack.child(
-                            div().pt_2().child(
-                                ui::compact_button(
-                                    "attention-empty-scan",
-                                    if scanned_before {
-                                        "Scan again"
-                                    } else {
-                                        "Scan recent mail"
-                                    },
-                                    ui::ActionKind::Secondary,
-                                    true,
-                                )
-                                .on_click(cx.listener(|inbox, _, _, cx| {
-                                    inbox.scan_attention_triage(cx);
-                                })),
-                            ),
-                        )
-                    }),
+        let action = if !configured {
+            Some(
+                ui::compact_button(
+                    "attention-empty-open-ai-settings",
+                    "Open AI settings",
+                    ui::ActionKind::Secondary,
+                    true,
+                )
+                .on_click(cx.listener(|inbox, _, window, cx| {
+                    inbox.open_ai_settings(window, cx);
+                }))
+                .into_any_element(),
             )
+        } else if !scanning {
+            Some(
+                ui::compact_button(
+                    "attention-empty-scan",
+                    if scanned_before {
+                        "Scan again"
+                    } else {
+                        "Scan recent mail"
+                    },
+                    ui::ActionKind::Secondary,
+                    true,
+                )
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    inbox.scan_attention_triage(cx);
+                }))
+                .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        ui::empty_state_with_actions(icon, title, body, action)
     }
 
     fn attention_quick_actions(
