@@ -1735,7 +1735,7 @@ impl Inbox {
         .detach();
     }
 
-    fn install_update(&mut self, cx: &mut Context<Self>) {
+    fn install_update(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.update_status.is_busy() {
             return;
         }
@@ -1745,6 +1745,16 @@ impl Inbox {
             }
             _ => return,
         };
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if self.needs_window_close_confirmation(window, cx) {
+            self.update_status = UpdateStatus::InstallError {
+                update,
+                message: "Save or discard your unsaved reply before installing updates.".into(),
+            };
+            cx.notify();
+            return;
+        }
+        let _ = window;
         self.update_request = self.update_request.wrapping_add(1);
         let request = self.update_request;
         let version = update.version.clone();

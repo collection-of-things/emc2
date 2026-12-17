@@ -671,7 +671,7 @@ impl Inbox {
                         ActionKind::Primary,
                         true,
                     )
-                    .on_click(cx.listener(|inbox, _, _, cx| inbox.install_update(cx)))
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.install_update(window, cx)))
                 } else {
                     account_action(
                         "settings-download-update",
@@ -723,7 +723,7 @@ impl Inbox {
                                 ActionKind::Primary,
                                 true,
                             )
-                            .on_click(cx.listener(|inbox, _, _, cx| inbox.install_update(cx))),
+                            .on_click(cx.listener(|inbox, _, window, cx| inbox.install_update(window, cx))),
                         )
                         .child(
                             account_action(
