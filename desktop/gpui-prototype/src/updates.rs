@@ -1180,10 +1180,12 @@ where
     on_stage(UpdateInstallStage::Restarting);
 
     let pid = std::process::id().to_string();
+    let launch_args: Vec<_> = env::args_os().skip(1).collect();
     let script = r#"
 pid="$1"
 target="$2"
 backup="$3"
+shift 3
 i=0
 while kill -0 "$pid" 2>/dev/null; do
   i=$((i + 1))
@@ -1192,7 +1194,7 @@ while kill -0 "$pid" 2>/dev/null; do
   fi
   sleep 0.1
 done
-"$target" >/dev/null 2>&1 &
+"$target" "$@" >/dev/null 2>&1 &
 new_pid=$!
 sleep 1
 if kill -0 "$new_pid" 2>/dev/null; then
@@ -1200,23 +1202,26 @@ if kill -0 "$new_pid" 2>/dev/null; then
   exit 0
 fi
 if [ -f "$backup" ]; then
-  mv -f -- "$backup" "$target"
-  "$target" >/dev/null 2>&1 &
+  if mv -f -- "$backup" "$target"; then
+    "$target" "$@" >/dev/null 2>&1 &
+  fi
 fi
 exit 1
 "#;
 
-    let spawn_result = Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .arg("-c")
         .arg(script)
         .arg("emc2-updater")
         .arg(&pid)
         .arg(target)
         .arg(&backup_path)
+        .args(&launch_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    let spawn_result = command.spawn();
 
     if let Err(error) = spawn_result {
         let _ = rollback_linux_appimage(target, &backup_path);
