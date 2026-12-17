@@ -1369,8 +1369,9 @@ if ! mv -- "$target" "$backup"; then
   exit 1
 fi
 if ! mv -- "$staged" "$target"; then
-  mv -- "$backup" "$target" 2>/dev/null || true
-  rm -rf -- "$stage_dir"
+  if mv -- "$backup" "$target" 2>/dev/null; then
+    rm -rf -- "$stage_dir"
+  fi
   exit 1
 fi
 if /usr/bin/open -n "$target"; then
@@ -1381,9 +1382,10 @@ if /usr/bin/open -n "$target"; then
   fi
 fi
 rm -rf -- "$target"
-mv -- "$backup" "$target" 2>/dev/null || true
-/usr/bin/open -n "$target" 2>/dev/null || true
-rm -rf -- "$stage_dir"
+if mv -- "$backup" "$target" 2>/dev/null; then
+  /usr/bin/open -n "$target" 2>/dev/null || true
+  rm -rf -- "$stage_dir"
+fi
 exit 1
 "#;
 
@@ -1558,6 +1560,7 @@ try {
     }
     throw 'Updated Emc2.exe exited immediately after launch.'
 } catch {
+    $restoredAll = $true
     foreach ($f in $backedUp) {
         $dst = Join-Path $installDir $f
         $bak = Join-Path $backupDir $f
@@ -1567,14 +1570,18 @@ try {
                     Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
                 }
                 Move-Item -LiteralPath $bak -Destination $dst -Force
-            } catch {}
+            } catch {
+                $restoredAll = $false
+            }
         }
     }
     $launcher = Join-Path $installDir 'Emc2.exe'
     if (Test-Path -LiteralPath $launcher) {
         Start-Process -FilePath $launcher -WorkingDirectory $installDir -ErrorAction SilentlyContinue | Out-Null
     }
-    Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($restoredAll) {
+        Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
     exit 1
 }
 "#;
