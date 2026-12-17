@@ -1374,8 +1374,11 @@ if ! mv -- "$staged" "$target"; then
   exit 1
 fi
 if /usr/bin/open -n "$target"; then
-  rm -rf -- "$stage_dir"
-  exit 0
+  sleep 2
+  if /usr/bin/pgrep -f -- "$target/Contents/MacOS/Emc2" >/dev/null 2>&1; then
+    rm -rf -- "$stage_dir"
+    exit 0
+  fi
 fi
 rm -rf -- "$target"
 mv -- "$backup" "$target" 2>/dev/null || true
