@@ -770,6 +770,78 @@ impl MailView {
         }
     }
 
+    /// Icon, title, and body copy for this view's empty state when no search or
+    /// filter is active.
+    pub fn empty_copy(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Attention => (
+                "done",
+                "Nothing needs attention",
+                "Your AI agent reviewed recent mail and found no threads waiting on your action.",
+            ),
+            Self::Primary => (
+                "inbox",
+                "Inbox is clear",
+                "New messages in Primary will appear here.",
+            ),
+            Self::Social => (
+                "social",
+                "No social messages",
+                "Updates from social networks will appear here.",
+            ),
+            Self::Promotions => (
+                "promotions",
+                "No promotions",
+                "Offers and promotional mail will appear here.",
+            ),
+            Self::Newsletters => (
+                "newsletters",
+                "No newsletters",
+                "Subscriptions and digests will appear here.",
+            ),
+            Self::Transactions => (
+                "transactions",
+                "No transactions",
+                "Receipts, orders and billing updates will appear here.",
+            ),
+            Self::Updates => (
+                "updates",
+                "No updates",
+                "Account notices and automated updates will appear here.",
+            ),
+            Self::Snoozed => (
+                "snooze",
+                "No snoozed messages",
+                "Snoozed threads return to your inbox when they are due.",
+            ),
+            Self::Handled => (
+                "done",
+                "Nothing handled yet",
+                "Messages you mark handled will appear here.",
+            ),
+            Self::Done => (
+                "archive",
+                "Archive is empty",
+                "Messages you archive will appear here.",
+            ),
+            Self::Sent => (
+                "sent",
+                "No sent messages",
+                "Messages you send will appear here.",
+            ),
+            Self::Waiting => (
+                "reply",
+                "Nothing waiting on a reply",
+                "Threads with a follow-up reminder will appear here.",
+            ),
+            Self::Cached => (
+                "cached",
+                "No cached messages",
+                "Messages synced to this computer will appear here.",
+            ),
+        }
+    }
+
     pub fn inbox_tab(self) -> Option<&'static str> {
         Some(match self {
             Self::Primary => "primary",
@@ -2954,5 +3026,30 @@ mod tests {
         }))
         .unwrap();
         assert!(!MailView::Attention.includes(&snoozed, 200));
+    }
+
+    #[test]
+    fn every_mail_view_has_non_empty_empty_copy() {
+        let views = [
+            MailView::Attention,
+            MailView::Primary,
+            MailView::Social,
+            MailView::Promotions,
+            MailView::Newsletters,
+            MailView::Transactions,
+            MailView::Updates,
+            MailView::Snoozed,
+            MailView::Done,
+            MailView::Handled,
+            MailView::Sent,
+            MailView::Waiting,
+            MailView::Cached,
+        ];
+        for view in views {
+            let (icon, title, body) = view.empty_copy();
+            assert!(!icon.is_empty(), "missing icon for {}", view.label());
+            assert!(!title.is_empty(), "missing title for {}", view.label());
+            assert!(!body.is_empty(), "missing body for {}", view.label());
+        }
     }
 }

@@ -781,6 +781,20 @@ impl Inbox {
         .detach();
     }
 
+    pub(crate) fn clear_active_filters(&mut self, cx: &mut Context<Self>) {
+        self.search_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.controls.query.clear();
+        self.controls.search_version += 1;
+        self.controls.matches = None;
+        self.controls.error = None;
+        self.controls.unread = false;
+        self.controls.pinned = false;
+        self.controls.has_file = false;
+        self.controls.relevance = 0;
+        self.apply_controls(cx);
+    }
+
     pub(crate) fn navigate_to_folder(
         &mut self,
         view: MailView,

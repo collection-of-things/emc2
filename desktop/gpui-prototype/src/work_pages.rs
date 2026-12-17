@@ -20,8 +20,8 @@ use time::Date;
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        ActionKind, card, compact_button, feedback_banner, icon_button, keep_pointer_focus,
-        segment_tab as tab, segmented_group as tabs, text_button, text_line,
+        ActionKind, card, compact_button, empty_state, feedback_banner, icon_button,
+        keep_pointer_focus, segment_tab as tab, segmented_group as tabs, text_button, text_line,
     },
 };
 
@@ -146,45 +146,6 @@ fn section(title: impl Into<SharedString>, count: usize, rows: Vec<gpui::AnyElem
                 ),
         )
         .child(card(rows))
-}
-
-fn empty(icon: &'static str, title: &'static str, body: &'static str) -> Div {
-    let palette = theme::palette();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .py_6()
-        .gap_2()
-        .child(
-            div()
-                .size(px(40.))
-                .mb_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(rgb(palette.selected))
-                .text_color(rgb(palette.muted))
-                .child(theme::icon(icon)),
-        )
-        .child(
-            div()
-                .text_size(px(theme::BODY_SIZE + 1.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(palette.ink))
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w(px(360.))
-                .text_center()
-                .text_size(px(theme::LABEL_SIZE))
-                .text_color(rgb(palette.muted))
-                .child(body),
-        )
 }
 
 fn notice(text: &'static str) -> Div {
@@ -535,10 +496,6 @@ impl Inbox {
                 .size_full()
                 .flex()
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .px_6()
-                .pb_10()
                 .child(content),
         )
     }
@@ -548,7 +505,7 @@ impl Inbox {
         if feed.data.is_some() {
             None
         } else if feed.failed {
-            Some(empty(
+            Some(empty_state(
                 icon,
                 failed,
                 "The mail service did not answer. Refresh to try again.",
@@ -556,8 +513,11 @@ impl Inbox {
         } else {
             Some(
                 div()
-                    .py_16()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
                     .flex()
+                    .items_center()
                     .justify_center()
                     .text_size(px(theme::LABEL_SIZE))
                     .text_color(rgb(theme::palette().muted))
@@ -662,7 +622,7 @@ impl Inbox {
         if items.is_empty() {
             return Self::work_empty(
                 "today-body",
-                empty(
+                empty_state(
                     "today",
                     "No work in this view.",
                     "Track work from an email when it needs a reply or follow-up.",
@@ -935,6 +895,13 @@ impl Inbox {
                         palette.muted,
                     )),
             )
+            .when(entries.is_empty(), |agenda| {
+                agenda.child(empty_state(
+                    "calendar",
+                    "Nothing scheduled",
+                    "Events, deadlines, follow-ups and snoozed mail for this day appear here.",
+                ))
+            })
             .when(!entries.is_empty(), |agenda| {
                 agenda.child(card(
                     entries
@@ -1023,7 +990,7 @@ impl Inbox {
         if projects.is_empty() {
             return Self::work_empty(
                 "projects-body",
-                empty(
+                empty_state(
                     "projects",
                     "No projects yet.",
                     "Projects group related email, tasks and decisions.",
@@ -1127,6 +1094,7 @@ impl Inbox {
             .into_iter()
             .filter(|mail| self.in_work_scope(&mail.account_id))
             .collect();
+        let project_empty = tasks.is_empty() && decisions.is_empty() && emails.is_empty();
         let detail = div()
             .flex()
             .flex_col()
@@ -1137,16 +1105,6 @@ impl Inbox {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.ink))
                     .child(self.project_name(selected_index, selected)),
-            )
-            .when(
-                tasks.is_empty() && decisions.is_empty() && emails.is_empty(),
-                |detail| {
-                    detail.child(empty(
-                        "projects",
-                        "Nothing in this project yet.",
-                        "Tasks, emails and decisions linked to it will appear here.",
-                    ))
-                },
             )
             .when(!tasks.is_empty(), |detail| {
                 detail.child(section(
@@ -1217,7 +1175,21 @@ impl Inbox {
                         .collect(),
                 ))
             });
-        div().size_full().flex().child(list).child(
+        div().size_full().flex().child(list).child(if project_empty {
+            div()
+                .id("project-detail")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(div().px_6().pt_5().child(detail))
+                .child(empty_state(
+                    "projects",
+                    "Nothing in this project yet.",
+                    "Tasks, emails and decisions linked to it will appear here.",
+                ))
+        } else {
             div()
                 .id("project-detail")
                 .flex_1()
@@ -1226,8 +1198,8 @@ impl Inbox {
                 .overflow_y_scroll()
                 .px_6()
                 .py_5()
-                .child(div().max_w(px(theme::SETTINGS_MEASURE + 80.)).child(detail)),
-        )
+                .child(div().max_w(px(theme::SETTINGS_MEASURE + 80.)).child(detail))
+        })
     }
 
     fn proposals(&self) -> Vec<&Proposal> {
@@ -1563,13 +1535,13 @@ impl Inbox {
             return Self::work_empty(
                 "agents-body",
                 if history {
-                    empty(
+                    empty_state(
                         "agents",
                         "No completed actions yet.",
                         "Approved and rejected assistant actions will appear here.",
                     )
                 } else {
-                    empty(
+                    empty_state(
                         "agents",
                         "Nothing waiting for review.",
                         "Proposed changes will appear here.",
@@ -1660,7 +1632,7 @@ impl Inbox {
         if self.snapshot.is_some() && self.rail_accounts().is_empty() {
             return Self::work_empty(
                 "contacts-body",
-                empty(
+                empty_state(
                     "contacts",
                     "Connect an account to save contacts.",
                     "Saved contacts and recent recipients belong to an account. Connect mail first, then return here.",
@@ -1734,7 +1706,7 @@ impl Inbox {
         match (rows.is_empty(), self.work.recent_contacts) {
             (true, false) => Self::work_empty(
                 "contacts-body",
-                empty(
+                empty_state(
                     "contacts",
                     "No saved contacts.",
                     "Save people you write to often so their names and addresses are easy to reuse.",
@@ -1742,7 +1714,7 @@ impl Inbox {
             ),
             (true, true) => Self::work_empty(
                 "contacts-body",
-                empty(
+                empty_state(
                     "contacts",
                     "No recent recipients.",
                     "People you write to will appear here for quick access.",

@@ -150,6 +150,7 @@ rather than duplicating styles inline:
 - `ui::segmented_group` and `ui::segment_tab` for theme/view switches
 - `ui::switch` for boolean toggles
 - `ui::card` and `ui::setting_row` for grouped settings and workspace sections
+- `ui::empty_state` and `ui::empty_state_with_actions` for full-pane centered empty states
 - `ui::count_badge`, `ui::shortcut_hint`, `ui::text_line` for compact text
 
 ## Semantics preserved across views

@@ -14,8 +14,8 @@ use gpui::{
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        ActionKind, card, compact_button, count_badge, feedback_banner, icon_button,
-        keep_pointer_focus, section_heading, status_pill, text_line,
+        ActionKind, card, compact_button, count_badge, empty_state_with_actions, feedback_banner,
+        icon_button, keep_pointer_focus, section_heading, status_pill, text_line,
     },
 };
 
@@ -655,25 +655,57 @@ impl Inbox {
             );
         }
 
+        let full_pane_empty = visible_outbox.is_empty()
+            && (visible_drafts.is_empty()
+                || (!self.drafts_state.loaded && self.drafts_state.loading));
+
         let drafts_section = if !self.drafts_state.loaded && self.drafts_state.loading {
             div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
                 .py_16()
                 .flex()
+                .items_center()
                 .justify_center()
                 .text_size(px(theme::LABEL_SIZE))
                 .text_color(rgb(palette.muted))
                 .child("Loading…")
         } else if self.drafts_state.failed && visible_drafts.is_empty() {
-            drafts_empty(
+            let refresh = compact_button(
+                "drafts-empty-refresh",
+                "Refresh",
+                ActionKind::Secondary,
+                true,
+            )
+            .on_click(cx.listener(|inbox, _, _, cx| {
+                inbox.refresh_drafts_page(cx);
+            }))
+            .into_any_element();
+            empty_state_with_actions(
                 "drafts",
                 "Could not load drafts",
                 "The mail service did not answer. Refresh to try again.",
+                [refresh],
             )
         } else if visible_drafts.is_empty() {
-            drafts_empty(
+            let action = has_accounts.then(|| {
+                compact_button(
+                    "drafts-empty-new-message",
+                    "New message",
+                    ActionKind::Secondary,
+                    true,
+                )
+                .on_click(cx.listener(|inbox, _, window, cx| {
+                    inbox.show_composer(window, cx);
+                }))
+                .into_any_element()
+            });
+            empty_state_with_actions(
                 "drafts",
                 "No saved drafts",
                 "Start a new message or save a draft from the composer.",
+                action,
             )
         } else {
             let rows: Vec<AnyElement> = visible_drafts
@@ -695,7 +727,39 @@ impl Inbox {
                 .child(card(rows))
         };
 
-        content = content.child(drafts_section);
+        let body = if full_pane_empty {
+            let mut pane = div()
+                .id("drafts-page-scroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col();
+            if let Some((message, is_error)) = &self.drafts_state.status {
+                pane = pane.child(
+                    div()
+                        .px_6()
+                        .pt_5()
+                        .child(
+                            div()
+                                .max_w(px(theme::SETTINGS_MEASURE + 180.))
+                                .w_full()
+                                .child(feedback_banner(message.clone(), *is_error)),
+                        ),
+                );
+            }
+            pane.child(drafts_section)
+        } else {
+            content = content.child(drafts_section);
+            div()
+                .id("drafts-page-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_6()
+                .py_5()
+                .child(content)
+        };
 
         div()
             .id("drafts-page")
@@ -703,16 +767,7 @@ impl Inbox {
             .flex()
             .flex_col()
             .child(header)
-            .child(
-                div()
-                    .id("drafts-page-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_6()
-                    .py_5()
-                    .child(content),
-            )
+            .child(body)
     }
 
     fn draft_row(
@@ -1131,32 +1186,6 @@ impl Inbox {
             .when(has_actions, |row| row.child(actions.pt_1()))
             .into_any_element()
     }
-}
-
-fn drafts_empty(icon: &'static str, title: &'static str, body: &'static str) -> Div {
-    let palette = theme::palette();
-    div()
-        .py_16()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_2()
-        .child(theme::icon(icon).size(px(28.)).text_color(rgb(palette.muted)))
-        .child(
-            div()
-                .text_size(px(theme::LABEL_SIZE + 1.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(palette.ink))
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w(px(360.))
-                .text_align(gpui::TextAlign::Center)
-                .text_size(px(theme::PREVIEW_SIZE))
-                .text_color(rgb(palette.muted))
-                .child(body),
-        )
 }
 
 #[cfg(test)]
