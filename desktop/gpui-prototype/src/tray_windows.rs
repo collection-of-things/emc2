@@ -287,7 +287,7 @@ struct Host {
     close_posted: bool,
     pending_token: Option<Zeroizing<String>>,
     deadline: Option<Instant>,
-    ready_signaled: bool,
+    ready_forwarded: bool,
 }
 
 impl Host {
@@ -322,18 +322,15 @@ impl Host {
                 } else {
                     command.env_remove("EMC2_TRAY_PROFILE");
                 }
+                if self.ready_forwarded {
+                    command.env_remove("EMC2_UPDATE_READY_FILE");
+                } else {
+                    self.ready_forwarded = true;
+                }
                 let child = command.spawn()?;
                 unsafe { AllowSetForegroundWindow(child.id()) };
                 self.window = Some(child);
                 self.close_posted = false;
-                if !self.ready_signaled {
-                    self.ready_signaled = true;
-                    if let Some(ready_path) = std::env::var_os("EMC2_UPDATE_READY_FILE")
-                        .filter(|value| !value.is_empty())
-                    {
-                        let _ = fs::write(ready_path, b"ready\n");
-                    }
-                }
             }
             Some(Action::Focus) => {
                 if let Some(child) = &self.window {
@@ -711,7 +708,7 @@ pub fn run() -> Result<()> {
         close_posted: false,
         pending_token: None,
         deadline: Some(Instant::now() + Duration::from_secs(30)),
-        ready_signaled: false,
+        ready_forwarded: false,
     };
     loop {
         let mut message = MSG::default();

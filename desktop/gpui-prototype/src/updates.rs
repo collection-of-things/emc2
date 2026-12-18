@@ -1195,6 +1195,18 @@ pub fn commit_direct_update(mut prepared: PreparedDirectUpdate) -> Result<(), Up
     }
 }
 
+/// Signals to an external update helper (when `EMC2_UPDATE_READY_FILE` is set)
+/// that the updated GPUI window has initialized and opened successfully so the
+/// helper can retire the rollback backup.
+pub fn signal_update_ready() {
+    static SIGNALED: std::sync::Once = std::sync::Once::new();
+    SIGNALED.call_once(|| {
+        if let Some(ready_path) = env::var_os("EMC2_UPDATE_READY_FILE").filter(|v| !v.is_empty()) {
+            let _ = fs::write(ready_path, b"ready\n");
+        }
+    });
+}
+
 /// Requests a clean shutdown of any host wrapper (such as the Windows tray
 /// launcher) before the GPUI process exits for an in-place update.
 pub fn request_app_quit_for_update() {

@@ -455,6 +455,7 @@ impl Inbox {
         } else {
             (MailView::Primary, None, None)
         };
+        updates::signal_update_ready();
         Self {
             api,
             startup_warning,
