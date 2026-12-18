@@ -1633,7 +1633,10 @@ $version = $env:EMC2_UPDATE_VERSION
 $profile = $env:EMC2_UPDATE_PROFILE
 $files = @('Emc2.exe', 'emc2-gpui-prototype.exe', 'emc2-mail-service.exe', 'icon.ico')
 $normInstall = ([System.IO.Path]::GetFullPath($installDir).TrimEnd('\') + '\').ToLowerInvariant()
-$launchArgs = if ($profile) { @('--profile', $profile) } else { @() }
+$launchArgs = if ($profile) {
+    $escapedProfile = ($profile -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1'
+    @('--profile', "`"$escapedProfile`"")
+} else { @() }
 
 function Stop-InstallProcesses {
     $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
