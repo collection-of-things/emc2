@@ -6,7 +6,40 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import { findMakensis, gpuiInstallerName, gpuiUpdateZipName, nsisInstallerArgs, stageGpuiBundle, writeWindowsManifest, writeWindowsUpdateZip } from "./package-gpui-windows.mjs";
+
+function readZipEntries(buffer) {
+  const eocdOffset = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.ok(eocdOffset >= 0, "ZIP archive is missing EOCD record");
+  const entryCount = buffer.readUInt16LE(eocdOffset + 10);
+  const centralDirOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const entries = new Map();
+  let offset = centralDirOffset;
+  for (let i = 0; i < entryCount; i += 1) {
+    assert.equal(buffer.readUInt32LE(offset), 0x02014b50, "Invalid central directory header");
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const nameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    offset += 46 + nameLen + extraLen + commentLen;
+
+    assert.equal(buffer.readUInt32LE(localOffset), 0x04034b50, "Invalid local file header");
+    const localNameLen = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compressed = buffer.subarray(dataStart, dataStart + compressedSize);
+    const raw = method === 0 ? compressed : method === 8 ? inflateRawSync(compressed) : null;
+    assert.ok(raw !== null, `Unsupported ZIP compression method ${method}`);
+    assert.equal(raw.length, uncompressedSize);
+    entries.set(name, raw);
+  }
+  return entries;
+}
 
 test("gpuiInstallerName matches the canonical Windows x64 release installer name", () => {
   const name = gpuiInstallerName("0.4.1");
@@ -38,18 +71,17 @@ test("writeWindowsUpdateZip creates a valid ZIP with all four staged GPUI files"
     assert.ok(size > 0);
     const archive = readFileSync(zipPath);
     assert.equal(archive.readUInt32LE(0), 0x04034b50);
-    if (process.platform !== "win32") {
-      const extractDir = path.join(root, "extracted");
-      execFileSync("python3", ["-m", "zipfile", "-e", zipPath, extractDir]);
-      assert.deepEqual(readdirSync(extractDir).sort(), [
-        "Emc2.exe",
-        "emc2-gpui-prototype.exe",
-        "emc2-mail-service.exe",
-        "icon.ico",
-      ]);
-      assert.equal(readFileSync(path.join(extractDir, "Emc2.exe"), "utf8"), "synthetic-tray-payload");
-      assert.equal(readFileSync(path.join(extractDir, "emc2-mail-service.exe"), "utf8"), "synthetic-service-payload");
-    }
+    const entries = readZipEntries(archive);
+    assert.deepEqual([...entries.keys()].sort(), [
+      "Emc2.exe",
+      "emc2-gpui-prototype.exe",
+      "emc2-mail-service.exe",
+      "icon.ico",
+    ]);
+    assert.equal(entries.get("Emc2.exe").toString("utf8"), "synthetic-tray-payload");
+    assert.equal(entries.get("emc2-gpui-prototype.exe").toString("utf8"), "synthetic-frontend-payload");
+    assert.equal(entries.get("emc2-mail-service.exe").toString("utf8"), "synthetic-service-payload");
+    assert.equal(entries.get("icon.ico").toString("utf8"), "synthetic-icon-payload");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

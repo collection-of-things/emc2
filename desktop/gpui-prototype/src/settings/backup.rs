@@ -735,6 +735,16 @@ impl Inbox {
                             )
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
+                        .child(
+                            account_action(
+                                "settings-check-updates",
+                                "Check again",
+                                &self.update_focus[2],
+                                ActionKind::Secondary,
+                                true,
+                            )
+                            .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx))),
+                        )
                         .into_any_element()
                 } else {
                     div()

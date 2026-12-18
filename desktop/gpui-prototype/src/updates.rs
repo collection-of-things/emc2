@@ -1024,15 +1024,78 @@ where
     }
 }
 
-/// Downloads, verifies, stages, and applies a direct in-place update for the
-/// running installation, arming an external relaunch helper with rollback on
-/// failure. After this returns `Ok(())`, the caller should call
-/// [`request_app_quit_for_update`] and exit the app so the helper can complete
-/// replacement and relaunch.
-pub fn apply_direct_update<F>(
+enum PreparedDirectUpdateInner {
+    #[cfg(target_os = "linux")]
+    LinuxAppImage {
+        target: PathBuf,
+        staged_payload: PathBuf,
+    },
+    #[cfg(target_os = "macos")]
+    MacosAppBundle {
+        app_bundle: PathBuf,
+        staged_app: PathBuf,
+        staging_dir: PathBuf,
+    },
+    #[cfg(target_os = "windows")]
+    WindowsInstallDir {
+        install_dir: PathBuf,
+        staging_dir: PathBuf,
+        script_path: PathBuf,
+        version: String,
+    },
+}
+
+/// A verified, staged direct update ready to be committed and relaunched.
+/// Dropping without calling [`commit_direct_update`] automatically removes
+/// staged temporary files and leaves the installed app untouched.
+pub struct PreparedDirectUpdate {
+    inner: Option<PreparedDirectUpdateInner>,
+}
+
+impl PreparedDirectUpdate {
+    fn new(inner: PreparedDirectUpdateInner) -> Self {
+        Self { inner: Some(inner) }
+    }
+
+    /// Removes temporary staged files without modifying the installed app.
+    pub fn discard(mut self) {
+        self.cleanup();
+    }
+
+    fn cleanup(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            match inner {
+                #[cfg(target_os = "linux")]
+                PreparedDirectUpdateInner::LinuxAppImage { staged_payload, .. } => {
+                    let _ = fs::remove_file(&staged_payload);
+                }
+                #[cfg(target_os = "macos")]
+                PreparedDirectUpdateInner::MacosAppBundle { staging_dir, .. } => {
+                    let _ = fs::remove_dir_all(&staging_dir);
+                }
+                #[cfg(target_os = "windows")]
+                PreparedDirectUpdateInner::WindowsInstallDir { staging_dir, .. } => {
+                    let _ = fs::remove_dir_all(&staging_dir);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for PreparedDirectUpdate {
+    fn drop(&mut self) {
+        self.cleanup();
+    }
+}
+
+/// Downloads, verifies, and stages a direct in-place update without touching
+/// the installed app or arming the restart helper. Call [`commit_direct_update`]
+/// after verifying the UI is safe to quit, or [`PreparedDirectUpdate::discard`]
+/// to cancel cleanly.
+pub fn prepare_direct_update<F>(
     update: &AvailableUpdate,
     mut on_stage: F,
-) -> Result<(), UpdateError>
+) -> Result<PreparedDirectUpdate, UpdateError>
 where
     F: FnMut(UpdateInstallStage),
 {
@@ -1047,54 +1110,89 @@ where
         download_and_verify_payload(payload, &staging_parent, true, &mut on_stage)?;
 
     on_stage(UpdateInstallStage::Applying);
-    let apply_result = match target {
+    let prepared = match target {
         DirectInstallTarget::LinuxAppImage(target_path) => {
             #[cfg(target_os = "linux")]
             {
-                apply_linux_appimage_update(&target_path, &staged_payload, &mut on_stage)
+                Ok(PreparedDirectUpdate::new(
+                    PreparedDirectUpdateInner::LinuxAppImage {
+                        target: target_path,
+                        staged_payload: staged_payload.clone(),
+                    },
+                ))
             }
             #[cfg(not(target_os = "linux"))]
             {
                 let _ = target_path;
-                let _ = fs::remove_file(&staged_payload);
                 Err(UpdateError::UnsupportedPlatform)
             }
         }
         DirectInstallTarget::MacosAppBundle(app_bundle) => {
             #[cfg(target_os = "macos")]
             {
-                apply_macos_dmg_update(&app_bundle, &staged_payload, &mut on_stage)
+                prepare_macos_dmg_update(&app_bundle, &staged_payload)
             }
             #[cfg(not(target_os = "macos"))]
             {
                 let _ = app_bundle;
-                let _ = fs::remove_file(&staged_payload);
                 Err(UpdateError::UnsupportedPlatform)
             }
         }
         DirectInstallTarget::WindowsInstallDir(install_dir) => {
             #[cfg(target_os = "windows")]
             {
-                apply_windows_zip_update(
-                    &install_dir,
-                    &staged_payload,
-                    &update.version,
-                    &mut on_stage,
-                )
+                prepare_windows_zip_update(&install_dir, &staged_payload, &update.version)
             }
             #[cfg(not(target_os = "windows"))]
             {
                 let _ = install_dir;
-                let _ = fs::remove_file(&staged_payload);
                 Err(UpdateError::UnsupportedPlatform)
             }
         }
     };
 
-    if apply_result.is_err() {
+    if prepared.is_err() {
         let _ = fs::remove_file(&staged_payload);
     }
-    apply_result
+    prepared
+}
+
+/// Commits a previously staged direct update and spawns the external helper to
+/// complete replacement, rollback on failure, and relaunch. After this returns
+/// `Ok(())`, the caller should call [`request_app_quit_for_update`] and exit
+/// immediately.
+pub fn commit_direct_update(mut prepared: PreparedDirectUpdate) -> Result<(), UpdateError> {
+    let Some(inner) = prepared.inner.take() else {
+        return Err(UpdateError::Install(
+            "Staged update was already consumed.".into(),
+        ));
+    };
+    match inner {
+        #[cfg(target_os = "linux")]
+        PreparedDirectUpdateInner::LinuxAppImage {
+            target,
+            staged_payload,
+        } => {
+            let result = commit_linux_appimage_update(&target, &staged_payload);
+            if result.is_err() {
+                let _ = fs::remove_file(&staged_payload);
+            }
+            result
+        }
+        #[cfg(target_os = "macos")]
+        PreparedDirectUpdateInner::MacosAppBundle {
+            app_bundle,
+            staged_app,
+            staging_dir,
+        } => commit_macos_dmg_update(&app_bundle, &staged_app, &staging_dir),
+        #[cfg(target_os = "windows")]
+        PreparedDirectUpdateInner::WindowsInstallDir {
+            install_dir,
+            staging_dir,
+            script_path,
+            version,
+        } => commit_windows_zip_update(&install_dir, &staging_dir, &script_path, &version),
+    }
 }
 
 /// Requests a clean shutdown of any host wrapper (such as the Windows tray
@@ -1168,16 +1266,11 @@ fn rollback_linux_appimage(target: &Path, backup_path: &Path) -> Result<(), Upda
 }
 
 #[cfg(target_os = "linux")]
-fn apply_linux_appimage_update<F>(
+fn commit_linux_appimage_update(
     target: &Path,
     staged_payload: &Path,
-    on_stage: &mut F,
-) -> Result<(), UpdateError>
-where
-    F: FnMut(UpdateInstallStage),
-{
+) -> Result<(), UpdateError> {
     let backup_path = replace_linux_appimage_with_backup(target, staged_payload)?;
-    on_stage(UpdateInstallStage::Restarting);
 
     let pid = std::process::id().to_string();
     let launch_args: Vec<_> = env::args_os().skip(1).collect();
@@ -1189,8 +1282,11 @@ shift 3
 i=0
 while kill -0 "$pid" 2>/dev/null; do
   i=$((i + 1))
-  if [ "$i" -ge 300 ]; then
-    break
+  if [ "$i" -ge 400 ]; then
+    if [ -f "$backup" ]; then
+      mv -f -- "$backup" "$target"
+    fi
+    exit 1
   fi
   sleep 0.1
 done
@@ -1224,10 +1320,15 @@ exit 1
     let spawn_result = command.spawn();
 
     if let Err(error) = spawn_result {
-        let _ = rollback_linux_appimage(target, &backup_path);
-        return Err(UpdateError::Install(format!(
-            "Could not launch restart helper (previous version restored): {error}"
-        )));
+        return match rollback_linux_appimage(target, &backup_path) {
+            Ok(()) => Err(UpdateError::Install(format!(
+                "Could not launch restart helper (previous version restored): {error}"
+            ))),
+            Err(rollback_error) => Err(UpdateError::Install(format!(
+                "Could not launch restart helper ({error}), and restoring backup at {} failed: {rollback_error}",
+                backup_path.display()
+            ))),
+        };
     }
     Ok(())
 }
@@ -1250,14 +1351,10 @@ impl Drop for DmgMountGuard {
 }
 
 #[cfg(target_os = "macos")]
-fn apply_macos_dmg_update<F>(
+fn prepare_macos_dmg_update(
     app_bundle: &Path,
     staged_dmg: &Path,
-    on_stage: &mut F,
-) -> Result<(), UpdateError>
-where
-    F: FnMut(UpdateInstallStage),
-{
+) -> Result<PreparedDirectUpdate, UpdateError> {
     let parent = app_bundle.parent().ok_or_else(|| {
         UpdateError::Install("Installed app bundle has no parent directory.".into())
     })?;
@@ -1353,7 +1450,21 @@ where
         ));
     }
 
-    on_stage(UpdateInstallStage::Restarting);
+    Ok(PreparedDirectUpdate::new(
+        PreparedDirectUpdateInner::MacosAppBundle {
+            app_bundle: app_bundle.to_path_buf(),
+            staged_app,
+            staging_dir,
+        },
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn commit_macos_dmg_update(
+    app_bundle: &Path,
+    staged_app: &Path,
+    staging_dir: &Path,
+) -> Result<(), UpdateError> {
     let pid = std::process::id().to_string();
     let script = r#"
 pid="$1"
@@ -1364,8 +1475,9 @@ backup="$stage_dir/previous.app"
 i=0
 while kill -0 "$pid" 2>/dev/null; do
   i=$((i + 1))
-  if [ "$i" -ge 300 ]; then
-    break
+  if [ "$i" -ge 400 ]; then
+    rm -rf -- "$stage_dir"
+    exit 1
   fi
   sleep 0.1
 done
@@ -1375,13 +1487,14 @@ if ! mv -- "$target" "$backup"; then
 fi
 if ! mv -- "$staged" "$target"; then
   if mv -- "$backup" "$target" 2>/dev/null; then
+    /usr/bin/open -n "$target" 2>/dev/null || true
     rm -rf -- "$stage_dir"
   fi
   exit 1
 fi
 if /usr/bin/open -n "$target"; then
   sleep 2
-  if EMC2_EXPECTED_BIN="$target/Contents/MacOS/Emc2" /bin/ps -axo command= | /usr/bin/awk 'BEGIN { b = ENVIRON["EMC2_EXPECTED_BIN"] } $0 == b || index($0, b " ") == 1 { found = 1; exit } END { exit(found ? 0 : 1) }'; then
+  if /bin/ps -axo command= | EMC2_EXPECTED_BIN="$target/Contents/MacOS/Emc2" /usr/bin/awk 'BEGIN { b = ENVIRON["EMC2_EXPECTED_BIN"]; if (b == "") exit 1 } $0 == b || index($0, b " ") == 1 { found = 1; exit } END { exit(found ? 0 : 1) }'; then
     rm -rf -- "$stage_dir"
     exit 0
   fi
@@ -1400,15 +1513,15 @@ exit 1
         .arg("emc2-updater")
         .arg(&pid)
         .arg(app_bundle)
-        .arg(&staged_app)
-        .arg(&staging_dir)
+        .arg(staged_app)
+        .arg(staging_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
 
     if let Err(error) = spawn_result {
-        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = fs::remove_dir_all(staging_dir);
         return Err(UpdateError::Install(format!(
             "Could not launch macOS update helper: {error}"
         )));
@@ -1455,18 +1568,13 @@ fn validate_windows_staged_dir(staged_new_dir: &Path) -> Result<(), UpdateError>
 }
 
 #[cfg(target_os = "windows")]
-fn apply_windows_zip_update<F>(
+fn prepare_windows_zip_update(
     install_dir: &Path,
     staged_zip: &Path,
     version: &str,
-    on_stage: &mut F,
-) -> Result<(), UpdateError>
-where
-    F: FnMut(UpdateInstallStage),
-{
+) -> Result<PreparedDirectUpdate, UpdateError> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
 
     let staging_dir = create_private_staging_dir(install_dir)?;
     let staged_new = staging_dir.join("new");
@@ -1520,10 +1628,40 @@ $installDir = $env:EMC2_UPDATE_INSTALL_DIR
 $stagingDir = $env:EMC2_UPDATE_STAGING_DIR
 $newDir = Join-Path $stagingDir 'new'
 $backupDir = Join-Path $stagingDir 'backup'
+$readyFile = Join-Path $stagingDir 'ready.ok'
 $version = $env:EMC2_UPDATE_VERSION
+$profile = $env:EMC2_UPDATE_PROFILE
 $files = @('Emc2.exe', 'emc2-gpui-prototype.exe', 'emc2-mail-service.exe', 'icon.ico')
 $normInstall = ([System.IO.Path]::GetFullPath($installDir).TrimEnd('\') + '\').ToLowerInvariant()
+$launchArgs = if ($profile) { @('--profile', $profile) } else { @() }
 
+function Stop-InstallProcesses {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try {
+            $p = $_.Path
+            $p -and $p.ToLowerInvariant().StartsWith($normInstall)
+        } catch {
+            $false
+        }
+    })
+    foreach ($p in $running) {
+        try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+    for ($w = 0; $w -lt 50; $w++) {
+        $still = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            try {
+                $p = $_.Path
+                $p -and $p.ToLowerInvariant().StartsWith($normInstall)
+            } catch {
+                $false
+            }
+        })
+        if ($still.Count -eq 0) { break }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+$exited = $false
 for ($i = 0; $i -lt 300; $i++) {
     $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
         try {
@@ -1533,11 +1671,19 @@ for ($i = 0; $i -lt 300; $i++) {
             $false
         }
     })
-    if ($running.Count -eq 0) { break }
+    if ($running.Count -eq 0) {
+        $exited = $true
+        break
+    }
     Start-Sleep -Milliseconds 100
+}
+if (-not $exited) {
+    Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    exit 1
 }
 
 $backedUp = @()
+$placed = @()
 try {
     foreach ($f in $files) {
         $dst = Join-Path $installDir $f
@@ -1551,21 +1697,63 @@ try {
         $src = Join-Path $newDir $f
         $dst = Join-Path $installDir $f
         Move-Item -LiteralPath $src -Destination $dst -Force
+        $placed += $f
     }
-    $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Emc2-GPUI'
-    if (Test-Path -LiteralPath $regPath) {
-        Set-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion' -Value $version -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $readyFile) {
+        Remove-Item -LiteralPath $readyFile -Force -ErrorAction SilentlyContinue
     }
     $launcher = Join-Path $installDir 'Emc2.exe'
-    $proc = Start-Process -FilePath $launcher -WorkingDirectory $installDir -PassThru
-    Start-Sleep -Milliseconds 700
-    if ($proc -and -not $proc.HasExited) {
+    $env:EMC2_UPDATE_READY_FILE = $readyFile
+    try {
+        if ($launchArgs.Count -gt 0) {
+            $proc = Start-Process -FilePath $launcher -ArgumentList $launchArgs -WorkingDirectory $installDir -PassThru
+        } else {
+            $proc = Start-Process -FilePath $launcher -WorkingDirectory $installDir -PassThru
+        }
+    } finally {
+        Remove-Item Env:EMC2_UPDATE_READY_FILE -ErrorAction SilentlyContinue
+    }
+
+    $ready = $false
+    for ($w = 0; $w -lt 350; $w++) {
+        if (Test-Path -LiteralPath $readyFile) {
+            $ready = $true
+            break
+        }
+        if (-not $proc -or $proc.HasExited) {
+            break
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($ready) {
+        $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Emc2-GPUI'
+        if (Test-Path -LiteralPath $regPath) {
+            $props = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue
+            $regLoc = if ($props -and $props.InstallLocation) { ([System.IO.Path]::GetFullPath($props.InstallLocation).TrimEnd('\') + '\').ToLowerInvariant() } else { '' }
+            if (-not $regLoc -or $regLoc -eq $normInstall) {
+                Set-ItemProperty -LiteralPath $regPath -Name 'DisplayVersion' -Value $version -ErrorAction SilentlyContinue
+            }
+        }
         Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
         exit 0
     }
-    throw 'Updated Emc2.exe exited immediately after launch.'
+    Stop-InstallProcesses
+    throw 'Updated Emc2.exe failed to become ready within the startup deadline.'
 } catch {
+    Stop-InstallProcesses
     $restoredAll = $true
+    foreach ($f in $placed) {
+        if ($backedUp -notcontains $f) {
+            $dst = Join-Path $installDir $f
+            if (Test-Path -LiteralPath $dst) {
+                try {
+                    Remove-Item -LiteralPath $dst -Force
+                } catch {
+                    $restoredAll = $false
+                }
+            }
+        }
+    }
     foreach ($f in $backedUp) {
         $dst = Join-Path $installDir $f
         $bak = Join-Path $backupDir $f
@@ -1582,7 +1770,11 @@ try {
     }
     $launcher = Join-Path $installDir 'Emc2.exe'
     if (Test-Path -LiteralPath $launcher) {
-        Start-Process -FilePath $launcher -WorkingDirectory $installDir -ErrorAction SilentlyContinue | Out-Null
+        if ($launchArgs.Count -gt 0) {
+            Start-Process -FilePath $launcher -ArgumentList $launchArgs -WorkingDirectory $installDir -ErrorAction SilentlyContinue | Out-Null
+        } else {
+            Start-Process -FilePath $launcher -WorkingDirectory $installDir -ErrorAction SilentlyContinue | Out-Null
+        }
     }
     if ($restoredAll) {
         Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -1595,8 +1787,29 @@ try {
         UpdateError::Install(format!("Could not write Windows update helper: {error}"))
     })?;
 
-    on_stage(UpdateInstallStage::Restarting);
-    let spawn_result = Command::new("powershell.exe")
+    Ok(PreparedDirectUpdate::new(
+        PreparedDirectUpdateInner::WindowsInstallDir {
+            install_dir: install_dir.to_path_buf(),
+            staging_dir,
+            script_path,
+            version: version.to_owned(),
+        },
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn commit_windows_zip_update(
+    install_dir: &Path,
+    staging_dir: &Path,
+    script_path: &Path,
+    version: &str,
+) -> Result<(), UpdateError> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    let mut command = Command::new("powershell.exe");
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -1604,18 +1817,22 @@ try {
             "Bypass",
             "-File",
         ])
-        .arg(&script_path)
+        .arg(script_path)
         .env("EMC2_UPDATE_INSTALL_DIR", install_dir)
-        .env("EMC2_UPDATE_STAGING_DIR", &staging_dir)
+        .env("EMC2_UPDATE_STAGING_DIR", staging_dir)
         .env("EMC2_UPDATE_VERSION", version)
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    if let Some(profile) = env::var_os("EMC2_TRAY_PROFILE").filter(|v| !v.is_empty()) {
+        command.env("EMC2_UPDATE_PROFILE", profile);
+    }
+
+    let spawn_result = command.spawn();
 
     if let Err(error) = spawn_result {
-        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = fs::remove_dir_all(staging_dir);
         return Err(UpdateError::Install(format!(
             "Could not start Windows update helper: {error}"
         )));

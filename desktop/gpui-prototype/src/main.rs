@@ -170,7 +170,7 @@ struct Inbox {
     update_channel: UpdateChannel,
     update_status: UpdateStatus,
     update_request: u64,
-    update_focus: [FocusHandle; 2],
+    update_focus: [FocusHandle; 3],
     /// Settings gear, sidebar toggle, and the Settings account actions.
     rail_focus: [FocusHandle; 4],
 }
@@ -1735,7 +1735,7 @@ impl Inbox {
         .detach();
     }
 
-    fn install_update(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.update_status.is_busy() {
             return;
         }
@@ -1754,7 +1754,6 @@ impl Inbox {
             cx.notify();
             return;
         }
-        let _ = window;
         self.update_request = self.update_request.wrapping_add(1);
         let request = self.update_request;
         let version = update.version.clone();
@@ -1767,14 +1766,16 @@ impl Inbox {
         let stage_code = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let stage_writer = Arc::clone(&stage_code);
         let update_for_worker = update.clone();
-        let outcome = Arc::new(std::sync::Mutex::new(None));
+        let outcome: Arc<
+            std::sync::Mutex<Option<Result<updates::PreparedDirectUpdate, updates::UpdateError>>>,
+        > = Arc::new(std::sync::Mutex::new(None));
         let outcome_writer = Arc::clone(&outcome);
         let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let done_writer = Arc::clone(&done);
 
         cx.background_executor()
             .spawn(async move {
-                let result = updates::apply_direct_update(&update_for_worker, move |stage| {
+                let result = updates::prepare_direct_update(&update_for_worker, move |stage| {
                     let code = match stage {
                         updates::UpdateInstallStage::Downloading => 0,
                         updates::UpdateInstallStage::Verifying => 1,
@@ -1790,7 +1791,7 @@ impl Inbox {
             })
             .detach();
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let mut last_code = 0u8;
             while !done.load(std::sync::atomic::Ordering::Acquire) {
                 cx.background_executor()
@@ -1825,21 +1826,47 @@ impl Inbox {
                         "Update task was interrupted.".into(),
                     ))
                 });
-            this.update(cx, |inbox, cx| {
+            let _ = this.update_in(cx, |inbox, window, cx| {
                 if inbox.update_request != request {
+                    if let Ok(prepared) = result {
+                        prepared.discard();
+                    }
                     return;
                 }
                 match result {
-                    Ok(()) => {
-                        inbox.update_status = UpdateStatus::Installing {
-                            version: version.clone(),
-                            stage: updates::UpdateInstallStage::Restarting,
-                        };
-                        cx.notify();
-                        updates::request_app_quit_for_update();
-                        #[cfg(target_os = "macos")]
-                        window_close::allow_native_quit();
-                        cx.quit();
+                    Ok(prepared) => {
+                        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+                        if inbox.needs_window_close_confirmation(window, cx) {
+                            prepared.discard();
+                            inbox.update_status = UpdateStatus::InstallError {
+                                update,
+                                message: "Save or discard your unsaved reply before installing updates."
+                                    .into(),
+                            };
+                            cx.notify();
+                            return;
+                        }
+                        let _ = window;
+                        match updates::commit_direct_update(prepared) {
+                            Ok(()) => {
+                                inbox.update_status = UpdateStatus::Installing {
+                                    version: version.clone(),
+                                    stage: updates::UpdateInstallStage::Restarting,
+                                };
+                                cx.notify();
+                                updates::request_app_quit_for_update();
+                                #[cfg(target_os = "macos")]
+                                window_close::allow_native_quit();
+                                cx.quit();
+                            }
+                            Err(error) => {
+                                inbox.update_status = UpdateStatus::InstallError {
+                                    update,
+                                    message: error.to_string(),
+                                };
+                                cx.notify();
+                            }
+                        }
                     }
                     Err(error) => {
                         inbox.update_status = UpdateStatus::InstallError {
@@ -1849,8 +1876,7 @@ impl Inbox {
                         cx.notify();
                     }
                 }
-            })
-            .ok();
+            });
         })
         .detach();
     }
