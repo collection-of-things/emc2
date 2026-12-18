@@ -1,0 +1,1 @@
+Added direct in-place self-updating in Settings -> About and storage across Windows, macOS, and Linux, downloading SHA-256 verified release payloads, replacing the installed app with automatic rollback on failure, and restarting Emc2 without requiring a new installer.

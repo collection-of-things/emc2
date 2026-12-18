@@ -127,16 +127,18 @@ struct Config {
     frontend: PathBuf,
     preferences: PathBuf,
     profile: PathBuf,
+    custom_profile: Option<PathBuf>,
 }
 
 impl Config {
     fn from_args() -> Result<Self> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let profile = match args.as_slice() {
-            [] => default_desktop_profile()?,
-            [flag] if flag.to_str() == Some("--profile") => default_desktop_profile()?,
+        let (profile, custom_profile) = match args.as_slice() {
+            [] => (default_desktop_profile()?, None),
+            [flag] if flag.to_str() == Some("--profile") => (default_desktop_profile()?, None),
             [flag, path] if flag.to_str() == Some("--profile") && Path::new(path).is_absolute() => {
-                PathBuf::from(path)
+                let p = PathBuf::from(path);
+                (p.clone(), Some(p))
             }
             _ => {
                 return Err("Usage: Emc2-GPUI.exe [--profile [path]]".into());
@@ -164,6 +166,7 @@ impl Config {
                 .join("Emc2 GPUI Preview")
                 .join("remote-images"),
             profile,
+            custom_profile,
         })
     }
 }
@@ -284,6 +287,7 @@ struct Host {
     close_posted: bool,
     pending_token: Option<Zeroizing<String>>,
     deadline: Option<Instant>,
+    ready_forwarded: bool,
 }
 
 impl Host {
@@ -301,7 +305,8 @@ impl Host {
                     .take()
                     .ok_or("No window session was prepared.")?;
                 self.deadline = None;
-                let child = Command::new(&self.config.frontend)
+                let mut command = Command::new(&self.config.frontend);
+                command
                     .current_dir(&self.config.work_dir)
                     .env_remove("MAIL_DATA_KEY")
                     .env("MAIL_DESKTOP_TOKEN", token.as_str())
@@ -311,8 +316,18 @@ impl Host {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()?;
+                    .creation_flags(CREATE_NO_WINDOW);
+                if let Some(custom_profile) = &self.config.custom_profile {
+                    command.env("EMC2_TRAY_PROFILE", custom_profile);
+                } else {
+                    command.env_remove("EMC2_TRAY_PROFILE");
+                }
+                if self.ready_forwarded {
+                    command.env_remove("EMC2_UPDATE_READY_FILE");
+                } else {
+                    self.ready_forwarded = true;
+                }
+                let child = command.spawn()?;
                 unsafe { AllowSetForegroundWindow(child.id()) };
                 self.window = Some(child);
                 self.close_posted = false;
@@ -693,6 +708,7 @@ pub fn run() -> Result<()> {
         close_posted: false,
         pending_token: None,
         deadline: Some(Instant::now() + Duration::from_secs(30)),
+        ready_forwarded: false,
     };
     loop {
         let mut message = MSG::default();

@@ -661,21 +661,32 @@ impl Inbox {
         let accounts = self.rail_accounts();
         let update_control = match &self.update_status {
             UpdateStatus::Available(update) => {
+                let can_direct = updates::can_direct_update(update);
                 let url = update.download_url.clone();
+                let primary = if can_direct {
+                    account_action(
+                        "settings-install-update",
+                        "Update & restart",
+                        &self.update_focus[0],
+                        ActionKind::Primary,
+                        true,
+                    )
+                    .on_click(cx.listener(|inbox, _, window, cx| inbox.install_update(window, cx)))
+                } else {
+                    account_action(
+                        "settings-download-update",
+                        "Download",
+                        &self.update_focus[0],
+                        ActionKind::Primary,
+                        true,
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                };
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        account_action(
-                            "settings-download-update",
-                            "Download",
-                            &self.update_focus[0],
-                            ActionKind::Primary,
-                            true,
-                        )
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                    )
+                    .child(primary)
                     .child(
                         account_action(
                             "settings-check-updates",
@@ -688,12 +699,87 @@ impl Inbox {
                     )
                     .into_any_element()
             }
+            UpdateStatus::Installing { .. } => account_action(
+                "settings-install-update",
+                "Installing…",
+                &self.update_focus[0],
+                ActionKind::Primary,
+                false,
+            )
+            .into_any_element(),
+            UpdateStatus::InstallError { update, .. } => {
+                let can_direct = updates::can_direct_update(update);
+                let url = update.download_url.clone();
+                if can_direct {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            account_action(
+                                "settings-install-update",
+                                "Retry update",
+                                &self.update_focus[0],
+                                ActionKind::Primary,
+                                true,
+                            )
+                            .on_click(cx.listener(|inbox, _, window, cx| inbox.install_update(window, cx))),
+                        )
+                        .child(
+                            account_action(
+                                "settings-download-update",
+                                "Download",
+                                &self.update_focus[1],
+                                ActionKind::Secondary,
+                                true,
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                        .child(
+                            account_action(
+                                "settings-check-updates",
+                                "Check again",
+                                &self.update_focus[2],
+                                ActionKind::Secondary,
+                                true,
+                            )
+                            .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx))),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            account_action(
+                                "settings-download-update",
+                                "Download",
+                                &self.update_focus[0],
+                                ActionKind::Primary,
+                                true,
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                        .child(
+                            account_action(
+                                "settings-check-updates",
+                                "Check again",
+                                &self.update_focus[1],
+                                ActionKind::Secondary,
+                                true,
+                            )
+                            .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx))),
+                        )
+                        .into_any_element()
+                }
+            }
             _ => account_action(
                 "settings-check-updates",
                 "Check for updates",
                 &self.update_focus[1],
                 ActionKind::Secondary,
-                !self.update_status.is_checking(),
+                !self.update_status.is_busy(),
             )
             .on_click(cx.listener(|inbox, _, _, cx| inbox.check_updates(cx)))
             .into_any_element(),
