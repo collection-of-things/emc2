@@ -21,12 +21,14 @@ use gpui::{
 use crate::theme;
 
 const SWITCH_ANIMATION_MS: u64 = 240;
-const SEGMENT_ANIMATION_MS: u64 = 180;
+const SEGMENT_ANIMATION_MS: u64 = 200;
 const DISCLOSURE_ANIMATION_MS: u64 = 180;
 const DROPDOWN_ANIMATION_MS: u64 = 180;
 const REVEAL_ANIMATION_MS: u64 = 200;
 const TRAFFIC_GLYPH_ANIMATION_MS: u64 = 140;
 pub(crate) const SIDEBAR_ANIMATION_MS: u64 = 220;
+/// Frame-pump window long enough to drive any one-shot UI animation to completion.
+pub(crate) const ANIMATION_PUMP_MS: u64 = 280;
 
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -642,8 +644,11 @@ pub(crate) fn segment_tab(
                 .with_animation(
                     anim_id,
                     Animation::new(Duration::from_millis(SEGMENT_ANIMATION_MS))
-                        .with_easing(ease_out_quint()),
-                    |tab, delta| tab.opacity(0.55 + 0.45 * delta),
+                        .with_easing(ease_out_cubic),
+                    move |tab, delta| {
+                        tab.bg(lerp_rgb(palette.soft, pill_bg, delta))
+                            .opacity(0.25 + 0.75 * delta)
+                    },
                 )
                 .into_any_element()
         } else {
@@ -1431,5 +1436,13 @@ mod tests {
         assert_eq!(lerp_rgb(0x000000, 0xffffff, 0.0), rgb(0x000000));
         assert_eq!(lerp_rgb(0x000000, 0xffffff, 1.0), rgb(0xffffff));
         assert_eq!(lerp_rgb(0x000000, 0xfe8040, 0.5), rgb(0x7f4020));
+    }
+
+    #[test]
+    fn animation_pump_window_covers_all_one_shot_animations() {
+        assert!(ANIMATION_PUMP_MS >= SWITCH_ANIMATION_MS);
+        assert!(ANIMATION_PUMP_MS >= SEGMENT_ANIMATION_MS);
+        assert!(ANIMATION_PUMP_MS >= SIDEBAR_ANIMATION_MS);
+        assert!(ANIMATION_PUMP_MS >= REVEAL_ANIMATION_MS);
     }
 }

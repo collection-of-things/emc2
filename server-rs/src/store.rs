@@ -3135,7 +3135,10 @@ impl Store {
         mut mailbox: Option<&mut Connection>,
         cursor: Option<&str>,
     ) -> Result<MailState> {
-        for _ in 0..2 {
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
             let mut reader = self.reader()?;
             let Reader {
                 db,

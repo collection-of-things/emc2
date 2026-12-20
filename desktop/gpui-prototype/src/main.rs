@@ -157,6 +157,7 @@ struct Inbox {
     sidebar: SidebarLayout,
     sidebar_closing: bool,
     sidebar_close_token: u64,
+    animation_pump_until: Option<std::time::Instant>,
     #[cfg(not(target_os = "macos"))]
     mac_controls_hovered: bool,
     #[cfg(target_os = "linux")]
@@ -206,6 +207,16 @@ fn download_dir() -> PathBuf {
         .map(|home| PathBuf::from(home).join("Downloads"))
         .filter(|path| path.is_dir())
         .unwrap_or_else(env::temp_dir)
+}
+
+const REFRESH_FAILED_STATUS: &str = "Inbox refresh failed. Retrying…";
+
+/// Clears only the transient refresh-failure warning after a subsequent
+/// refresh succeeds, preserving unrelated action feedback messages.
+fn clear_stale_refresh_status(status: &mut Option<String>) {
+    if status.as_deref() == Some(REFRESH_FAILED_STATUS) {
+        *status = None;
+    }
 }
 
 /// File types a private save name may keep, since any other suffix could be private text.
@@ -534,6 +545,7 @@ impl Inbox {
             sidebar,
             sidebar_closing: false,
             sidebar_close_token: 0,
+            animation_pump_until: None,
             #[cfg(not(target_os = "macos"))]
             mac_controls_hovered: false,
             #[cfg(target_os = "linux")]
@@ -842,6 +854,43 @@ impl Inbox {
         }
     }
 
+    pub(crate) fn pump_animations(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
+        if !theme::animations_enabled() || duration_ms == 0 {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(duration_ms.saturating_add(32));
+        if let Some(existing) = &mut self.animation_pump_until {
+            if deadline > *existing {
+                *existing = deadline;
+            }
+            return;
+        }
+        self.animation_pump_until = Some(deadline);
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(16)).await;
+                let keep_going = this
+                    .update(cx, |inbox, cx| {
+                        let active = theme::animations_enabled()
+                            && inbox
+                                .animation_pump_until
+                                .is_some_and(|until| std::time::Instant::now() < until);
+                        cx.notify();
+                        if !active {
+                            inbox.animation_pump_until = None;
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
         self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
@@ -867,6 +916,7 @@ impl Inbox {
             })
             .detach();
         }
+        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
     }
@@ -889,6 +939,7 @@ impl Inbox {
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {
+        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
         cx.refresh_windows();
@@ -1090,6 +1141,8 @@ impl Inbox {
             "Drafts"
         } else if self.setup.is_some() {
             "Add account"
+        } else if self.controls.is_searching() {
+            "Search"
         } else if self.view.inbox_tab().is_some() {
             "Inbox"
         } else {
@@ -1423,10 +1476,11 @@ impl Inbox {
                 inbox.refresh_busy = false;
                 match result {
                     Ok(snapshot) => {
+                        clear_stale_refresh_status(&mut inbox.status);
                         inbox.apply_snapshot(snapshot, cx);
                         inbox.refresh_running_history(cx);
                     }
-                    Err(_) => inbox.status = Some("Inbox refresh failed. Retrying…".into()),
+                    Err(_) => inbox.status = Some(REFRESH_FAILED_STATUS.into()),
                 }
                 cx.notify();
             })
@@ -1923,6 +1977,13 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
+        if self.preview
+            && self.setup.is_none()
+            && self.search_input.read(cx).focus.is_focused(window)
+            && self.search_keys(event, window, cx)
+        {
+            return;
+        }
         if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
             if self.setup.is_some()
                 && (event.keystroke.key == "escape"
@@ -1933,6 +1994,9 @@ impl Inbox {
                 && event.keystroke.key != "tab"
                 && self.setup_key(event, window, cx)
             {
+                return;
+            }
+            if self.work_project_key(event, window, cx) {
                 return;
             }
             if self.settings_key(event, cx) {
@@ -3044,5 +3108,25 @@ fn profile_service() -> i32 {
             2
         }
         Err(_) => 1,
+    }
+}
+
+#[cfg(test)]
+mod review_issue_tests {
+    use super::*;
+
+    #[test]
+    fn clear_stale_refresh_status_clears_retry_warning_only() {
+        let mut status = Some(REFRESH_FAILED_STATUS.to_owned());
+        clear_stale_refresh_status(&mut status);
+        assert_eq!(status, None);
+
+        let mut action_status = Some("Project created.".to_owned());
+        clear_stale_refresh_status(&mut action_status);
+        assert_eq!(action_status.as_deref(), Some("Project created."));
+
+        let mut none_status = None;
+        clear_stale_refresh_status(&mut none_status);
+        assert_eq!(none_status, None);
     }
 }

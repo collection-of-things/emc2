@@ -1,0 +1,1 @@
+Clear stale refresh failure warnings after recovery, navigate to global mail search results from Settings and workspace pages, add inline Projects creation and Recent-to-Saved Contacts saving, and drive GPUI animation frames reliably when animations are enabled.
