@@ -709,8 +709,9 @@ impl Inbox {
             self.work_page = None;
             self.drafts_page = false;
             self.confirm_trash = None;
-            if self.view == MailView::Attention {
-                self.view = MailView::Primary;
+            self.account_filter = None;
+            if matches!(self.view, MailView::Attention | MailView::Waiting) {
+                self.view = MailView::Cached;
             }
             self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
             self.apply_controls(cx);
@@ -719,9 +720,6 @@ impl Inbox {
 
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
         if self.controls.query == query {
-            if !query.is_empty() && !self.mail_page() {
-                self.reveal_search_results(cx);
-            }
             return;
         }
         self.controls.query = query.clone();

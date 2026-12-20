@@ -1329,16 +1329,16 @@ impl MailApi {
         csrf: &str,
         name: &str,
         source_mail_ids: &[String],
+        confirm_account_ids: &[String],
     ) -> Result<serde_json::Value> {
-        self.write(
-            "POST",
-            "projects",
-            csrf,
-            &serde_json::json!({
-                "name": name,
-                "sourceMailIds": source_mail_ids,
-            }),
-        )
+        let mut body = serde_json::json!({
+            "name": name,
+            "sourceMailIds": source_mail_ids,
+        });
+        if confirm_account_ids.len() > 1 {
+            body["confirmAccountIds"] = serde_json::json!(confirm_account_ids);
+        }
+        self.write("POST", "projects", csrf, &body)
     }
 
     pub fn save_compose_preferences(
@@ -3098,7 +3098,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let mut captured = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut raw = Vec::new();
                 let mut buf = [0u8; 4096];
@@ -3148,9 +3148,18 @@ mod tests {
             .unwrap();
         assert_eq!(contact["id"], "created-1");
         let project = api
-            .create_project("csrf-tok", "Q2 Launch", &["acc-1:m1".to_owned()])
+            .create_project("csrf-tok", "Q2 Launch", &["acc-1:m1".to_owned()], &[])
             .unwrap();
         assert_eq!(project["id"], "created-1");
+        let multi_project = api
+            .create_project(
+                "csrf-tok",
+                "Cross Account",
+                &["acc-1:m1".to_owned(), "acc-2:m2".to_owned()],
+                &["acc-1".to_owned(), "acc-2".to_owned()],
+            )
+            .unwrap();
+        assert_eq!(multi_project["id"], "created-1");
 
         let requests = server.join().unwrap();
         assert!(requests[0].starts_with("POST /api/contacts HTTP/1.1"));
@@ -3167,5 +3176,14 @@ mod tests {
         assert_eq!(project_body.as_object().unwrap().len(), 2);
         assert_eq!(project_body["name"], "Q2 Launch");
         assert_eq!(project_body["sourceMailIds"], serde_json::json!(["acc-1:m1"]));
+
+        assert!(requests[2].starts_with("POST /api/projects HTTP/1.1"));
+        let multi_body: serde_json::Value =
+            serde_json::from_str(requests[2].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(multi_body.as_object().unwrap().len(), 3);
+        assert_eq!(
+            multi_body["confirmAccountIds"],
+            serde_json::json!(["acc-1", "acc-2"])
+        );
     }
 }

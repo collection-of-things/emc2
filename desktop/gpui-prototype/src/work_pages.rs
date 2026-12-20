@@ -74,6 +74,7 @@ pub(crate) struct WorkState {
     project_form_open: bool,
     project_name: String,
     project_source_ids: Vec<String>,
+    project_confirm_accounts: bool,
     project_saving: bool,
     project_error: Option<String>,
     contact_saving: Option<String>,
@@ -98,6 +99,7 @@ impl WorkState {
             project_form_open: false,
             project_name: String::new(),
             project_source_ids: Vec::new(),
+            project_confirm_accounts: false,
             project_saving: false,
             project_error: None,
             contact_saving: None,
@@ -1014,10 +1016,30 @@ impl Inbox {
             .collect()
     }
 
+    fn selected_project_sources(&self) -> (Vec<String>, Vec<String>) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut source_ids = Vec::new();
+        let mut accounts = std::collections::BTreeSet::new();
+        for id in &self.work.project_source_ids {
+            if let Some(mail) = snapshot
+                .messages
+                .iter()
+                .find(|mail| &mail.id == id && self.in_account_scope(mail))
+            {
+                source_ids.push(mail.id.clone());
+                accounts.insert(mail.account_id.clone());
+            }
+        }
+        (source_ids, accounts.into_iter().collect())
+    }
+
     fn open_project_form(&mut self, cx: &mut Context<Self>) {
         let candidates = self.project_source_candidates();
         self.work.project_form_open = true;
         self.work.project_name.clear();
+        self.work.project_confirm_accounts = false;
         self.work.project_error = None;
         self.work.project_source_ids = candidates
             .first()
@@ -1034,6 +1056,7 @@ impl Inbox {
         self.work.project_form_open = false;
         self.work.project_name.clear();
         self.work.project_source_ids.clear();
+        self.work.project_confirm_accounts = false;
         self.work.project_error = None;
         cx.notify();
     }
@@ -1052,6 +1075,7 @@ impl Inbox {
         } else {
             self.work.project_source_ids.push(mail_id);
         }
+        self.work.project_confirm_accounts = false;
         self.work.project_error = None;
         cx.notify();
     }
@@ -1066,8 +1090,15 @@ impl Inbox {
             cx.notify();
             return;
         }
-        if self.work.project_source_ids.is_empty() {
+        let (source_ids, selected_accounts) = self.selected_project_sources();
+        if source_ids.is_empty() {
             self.work.project_error = Some("Select at least one email to link to this project.".into());
+            cx.notify();
+            return;
+        }
+        if selected_accounts.len() > 1 && !self.work.project_confirm_accounts {
+            self.work.project_error =
+                Some("Confirm combining emails from multiple accounts before creating.".into());
             cx.notify();
             return;
         }
@@ -1078,14 +1109,18 @@ impl Inbox {
         else {
             return;
         };
-        let source_ids = self.work.project_source_ids.clone();
+        let confirm_accounts = if selected_accounts.len() > 1 {
+            selected_accounts
+        } else {
+            Vec::new()
+        };
         self.work.project_saving = true;
         self.work.project_error = None;
         cx.notify();
         let api = self.api.clone();
-        let request = cx
-            .background_executor()
-            .spawn(async move { api.create_project(&csrf, &name, &source_ids) });
+        let request = cx.background_executor().spawn(async move {
+            api.create_project(&csrf, &name, &source_ids, &confirm_accounts)
+        });
         cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |inbox, cx| {
@@ -1098,6 +1133,7 @@ impl Inbox {
                         inbox.work.project_form_open = false;
                         inbox.work.project_name.clear();
                         inbox.work.project_source_ids.clear();
+                        inbox.work.project_confirm_accounts = false;
                         inbox.work.project_error = None;
                         inbox.status = Some("Project created.".into());
                         inbox.load_workspace(cx);
@@ -1189,10 +1225,13 @@ impl Inbox {
     fn new_project_form(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette();
         let candidates = self.project_source_candidates();
+        let (selected_sources, selected_accounts) = self.selected_project_sources();
+        let multi_account = selected_accounts.len() > 1;
         let name_empty = self.work.project_name.trim().is_empty();
         let can_submit = !self.work.project_saving
             && !name_empty
-            && !self.work.project_source_ids.is_empty();
+            && !selected_sources.is_empty()
+            && (!multi_account || self.work.project_confirm_accounts);
         let form = div()
             .p_5()
             .rounded(px(theme::CARD_RADIUS))
@@ -1253,7 +1292,7 @@ impl Inbox {
                             .child(if name_empty {
                                 "Type a project name (e.g. Q2 launch)".to_owned()
                             } else {
-                                self.work.project_name.clone()
+                                self.private(&self.work.project_name)
                             }),
                     ),
             )
@@ -1269,7 +1308,7 @@ impl Inbox {
                             .text_color(rgb(palette.muted))
                             .child(format!(
                                 "Source emails ({} selected)",
-                                self.work.project_source_ids.len()
+                                selected_sources.len()
                             )),
                     )
                     .child(card(candidates.into_iter().map(|(id, subject, sender)| {
@@ -1341,6 +1380,59 @@ impl Inbox {
                         .into_any_element()
                     }).collect())),
             )
+            .when(multi_account, |form| {
+                let confirmed = self.work.project_confirm_accounts;
+                form.child(
+                    keep_pointer_focus(div().id("project-confirm-multi-account"))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .bg(rgb(palette.soft))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rgb(palette.control_hover)))
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            inbox.work.project_confirm_accounts =
+                                !inbox.work.project_confirm_accounts;
+                            inbox.work.project_error = None;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if confirmed {
+                                    palette.accent
+                                } else {
+                                    palette.control_border
+                                }))
+                                .bg(rgb(if confirmed {
+                                    palette.accent
+                                } else {
+                                    palette.raised
+                                }))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(palette.primary_ink))
+                                .child(if confirmed { "✓" } else { "" }),
+                        )
+                        .child(text_line(
+                            format!(
+                                "Confirm combining emails from {} accounts",
+                                selected_accounts.len()
+                            ),
+                            theme::LABEL_SIZE,
+                            palette.ink,
+                        )),
+                )
+            })
             .when_some(self.work.project_error.clone(), |form, error| {
                 form.child(feedback_banner(error, true))
             })
@@ -2092,7 +2184,6 @@ impl Inbox {
         self.work.contact_error = None;
         cx.notify();
         let api = self.api.clone();
-        let saved_email = email.clone();
         let request = cx
             .background_executor()
             .spawn(async move { api.create_contact(&csrf, &account_id, "", &email) });
@@ -2103,7 +2194,7 @@ impl Inbox {
                 match result {
                     Ok(_) => {
                         inbox.work.contact_error = None;
-                        inbox.status = Some(format!("Saved {saved_email}."));
+                        inbox.status = Some("Contact saved.".into());
                         inbox.load_contacts(cx);
                     }
                     Err(_) => {
