@@ -34,10 +34,10 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub fn new(cx: &mut Context<Inbox>) -> Self {
+    pub fn new(initial_view: MailView, cx: &mut Context<Inbox>) -> Self {
         Self {
             header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            history: vec![MailView::Primary],
+            history: vec![initial_view],
             location: 0,
             query: String::new(),
             search_version: 0,

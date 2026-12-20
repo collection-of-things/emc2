@@ -475,7 +475,7 @@ pub(crate) fn error_toast(
     action: Option<AnyElement>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let surface = lerp_rgb(palette.raised, palette.danger, 0.22);
+    let surface = lerp_rgb(palette.raised, palette.danger, 0.12);
     div()
         .id(id)
         .occlude()

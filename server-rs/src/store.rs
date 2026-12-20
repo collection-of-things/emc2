@@ -1560,6 +1560,10 @@ impl Store {
                 remove_record(&db, kind, &key)?;
             }
         }
+        db.execute(
+            "DELETE FROM records WHERE kind = 'mailSummary' AND NOT EXISTS (SELECT 1 FROM records m WHERE m.kind = 'mail' AND m.id = records.id)",
+            [],
+        )?;
         for kind in ["account", "coverage", "googleCalendar", "notificationPolicy"] {
             remove_record(&db, kind, id)?;
         }
@@ -2391,6 +2395,7 @@ impl Store {
         }
         if action == "trash" {
             remove_record(&db, "mail", id)?;
+            remove_record(&db, "mailSummary", id)?;
         } else {
             let fields = mail.as_object_mut().context("Invalid mail record")?;
             let (incoming, label) = match action {
@@ -3224,6 +3229,7 @@ impl Store {
                     reader.messages = Some(Arc::clone(messages));
                 }
                 drop(reader);
+                drop(mailbox);
                 if !missing_summaries.is_empty() {
                     let _ = self.persist_mail_summaries(&missing_summaries);
                 }

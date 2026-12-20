@@ -166,6 +166,7 @@ struct Inbox {
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
+    pending_source_mail: Option<String>,
     startup_saved_views_requested: bool,
     interaction: InteractionPreferences,
     pending_sequence: Option<(String, u64)>,
@@ -559,7 +560,7 @@ impl Inbox {
             sender_rail_open: true,
             sender_rail_focus: cx.focus_handle().tab_stop(true),
             expanded_thread_messages: HashSet::new(),
-            controls: controls::Controls::new(cx),
+            controls: controls::Controls::new(initial_view, cx),
             account_filter: None,
             paper: false,
             paper_focus: cx.focus_handle().tab_stop(true),
@@ -581,6 +582,7 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
+            pending_source_mail: None,
             startup_saved_views_requested: false,
             interaction,
             pending_sequence: None,
@@ -619,6 +621,9 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         self.rebuild_rows(selected, opened, prev_open_key, cx);
+        if let Some(id) = self.pending_source_mail.take() {
+            self.open_source_mail_by_id(&id, cx);
+        }
         if mail_changed {
             self.refresh_search(cx);
         }

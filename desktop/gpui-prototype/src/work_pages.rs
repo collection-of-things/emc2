@@ -373,7 +373,13 @@ impl Inbox {
     }
 
     /// Leaves the workspace page for the email an item came from.
-    fn open_source_mail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_source_mail_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.snapshot.is_none() {
+            self.pending_source_mail = Some(id.to_owned());
+            self.status = Some("Loading email…".into());
+            cx.notify();
+            return;
+        }
         let row_for = |inbox: &Self| {
             let snapshot = inbox.snapshot.as_ref()?;
             inbox
@@ -390,13 +396,22 @@ impl Inbox {
             row = row_for(self);
         }
         match row {
-            Some(row) => self.open_row(row, cx),
+            Some(row) => {
+                if self.status.as_deref() == Some("Loading email…") {
+                    self.status = None;
+                }
+                self.open_row(row, cx);
+            }
             None => self.status = Some("That email is no longer stored on this computer.".into()),
         }
-        if self.composer.is_none() && self.setup.is_none() {
+        cx.notify();
+    }
+
+    fn open_source_mail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_source_mail_by_id(id, cx);
+        if self.pending_source_mail.is_none() && self.composer.is_none() && self.setup.is_none() {
             self.focus.focus(window);
         }
-        cx.notify();
     }
 
     fn in_work_scope(&self, account_id: &str) -> bool {
