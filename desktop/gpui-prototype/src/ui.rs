@@ -468,6 +468,51 @@ pub(crate) fn feedback_banner(message: impl Into<SharedString>, is_error: bool) 
         .child(message.into())
 }
 
+/// Floating bottom-left red error toast for transient sync or refresh failures.
+pub(crate) fn error_toast(
+    id: impl Into<ElementId>,
+    message: impl Into<SharedString>,
+    action: Option<AnyElement>,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    let surface = lerp_rgb(palette.raised, palette.danger, 0.22);
+    div()
+        .id(id)
+        .occlude()
+        .absolute()
+        .left(px(14.))
+        .bottom(px(14.))
+        .max_w(px(360.))
+        .px_3()
+        .py_2()
+        .rounded(px(theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(rgb(palette.danger))
+        .bg(surface)
+        .shadow_lg()
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .child(
+            div()
+                .flex_none()
+                .w(px(8.))
+                .h(px(8.))
+                .rounded_full()
+                .bg(rgb(palette.danger)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(theme::PREVIEW_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(palette.danger))
+                .child(message.into()),
+        )
+        .when_some(action, |toast, action| toast.child(action))
+}
+
 /// Compact mono count label for sidebar rows, tabs and section headings.
 pub(crate) fn count_badge(count: usize) -> Div {
     div()

@@ -3006,6 +3006,15 @@ impl Store {
         self.read(Some(&mut mailbox), cursor)
     }
 
+    pub fn prewarm(&self) {
+        if let Ok(state) = self.mail_state(None) {
+            // If the cold read backfilled missing `mailSummary` cache records,
+            // refresh the in-memory snapshot once so the first `/api/state`
+            // request hits the warm cache at the current `data_version`.
+            let _ = self.mail_state(Some(&state.cursor));
+        }
+    }
+
     pub fn search_mail(&self, query: &str) -> Result<Value> {
         for _ in 0..2 {
             let mut mailbox = self
@@ -3190,17 +3199,19 @@ impl Store {
                 });
             }
             drop(reader);
+            let mut missing_summaries = Vec::new();
             let messages = if let Some(mailbox) = mailbox.as_deref_mut().filter(|_| !delta) {
                 Some(match cached {
                     Some(messages) => messages,
                     None => {
                         let snapshot = mailbox.transaction()?;
-                        let messages = self.read_messages(
+                        let (messages, missing) = self.read_messages(
                             &snapshot,
                             &status.rules,
                             rules_digest.as_deref().expect("cold rules digest"),
                         )?;
                         snapshot.commit()?;
+                        missing_summaries = missing;
                         messages
                     }
                 })
@@ -3211,6 +3222,10 @@ impl Store {
             if data_version(&reader.db)? == current {
                 if let Some(messages) = &messages {
                     reader.messages = Some(Arc::clone(messages));
+                }
+                drop(reader);
+                if !missing_summaries.is_empty() {
+                    let _ = self.persist_mail_summaries(&missing_summaries);
                 }
                 return Ok(MailState {
                     status,
@@ -3268,23 +3283,39 @@ impl Store {
         })
     }
 
+    fn persist_mail_summaries(&self, entries: &[(String, Value)]) -> Result<()> {
+        let mut db = self.open_writer()?;
+        let tx = db.transaction()?;
+        for (id, summary) in entries {
+            self.put_record(&tx, "mailSummary", id, summary)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn read_messages(
         &self,
         db: &Connection,
         rules: &[Value],
         rules_digest: &str,
-    ) -> Result<Arc<str>> {
+    ) -> Result<(Arc<str>, Vec<(String, Value)>)> {
         let mut statement = db.prepare_cached(
-            "SELECT m.id, m.value, s.value FROM records m LEFT JOIN records s
+            "SELECT m.id, substr(m.value, 1, 40), length(m.value), s.value FROM records m LEFT JOIN records s
              ON s.kind = 'mailSummary' AND s.id = m.id WHERE m.kind = 'mail' ORDER BY m.id",
+        )?;
+        let mut full_mail = db.prepare_cached(
+            "SELECT value FROM records WHERE kind = 'mail' AND id = ?",
         )?;
         let mut rows = statement.query([])?;
         let mut messages = String::from("[");
+        let mut missing = Vec::new();
         while let Some(row) = rows.next()? {
             let id = row.get_ref(0)?.as_str()?;
-            let source = row.get_ref(1)?.as_str()?;
+            let header_prefix = row.get_ref(1)?.as_str()?;
+            let source_len = row.get_ref(2)?.as_i64()?;
+            let source_header = format!("{header_prefix}:{source_len}");
             let summary = row
-                .get_ref(2)?
+                .get_ref(3)?
                 .as_str_or_null()?
                 .filter(|summary| !summary.is_empty())
                 .map(|summary| decrypt(&self.cipher, summary))
@@ -3293,15 +3324,27 @@ impl Store {
                 entry["version"].as_f64() == Some(4.0)
                     && entry["rulesDigest"] == rules_digest
                     && entry["summary"]["id"] == wire_json::literal(id)
-                    && entry["sourceDigest"] == digest(source.as_bytes())
+                    && entry["sourceHeader"] == source_header
             });
             let fallback;
             let projected = if let Some(trusted) = trusted {
                 &trusted["summary"]
             } else {
-                let plaintext = authenticate(&self.cipher, source)?;
+                let source: String = full_mail.query_row([id], |row| row.get(0))?;
+                let source_digest = digest(source.as_bytes());
+                let plaintext = authenticate(&self.cipher, &source)?;
                 let mail = wire_json::decode(&plaintext)?;
                 fallback = mail_summary::project(&mail, rules, digest(&plaintext));
+                missing.push((
+                    id.to_owned(),
+                    json!({
+                        "version": 4,
+                        "rulesDigest": rules_digest,
+                        "sourceDigest": source_digest,
+                        "sourceHeader": source_header,
+                        "summary": fallback,
+                    }),
+                ));
                 &fallback
             };
             if messages.len() > 1 {
@@ -3310,7 +3353,7 @@ impl Store {
             messages.push_str(&wire_json::encode(projected));
         }
         messages.push(']');
-        Ok(messages.into())
+        Ok((messages.into(), missing))
     }
 }
 
@@ -4120,4 +4163,111 @@ mod tests {
         assert_ne!(after.draft_token, before.draft_token);
         assert_eq!(store.bootstrap().unwrap().draft_token, after.draft_token);
     }
+
+    #[test]
+    fn mail_state_persists_mail_summary_cache_and_prewarms() {
+        let profile = tempfile::tempdir().unwrap();
+        let account = json!({"id":"synthetic","provider":"gmail","name":"Acme","email":"me@acme.example"});
+        let store = Store::synthetic_provider_store(profile.path(), &account);
+        let mut db = store.open_writer().unwrap();
+        let tx = db.transaction().unwrap();
+        store
+            .put_record(
+                &tx,
+                "mail",
+                "synthetic:msg-1",
+                &json!({
+                    "id": "synthetic:msg-1",
+                    "accountId": "synthetic",
+                    "remoteId": "r-1",
+                    "sender": "Alice",
+                    "address": "alice@partner.example",
+                    "to": ["me@acme.example"],
+                    "subject": "Initial subject",
+                    "preview": "Initial preview",
+                    "body": "<p>Initial body</p>",
+                    "html": "<p>Initial body</p>",
+                    "date": 1700000000000i64,
+                    "unread": true,
+                    "pinned": false,
+                    "labelIds": ["INBOX"],
+                    "category": "primary",
+                    "relevance": 4,
+                    "archived": false,
+                    "direction": "received"
+                }),
+            )
+            .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+
+        // Before cold read, no mailSummary record exists on disk.
+        let count_summaries = |store: &Store| -> i64 {
+            store
+                .reader()
+                .unwrap()
+                .db
+                .query_row(
+                    "SELECT COUNT(*) FROM records WHERE kind = 'mailSummary'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(count_summaries(&store), 0);
+
+        // First cold read backfills mailSummary on disk.
+        let first = store.mail_state(None).unwrap();
+        assert!(first.messages.as_deref().unwrap().contains("Initial subject"));
+        assert_eq!(count_summaries(&store), 1);
+
+        // Reopening and prewarming leaves reader.messages populated at current data_version.
+        let reopened = Store::open(profile.path(), &[7; 32]).unwrap();
+        reopened.prewarm();
+        assert!(reopened.reader().unwrap().messages.is_some());
+
+        // Mutating the mail record invalidates its cached summary via sourceDigest.
+        let mut db = reopened.open_writer().unwrap();
+        let tx = db.transaction().unwrap();
+        reopened
+            .put_record(
+                &tx,
+                "mail",
+                "synthetic:msg-1",
+                &json!({
+                    "id": "synthetic:msg-1",
+                    "accountId": "synthetic",
+                    "remoteId": "r-1",
+                    "sender": "Alice",
+                    "address": "alice@partner.example",
+                    "to": ["me@acme.example"],
+                    "subject": "Updated subject",
+                    "preview": "Updated preview",
+                    "body": "<p>Updated body</p>",
+                    "html": "<p>Updated body</p>",
+                    "date": 1700000000000i64,
+                    "unread": false,
+                    "pinned": false,
+                    "labelIds": ["INBOX"],
+                    "category": "primary",
+                    "relevance": 4,
+                    "archived": false,
+                    "direction": "received"
+                }),
+            )
+            .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+
+        let updated = reopened.mail_state(None).unwrap();
+        assert!(
+            updated
+                .messages
+                .as_deref()
+                .unwrap()
+                .contains("Updated subject")
+        );
+        assert_eq!(count_summaries(&reopened), 1);
+    }
+
 }

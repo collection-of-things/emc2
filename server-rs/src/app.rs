@@ -303,9 +303,11 @@ pub fn configure(
                 .instance_as::<Store>(registered_store);
         })
         .booted(|app| async move {
+            let store = app.resolve::<Store>().await?;
+            let prewarm_store = store.clone();
+            tokio::task::spawn_blocking(move || prewarm_store.prewarm());
             let dispatch = app.resolve::<crate::outbox::Dispatch>().await?;
             if dispatch.deliver.is_some() {
-                let store = app.resolve::<Store>().await?;
                 laravel::task::spawn(crate::outbox::Dispatch::run(
                     store.clone(),
                     dispatch.clone(),
