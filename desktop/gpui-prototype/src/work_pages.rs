@@ -1208,10 +1208,12 @@ impl Inbox {
         }
         if key.key == "v" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let remaining = 120usize.saturating_sub(self.work.project_name.chars().count());
                 let sanitized: String = text
                     .chars()
                     .map(|ch| if ch == '\r' || ch == '\n' { ' ' } else { ch })
                     .filter(|ch| !ch.is_control())
+                    .take(remaining)
                     .collect();
                 if !sanitized.is_empty() {
                     self.work.project_name.push_str(&sanitized);
