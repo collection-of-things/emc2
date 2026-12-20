@@ -3283,12 +3283,27 @@ impl Store {
         })
     }
 
-    fn persist_mail_summaries(&self, entries: &[(String, Value)]) -> Result<()> {
+    fn persist_mail_summaries(&self, entries: &[(String, String, Value)]) -> Result<()> {
         let mut db = self.open_writer()?;
         let tx = db.transaction()?;
-        for (id, summary) in entries {
-            self.put_record(&tx, "mailSummary", id, summary)?;
+        let mut check_mail = tx.prepare_cached(
+            "SELECT substr(value, 1, 40), length(value) FROM records WHERE kind = 'mail' AND id = ?",
+        )?;
+        for (id, expected_header, summary) in entries {
+            let current = check_mail
+                .query_row([id], |row| {
+                    Ok(format!(
+                        "{}:{}",
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?
+                    ))
+                })
+                .optional()?;
+            if current.as_deref() == Some(expected_header.as_str()) {
+                self.put_record(&tx, "mailSummary", id, summary)?;
+            }
         }
+        drop(check_mail);
         tx.commit()?;
         Ok(())
     }
@@ -3298,7 +3313,7 @@ impl Store {
         db: &Connection,
         rules: &[Value],
         rules_digest: &str,
-    ) -> Result<(Arc<str>, Vec<(String, Value)>)> {
+    ) -> Result<(Arc<str>, Vec<(String, String, Value)>)> {
         let mut statement = db.prepare_cached(
             "SELECT m.id, substr(m.value, 1, 40), length(m.value), s.value FROM records m LEFT JOIN records s
              ON s.kind = 'mailSummary' AND s.id = m.id WHERE m.kind = 'mail' ORDER BY m.id",
@@ -3337,6 +3352,7 @@ impl Store {
                 fallback = mail_summary::project(&mail, rules, digest(&plaintext));
                 missing.push((
                     id.to_owned(),
+                    source_header.clone(),
                     json!({
                         "version": 4,
                         "rulesDigest": rules_digest,
@@ -4268,6 +4284,23 @@ mod tests {
                 .contains("Updated subject")
         );
         assert_eq!(count_summaries(&reopened), 1);
+
+        // Deleting the source mail record must prevent a stale backfill from recreating mailSummary.
+        let mut db = reopened.open_writer().unwrap();
+        let tx = db.transaction().unwrap();
+        remove_record(&tx, "mail", "synthetic:msg-1").unwrap();
+        remove_record(&tx, "mailSummary", "synthetic:msg-1").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+
+        reopened
+            .persist_mail_summaries(&[(
+                "synthetic:msg-1".to_owned(),
+                "stale-header:42".to_owned(),
+                json!({"version": 4, "summary": {"id": "synthetic:msg-1"}}),
+            )])
+            .unwrap();
+        assert_eq!(count_summaries(&reopened), 0);
     }
 
 }
