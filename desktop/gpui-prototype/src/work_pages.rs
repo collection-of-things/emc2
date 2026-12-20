@@ -36,6 +36,7 @@ pub(crate) struct Feed<T> {
     data: Option<T>,
     failed: bool,
     pending: bool,
+    reload_queued: bool,
 }
 
 impl<T> Default for Feed<T> {
@@ -44,12 +45,13 @@ impl<T> Default for Feed<T> {
             data: None,
             failed: false,
             pending: false,
+            reload_queued: false,
         }
     }
 }
 
 impl<T> Feed<T> {
-    fn finish<E>(&mut self, result: Result<T, E>) {
+    fn finish<E>(&mut self, result: Result<T, E>) -> bool {
         self.pending = false;
         match result {
             Ok(data) => {
@@ -58,6 +60,7 @@ impl<T> Feed<T> {
             }
             Err(_) => self.failed = true,
         }
+        std::mem::take(&mut self.reload_queued)
     }
 }
 
@@ -74,7 +77,7 @@ pub(crate) struct WorkState {
     project_form_open: bool,
     project_name: String,
     project_source_ids: Vec<String>,
-    project_confirm_accounts: bool,
+    project_confirmed_accounts: Vec<String>,
     project_saving: bool,
     project_error: Option<String>,
     contact_saving: Option<String>,
@@ -99,7 +102,7 @@ impl WorkState {
             project_form_open: false,
             project_name: String::new(),
             project_source_ids: Vec::new(),
-            project_confirm_accounts: false,
+            project_confirmed_accounts: Vec::new(),
             project_saving: false,
             project_error: None,
             contact_saving: None,
@@ -284,6 +287,7 @@ impl Inbox {
 
     fn load_workspace(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.workspace.pending, true) {
+            self.work.workspace.reload_queued = true;
             return;
         }
         let api = self.api.clone();
@@ -293,7 +297,10 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                inbox.work.workspace.finish(result);
+                let queued = inbox.work.workspace.finish(result);
+                if queued {
+                    inbox.load_workspace(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -303,6 +310,7 @@ impl Inbox {
 
     fn load_contacts(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.contacts.pending, true) {
+            self.work.contacts.reload_queued = true;
             return;
         }
         let api = self.api.clone();
@@ -312,7 +320,10 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                inbox.work.contacts.finish(result);
+                let queued = inbox.work.contacts.finish(result);
+                if queued {
+                    inbox.load_contacts(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -997,9 +1008,23 @@ impl Inbox {
             .filter(|mail| self.in_account_scope(mail))
             .collect();
         items.sort_by(|a, b| b.date.cmp(&a.date));
-        items
+        let mut chosen = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for mail in items
+            .iter()
+            .filter(|mail| self.work.project_source_ids.iter().any(|id| id == &mail.id))
+        {
+            if seen.insert(mail.id.as_str()) {
+                chosen.push(*mail);
+            }
+        }
+        for mail in items.iter().take(8) {
+            if seen.insert(mail.id.as_str()) {
+                chosen.push(*mail);
+            }
+        }
+        chosen
             .into_iter()
-            .take(8)
             .map(|mail| {
                 let subject = if mail.subject.trim().is_empty() {
                     "(No subject)".to_owned()
@@ -1035,11 +1060,12 @@ impl Inbox {
         (source_ids, accounts.into_iter().collect())
     }
 
-    fn open_project_form(&mut self, cx: &mut Context<Self>) {
+    fn open_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let candidates = self.project_source_candidates();
         self.work.project_form_open = true;
+        self.focus.focus(window);
         self.work.project_name.clear();
-        self.work.project_confirm_accounts = false;
+        self.work.project_confirmed_accounts.clear();
         self.work.project_error = None;
         self.work.project_source_ids = candidates
             .first()
@@ -1056,7 +1082,7 @@ impl Inbox {
         self.work.project_form_open = false;
         self.work.project_name.clear();
         self.work.project_source_ids.clear();
-        self.work.project_confirm_accounts = false;
+        self.work.project_confirmed_accounts.clear();
         self.work.project_error = None;
         cx.notify();
     }
@@ -1075,7 +1101,7 @@ impl Inbox {
         } else {
             self.work.project_source_ids.push(mail_id);
         }
-        self.work.project_confirm_accounts = false;
+        self.work.project_confirmed_accounts.clear();
         self.work.project_error = None;
         cx.notify();
     }
@@ -1096,7 +1122,9 @@ impl Inbox {
             cx.notify();
             return;
         }
-        if selected_accounts.len() > 1 && !self.work.project_confirm_accounts {
+        if selected_accounts.len() > 1
+            && self.work.project_confirmed_accounts != selected_accounts
+        {
             self.work.project_error =
                 Some("Confirm combining emails from multiple accounts before creating.".into());
             cx.notify();
@@ -1133,7 +1161,7 @@ impl Inbox {
                         inbox.work.project_form_open = false;
                         inbox.work.project_name.clear();
                         inbox.work.project_source_ids.clear();
-                        inbox.work.project_confirm_accounts = false;
+                        inbox.work.project_confirmed_accounts.clear();
                         inbox.work.project_error = None;
                         inbox.status = Some("Project created.".into());
                         inbox.load_workspace(cx);
@@ -1178,6 +1206,22 @@ impl Inbox {
             cx.stop_propagation();
             return true;
         }
+        if key.key == "v" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let sanitized: String = text
+                    .chars()
+                    .map(|ch| if ch == '\r' || ch == '\n' { ' ' } else { ch })
+                    .filter(|ch| !ch.is_control())
+                    .collect();
+                if !sanitized.is_empty() {
+                    self.work.project_name.push_str(&sanitized);
+                    self.work.project_error = None;
+                    cx.notify();
+                }
+            }
+            cx.stop_propagation();
+            return true;
+        }
         if !key.modifiers.control
             && !key.modifiers.platform
             && !key.modifiers.alt
@@ -1218,7 +1262,7 @@ impl Inbox {
                 ActionKind::Primary,
                 true,
             )
-            .on_click(cx.listener(|inbox, _, _, cx| inbox.open_project_form(cx))),
+            .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx))),
         )
     }
 
@@ -1227,11 +1271,13 @@ impl Inbox {
         let candidates = self.project_source_candidates();
         let (selected_sources, selected_accounts) = self.selected_project_sources();
         let multi_account = selected_accounts.len() > 1;
+        let confirmed_current =
+            multi_account && self.work.project_confirmed_accounts == selected_accounts;
         let name_empty = self.work.project_name.trim().is_empty();
         let can_submit = !self.work.project_saving
             && !name_empty
             && !selected_sources.is_empty()
-            && (!multi_account || self.work.project_confirm_accounts);
+            && (!multi_account || confirmed_current);
         let form = div()
             .p_5()
             .rounded(px(theme::CARD_RADIUS))
@@ -1275,6 +1321,10 @@ impl Inbox {
                     .child(
                         div()
                             .id("project-name-input")
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|inbox, _, window, _| inbox.focus.focus(window)),
+                            )
                             .h(px(34.))
                             .px_3()
                             .flex()
@@ -1381,7 +1431,8 @@ impl Inbox {
                     }).collect())),
             )
             .when(multi_account, |form| {
-                let confirmed = self.work.project_confirm_accounts;
+                let confirmed = confirmed_current;
+                let accounts_for_toggle = selected_accounts.clone();
                 form.child(
                     keep_pointer_focus(div().id("project-confirm-multi-account"))
                         .px_3()
@@ -1393,9 +1444,12 @@ impl Inbox {
                         .gap_2()
                         .cursor_pointer()
                         .hover(|row| row.bg(rgb(palette.control_hover)))
-                        .on_click(cx.listener(|inbox, _, _, cx| {
-                            inbox.work.project_confirm_accounts =
-                                !inbox.work.project_confirm_accounts;
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            if inbox.work.project_confirmed_accounts == accounts_for_toggle {
+                                inbox.work.project_confirmed_accounts.clear();
+                            } else {
+                                inbox.work.project_confirmed_accounts = accounts_for_toggle.clone();
+                            }
                             inbox.work.project_error = None;
                             cx.notify();
                         }))
@@ -1510,7 +1564,7 @@ impl Inbox {
                     ActionKind::Primary,
                     true,
                 )
-                .on_click(cx.listener(|inbox, _, _, cx| inbox.open_project_form(cx)))
+                .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx)))
                 .into_any_element();
                 empty_state_with_actions(
                     "projects",
@@ -2184,6 +2238,8 @@ impl Inbox {
         self.work.contact_error = None;
         cx.notify();
         let api = self.api.clone();
+        let account_for_cache = account_id.clone();
+        let email_for_cache = email.clone();
         let request = cx
             .background_executor()
             .spawn(async move { api.create_contact(&csrf, &account_id, "", &email) });
@@ -2192,7 +2248,24 @@ impl Inbox {
             this.update(cx, |inbox, cx| {
                 inbox.work.contact_saving = None;
                 match result {
-                    Ok(_) => {
+                    Ok(created) => {
+                        if let Some(contacts) = &mut inbox.work.contacts.data {
+                            let already = contacts.saved.iter().any(|saved| {
+                                saved.account_id == account_for_cache
+                                    && saved.email.eq_ignore_ascii_case(&email_for_cache)
+                            });
+                            if !already {
+                                contacts.saved.push(workspace::SavedContact {
+                                    id: created["id"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    account_id: account_for_cache,
+                                    name: String::new(),
+                                    email: email_for_cache,
+                                });
+                            }
+                        }
                         inbox.work.contact_error = None;
                         inbox.status = Some("Contact saved.".into());
                         inbox.load_contacts(cx);

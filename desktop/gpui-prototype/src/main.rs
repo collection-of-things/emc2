@@ -1977,8 +1977,11 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
+        let search_bypass = event.keystroke.key == "tab"
+            || (event.keystroke.key == "k" && modifiers.secondary() && !modifiers.alt);
         if self.preview
             && self.setup.is_none()
+            && !search_bypass
             && self.search_input.read(cx).focus.is_focused(window)
             && self.search_keys(event, window, cx)
         {

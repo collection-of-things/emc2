@@ -711,6 +711,7 @@ impl Inbox {
             self.confirm_trash = None;
             self.account_filter = None;
             if matches!(self.view, MailView::Attention | MailView::Waiting) {
+                self.controls.visit(MailView::Cached);
                 self.view = MailView::Cached;
             }
             self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
