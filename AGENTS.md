@@ -61,8 +61,8 @@ browser, terminal, Node or Electron.
   ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Done archives, never
   deletes. Snooze is local to this client.
 - Out of scope unless requested: Cloudflare mailbox creation.
-- Updates: the GPUI app checks GitHub Releases and installs updates in place
-  (`updates.rs`). Windows releases keep `latest.yml` so Electron 0.4.0 can upgrade
+- Updates: the GPUI app checks GitHub Releases and updates eligible installs in
+  place; others get a download link (`updates.rs`). Windows releases keep `latest.yml` so Electron 0.4.0 can upgrade
   to GPUI. Change release manifests only on request.
 - Key protection: GPUI uses DPAPI with the Electron profile's `Local State` on
   Windows (`profile_access.rs`, ADR 0152), Keychain on macOS
