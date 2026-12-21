@@ -3,11 +3,14 @@ use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 use emc2_gpui_prototype::{
     custom_themes::{CustomTheme, MAX_CUSTOM_THEMES, PaletteField, ThemeScheme},
     sidebar_layout::{
-        AccentColor, AppearanceMode, Density, ReaderToolbarMode, ReadingPane, ThemePreset,
-        ViewportEdges, WindowTransparency,
+        AccentColor, AppearanceMode, Density, DesignSystem, ReaderToolbarMode, ReadingPane,
+        ThemePreset, ViewportEdges, WindowTransparency,
     },
 };
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, BoxShadow, Context, Div, FontWeight, SharedString, div, point, prelude::*, px, rgb,
+    rgba,
+};
 
 use crate::{
     Inbox, theme,
@@ -20,6 +23,197 @@ use crate::{
 use super::settings_card;
 
 const OPACITY_STEP: u8 = 5;
+
+fn design_system_choice_card(
+    system: DesignSystem,
+    active: bool,
+) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    let dark = theme::is_dark();
+    let (preview_radius, pill_radius, border_color, shadow) = match system {
+        DesignSystem::Minimal => (
+            6.,
+            4.,
+            gpui::Hsla::from(rgb(palette.rule)),
+            Vec::new(),
+        ),
+        DesignSystem::Skeuomorphic => (
+            9.,
+            6.,
+            if dark {
+                rgba(0xffffff2c).into()
+            } else {
+                rgba(0x00000030).into()
+            },
+            vec![
+                BoxShadow {
+                    color: if dark {
+                        rgba(0xffffff28).into()
+                    } else {
+                        rgba(0xffffffd8).into()
+                    },
+                    offset: point(px(0.), px(-1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                },
+                BoxShadow {
+                    color: if dark {
+                        rgba(0x00000090).into()
+                    } else {
+                        rgba(0x00000034).into()
+                    },
+                    offset: point(px(0.), px(2.)),
+                    blur_radius: px(5.),
+                    spread_radius: px(0.),
+                },
+            ],
+        ),
+        DesignSystem::Glass => (
+            11.,
+            8.,
+            if dark {
+                rgba(0xffffff3c).into()
+            } else {
+                rgba(0xffffffb8).into()
+            },
+            vec![BoxShadow {
+                color: if dark {
+                    rgba(0x00000048).into()
+                } else {
+                    rgba(0x0f172a18).into()
+                },
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(10.),
+                spread_radius: px(0.),
+            }],
+        ),
+        DesignSystem::Brutalist => (
+            0.,
+            0.,
+            rgb(palette.ink).into(),
+            vec![BoxShadow {
+                color: rgb(palette.ink).into(),
+                offset: point(px(2.5), px(2.5)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+            }],
+        ),
+        DesignSystem::Soft => (
+            13.,
+            9.,
+            if dark {
+                rgba(0xffffff14).into()
+            } else {
+                rgba(0x00000010).into()
+            },
+            vec![BoxShadow {
+                color: if dark {
+                    rgba(0x00000055).into()
+                } else {
+                    rgba(0x18181b1a).into()
+                },
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(12.),
+                spread_radius: px(0.),
+            }],
+        ),
+    };
+
+    let preview_surface = if system == DesignSystem::Glass {
+        theme::glass_fill(palette.raised, if dark { 0x99 } else { 0xc8 })
+    } else {
+        rgb(palette.raised).into()
+    };
+
+    keep_pointer_focus(div().id(SharedString::from(format!(
+        "appearance-design-system-{}",
+        system.id()
+    ))))
+    .flex_1()
+    .min_w_0()
+    .p_2()
+    .rounded(px(theme::card_radius()))
+    .border_1()
+    .border_color(if active {
+        rgb(palette.accent).into()
+    } else {
+        theme::surface_border(palette)
+    })
+    .bg(rgb(if active {
+        palette.selected
+    } else {
+        palette.pane
+    }))
+    .flex()
+    .flex_col()
+    .items_center()
+    .gap_1p5()
+    .cursor_pointer()
+    .tab_index(0)
+    .focus(theme::focus_ring)
+    .when(!active, |card| {
+        card.hover(|card| card.bg(rgb(palette.control_hover)))
+    })
+    .child(
+        div()
+            .w_full()
+            .h(px(46.))
+            .p(px(6.))
+            .rounded(px(preview_radius))
+            .when(system == DesignSystem::Brutalist, |el| el.border_2())
+            .when(system != DesignSystem::Brutalist, |el| el.border_1())
+            .border_color(border_color)
+            .bg(preview_surface)
+            .shadow(shadow)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        div()
+                            .h(px(7.))
+                            .w(px(28.))
+                            .rounded(px(pill_radius))
+                            .bg(rgb(palette.accent)),
+                    )
+                    .child(
+                        div()
+                            .h(px(7.))
+                            .w(px(14.))
+                            .rounded(px(pill_radius))
+                            .border_1()
+                            .border_color(border_color)
+                            .bg(rgb(palette.soft)),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded(px(pill_radius))
+                    .bg(rgb(palette.soft)),
+            ),
+    )
+    .child(
+        div()
+            .w_full()
+            .truncate()
+            .text_center()
+            .text_size(px(theme::PREVIEW_SIZE))
+            .font_weight(if active {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(rgb(if active { palette.ink } else { palette.muted }))
+            .child(system.label()),
+    )
+}
 
 fn theme_choice_card(
     id: SharedString,
@@ -306,7 +500,54 @@ impl Inbox {
             })
             .into_any_element();
 
-        let mut card_rows = vec![mode_row, theme_row];
+        let design_system_cards: Vec<AnyElement> = DesignSystem::ALL
+            .into_iter()
+            .map(|system| {
+                design_system_choice_card(system, prefs.design_system == system)
+                    .on_click(cx.listener(move |inbox, _, _, cx| {
+                        inbox.set_design_system(system, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let design_system_row = div()
+            .w_full()
+            .px_4()
+            .py_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.ink))
+                            .child("Design system"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::PREVIEW_SIZE))
+                            .text_color(rgb(palette.muted))
+                            .child(prefs.design_system.summary()),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .children(design_system_cards),
+            )
+            .into_any_element();
+
+        let mut card_rows = vec![mode_row, design_system_row, theme_row];
         if selected_custom.is_none() {
             let accent_row = setting_row(
                 "Accent",

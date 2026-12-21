@@ -50,8 +50,8 @@ use emc2_gpui_prototype::{
     reader_model::{Reader, ReaderSettings},
     settings_sections::Section,
     sidebar_layout::{
-        AccentColor, AppearanceMode, Density, Heading, ReaderToolbarMode, ReadingPane,
-        SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
+        AccentColor, AppearanceMode, Density, DesignSystem, Heading, ReaderToolbarMode,
+        ReadingPane, SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
     },
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
@@ -995,6 +995,12 @@ impl Inbox {
             theme::set_custom_theme(None);
             let _ = self.save_custom_themes();
         }
+        self.save_appearance(cx);
+    }
+
+    fn set_design_system(&mut self, system: DesignSystem, cx: &mut Context<Self>) {
+        self.sidebar.appearance.design_system = system;
+        theme::set_design_system(system);
         self.save_appearance(cx);
     }
 

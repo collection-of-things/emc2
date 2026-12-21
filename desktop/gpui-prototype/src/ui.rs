@@ -18,6 +18,8 @@ use gpui::{
     ease_out_quint, prelude::*, px, radians, rgb,
 };
 
+use emc2_gpui_prototype::sidebar_layout::DesignSystem;
+
 use crate::theme;
 
 const SWITCH_ANIMATION_MS: u64 = 240;
@@ -32,6 +34,48 @@ pub(crate) const ANIMATION_PUMP_MS: u64 = 280;
 
 static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static INDEX_TRANSITIONS: LazyLock<Mutex<HashMap<String, (usize, usize, u64)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Tracks active-index changes for multi-option controls (e.g. Today's Open/Waiting/Completed
+/// switcher) so an indicator pill can glide smoothly from the previous slot to the next one
+/// while staying still on initial mount or when animations are disabled.
+fn index_transition(key: &str, active_index: usize) -> Option<(usize, u64)> {
+    index_transition_with(key, active_index, theme::animations_enabled())
+}
+
+fn index_transition_with(key: &str, active_index: usize, enabled: bool) -> Option<(usize, u64)> {
+    let mut map = INDEX_TRANSITIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if map.len() > 256 && !map.contains_key(key) {
+        map.clear();
+    }
+    match map.get_mut(key) {
+        Some((prev_from, current, generation)) => {
+            if !enabled {
+                *prev_from = active_index;
+                *current = active_index;
+                *generation = 0;
+                return None;
+            }
+            if *current != active_index {
+                *prev_from = *current;
+                *current = active_index;
+                *generation = generation.saturating_add(1);
+                Some((*prev_from, *generation))
+            } else if *generation > 0 {
+                Some((*prev_from, *generation))
+            } else {
+                None
+            }
+        }
+        None => {
+            map.insert(key.to_owned(), (active_index, active_index, 0));
+            None
+        }
+    }
+}
 
 /// Smooth cubic ease-out curve that keeps mid-flight switch travel clearly visible.
 fn ease_out_cubic(t: f32) -> f32 {
@@ -200,26 +244,29 @@ pub(crate) fn action_button(
     enabled: bool,
 ) -> Stateful<Div> {
     let palette = theme::palette();
+    let system = theme::design_system();
+    let ctrl_radius = theme::control_radius();
     let (bg, ink, hover, radius) = match kind {
         ActionKind::Primary => (
             Some(palette.primary),
             palette.primary_ink,
             palette.primary_hover,
-            theme::PRIMARY_RADIUS,
+            if system == DesignSystem::Minimal {
+                theme::PRIMARY_RADIUS
+            } else {
+                ctrl_radius
+            },
         ),
         ActionKind::Secondary => (
             Some(palette.soft),
             palette.ink,
             palette.control_hover,
-            theme::CONTROL_RADIUS,
+            ctrl_radius,
         ),
-        ActionKind::Ghost => (
-            None,
-            palette.nav_ink,
-            palette.selected,
-            theme::CONTROL_RADIUS,
-        ),
+        ActionKind::Ghost => (None, palette.nav_ink, palette.selected, ctrl_radius),
     };
+    let is_primary = matches!(kind, ActionKind::Primary);
+    let has_styled_chrome = !matches!(kind, ActionKind::Ghost) && system != DesignSystem::Minimal;
     div()
         .id(id)
         .h(px(theme::FIELD_HEIGHT))
@@ -227,12 +274,26 @@ pub(crate) fn action_button(
         .flex()
         .items_center()
         .rounded(px(radius))
-        .border_1()
-        .border_color(gpui::transparent_black())
+        .when(has_styled_chrome && system == DesignSystem::Brutalist, |b| b.border_2())
+        .when(!(has_styled_chrome && system == DesignSystem::Brutalist), |b| b.border_1())
+        .border_color(if has_styled_chrome {
+            theme::surface_border(palette)
+        } else {
+            gpui::transparent_black()
+        })
+        .when(has_styled_chrome, |b| {
+            b.shadow(theme::button_shadows(palette, is_primary))
+        })
         .text_size(px(theme::LABEL_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(ink))
-        .when_some(bg, |button, bg| button.bg(rgb(bg)))
+        .when_some(bg, |button, bg| {
+            if system == DesignSystem::Glass && !is_primary {
+                button.bg(theme::glass_fill(bg, if theme::is_dark() { 0xb0 } else { 0xd0 }))
+            } else {
+                button.bg(rgb(bg))
+            }
+        })
         .track_focus(focus)
         .focus(theme::focus_ring)
         .child(label)
@@ -257,26 +318,29 @@ pub(crate) fn compact_button(
     enabled: bool,
 ) -> Stateful<Div> {
     let palette = theme::palette();
+    let system = theme::design_system();
+    let ctrl_radius = theme::control_radius();
     let (bg, ink, hover, radius) = match kind {
         ActionKind::Primary => (
             Some(palette.primary),
             palette.primary_ink,
             palette.primary_hover,
-            theme::PRIMARY_RADIUS,
+            if system == DesignSystem::Minimal {
+                theme::PRIMARY_RADIUS
+            } else {
+                ctrl_radius
+            },
         ),
         ActionKind::Secondary => (
             Some(palette.soft),
             palette.ink,
             palette.control_hover,
-            theme::CONTROL_RADIUS,
+            ctrl_radius,
         ),
-        ActionKind::Ghost => (
-            None,
-            palette.nav_ink,
-            palette.selected,
-            theme::CONTROL_RADIUS,
-        ),
+        ActionKind::Ghost => (None, palette.nav_ink, palette.selected, ctrl_radius),
     };
+    let is_primary = matches!(kind, ActionKind::Primary);
+    let has_styled_chrome = !matches!(kind, ActionKind::Ghost) && system != DesignSystem::Minimal;
     div()
         .id(id.into())
         .h(px(theme::CONTROL_HEIGHT))
@@ -286,12 +350,26 @@ pub(crate) fn compact_button(
         .items_center()
         .justify_center()
         .rounded(px(radius))
-        .border_1()
-        .border_color(gpui::transparent_black())
+        .when(has_styled_chrome && system == DesignSystem::Brutalist, |b| b.border_2())
+        .when(!(has_styled_chrome && system == DesignSystem::Brutalist), |b| b.border_1())
+        .border_color(if has_styled_chrome {
+            theme::surface_border(palette)
+        } else {
+            gpui::transparent_black()
+        })
+        .when(has_styled_chrome, |b| {
+            b.shadow(theme::button_shadows(palette, is_primary))
+        })
         .text_size(px(theme::PREVIEW_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(ink))
-        .when_some(bg, |button, bg| button.bg(rgb(bg)))
+        .when_some(bg, |button, bg| {
+            if system == DesignSystem::Glass && !is_primary {
+                button.bg(theme::glass_fill(bg, if theme::is_dark() { 0xb0 } else { 0xd0 }))
+            } else {
+                button.bg(rgb(bg))
+            }
+        })
         .tab_index(0)
         .focus(theme::focus_ring)
         .child(label.into())
@@ -468,25 +546,27 @@ pub(crate) fn feedback_banner(message: impl Into<SharedString>, is_error: bool) 
         .child(message.into())
 }
 
-/// Floating bottom-left red error toast for transient sync or refresh failures.
+/// Floating bottom-right red error toast for transient sync or refresh failures.
 pub(crate) fn error_toast(
     id: impl Into<ElementId>,
     message: impl Into<SharedString>,
     action: Option<AnyElement>,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let surface = lerp_rgb(palette.raised, palette.danger, 0.12);
+    let system = theme::design_system();
+    let surface = lerp_rgb(palette.raised, palette.danger, 0.14);
     div()
         .id(id)
         .occlude()
         .absolute()
-        .left(px(14.))
+        .right(px(14.))
         .bottom(px(14.))
         .max_w(px(360.))
         .px_3()
         .py_2()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .border_1()
+        .rounded(px(theme::control_radius()))
+        .when(system == DesignSystem::Brutalist, |t| t.border_2())
+        .when(system != DesignSystem::Brutalist, |t| t.border_1())
         .border_color(rgb(palette.danger))
         .bg(surface)
         .shadow_lg()
@@ -630,20 +710,189 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 /// Container for mutually exclusive segmented options (Settings and work pages).
 pub(crate) fn segmented_group(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     let palette = theme::palette();
+    let system = theme::design_system();
+    let base_bg = if theme::is_dark() {
+        palette.pane
+    } else {
+        palette.soft
+    };
     div()
         .flex()
         .flex_none()
         .p(px(2.))
         .gap_0p5()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(palette.rule))
-        .bg(rgb(if theme::is_dark() {
-            palette.pane
+        .rounded(px(theme::control_radius()))
+        .when(system == DesignSystem::Brutalist, |g| g.border_2())
+        .when(system != DesignSystem::Brutalist, |g| g.border_1())
+        .border_color(theme::surface_border(palette))
+        .bg(if system == DesignSystem::Glass {
+            theme::glass_fill(base_bg, if theme::is_dark() { 0x99 } else { 0xc0 })
         } else {
-            palette.soft
-        }))
+            rgb(base_bg).into()
+        })
         .children(children)
+}
+
+/// Segmented control with a gliding active indicator pill that slides smoothly between slots.
+pub(crate) fn sliding_segmented_tabs(
+    group_id: &'static str,
+    active_index: usize,
+    slot_width: f32,
+    tabs: Vec<Stateful<Div>>,
+) -> Div {
+    let palette = theme::palette();
+    let system = theme::design_system();
+    let base_bg = if theme::is_dark() {
+        palette.pane
+    } else {
+        palette.soft
+    };
+    let pill_bg = if theme::is_dark() {
+        palette.soft
+    } else {
+        palette.raised
+    };
+    let target_x = 2. + active_index as f32 * slot_width;
+    let transition = index_transition(group_id, active_index);
+    let indicator: AnyElement = if let Some((prev_index, generation)) = transition {
+        let from_x = 2. + prev_index as f32 * slot_width;
+        let anim_id = ElementId::Name(format!("{group_id}:slide:{generation}").into());
+        div()
+            .absolute()
+            .top(px(2.))
+            .bottom(px(2.))
+            .w(px(slot_width))
+            .rounded(px(theme::segment_radius()))
+            .border_1()
+            .border_color(theme::surface_border(palette))
+            .bg(if system == DesignSystem::Glass {
+                theme::glass_fill(pill_bg, if theme::is_dark() { 0xc8 } else { 0xe6 })
+            } else {
+                rgb(pill_bg).into()
+            })
+            .shadow(if system == DesignSystem::Minimal {
+                Vec::new()
+            } else {
+                theme::button_shadows(palette, false)
+            })
+            .when(system == DesignSystem::Minimal, |el| el.shadow_sm())
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(SWITCH_ANIMATION_MS))
+                    .with_easing(ease_out_cubic),
+                move |pill, delta| {
+                    let x = from_x + (target_x - from_x) * delta;
+                    pill.left(px(x))
+                },
+            )
+            .into_any_element()
+    } else {
+        div()
+            .absolute()
+            .top(px(2.))
+            .bottom(px(2.))
+            .left(px(target_x))
+            .w(px(slot_width))
+            .rounded(px(theme::segment_radius()))
+            .border_1()
+            .border_color(theme::surface_border(palette))
+            .bg(if system == DesignSystem::Glass {
+                theme::glass_fill(pill_bg, if theme::is_dark() { 0xc8 } else { 0xe6 })
+            } else {
+                rgb(pill_bg).into()
+            })
+            .shadow(if system == DesignSystem::Minimal {
+                Vec::new()
+            } else {
+                theme::button_shadows(palette, false)
+            })
+            .when(system == DesignSystem::Minimal, |el| el.shadow_sm())
+            .into_any_element()
+    };
+
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .p(px(2.))
+        .rounded(px(theme::control_radius()))
+        .when(system == DesignSystem::Brutalist, |g| g.border_2())
+        .when(system != DesignSystem::Brutalist, |g| g.border_1())
+        .border_color(theme::surface_border(palette))
+        .bg(if system == DesignSystem::Glass {
+            theme::glass_fill(base_bg, if theme::is_dark() { 0x99 } else { 0xc0 })
+        } else {
+            rgb(base_bg).into()
+        })
+        .child(indicator)
+        .children(tabs)
+}
+
+/// One fixed-width slot inside `sliding_segmented_tabs` whose background stays transparent so the
+/// gliding indicator pill shows behind it.
+pub(crate) fn sliding_segment_tab(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    active: bool,
+    slot_width: f32,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    keep_pointer_focus(div().id(id.into()))
+        .relative()
+        .w(px(slot_width))
+        .h(px(theme::TAB_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .rounded(px(theme::segment_radius()))
+        .text_size(px(theme::PREVIEW_SIZE))
+        .font_weight(if active {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        })
+        .text_color(rgb(if active { palette.ink } else { palette.muted }))
+        .cursor_pointer()
+        .tab_index(0)
+        .focus(theme::focus_ring)
+        .when(!active, |tab| {
+            tab.hover(|tab| tab.text_color(rgb(palette.ink)))
+        })
+        .child(label.into())
+        .when_some(count, |tab, count| tab.child(count_badge(count)))
+}
+
+/// Subtle directional slide + fade transition when switching tab panels (e.g. Today tabs).
+pub(crate) fn animated_tab_body(
+    group_id: &'static str,
+    active_index: usize,
+    body: Div,
+) -> AnyElement {
+    if let Some((prev_index, generation)) = index_transition(group_id, active_index) {
+        let dir = if active_index >= prev_index { 1.0_f32 } else { -1.0_f32 };
+        let anim_id = ElementId::Name(format!("{group_id}:body:{generation}").into());
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(body)
+            .with_animation(
+                anim_id,
+                Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
+                    .with_easing(ease_out_cubic),
+                move |el, delta| {
+                    el.opacity(0.3 + 0.7 * delta)
+                        .ml(px(dir * 12. * (1. - delta)))
+                },
+            )
+            .into_any_element()
+    } else {
+        body.into_any_element()
+    }
 }
 
 /// One option inside `segmented_group`, with optional trailing mono count and smooth activation.
@@ -749,14 +998,22 @@ pub(crate) fn segment_tab(
 /// Grouped hairline-separated card shared across Settings and workspace pages.
 pub(crate) fn card(rows: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
+    let system = theme::design_system();
+    let shadows = theme::surface_shadows(palette);
     div()
         .w_full()
         .flex()
         .flex_col()
-        .rounded(px(theme::CARD_RADIUS))
-        .border_1()
-        .border_color(rgb(palette.rule))
-        .bg(rgb(palette.raised))
+        .rounded(px(theme::card_radius()))
+        .when(system == DesignSystem::Brutalist, |c| c.border_2())
+        .when(system != DesignSystem::Brutalist, |c| c.border_1())
+        .border_color(theme::surface_border(palette))
+        .bg(if system == DesignSystem::Glass {
+            theme::glass_fill(palette.raised, if theme::is_dark() { 0xb4 } else { 0xd8 })
+        } else {
+            rgb(palette.raised).into()
+        })
+        .when(!shadows.is_empty(), |c| c.shadow(shadows))
         .overflow_hidden()
         // Flex column wrappers avoid Taffy 0.9 block `ComputeSize` probes
         // calling `perform_child_layout` and clobbering flex row widths.
@@ -872,15 +1129,35 @@ pub(crate) fn empty_state_with_actions(
                 .gap_2()
                 .child(
                     div()
-                        .size(px(40.))
+                        .size(px(52.))
                         .mb_1()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded_full()
-                        .bg(rgb(palette.selected))
-                        .text_color(rgb(palette.muted))
-                        .child(theme::icon(icon)),
+                        .rounded(px(match theme::design_system() {
+                            DesignSystem::Brutalist => 0.,
+                            DesignSystem::Skeuomorphic => 14.,
+                            DesignSystem::Glass => 16.,
+                            DesignSystem::Soft => 18.,
+                            DesignSystem::Minimal => 14.,
+                        }))
+                        .when(theme::design_system() == DesignSystem::Brutalist, |b| b.border_2())
+                        .when(theme::design_system() != DesignSystem::Brutalist, |b| b.border_1())
+                        .border_color(theme::surface_border(palette))
+                        .bg(if theme::design_system() == DesignSystem::Glass {
+                            theme::glass_fill(
+                                palette.raised,
+                                if theme::is_dark() { 0xb0 } else { 0xd8 },
+                            )
+                        } else {
+                            rgb(palette.raised).into()
+                        })
+                        .shadow(theme::surface_shadows(palette))
+                        .child(
+                            theme::icon(icon)
+                                .size(px(24.))
+                                .text_color(lerp_rgb(palette.muted, palette.ink, 0.35)),
+                        ),
                 )
                 .child(
                     div()
@@ -1489,5 +1766,22 @@ mod tests {
         assert!(ANIMATION_PUMP_MS >= SEGMENT_ANIMATION_MS);
         assert!(ANIMATION_PUMP_MS >= SIDEBAR_ANIMATION_MS);
         assert!(ANIMATION_PUMP_MS >= REVEAL_ANIMATION_MS);
+    }
+
+    #[test]
+    fn sliding_index_transition_animates_today_tab_switches_and_respects_reduced_motion() {
+        let key = "test:today-tabs:switch";
+        // Initial mount stays still.
+        assert_eq!(index_transition_with(key, 0, true), None);
+        // Switching Open (0) -> Waiting (1) -> Completed (2) records previous index and increments generation.
+        assert_eq!(index_transition_with(key, 1, true), Some((0, 1)));
+        // Re-rendering the same active index keeps the active generation.
+        assert_eq!(index_transition_with(key, 1, true), Some((0, 1)));
+        assert_eq!(index_transition_with(key, 2, true), Some((1, 2)));
+        assert_eq!(index_transition_with(key, 0, true), Some((2, 3)));
+        // Disabling animations globally suppresses sliding transitions and resets generation.
+        assert_eq!(index_transition_with(key, 1, false), None);
+        assert_eq!(index_transition_with(key, 1, true), None);
+        assert_eq!(index_transition_with(key, 2, true), Some((1, 1)));
     }
 }
