@@ -847,6 +847,8 @@ pub(crate) fn sliding_segment_tab(
         .justify_center()
         .gap_1p5()
         .rounded(px(theme::segment_radius()))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .text_size(px(theme::PREVIEW_SIZE))
         .font_weight(if active {
             FontWeight::MEDIUM
