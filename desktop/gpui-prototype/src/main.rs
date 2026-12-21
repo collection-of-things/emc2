@@ -621,7 +621,11 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         self.rebuild_rows(selected, opened, prev_open_key, cx);
-        if let Some(id) = self.pending_source_mail.take() {
+        if let Some(id) = self.pending_source_mail.take()
+            && self.work_page == Some(WorkPage::Today)
+            && self.settings_page.is_none()
+            && !self.drafts_page
+        {
             self.open_source_mail_by_id(&id, cx);
         }
         if mail_changed {
@@ -1496,6 +1500,9 @@ impl Inbox {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = &self.snapshot else {
+            if self.load_error.is_some() {
+                self.retry_initial_snapshot(cx);
+            }
             return;
         };
         if self.refresh_busy {

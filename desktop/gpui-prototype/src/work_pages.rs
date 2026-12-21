@@ -320,8 +320,25 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
+                let prev_saved = inbox
+                    .work
+                    .contacts
+                    .data
+                    .as_ref()
+                    .map(|contacts| contacts.saved.clone())
+                    .unwrap_or_default();
                 let queued = inbox.work.contacts.finish(result);
                 if queued {
+                    if let Some(data) = inbox.work.contacts.data.as_mut() {
+                        for saved in prev_saved {
+                            if !data.saved.iter().any(|existing| {
+                                existing.account_id == saved.account_id
+                                    && existing.email.eq_ignore_ascii_case(&saved.email)
+                            }) {
+                                data.saved.push(saved);
+                            }
+                        }
+                    }
                     inbox.load_contacts(cx);
                 }
                 cx.notify();
@@ -409,7 +426,7 @@ impl Inbox {
 
     fn open_source_mail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_source_mail_by_id(id, cx);
-        if self.pending_source_mail.is_none() && self.composer.is_none() && self.setup.is_none() {
+        if self.composer.is_none() && self.setup.is_none() {
             self.focus.focus(window);
         }
     }
@@ -1569,8 +1586,7 @@ impl Inbox {
                 true,
             )
             .on_click(cx.listener(|inbox, _, window, cx| {
-                inbox.work_page = None;
-                inbox.switch_view(MailView::Primary, cx);
+                inbox.navigate_to_folder(MailView::Primary, false, cx);
                 inbox.focus.focus(window);
             }))
             .into_any_element();
@@ -2370,7 +2386,7 @@ impl Inbox {
                             ElementId::Name(format!("save-recent-{}", contact.id).into()),
                             if saving_this { "Saving…" } else { "Save" },
                             ActionKind::Secondary,
-                            self.work.contact_saving.is_none(),
+                            self.work.contact_saving.is_none() && self.snapshot.is_some(),
                         )
                         .on_click(cx.listener(move |inbox, _, _, cx| {
                             inbox.save_recent_contact(

@@ -189,7 +189,7 @@ impl Store {
     }
 
     pub fn bootstrap(&self) -> Result<Bootstrap> {
-        Ok(self.read(None, None)?.status)
+        Ok(self.read(None, None)?.0.status)
     }
 
     pub fn provider_accounts(&self) -> Result<Vec<Value>> {
@@ -3004,11 +3004,17 @@ impl Store {
     }
 
     pub fn mail_state(&self, cursor: Option<&str>) -> Result<MailState> {
-        let mut mailbox = self
-            .mailbox
-            .lock()
-            .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
-        self.read(Some(&mut mailbox), cursor)
+        let (state, missing) = {
+            let mut mailbox = self
+                .mailbox
+                .lock()
+                .map_err(|_| anyhow!("The mailbox reader is unavailable"))?;
+            self.read(Some(&mut mailbox), cursor)?
+        };
+        if !missing.is_empty() {
+            let _ = self.persist_mail_summaries(&missing);
+        }
+        Ok(state)
     }
 
     pub fn prewarm(&self) {
@@ -3148,7 +3154,7 @@ impl Store {
         &self,
         mut mailbox: Option<&mut Connection>,
         cursor: Option<&str>,
-    ) -> Result<MailState> {
+    ) -> Result<(MailState, Vec<(String, String, Value)>)> {
         for attempt in 0..5 {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(15));
@@ -3197,11 +3203,14 @@ impl Store {
             }
             let cursor_value = format!("{generation}:0");
             if mailbox.is_none() {
-                return Ok(MailState {
-                    status,
-                    cursor: cursor_value,
-                    messages: None,
-                });
+                return Ok((
+                    MailState {
+                        status,
+                        cursor: cursor_value,
+                        messages: None,
+                    },
+                    Vec::new(),
+                ));
             }
             drop(reader);
             let mut missing_summaries = Vec::new();
@@ -3229,15 +3238,14 @@ impl Store {
                     reader.messages = Some(Arc::clone(messages));
                 }
                 drop(reader);
-                drop(mailbox);
-                if !missing_summaries.is_empty() {
-                    let _ = self.persist_mail_summaries(&missing_summaries);
-                }
-                return Ok(MailState {
-                    status,
-                    cursor: cursor_value,
-                    messages,
-                });
+                return Ok((
+                    MailState {
+                        status,
+                        cursor: cursor_value,
+                        messages,
+                    },
+                    missing_summaries,
+                ));
             }
         }
         Err(anyhow!(
