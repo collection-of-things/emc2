@@ -4,16 +4,16 @@ Higher-priority user and environment instructions win. This file grants no
 merge, release or credential authority. Setup, verification, CI, branches and
 pull requests are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Start every task
+## Before you start
 
-- Read [SKILLS.md](SKILLS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-  Repository commit and PR procedures override generic personal skill defaults;
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) before creating an issue, branch or
+  PR, and to find the checks your change needs. [SKILLS.md](SKILLS.md) maps
+  each task to its reference.
+- Repository commit and PR procedures override generic personal skill defaults;
   explicit user instructions and safety rules still win. Keep private skills
   and session context local.
-- Confirm the task scope and inspect the branch and working tree. Preserve
-  unrelated changes and follow instructions in the target directory.
-- Read the sources for the affected area below. Report conflicting
-  instructions or missing authority before taking the affected action.
+- Preserve unrelated changes in the working tree and follow instructions in the
+  target directory.
 
 ## Read for the affected area
 
@@ -54,28 +54,15 @@ browser, terminal, Node or Electron.
 ## Change rules
 
 - Build desktop features and fixes in `desktop/gpui-prototype/` and `server-rs/`.
-- Reuse existing helpers, mail operations, `theme.rs` tokens and `ui.rs`
-  primitives before adding code or a dependency. Do not invent new colors,
-  fonts or radii in GPUI views.
-- Trace callers before changing a contract. Update shared types, callers and
-  tests together.
-- Keep desktop, UI and mail-service code in their existing layers.
 - Run local desktop development with `npm run dev` (builds and launches GPUI
   against `server-rs/` on an isolated temporary profile). Run Rust tests with
   `-j 1` on Windows (`npm run test:rust`) to avoid paging-file exhaustion.
 - Preserve Inbox categories, Snoozed, Archive, Done and Teach semantics
   ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Done archives, never
   deletes. Snooze is local to this client.
-- Keep sidebar groups in the order Workspace, Mail, Accounts
-  ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
-  Reorder or regroup navigation only when a maintainer asks.
-- Follow [DESIGN.md](DESIGN.md) for the compact interface, concentric 12px/4px
-  pane radii, Geist (Windows/Linux) and SF Pro (macOS) typography, keyboard
-  navigation, quiet focus styles, address hiding and reduced motion.
-- Out of scope unless requested: attachments, rich-text composition, tray
-  services, Cloudflare mailbox creation.
-- Updates: the GPUI app checks GitHub Releases for updates without an in-app
-  installer. Windows releases keep `latest.yml` so Electron 0.4.0 can upgrade
+- Out of scope unless requested: Cloudflare mailbox creation.
+- Updates: the GPUI app checks GitHub Releases and installs updates in place
+  (`updates.rs`). Windows releases keep `latest.yml` so Electron 0.4.0 can upgrade
   to GPUI. Change release manifests only on request.
 - Key protection: GPUI uses DPAPI with the Electron profile's `Local State` on
   Windows (`profile_access.rs`, ADR 0152), Keychain on macOS
@@ -106,8 +93,8 @@ browser, terminal, Node or Electron.
   and the toggle shows them only for that privacy session. Keep text and
   image-description redaction and suppress known-private image URLs in privacy
   mode ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- Keep the loopback listener, desktop-session auth, origin and CSRF checks,
-  sandboxed renderer and navigation restrictions. A GPUI window gets a fresh
+- Keep the loopback listener, desktop-session auth, origin and CSRF checks
+  and navigation restrictions. A GPUI window gets a fresh
   desktop token and never the database key.
 - Treat `MAIL_DATA_KEY` and `MAIL_DESKTOP_TOKEN` as secrets. `settings.env` in
   app data is unencrypted; never commit or log it.
@@ -149,8 +136,8 @@ browser, terminal, Node or Electron.
   unavailable checks unverified.
 - Run the checks for your change area in CONTRIBUTING.md. Never weaken a check
   or report a result you did not observe.
-- For a bug, reproduce first. After one diagnosed fix, if the check still
-  fails, stop and report the evidence.
+- For a bug, reproduce first. When you are blocked, stop and report the
+  evidence.
 - Add a [changelog fragment](changes/README.md) for changes that need release
   notes. Update existing docs only where the change makes them inaccurate.
   Put new durable facts in a topic guide and new decisions in numbered

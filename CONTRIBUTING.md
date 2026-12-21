@@ -1,9 +1,9 @@
 # Contributing to Emc²
 
 For people and AI contributors. Project map, change rules and mail privacy
-rules are in [AGENTS.md](AGENTS.md). Before starting, AI contributors must
-read it and [SKILLS.md](SKILLS.md), then follow the procedures that match the
-task. Report vulnerabilities privately via
+rules are in [AGENTS.md](AGENTS.md). AI contributors must read it before
+starting, then follow the procedures here that match the task;
+[SKILLS.md](SKILLS.md) maps tasks to references. Report vulnerabilities privately via
 [SECURITY.md](SECURITY.md), never in public issues.
 
 ## Coordinate before starting
