@@ -1552,19 +1552,20 @@ impl Inbox {
                 inbox.retry_initial_snapshot(cx);
             }
         }));
-        let dismiss = ui::icon_button("refresh-error-toast-dismiss", "close", "Dismiss")
-            .on_click(cx.listener(|inbox, _, _, cx| {
-                inbox.refresh_error = None;
-                cx.notify();
-            }));
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(retry)
-            .child(dismiss)
-            .into_any_element();
-        ui::error_toast("refresh-error-toast", message, Some(actions))
+        let mut actions = div().flex().items_center().gap_1().child(retry);
+        if self.snapshot.is_some() {
+            let dismiss = ui::icon_button("refresh-error-toast-dismiss", "close", "Dismiss")
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    inbox.refresh_error = None;
+                    cx.notify();
+                }));
+            actions = actions.child(dismiss);
+        }
+        ui::error_toast(
+            "refresh-error-toast",
+            message,
+            Some(actions.into_any_element()),
+        )
     }
 
     fn retry_initial_snapshot(&mut self, cx: &mut Context<Self>) {
