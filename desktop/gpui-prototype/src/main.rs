@@ -166,7 +166,7 @@ struct Inbox {
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
-    pending_source_mail: Option<String>,
+    pending_source_mail: Option<(Option<WorkPage>, String)>,
     startup_saved_views_requested: bool,
     interaction: InteractionPreferences,
     pending_sequence: Option<(String, u64)>,
@@ -621,8 +621,8 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         self.rebuild_rows(selected, opened, prev_open_key, cx);
-        if let Some(id) = self.pending_source_mail.take()
-            && self.work_page == Some(WorkPage::Today)
+        if let Some((origin_page, id)) = self.pending_source_mail.take()
+            && self.work_page == origin_page
             && self.settings_page.is_none()
             && !self.drafts_page
         {

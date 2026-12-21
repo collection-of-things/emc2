@@ -392,7 +392,7 @@ impl Inbox {
     /// Leaves the workspace page for the email an item came from.
     pub(crate) fn open_source_mail_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.snapshot.is_none() {
-            self.pending_source_mail = Some(id.to_owned());
+            self.pending_source_mail = Some((self.work_page, id.to_owned()));
             self.status = Some("Loading email…".into());
             cx.notify();
             return;
