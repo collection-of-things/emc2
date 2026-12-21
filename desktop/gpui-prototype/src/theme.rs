@@ -1530,11 +1530,21 @@ pub fn hover() -> Hsla {
 /// and auto-focused dialog controls do not acquire the old blue outer halo.
 /// Callers reserve a border in their base style, so focus changes only color,
 /// never geometry. Unlike a shadow, a border cannot fill transparent controls.
+/// In Brutalist mode, unfocused surfaces already use `palette.ink`, so keyboard
+/// focus uses `palette.accent` to stay clearly distinguishable.
+pub fn focus_ring_color(palette: Palette) -> Hsla {
+    if design_system() == DesignSystem::Brutalist {
+        rgb(palette.accent).into()
+    } else {
+        rgb(palette.ink).into()
+    }
+}
+
 pub fn focus_ring<T: Styled>(element: T) -> T {
     if !KEYBOARD_FOCUS.load(Ordering::Relaxed) {
         return element;
     }
-    element.border_color(rgb(palette().ink))
+    element.border_color(focus_ring_color(palette()))
 }
 
 /// Paint the rounded pane without a window-sized rounded/bordered quad. Only
