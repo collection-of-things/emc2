@@ -111,6 +111,7 @@ struct Inbox {
     body_request: u64,
     preview: bool,
     refresh_busy: bool,
+    refresh_error: Option<String>,
     sync_pending: bool,
     attention_scan_pending: bool,
     attention_scan_error: Option<String>,
@@ -157,6 +158,7 @@ struct Inbox {
     sidebar: SidebarLayout,
     sidebar_closing: bool,
     sidebar_close_token: u64,
+    animation_pump_until: Option<std::time::Instant>,
     #[cfg(not(target_os = "macos"))]
     mac_controls_hovered: bool,
     #[cfg(target_os = "linux")]
@@ -164,6 +166,7 @@ struct Inbox {
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<String>,
+    pending_source_mail: Option<(Option<WorkPage>, String)>,
     startup_saved_views_requested: bool,
     interaction: InteractionPreferences,
     pending_sequence: Option<(String, u64)>,
@@ -206,6 +209,48 @@ fn download_dir() -> PathBuf {
         .map(|home| PathBuf::from(home).join("Downloads"))
         .filter(|path| path.is_dir())
         .unwrap_or_else(env::temp_dir)
+}
+
+const REFRESH_FAILED_STATUS: &str = "Inbox refresh failed. Retrying…";
+
+/// Clears only the transient refresh-failure warning after a subsequent
+/// refresh succeeds, preserving unrelated action feedback messages.
+fn clear_stale_refresh_status(status: &mut Option<String>) {
+    if status.as_deref() == Some(REFRESH_FAILED_STATUS) {
+        *status = None;
+    }
+}
+
+/// Updates the bottom-left refresh error toast and clears any stale retry
+/// text from the muted sidebar status line.
+fn record_refresh_outcome(
+    refresh_error: &mut Option<String>,
+    status: &mut Option<String>,
+    ok: bool,
+) {
+    clear_stale_refresh_status(status);
+    if ok {
+        *refresh_error = None;
+    } else {
+        *refresh_error = Some(REFRESH_FAILED_STATUS.into());
+    }
+}
+
+/// Maps the saved startup preference to the initial view and work page.
+fn initial_startup_route(
+    preview: bool,
+    startup: &StartupView,
+) -> (MailView, Option<WorkPage>, Option<String>) {
+    if preview {
+        match startup {
+            StartupView::Attention => (MailView::Attention, None, None),
+            StartupView::Inbox => (MailView::Primary, None, None),
+            StartupView::Today => (MailView::Primary, Some(WorkPage::Today), None),
+            StartupView::Saved(id) => (MailView::Primary, None, Some(id.clone())),
+        }
+    } else {
+        (MailView::Primary, None, None)
+    }
 }
 
 /// File types a private save name may keep, since any other suffix could be private text.
@@ -433,11 +478,13 @@ impl Inbox {
             this.update(cx, |inbox, cx| {
                 match snapshot {
                     Ok(snapshot) => {
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, true);
                         inbox.apply_snapshot(snapshot, cx);
                     }
                     Err(error) => {
                         eprintln!("INBOX_ERROR {error}");
                         inbox.load_error = Some(error.to_string());
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, false);
                     }
                 }
                 cx.notify();
@@ -445,18 +492,10 @@ impl Inbox {
             .ok();
         })
         .detach();
-        let (initial_view, initial_work_page, pending_startup_saved_view) = if preview {
-            match &sidebar.inbox.startup {
-                StartupView::Attention => (MailView::Attention, None, None),
-                StartupView::Inbox => (MailView::Primary, None, None),
-                StartupView::Today => (MailView::Primary, Some(WorkPage::Today), None),
-                StartupView::Saved(id) => (MailView::Primary, None, Some(id.clone())),
-            }
-        } else {
-            (MailView::Primary, None, None)
-        };
+        let (initial_view, initial_work_page, pending_startup_saved_view) =
+            initial_startup_route(preview, &sidebar.inbox.startup);
         updates::signal_update_ready();
-        Self {
+        let mut inbox = Self {
             api,
             startup_warning,
             snapshot: None,
@@ -493,6 +532,7 @@ impl Inbox {
             body_request: 0,
             preview,
             refresh_busy: false,
+            refresh_error: None,
             sync_pending: false,
             attention_scan_pending: false,
             attention_scan_error: None,
@@ -520,7 +560,7 @@ impl Inbox {
             sender_rail_open: true,
             sender_rail_focus: cx.focus_handle().tab_stop(true),
             expanded_thread_messages: HashSet::new(),
-            controls: controls::Controls::new(cx),
+            controls: controls::Controls::new(initial_view, cx),
             account_filter: None,
             paper: false,
             paper_focus: cx.focus_handle().tab_stop(true),
@@ -534,6 +574,7 @@ impl Inbox {
             sidebar,
             sidebar_closing: false,
             sidebar_close_token: 0,
+            animation_pump_until: None,
             #[cfg(not(target_os = "macos"))]
             mac_controls_hovered: false,
             #[cfg(target_os = "linux")]
@@ -541,6 +582,7 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
+            pending_source_mail: None,
             startup_saved_views_requested: false,
             interaction,
             pending_sequence: None,
@@ -549,7 +591,11 @@ impl Inbox {
             update_request: 0,
             update_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             rail_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+        };
+        if preview && let Some(page) = inbox.work_page {
+            inbox.load_work_if_needed(page, cx);
         }
+        inbox
     }
 
     fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
@@ -575,6 +621,13 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         self.rebuild_rows(selected, opened, prev_open_key, cx);
+        if let Some((origin_page, id)) = self.pending_source_mail.take()
+            && self.work_page == origin_page
+            && self.settings_page.is_none()
+            && !self.drafts_page
+        {
+            self.open_source_mail_by_id(&id, cx);
+        }
         if mail_changed {
             self.refresh_search(cx);
         }
@@ -842,6 +895,43 @@ impl Inbox {
         }
     }
 
+    pub(crate) fn pump_animations(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
+        if !theme::animations_enabled() || duration_ms == 0 {
+            return;
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(duration_ms.saturating_add(32));
+        if let Some(existing) = &mut self.animation_pump_until {
+            if deadline > *existing {
+                *existing = deadline;
+            }
+            return;
+        }
+        self.animation_pump_until = Some(deadline);
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(16)).await;
+                let keep_going = this
+                    .update(cx, |inbox, cx| {
+                        let active = theme::animations_enabled()
+                            && inbox
+                                .animation_pump_until
+                                .is_some_and(|until| std::time::Instant::now() < until);
+                        cx.notify();
+                        if !active {
+                            inbox.animation_pump_until = None;
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
         self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
@@ -867,6 +957,7 @@ impl Inbox {
             })
             .detach();
         }
+        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
     }
@@ -889,6 +980,7 @@ impl Inbox {
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {
+        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
         cx.refresh_windows();
@@ -1090,6 +1182,8 @@ impl Inbox {
             "Drafts"
         } else if self.setup.is_some() {
             "Add account"
+        } else if self.controls.is_searching() {
+            "Search"
         } else if self.view.inbox_tab().is_some() {
             "Inbox"
         } else {
@@ -1406,6 +1500,9 @@ impl Inbox {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = &self.snapshot else {
+            if self.load_error.is_some() {
+                self.retry_initial_snapshot(cx);
+            }
             return;
         };
         if self.refresh_busy {
@@ -1423,10 +1520,67 @@ impl Inbox {
                 inbox.refresh_busy = false;
                 match result {
                     Ok(snapshot) => {
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, true);
                         inbox.apply_snapshot(snapshot, cx);
                         inbox.refresh_running_history(cx);
                     }
-                    Err(_) => inbox.status = Some("Inbox refresh failed. Retrying…".into()),
+                    Err(_) => {
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, false);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_error_toast(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let retry = ui::compact_button(
+            "refresh-error-toast-retry",
+            if self.refresh_busy {
+                "Retrying…"
+            } else {
+                "Retry"
+            },
+            ui::ActionKind::Secondary,
+            !self.refresh_busy,
+        )
+        .on_click(cx.listener(|inbox, _, _, cx| {
+            if inbox.snapshot.is_some() {
+                inbox.refresh(cx);
+            } else {
+                inbox.retry_initial_snapshot(cx);
+            }
+        }))
+        .into_any_element();
+        ui::error_toast("refresh-error-toast", message, Some(retry))
+    }
+
+    fn retry_initial_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_busy {
+            return;
+        }
+        self.refresh_busy = true;
+        let api = self.api.clone();
+        let load = cx
+            .background_executor()
+            .spawn(async move { api.snapshot() });
+        cx.spawn(async move |this, cx| {
+            let result = load.await;
+            this.update(cx, |inbox, cx| {
+                inbox.refresh_busy = false;
+                match result {
+                    Ok(snapshot) => {
+                        inbox.load_error = None;
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, true);
+                        inbox.apply_snapshot(snapshot, cx);
+                    }
+                    Err(error) => {
+                        eprintln!("INBOX_ERROR {error}");
+                        inbox.load_error = Some(error.to_string());
+                        record_refresh_outcome(&mut inbox.refresh_error, &mut inbox.status, false);
+                    }
                 }
                 cx.notify();
             })
@@ -1923,6 +2077,16 @@ impl Inbox {
             cx.stop_propagation();
             return;
         }
+        let search_bypass = event.keystroke.key == "tab"
+            || (event.keystroke.key == "k" && modifiers.secondary() && !modifiers.alt);
+        if self.preview
+            && self.setup.is_none()
+            && !search_bypass
+            && self.search_input.read(cx).focus.is_focused(window)
+            && self.search_keys(event, window, cx)
+        {
+            return;
+        }
         if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
             if self.setup.is_some()
                 && (event.keystroke.key == "escape"
@@ -1933,6 +2097,9 @@ impl Inbox {
                 && event.keystroke.key != "tab"
                 && self.setup_key(event, window, cx)
             {
+                return;
+            }
+            if self.work_project_key(event, window, cx) {
                 return;
             }
             if self.settings_key(event, cx) {
@@ -2769,6 +2936,9 @@ impl Render for Inbox {
             })
             .when(self.commands.visible(), |root| {
                 root.child(self.command_palette(cx))
+            })
+            .when_some(self.refresh_error.clone(), |root, message| {
+                root.child(self.refresh_error_toast(message, cx))
             });
         #[cfg(not(target_os = "macos"))]
         let root = root.when_some(self.window_caption(window, cx), |root, caption| {
@@ -3044,5 +3214,58 @@ fn profile_service() -> i32 {
             2
         }
         Err(_) => 1,
+    }
+}
+
+#[cfg(test)]
+mod review_issue_tests {
+    use super::*;
+
+    #[test]
+    fn clear_stale_refresh_status_clears_retry_warning_only() {
+        let mut status = Some(REFRESH_FAILED_STATUS.to_owned());
+        clear_stale_refresh_status(&mut status);
+        assert_eq!(status, None);
+
+        let mut action_status = Some("Project created.".to_owned());
+        clear_stale_refresh_status(&mut action_status);
+        assert_eq!(action_status.as_deref(), Some("Project created."));
+
+        let mut none_status = None;
+        clear_stale_refresh_status(&mut none_status);
+        assert_eq!(none_status, None);
+    }
+
+    #[test]
+    fn refresh_error_toast_state_sets_on_failure_and_clears_on_recovery() {
+        let mut refresh_error = None;
+        let mut status = Some("Synced now".to_owned());
+        record_refresh_outcome(&mut refresh_error, &mut status, false);
+        assert_eq!(refresh_error.as_deref(), Some(REFRESH_FAILED_STATUS));
+        assert_eq!(status.as_deref(), Some("Synced now"));
+
+        record_refresh_outcome(&mut refresh_error, &mut status, true);
+        assert_eq!(refresh_error, None);
+        assert_eq!(status.as_deref(), Some("Synced now"));
+    }
+
+    #[test]
+    fn default_startup_route_opens_today() {
+        let default_startup = StartupView::default();
+        assert!(
+            initial_startup_route(true, &default_startup)
+                == (MailView::Primary, Some(WorkPage::Today), None)
+        );
+        assert!(
+            initial_startup_route(true, &StartupView::Attention)
+                == (MailView::Attention, None, None)
+        );
+        assert!(
+            initial_startup_route(true, &StartupView::Inbox) == (MailView::Primary, None, None)
+        );
+        assert!(
+            initial_startup_route(true, &StartupView::Saved("v1".into()))
+                == (MailView::Primary, None, Some("v1".into()))
+        );
     }
 }

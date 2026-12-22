@@ -603,6 +603,7 @@ impl Inbox {
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
         self.load_settings_section(section, cx);
+        self.pump_animations(crate::ui::ANIMATION_PUMP_MS, cx);
         cx.notify();
     }
 

@@ -1,6 +1,7 @@
 //! Native Today, Calendar, Projects, Agent review and Contacts pages.
 
 use std::cmp::Reverse;
+use std::collections::HashSet;
 
 use emc2_gpui_prototype::{
     mail::MailView,
@@ -12,16 +13,17 @@ use emc2_gpui_prototype::{
     },
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, rgb,
-    rgba,
+    Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString, Stateful, Window, div,
+    prelude::*, px, rgb, rgba,
 };
 use time::Date;
 
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        ActionKind, card, compact_button, empty_state, feedback_banner, icon_button,
-        keep_pointer_focus, segment_tab as tab, segmented_group as tabs, text_button, text_line,
+        ANIMATION_PUMP_MS, ActionKind, card, compact_button, empty_state, empty_state_with_actions,
+        feedback_banner, icon_button, keep_pointer_focus, segment_tab as tab,
+        segmented_group as tabs, text_button, text_line,
     },
 };
 
@@ -34,6 +36,7 @@ pub(crate) struct Feed<T> {
     data: Option<T>,
     failed: bool,
     pending: bool,
+    reload_queued: bool,
 }
 
 impl<T> Default for Feed<T> {
@@ -42,12 +45,13 @@ impl<T> Default for Feed<T> {
             data: None,
             failed: false,
             pending: false,
+            reload_queued: false,
         }
     }
 }
 
 impl<T> Feed<T> {
-    fn finish<E>(&mut self, result: Result<T, E>) {
+    fn finish<E>(&mut self, result: Result<T, E>) -> bool {
         self.pending = false;
         match result {
             Ok(data) => {
@@ -56,6 +60,7 @@ impl<T> Feed<T> {
             }
             Err(_) => self.failed = true,
         }
+        std::mem::take(&mut self.reload_queued)
     }
 }
 
@@ -69,6 +74,14 @@ pub(crate) struct WorkState {
     agent_history: bool,
     recent_contacts: bool,
     project: Option<String>,
+    project_form_open: bool,
+    project_name: String,
+    project_source_ids: Vec<String>,
+    project_confirmed_accounts: Vec<String>,
+    project_saving: bool,
+    project_error: Option<String>,
+    contact_saving: Option<String>,
+    contact_error: Option<String>,
     proposal_pending: Option<String>,
     proposal_error: Option<String>,
 }
@@ -86,6 +99,14 @@ impl WorkState {
             agent_history: false,
             recent_contacts: false,
             project: None,
+            project_form_open: false,
+            project_name: String::new(),
+            project_source_ids: Vec::new(),
+            project_confirmed_accounts: Vec::new(),
+            project_saving: false,
+            project_error: None,
+            contact_saving: None,
+            contact_error: None,
             proposal_pending: None,
             proposal_error: None,
         }
@@ -266,6 +287,7 @@ impl Inbox {
 
     fn load_workspace(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.workspace.pending, true) {
+            self.work.workspace.reload_queued = true;
             return;
         }
         let api = self.api.clone();
@@ -275,7 +297,10 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                inbox.work.workspace.finish(result);
+                let queued = inbox.work.workspace.finish(result);
+                if queued {
+                    inbox.load_workspace(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -285,6 +310,7 @@ impl Inbox {
 
     fn load_contacts(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.contacts.pending, true) {
+            self.work.contacts.reload_queued = true;
             return;
         }
         let api = self.api.clone();
@@ -294,7 +320,27 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                inbox.work.contacts.finish(result);
+                let prev_saved = inbox
+                    .work
+                    .contacts
+                    .data
+                    .as_ref()
+                    .map(|contacts| contacts.saved.clone())
+                    .unwrap_or_default();
+                let queued = inbox.work.contacts.finish(result);
+                if queued {
+                    if let Some(data) = inbox.work.contacts.data.as_mut() {
+                        for saved in prev_saved {
+                            if !data.saved.iter().any(|existing| {
+                                existing.account_id == saved.account_id
+                                    && existing.email.eq_ignore_ascii_case(&saved.email)
+                            }) {
+                                data.saved.push(saved);
+                            }
+                        }
+                    }
+                    inbox.load_contacts(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -344,7 +390,13 @@ impl Inbox {
     }
 
     /// Leaves the workspace page for the email an item came from.
-    fn open_source_mail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_source_mail_by_id(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.snapshot.is_none() {
+            self.pending_source_mail = Some((self.work_page, id.to_owned()));
+            self.status = Some("Loading email…".into());
+            cx.notify();
+            return;
+        }
         let row_for = |inbox: &Self| {
             let snapshot = inbox.snapshot.as_ref()?;
             inbox
@@ -361,13 +413,22 @@ impl Inbox {
             row = row_for(self);
         }
         match row {
-            Some(row) => self.open_row(row, cx),
+            Some(row) => {
+                if self.status.as_deref() == Some("Loading email…") {
+                    self.status = None;
+                }
+                self.open_row(row, cx);
+            }
             None => self.status = Some("That email is no longer stored on this computer.".into()),
         }
+        cx.notify();
+    }
+
+    fn open_source_mail(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_source_mail_by_id(id, cx);
         if self.composer.is_none() && self.setup.is_none() {
             self.focus.focus(window);
         }
-        cx.notify();
     }
 
     fn in_work_scope(&self, account_id: &str) -> bool {
@@ -406,7 +467,7 @@ impl Inbox {
         let (actions, body) = match page {
             WorkPage::Today => (self.today_tabs(cx), self.today_body(cx)),
             WorkPage::Calendar => (self.calendar_nav(cx), self.calendar_body(cx)),
-            WorkPage::Projects => (div(), self.projects_body(cx)),
+            WorkPage::Projects => (self.projects_actions(cx), self.projects_body(cx)),
             WorkPage::Agents => (self.agent_tabs(cx), self.agents_body(cx)),
             WorkPage::Contacts => (self.contact_tabs(cx), self.contacts_body(cx)),
         };
@@ -969,11 +1030,540 @@ impl Inbox {
             .child(agenda)
     }
 
+    fn project_source_candidates(&self) -> Vec<(String, String, String)> {
+        let Some(snapshot) = &self.snapshot else {
+            return Vec::new();
+        };
+        let mut items: Vec<_> = snapshot
+            .messages
+            .iter()
+            .filter(|mail| self.in_account_scope(mail))
+            .collect();
+        items.sort_by(|a, b| b.date.cmp(&a.date));
+        let mut chosen = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for mail in items
+            .iter()
+            .filter(|mail| self.work.project_source_ids.iter().any(|id| id == &mail.id))
+        {
+            if seen.insert(mail.id.as_str()) {
+                chosen.push(*mail);
+            }
+        }
+        for mail in items.iter().take(8) {
+            if seen.insert(mail.id.as_str()) {
+                chosen.push(*mail);
+            }
+        }
+        chosen
+            .into_iter()
+            .map(|mail| {
+                let subject = if mail.subject.trim().is_empty() {
+                    "(No subject)".to_owned()
+                } else {
+                    mail.subject.clone()
+                };
+                let sender = if mail.sender.trim().is_empty() {
+                    mail.address.clone().unwrap_or_default()
+                } else {
+                    mail.sender.clone()
+                };
+                (mail.id.clone(), subject, sender)
+            })
+            .collect()
+    }
+
+    fn selected_project_sources(&self) -> (Vec<String>, Vec<String>) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut source_ids = Vec::new();
+        let mut accounts = std::collections::BTreeSet::new();
+        for id in &self.work.project_source_ids {
+            if let Some(mail) = snapshot
+                .messages
+                .iter()
+                .find(|mail| &mail.id == id && self.in_account_scope(mail))
+            {
+                source_ids.push(mail.id.clone());
+                accounts.insert(mail.account_id.clone());
+            }
+        }
+        (source_ids, accounts.into_iter().collect())
+    }
+
+    fn open_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let candidates = self.project_source_candidates();
+        self.work.project_form_open = true;
+        self.focus.focus(window);
+        self.work.project_name.clear();
+        self.work.project_confirmed_accounts.clear();
+        self.work.project_error = None;
+        self.work.project_source_ids = candidates
+            .first()
+            .map(|(id, _, _)| vec![id.clone()])
+            .unwrap_or_default();
+        self.pump_animations(ANIMATION_PUMP_MS, cx);
+        cx.notify();
+    }
+
+    fn close_project_form(&mut self, cx: &mut Context<Self>) {
+        if self.work.project_saving {
+            return;
+        }
+        self.work.project_form_open = false;
+        self.work.project_name.clear();
+        self.work.project_source_ids.clear();
+        self.work.project_confirmed_accounts.clear();
+        self.work.project_error = None;
+        cx.notify();
+    }
+
+    fn toggle_project_source(&mut self, mail_id: String, cx: &mut Context<Self>) {
+        if self.work.project_saving {
+            return;
+        }
+        if let Some(pos) = self
+            .work
+            .project_source_ids
+            .iter()
+            .position(|id| id == &mail_id)
+        {
+            self.work.project_source_ids.remove(pos);
+        } else {
+            self.work.project_source_ids.push(mail_id);
+        }
+        self.work.project_confirmed_accounts.clear();
+        self.work.project_error = None;
+        cx.notify();
+    }
+
+    fn submit_new_project(&mut self, cx: &mut Context<Self>) {
+        if self.work.project_saving {
+            return;
+        }
+        let name = self.work.project_name.trim().to_owned();
+        if name.is_empty() {
+            self.work.project_error = Some("Enter a project name.".into());
+            cx.notify();
+            return;
+        }
+        let (source_ids, selected_accounts) = self.selected_project_sources();
+        if source_ids.is_empty() {
+            self.work.project_error = Some("Select at least one email to link to this project.".into());
+            cx.notify();
+            return;
+        }
+        if selected_accounts.len() > 1
+            && self.work.project_confirmed_accounts != selected_accounts
+        {
+            self.work.project_error =
+                Some("Confirm combining emails from multiple accounts before creating.".into());
+            cx.notify();
+            return;
+        }
+        let Some(csrf) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.csrf.clone())
+        else {
+            return;
+        };
+        let confirm_accounts = if selected_accounts.len() > 1 {
+            selected_accounts
+        } else {
+            Vec::new()
+        };
+        self.work.project_saving = true;
+        self.work.project_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let request = cx.background_executor().spawn(async move {
+            api.create_project(&csrf, &name, &source_ids, &confirm_accounts)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |inbox, cx| {
+                inbox.work.project_saving = false;
+                match result {
+                    Ok(created) => {
+                        if let Some(id) = created["id"].as_str() {
+                            inbox.work.project = Some(id.to_owned());
+                        }
+                        inbox.work.project_form_open = false;
+                        inbox.work.project_name.clear();
+                        inbox.work.project_source_ids.clear();
+                        inbox.work.project_confirmed_accounts.clear();
+                        inbox.work.project_error = None;
+                        inbox.status = Some("Project created.".into());
+                        inbox.load_workspace(cx);
+                    }
+                    Err(_) => {
+                        inbox.work.project_error =
+                            Some("Could not create project. Check the details and try again.".into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn work_project_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.work_page != Some(WorkPage::Projects) || !self.work.project_form_open {
+            return false;
+        }
+        let key = &event.keystroke;
+        if key.key == "escape" {
+            self.close_project_form(cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if key.key == "enter" && !key.modifiers.modified() {
+            self.submit_new_project(cx);
+            cx.stop_propagation();
+            return true;
+        }
+        if key.key == "backspace" {
+            if self.work.project_name.pop().is_some() {
+                self.work.project_error = None;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return true;
+        }
+        if key.key == "v" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let remaining = 120usize.saturating_sub(self.work.project_name.chars().count());
+                let sanitized: String = text
+                    .chars()
+                    .map(|ch| if ch == '\r' || ch == '\n' { ' ' } else { ch })
+                    .filter(|ch| !ch.is_control())
+                    .take(remaining)
+                    .collect();
+                if !sanitized.is_empty() {
+                    self.work.project_name.push_str(&sanitized);
+                    self.work.project_error = None;
+                    cx.notify();
+                }
+            }
+            cx.stop_propagation();
+            return true;
+        }
+        if !key.modifiers.control
+            && !key.modifiers.platform
+            && !key.modifiers.alt
+            && let Some(text) = key.key_char.as_deref()
+            && !text.is_empty()
+            && text.chars().all(|ch| !ch.is_control())
+            && self.work.project_name.chars().count() < 120
+        {
+            self.work.project_name.push_str(text);
+            self.work.project_error = None;
+            cx.notify();
+            cx.stop_propagation();
+            return true;
+        }
+        false
+    }
+
+    fn projects_actions(&self, cx: &mut Context<Self>) -> Div {
+        let has_mail = !self.project_source_candidates().is_empty();
+        if !has_mail {
+            return div();
+        }
+        if self.work.project_form_open {
+            return div().child(
+                compact_button(
+                    "projects-cancel-header",
+                    "Cancel",
+                    ActionKind::Ghost,
+                    !self.work.project_saving,
+                )
+                .on_click(cx.listener(|inbox, _, _, cx| inbox.close_project_form(cx))),
+            );
+        }
+        div().child(
+            compact_button(
+                "projects-new-header",
+                "New project",
+                ActionKind::Primary,
+                true,
+            )
+            .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx))),
+        )
+    }
+
+    fn new_project_form(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette();
+        let candidates = self.project_source_candidates();
+        let (selected_sources, selected_accounts) = self.selected_project_sources();
+        let multi_account = selected_accounts.len() > 1;
+        let confirmed_current =
+            multi_account && self.work.project_confirmed_accounts == selected_accounts;
+        let name_empty = self.work.project_name.trim().is_empty();
+        let can_submit = !self.work.project_saving
+            && !name_empty
+            && !selected_sources.is_empty()
+            && (!multi_account || confirmed_current);
+        let form = div()
+            .p_5()
+            .rounded(px(theme::CARD_RADIUS))
+            .bg(rgb(palette.pane))
+            .border_1()
+            .border_color(rgb(palette.rule))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(theme::BODY_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.ink))
+                            .child("New project"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(rgb(palette.muted))
+                            .child("Name the project and pick at least one email to group into it."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(theme::META_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child("Project name"),
+                    )
+                    .child(
+                        div()
+                            .id("project-name-input")
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|inbox, _, window, _| inbox.focus.focus(window)),
+                            )
+                            .h(px(34.))
+                            .px_3()
+                            .flex()
+                            .items_center()
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .bg(rgb(palette.raised))
+                            .border_1()
+                            .border_color(rgb(palette.accent))
+                            .text_size(px(theme::LABEL_SIZE))
+                            .text_color(rgb(if name_empty {
+                                palette.muted
+                            } else {
+                                palette.ink
+                            }))
+                            .child(if name_empty {
+                                "Type a project name (e.g. Q2 launch)".to_owned()
+                            } else {
+                                self.private(&self.work.project_name)
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_size(px(theme::META_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child(format!(
+                                "Source emails ({} selected)",
+                                selected_sources.len()
+                            )),
+                    )
+                    .child(card(candidates.into_iter().map(|(id, subject, sender)| {
+                        let selected = self.work.project_source_ids.iter().any(|item| item == &id);
+                        let toggle_id = id.clone();
+                        keep_pointer_focus(div().id(ElementId::Name(
+                            format!("project-source-{id}").into(),
+                        )))
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .bg(rgb(if selected {
+                            palette.selected
+                        } else {
+                            palette.pane
+                        }))
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rgb(palette.control_hover)))
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            inbox.toggle_project_source(toggle_id.clone(), cx);
+                        }))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if selected {
+                                    palette.accent
+                                } else {
+                                    palette.control_border
+                                }))
+                                .bg(rgb(if selected {
+                                    palette.accent
+                                } else {
+                                    palette.raised
+                                }))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(palette.primary_ink))
+                                .child(if selected { "✓" } else { "" }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    text_line(
+                                        self.private(&subject),
+                                        theme::LABEL_SIZE,
+                                        palette.ink,
+                                    )
+                                    .font_weight(FontWeight::MEDIUM),
+                                )
+                                .child(text_line(
+                                    self.private(&sender),
+                                    theme::PREVIEW_SIZE,
+                                    palette.muted,
+                                )),
+                        )
+                        .into_any_element()
+                    }).collect())),
+            )
+            .when(multi_account, |form| {
+                let confirmed = confirmed_current;
+                let accounts_for_toggle = selected_accounts.clone();
+                form.child(
+                    keep_pointer_focus(div().id("project-confirm-multi-account"))
+                        .px_3()
+                        .py_2()
+                        .rounded(px(theme::CONTROL_RADIUS))
+                        .bg(rgb(palette.soft))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rgb(palette.control_hover)))
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            if inbox.work.project_confirmed_accounts == accounts_for_toggle {
+                                inbox.work.project_confirmed_accounts.clear();
+                            } else {
+                                inbox.work.project_confirmed_accounts = accounts_for_toggle.clone();
+                            }
+                            inbox.work.project_error = None;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(if confirmed {
+                                    palette.accent
+                                } else {
+                                    palette.control_border
+                                }))
+                                .bg(rgb(if confirmed {
+                                    palette.accent
+                                } else {
+                                    palette.raised
+                                }))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(palette.primary_ink))
+                                .child(if confirmed { "✓" } else { "" }),
+                        )
+                        .child(text_line(
+                            format!(
+                                "Confirm combining emails from {} accounts",
+                                selected_accounts.len()
+                            ),
+                            theme::LABEL_SIZE,
+                            palette.ink,
+                        )),
+                )
+            })
+            .when_some(self.work.project_error.clone(), |form, error| {
+                form.child(feedback_banner(error, true))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        compact_button(
+                            "project-form-cancel",
+                            "Cancel",
+                            ActionKind::Ghost,
+                            !self.work.project_saving,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.close_project_form(cx))),
+                    )
+                    .child(
+                        compact_button(
+                            "project-form-create",
+                            if self.work.project_saving {
+                                "Creating…"
+                            } else {
+                                "Create project"
+                            },
+                            ActionKind::Primary,
+                            can_submit,
+                        )
+                        .on_click(cx.listener(|inbox, _, _, cx| inbox.submit_new_project(cx))),
+                    ),
+            );
+        Self::work_column("projects-body", form)
+    }
+
     fn projects_body(&self, cx: &mut Context<Self>) -> Div {
         if let Some(state) =
             Self::unavailable(&self.work.workspace, "projects", "Projects could not load.")
         {
             return Self::work_empty("projects-body", state);
+        }
+        if self.work.project_form_open {
+            return self.new_project_form(cx);
         }
         let palette = theme::palette();
         let now = now_millis();
@@ -988,14 +1578,42 @@ impl Inbox {
             .collect();
         projects.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.name.cmp(&b.name)));
         if projects.is_empty() {
-            return Self::work_empty(
-                "projects-body",
-                empty_state(
+            let has_mail = !self.project_source_candidates().is_empty();
+            let open_inbox = compact_button(
+                "projects-empty-open-inbox",
+                "Open Inbox",
+                ActionKind::Secondary,
+                true,
+            )
+            .on_click(cx.listener(|inbox, _, window, cx| {
+                inbox.navigate_to_folder(MailView::Primary, false, cx);
+                inbox.focus.focus(window);
+            }))
+            .into_any_element();
+            let state = if has_mail {
+                let new_project = compact_button(
+                    "projects-empty-new",
+                    "New project",
+                    ActionKind::Primary,
+                    true,
+                )
+                .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx)))
+                .into_any_element();
+                empty_state_with_actions(
                     "projects",
                     "No projects yet.",
-                    "Projects group related email, tasks and decisions.",
-                ),
-            );
+                    "Projects group related email, tasks and decisions. Start one from an email or let an assistant create them.",
+                    [new_project, open_inbox],
+                )
+            } else {
+                empty_state_with_actions(
+                    "projects",
+                    "No projects yet.",
+                    "Projects group related email, tasks and decisions. Sync or connect an account with mail first to start one.",
+                    [open_inbox],
+                )
+            };
+            return Self::work_empty("projects-body", state);
         }
         let commitments = self.commitments();
         let selected_index = self
@@ -1583,6 +2201,8 @@ impl Inbox {
             tab("contacts-saved", "Saved", saved, !self.work.recent_contacts).on_click(
                 cx.listener(|inbox, _, _, cx| {
                     inbox.work.recent_contacts = false;
+                    inbox.work.contact_error = None;
+                    inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                     cx.notify();
                 }),
             ),
@@ -1594,6 +2214,8 @@ impl Inbox {
             )
             .on_click(cx.listener(|inbox, _, _, cx| {
                 inbox.work.recent_contacts = true;
+                inbox.work.contact_error = None;
+                inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                 cx.notify();
             })),
         ])
@@ -1628,7 +2250,72 @@ impl Inbox {
             .child(initial)
     }
 
-    fn contacts_body(&self, _: &mut Context<Self>) -> Div {
+    fn save_recent_contact(
+        &mut self,
+        id: String,
+        account_id: String,
+        email: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.work.contact_saving.is_some() {
+            return;
+        }
+        let Some(csrf) = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.csrf.clone())
+        else {
+            return;
+        };
+        self.work.contact_saving = Some(id);
+        self.work.contact_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let account_for_cache = account_id.clone();
+        let email_for_cache = email.clone();
+        let request = cx
+            .background_executor()
+            .spawn(async move { api.create_contact(&csrf, &account_id, "", &email) });
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |inbox, cx| {
+                inbox.work.contact_saving = None;
+                match result {
+                    Ok(created) => {
+                        if let Some(contacts) = &mut inbox.work.contacts.data {
+                            let already = contacts.saved.iter().any(|saved| {
+                                saved.account_id == account_for_cache
+                                    && saved.email.eq_ignore_ascii_case(&email_for_cache)
+                            });
+                            if !already {
+                                contacts.saved.push(workspace::SavedContact {
+                                    id: created["id"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    account_id: account_for_cache,
+                                    name: String::new(),
+                                    email: email_for_cache,
+                                });
+                            }
+                        }
+                        inbox.work.contact_error = None;
+                        inbox.status = Some("Contact saved.".into());
+                        inbox.load_contacts(cx);
+                    }
+                    Err(_) => {
+                        inbox.work.contact_error =
+                            Some("Could not save contact. Try again.".into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn contacts_body(&self, cx: &mut Context<Self>) -> Div {
         if self.snapshot.is_some() && self.rail_accounts().is_empty() {
             return Self::work_empty(
                 "contacts-body",
@@ -1644,6 +2331,7 @@ impl Inbox {
         {
             return Self::work_empty("contacts-body", state);
         }
+        let palette = theme::palette();
         let contacts = self.work.contacts.data.as_ref().expect("checked above");
         let account = |id: &str| {
             self.account_filter
@@ -1652,6 +2340,16 @@ impl Inbox {
                 .flatten()
                 .map(SharedString::from)
         };
+        let saved_keys: HashSet<(String, String)> = contacts
+            .saved
+            .iter()
+            .map(|contact| (contact.account_id.clone(), contact.email.to_ascii_lowercase()))
+            .collect();
+        let recent_in_scope = contacts
+            .recent
+            .iter()
+            .filter(|contact| self.in_work_scope(&contact.account_id))
+            .count();
         let rows: Vec<gpui::AnyElement> = if self.work.recent_contacts {
             let mut recent: Vec<_> = contacts
                 .recent
@@ -1662,6 +2360,44 @@ impl Inbox {
             recent
                 .into_iter()
                 .map(|contact| {
+                    let already_saved = saved_keys.contains(&(
+                        contact.account_id.clone(),
+                        contact.email.to_ascii_lowercase(),
+                    ));
+                    let saving_this =
+                        self.work.contact_saving.as_deref() == Some(contact.id.as_str());
+                    let id = contact.id.clone();
+                    let account_id = contact.account_id.clone();
+                    let email = contact.email.clone();
+                    let action: gpui::AnyElement = if already_saved {
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py(px(3.))
+                            .rounded(px(theme::CONTROL_RADIUS))
+                            .bg(rgb(palette.soft))
+                            .text_size(px(theme::META_SIZE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(palette.muted))
+                            .child("Saved")
+                            .into_any_element()
+                    } else {
+                        compact_button(
+                            ElementId::Name(format!("save-recent-{}", contact.id).into()),
+                            if saving_this { "Saving…" } else { "Save" },
+                            ActionKind::Secondary,
+                            self.work.contact_saving.is_none() && self.snapshot.is_some(),
+                        )
+                        .on_click(cx.listener(move |inbox, _, _, cx| {
+                            inbox.save_recent_contact(
+                                id.clone(),
+                                account_id.clone(),
+                                email.clone(),
+                                cx,
+                            );
+                        }))
+                        .into_any_element()
+                    };
                     item_row(
                         ElementId::Name(format!("recent-{}", contact.id).into()),
                         self.avatar(&contact.email, &contact.account_id),
@@ -1673,6 +2409,7 @@ impl Inbox {
                         account(&contact.account_id),
                         false,
                     )
+                    .child(action)
                     .into_any_element()
                 })
                 .collect()
@@ -1704,14 +2441,36 @@ impl Inbox {
                 .collect()
         };
         match (rows.is_empty(), self.work.recent_contacts) {
-            (true, false) => Self::work_empty(
-                "contacts-body",
-                empty_state(
-                    "contacts",
-                    "No saved contacts.",
-                    "Save people you write to often so their names and addresses are easy to reuse.",
-                ),
-            ),
+            (true, false) => {
+                let state = if recent_in_scope > 0 {
+                    let view_recent = compact_button(
+                        "contacts-empty-view-recent",
+                        format!("View Recent ({recent_in_scope})"),
+                        ActionKind::Secondary,
+                        true,
+                    )
+                    .on_click(cx.listener(|inbox, _, _, cx| {
+                        inbox.work.recent_contacts = true;
+                        inbox.work.contact_error = None;
+                        inbox.pump_animations(ANIMATION_PUMP_MS, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element();
+                    empty_state_with_actions(
+                        "contacts",
+                        "No saved contacts.",
+                        "Save people you write to often so their names and addresses are easy to reuse. You can save anyone from Recent.",
+                        [view_recent],
+                    )
+                } else {
+                    empty_state(
+                        "contacts",
+                        "No saved contacts.",
+                        "Save people you write to often so their names and addresses are easy to reuse. People you email appear in Recent, where you can save them.",
+                    )
+                };
+                Self::work_empty("contacts-body", state)
+            }
             (true, true) => Self::work_empty(
                 "contacts-body",
                 empty_state(
@@ -1720,7 +2479,14 @@ impl Inbox {
                     "People you write to will appear here for quick access.",
                 ),
             ),
-            (false, _) => Self::work_column("contacts-body", card(rows)),
+            (false, _) => {
+                let mut content = div().flex().flex_col().gap_3();
+                if let Some(error) = &self.work.contact_error {
+                    content = content.child(feedback_banner(error.clone(), true));
+                }
+                content = content.child(card(rows));
+                Self::work_column("contacts-body", content)
+            }
         }
     }
 }

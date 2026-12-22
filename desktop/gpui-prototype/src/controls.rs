@@ -34,10 +34,10 @@ pub(super) struct Controls {
 }
 
 impl Controls {
-    pub fn new(cx: &mut Context<Inbox>) -> Self {
+    pub fn new(initial_view: MailView, cx: &mut Context<Inbox>) -> Self {
         Self {
             header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            history: vec![MailView::Primary],
+            history: vec![initial_view],
             location: 0,
             query: String::new(),
             search_version: 0,
@@ -700,6 +700,25 @@ impl Inbox {
         }
     }
 
+    pub(crate) fn reveal_search_results(&mut self, cx: &mut Context<Self>) {
+        let switched_page = !self.mail_page();
+        if switched_page {
+            if self.settings_page.take().is_some() {
+                self.close_theme_dialog(cx);
+            }
+            self.work_page = None;
+            self.drafts_page = false;
+            self.confirm_trash = None;
+            self.account_filter = None;
+            if matches!(self.view, MailView::Attention | MailView::Waiting) {
+                self.controls.visit(MailView::Cached);
+                self.view = MailView::Cached;
+            }
+            self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
+            self.apply_controls(cx);
+        }
+    }
+
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
         if self.controls.query == query {
             return;
@@ -708,7 +727,11 @@ impl Inbox {
         self.controls.checked.clear();
         self.controls.error = None;
         self.controls.matches = None;
-        self.apply_controls(cx);
+        if !query.is_empty() && !self.mail_page() {
+            self.reveal_search_results(cx);
+        } else {
+            self.apply_controls(cx);
+        }
         self.refresh_search(cx);
     }
 
@@ -867,6 +890,12 @@ impl Inbox {
                 if key.key == "escape" {
                     self.search_input
                         .update(cx, |input, cx| input.set_text(String::new(), cx));
+                } else {
+                    let query = self.search_input.read(cx).field.committed().trim().to_owned();
+                    if !query.is_empty() {
+                        self.search(query, cx);
+                        self.reveal_search_results(cx);
+                    }
                 }
                 self.focus.focus(window);
                 cx.stop_propagation();

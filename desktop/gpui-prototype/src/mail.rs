@@ -1305,6 +1305,42 @@ impl MailApi {
         self.get("contacts", &[])
     }
 
+    pub fn create_contact(
+        &self,
+        csrf: &str,
+        account_id: &str,
+        name: &str,
+        email: &str,
+    ) -> Result<serde_json::Value> {
+        self.write(
+            "POST",
+            "contacts",
+            csrf,
+            &serde_json::json!({
+                "accountId": account_id,
+                "name": name,
+                "email": email,
+            }),
+        )
+    }
+
+    pub fn create_project(
+        &self,
+        csrf: &str,
+        name: &str,
+        source_mail_ids: &[String],
+        confirm_account_ids: &[String],
+    ) -> Result<serde_json::Value> {
+        let mut body = serde_json::json!({
+            "name": name,
+            "sourceMailIds": source_mail_ids,
+        });
+        if confirm_account_ids.len() > 1 {
+            body["confirmAccountIds"] = serde_json::json!(confirm_account_ids);
+        }
+        self.write("POST", "projects", csrf, &body)
+    }
+
     pub fn save_compose_preferences(
         &self,
         csrf: &str,
@@ -3051,5 +3087,103 @@ mod tests {
             assert!(!title.is_empty(), "missing title for {}", view.label());
             assert!(!body.is_empty(), "missing body for {}", view.label());
         }
+    }
+
+    #[test]
+    fn create_contact_and_create_project_send_server_rs_contracts() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut expected = None;
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if expected.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        let len = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (k, v) = line.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        expected = Some(pos + 4 + len);
+                    }
+                    if expected.is_some_and(|total| raw.len() >= total) {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw).into_owned();
+                captured.push(req);
+                let body = r#"{"id":"created-1"}"#;
+                let resp = format!(
+                    "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+            captured
+        });
+
+        let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let api = super::MailApi::connect(port, token.to_owned()).unwrap();
+        let contact = api
+            .create_contact("csrf-tok", "acc-1", "", "sam@partner.example")
+            .unwrap();
+        assert_eq!(contact["id"], "created-1");
+        let project = api
+            .create_project("csrf-tok", "Q2 Launch", &["acc-1:m1".to_owned()], &[])
+            .unwrap();
+        assert_eq!(project["id"], "created-1");
+        let multi_project = api
+            .create_project(
+                "csrf-tok",
+                "Cross Account",
+                &["acc-1:m1".to_owned(), "acc-2:m2".to_owned()],
+                &["acc-1".to_owned(), "acc-2".to_owned()],
+            )
+            .unwrap();
+        assert_eq!(multi_project["id"], "created-1");
+
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /api/contacts HTTP/1.1"));
+        let contact_body: serde_json::Value =
+            serde_json::from_str(requests[0].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(contact_body.as_object().unwrap().len(), 3);
+        assert_eq!(contact_body["accountId"], "acc-1");
+        assert_eq!(contact_body["name"], "");
+        assert_eq!(contact_body["email"], "sam@partner.example");
+
+        assert!(requests[1].starts_with("POST /api/projects HTTP/1.1"));
+        let project_body: serde_json::Value =
+            serde_json::from_str(requests[1].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(project_body.as_object().unwrap().len(), 2);
+        assert_eq!(project_body["name"], "Q2 Launch");
+        assert_eq!(project_body["sourceMailIds"], serde_json::json!(["acc-1:m1"]));
+
+        assert!(requests[2].starts_with("POST /api/projects HTTP/1.1"));
+        let multi_body: serde_json::Value =
+            serde_json::from_str(requests[2].split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(multi_body.as_object().unwrap().len(), 3);
+        assert_eq!(
+            multi_body["confirmAccountIds"],
+            serde_json::json!(["acc-1", "acc-2"])
+        );
     }
 }

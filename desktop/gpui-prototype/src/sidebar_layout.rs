@@ -669,9 +669,9 @@ impl NotificationPrefs {
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum StartupView {
-    #[default]
     Attention,
     Inbox,
+    #[default]
     Today,
     Saved(String),
 }
@@ -906,7 +906,7 @@ impl SidebarLayout {
         if !self.appearance.window_controls_right {
             lines.push("appearance window_controls_side left".to_owned());
         }
-        if self.inbox.startup != StartupView::Attention {
+        if self.inbox.startup != StartupView::Today {
             lines.push(format!("inbox startup {}", self.inbox.startup.id()));
         }
         for id in &self.inbox.pinned_views {
@@ -1130,10 +1130,25 @@ mod tests {
 
         layout.inbox.set_pinned("view-1", false);
         layout.inbox.set_account_included("acc-1", true);
+        layout.inbox.startup = StartupView::Attention;
+        assert_eq!(SidebarLayout::parse(&layout.serialize()), layout);
+
         layout.inbox.startup = StartupView::Today;
+        assert_eq!(SidebarLayout::parse(&layout.serialize()), layout);
+    }
+
+    #[test]
+    fn default_startup_view_is_today() {
+        assert_eq!(StartupView::default(), StartupView::Today);
+        assert_eq!(SidebarLayout::default().inbox.startup, StartupView::Today);
+        assert_eq!(SidebarLayout::parse("").inbox.startup, StartupView::Today);
         assert_eq!(
-            SidebarLayout::parse(&layout.serialize()),
-            layout
+            SidebarLayout::parse("inbox startup attention").inbox.startup,
+            StartupView::Attention
+        );
+        assert_eq!(
+            SidebarLayout::parse("inbox startup inbox").inbox.startup,
+            StartupView::Inbox
         );
     }
 }
