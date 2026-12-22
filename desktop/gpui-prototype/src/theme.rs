@@ -9,8 +9,8 @@ use std::{
 use emc2_gpui_prototype::{
     custom_themes::{CustomPalette, CustomTheme, PaletteField, ThemeScheme, contrast_ratio_u32},
     sidebar_layout::{
-        AccentColor, AppearancePrefs, DEFAULT_WINDOW_OPACITY, Density, ThemePreset, ViewportEdges,
-        WindowTransparency,
+        AccentColor, AppearancePrefs, DEFAULT_WINDOW_OPACITY, Density, DesignSystem, ThemePreset,
+        ViewportEdges, WindowTransparency,
     },
 };
 use gpui::{
@@ -115,6 +115,7 @@ pub const DARK: Palette = Palette {
 // independently rendered text inputs, icons, tooltips and hover callbacks.
 static DARK_MODE: AtomicBool = AtomicBool::new(false);
 static THEME_PRESET: AtomicU8 = AtomicU8::new(1); // ThemePreset::Graphite
+static DESIGN_SYSTEM: AtomicU8 = AtomicU8::new(0); // DesignSystem::Minimal
 static ACCENT_COLOR: AtomicU8 = AtomicU8::new(1); // AccentColor::Blue
 static TRANSPARENCY: AtomicU8 = AtomicU8::new(0); // WindowTransparency::Off
 static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_OPACITY);
@@ -538,6 +539,185 @@ pub fn preset() -> ThemePreset {
 pub fn set_preset(preset: ThemePreset) {
     THEME_PRESET.store(preset.index() as u8, Ordering::Relaxed);
 }
+pub fn design_system() -> DesignSystem {
+    DesignSystem::from_index(DESIGN_SYSTEM.load(Ordering::Relaxed) as usize)
+}
+pub fn set_design_system(system: DesignSystem) {
+    DESIGN_SYSTEM.store(system.index() as u8, Ordering::Relaxed);
+}
+pub fn control_radius() -> f32 {
+    match design_system() {
+        DesignSystem::Minimal => CONTROL_RADIUS,
+        DesignSystem::Skeuomorphic => 8.,
+        DesignSystem::Glass => 10.,
+        DesignSystem::Brutalist => 0.,
+        DesignSystem::Soft => 11.,
+    }
+}
+pub fn card_radius() -> f32 {
+    match design_system() {
+        DesignSystem::Minimal => CARD_RADIUS,
+        DesignSystem::Skeuomorphic => 11.,
+        DesignSystem::Glass => 14.,
+        DesignSystem::Brutalist => 0.,
+        DesignSystem::Soft => 16.,
+    }
+}
+pub fn segment_radius() -> f32 {
+    inner_radius(control_radius(), 2.)
+}
+pub fn surface_border(palette: Palette) -> Hsla {
+    match design_system() {
+        DesignSystem::Minimal => rgb(palette.rule).into(),
+        DesignSystem::Skeuomorphic => {
+            if is_dark() {
+                rgba(0xffffff26).into()
+            } else {
+                rgba(0x00000028).into()
+            }
+        }
+        DesignSystem::Glass => {
+            if is_dark() {
+                rgba(0xffffff33).into()
+            } else {
+                rgba(0xffffffa8).into()
+            }
+        }
+        DesignSystem::Brutalist => rgb(palette.ink).into(),
+        DesignSystem::Soft => {
+            if is_dark() {
+                rgba(0xffffff14).into()
+            } else {
+                rgba(0x00000010).into()
+            }
+        }
+    }
+}
+pub fn surface_shadows(palette: Palette) -> Vec<BoxShadow> {
+    let dark = is_dark();
+    match design_system() {
+        DesignSystem::Minimal => Vec::new(),
+        DesignSystem::Skeuomorphic => vec![
+            BoxShadow {
+                color: if dark {
+                    rgba(0xffffff1f).into()
+                } else {
+                    rgba(0xffffffcc).into()
+                },
+                offset: point(px(0.), px(-1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+            },
+            BoxShadow {
+                color: if dark {
+                    rgba(0x00000088).into()
+                } else {
+                    rgba(0x0000002e).into()
+                },
+                offset: point(px(0.), px(3.)),
+                blur_radius: px(7.),
+                spread_radius: px(0.),
+            },
+        ],
+        DesignSystem::Glass => vec![BoxShadow {
+            color: if dark {
+                rgba(0x00000055).into()
+            } else {
+                rgba(0x0f172a18).into()
+            },
+            offset: point(px(0.), px(6.)),
+            blur_radius: px(18.),
+            spread_radius: px(-2.),
+        }],
+        DesignSystem::Brutalist => vec![BoxShadow {
+            color: rgb(palette.ink).into(),
+            offset: point(px(3.), px(3.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+        }],
+        DesignSystem::Soft => vec![
+            BoxShadow {
+                color: if dark {
+                    rgba(0x0000005c).into()
+                } else {
+                    rgba(0x18181b1a).into()
+                },
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(16.),
+                spread_radius: px(0.),
+            },
+            BoxShadow {
+                color: if dark {
+                    rgba(0xffffff0c).into()
+                } else {
+                    rgba(0xffffffb8).into()
+                },
+                offset: point(px(0.), px(-2.)),
+                blur_radius: px(6.),
+                spread_radius: px(0.),
+            },
+        ],
+    }
+}
+pub fn button_shadows(palette: Palette, primary: bool) -> Vec<BoxShadow> {
+    let dark = is_dark();
+    match design_system() {
+        DesignSystem::Minimal => Vec::new(),
+        DesignSystem::Skeuomorphic => vec![
+            BoxShadow {
+                color: if primary {
+                    rgba(0xffffff44).into()
+                } else if dark {
+                    rgba(0xffffff24).into()
+                } else {
+                    rgba(0xffffffd8).into()
+                },
+                offset: point(px(0.), px(-1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+            },
+            BoxShadow {
+                color: if dark {
+                    rgba(0x00000090).into()
+                } else {
+                    rgba(0x00000038).into()
+                },
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(4.),
+                spread_radius: px(0.),
+            },
+        ],
+        DesignSystem::Glass => vec![BoxShadow {
+            color: if dark {
+                rgba(0xffffff16).into()
+            } else {
+                rgba(0x0f172a14).into()
+            },
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(8.),
+            spread_radius: px(0.),
+        }],
+        DesignSystem::Brutalist => vec![BoxShadow {
+            color: rgb(palette.ink).into(),
+            offset: point(px(2.), px(2.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+        }],
+        DesignSystem::Soft => vec![BoxShadow {
+            color: if dark {
+                rgba(0x00000048).into()
+            } else {
+                rgba(0x18181b18).into()
+            },
+            offset: point(px(0.), px(3.)),
+            blur_radius: px(10.),
+            spread_radius: px(0.),
+        }],
+    }
+}
+pub fn glass_fill(base: u32, alpha: u32) -> Hsla {
+    rgba((base << 8) | (alpha & 0xff)).into()
+}
 pub fn accent() -> AccentColor {
     AccentColor::from_index(ACCENT_COLOR.load(Ordering::Relaxed) as usize)
 }
@@ -577,6 +757,7 @@ pub fn set_animations_enabled(enabled: bool) {
 pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_dark(prefs.mode.resolve_dark(system_dark));
     set_preset(prefs.theme);
+    set_design_system(prefs.design_system);
     set_accent(prefs.accent);
     set_transparency(prefs.transparency);
     set_window_opacity(prefs.window_opacity);
@@ -1349,11 +1530,21 @@ pub fn hover() -> Hsla {
 /// and auto-focused dialog controls do not acquire the old blue outer halo.
 /// Callers reserve a border in their base style, so focus changes only color,
 /// never geometry. Unlike a shadow, a border cannot fill transparent controls.
+/// In Brutalist mode, unfocused surfaces already use `palette.ink`, so keyboard
+/// focus uses `palette.accent` to stay clearly distinguishable.
+pub fn focus_ring_color(palette: Palette) -> Hsla {
+    if design_system() == DesignSystem::Brutalist {
+        rgb(palette.accent).into()
+    } else {
+        rgb(palette.ink).into()
+    }
+}
+
 pub fn focus_ring<T: Styled>(element: T) -> T {
     if !KEYBOARD_FOCUS.load(Ordering::Relaxed) {
         return element;
     }
-    element.border_color(rgb(palette().ink))
+    element.border_color(focus_ring_color(palette()))
 }
 
 /// Paint the rounded pane without a window-sized rounded/bordered quad. Only

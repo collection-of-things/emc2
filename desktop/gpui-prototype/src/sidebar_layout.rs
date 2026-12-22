@@ -185,6 +185,87 @@ impl AppearanceMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DesignSystem {
+    #[default]
+    Minimal,
+    Skeuomorphic,
+    Glass,
+    Brutalist,
+    Soft,
+}
+
+impl DesignSystem {
+    pub const ALL: [Self; 5] = [
+        Self::Minimal,
+        Self::Skeuomorphic,
+        Self::Glass,
+        Self::Brutalist,
+        Self::Soft,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Skeuomorphic => "skeuomorphic",
+            Self::Glass => "glass",
+            Self::Brutalist => "brutalist",
+            Self::Soft => "soft",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Minimal => "Minimal",
+            Self::Skeuomorphic => "Skeuomorphic",
+            Self::Glass => "Glass",
+            Self::Brutalist => "Brutalist",
+            Self::Soft => "Soft",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Minimal => "Crisp flat surfaces and hairline rules",
+            Self::Skeuomorphic => "Tactile bevels, highlights, and depth",
+            Self::Glass => "Translucent sheen and luminous edges",
+            Self::Brutalist => "Sharp corners, bold borders, hard shadows",
+            Self::Soft => "Plush rounded cards and gentle elevation",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "minimal" | "default" | "flat" => Some(Self::Minimal),
+            "skeuomorphic" | "skeuo" => Some(Self::Skeuomorphic),
+            "glass" | "glassmorphism" => Some(Self::Glass),
+            "brutalist" | "neobrutalist" => Some(Self::Brutalist),
+            "soft" | "neumorphic" => Some(Self::Soft),
+            _ => None,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Minimal => 0,
+            Self::Skeuomorphic => 1,
+            Self::Glass => 2,
+            Self::Brutalist => 3,
+            Self::Soft => 4,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Skeuomorphic,
+            2 => Self::Glass,
+            3 => Self::Brutalist,
+            4 => Self::Soft,
+            _ => Self::Minimal,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ThemePreset {
     Lumen,
     #[default]
@@ -550,6 +631,7 @@ pub const DEFAULT_WINDOW_OPACITY: u8 = 100;
 pub struct AppearancePrefs {
     pub mode: AppearanceMode,
     pub theme: ThemePreset,
+    pub design_system: DesignSystem,
     pub accent: AccentColor,
     pub transparency: WindowTransparency,
     pub window_opacity: u8,
@@ -567,6 +649,7 @@ impl Default for AppearancePrefs {
         Self {
             mode: AppearanceMode::default(),
             theme: ThemePreset::default(),
+            design_system: DesignSystem::default(),
             accent: AccentColor::default(),
             transparency: WindowTransparency::default(),
             window_opacity: DEFAULT_WINDOW_OPACITY,
@@ -778,6 +861,10 @@ impl SidebarLayout {
                 && let Some(theme) = ThemePreset::parse(value)
             {
                 layout.appearance.theme = theme;
+            } else if let Some(value) = line.strip_prefix("appearance design_system ")
+                && let Some(design_system) = DesignSystem::parse(value)
+            {
+                layout.appearance.design_system = design_system;
             } else if let Some(value) = line.strip_prefix("appearance accent ")
                 && let Some(accent) = AccentColor::parse(value)
             {
@@ -857,6 +944,12 @@ impl SidebarLayout {
         }
         if self.appearance.theme != ThemePreset::default() {
             lines.push(format!("appearance theme {}", self.appearance.theme.id()));
+        }
+        if self.appearance.design_system != DesignSystem::default() {
+            lines.push(format!(
+                "appearance design_system {}",
+                self.appearance.design_system.id()
+            ));
         }
         if self.appearance.accent != AccentColor::default() {
             lines.push(format!("appearance accent {}", self.appearance.accent.id()));
@@ -1150,5 +1243,32 @@ mod tests {
             SidebarLayout::parse("inbox startup inbox").inbox.startup,
             StartupView::Inbox
         );
+    }
+
+    #[test]
+    fn design_system_preferences_round_trip() {
+        assert_eq!(DesignSystem::default(), DesignSystem::Minimal);
+        assert_eq!(
+            SidebarLayout::default().appearance.design_system,
+            DesignSystem::Minimal
+        );
+        for system in DesignSystem::ALL {
+            assert_eq!(DesignSystem::from_index(system.index()), system);
+            assert_eq!(DesignSystem::parse(system.id()), Some(system));
+            let mut layout = SidebarLayout::default();
+            layout.appearance.design_system = system;
+            let text = layout.serialize();
+            if system == DesignSystem::Minimal {
+                assert!(!text.contains("appearance design_system"));
+            } else {
+                assert!(text.contains(&format!("appearance design_system {}", system.id())));
+            }
+            assert_eq!(SidebarLayout::parse(&text), layout);
+        }
+        assert_eq!(DesignSystem::parse("skeuo"), Some(DesignSystem::Skeuomorphic));
+        assert_eq!(DesignSystem::parse("glassmorphism"), Some(DesignSystem::Glass));
+        assert_eq!(DesignSystem::parse("neobrutalist"), Some(DesignSystem::Brutalist));
+        assert_eq!(DesignSystem::parse("neumorphic"), Some(DesignSystem::Soft));
+        assert_eq!(DesignSystem::parse("unknown"), None);
     }
 }

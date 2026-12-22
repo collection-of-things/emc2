@@ -18,6 +18,14 @@ pub(crate) fn svg_bytes(name: &str) -> Option<Vec<u8>> {
             .into_bytes(),
         );
     }
+    if let Some(crisp) = crisp_nav_markup(name) {
+        return Some(
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'>{crisp}</svg>"
+            )
+            .into_bytes(),
+        );
+    }
     let markup = phosphor_markup(name)?;
     Some(
         format!(
@@ -25,6 +33,53 @@ pub(crate) fn svg_bytes(name: &str) -> Option<Vec<u8>> {
         )
         .into_bytes(),
     )
+}
+
+/// Crisp 24x24 geometric outline icons for sidebar navigation and empty-state emblems.
+/// Tuned with 1.85px strokes so small 14-16px sidebar icons and 24px empty-state emblems stay sharp.
+fn crisp_nav_markup(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "today" => {
+            "<path d='M12 3.2v2.6M5.4 6.6l1.8 1.8M18.6 6.6l-1.8 1.8'/><path d='M7 15.2a5 5 0 0 1 10 0'/><path d='M3.2 15.2h17.6M6.5 19.2h11'/>"
+        }
+        "agents" => {
+            "<path d='M10.5 3.5c0 4.8 2.4 7.2 7.2 7.2-4.8 0-7.2 2.4-7.2 7.2 0-4.8-2.4-7.2-7.2-7.2 4.8 0 7.2-2.4 7.2-7.2Z'/><path d='M18.5 3.8v3.4M16.8 5.5h3.4'/>"
+        }
+        "calendar" => {
+            "<rect x='3.5' y='4.8' width='17' height='15.7' rx='2.6'/><path d='M8 2.8v3.6M16 2.8v3.6M3.5 9.8h17'/><rect x='7.5' y='13.2' width='3.2' height='3.2' rx='0.8' fill='white' stroke='none'/>"
+        }
+        "projects" => {
+            "<path d='M3.5 7.5a2 2 0 0 1 2-2h4.2l2 2.2h6.8a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z'/><path d='M3.5 11.2h17'/>"
+        }
+        "contacts" => {
+            "<circle cx='12' cy='8.2' r='3.5'/><path d='M4.8 19.6a7.2 7.2 0 0 1 14.4 0'/>"
+        }
+        "accounts" => {
+            "<path d='M12 3.5L3.5 8l8.5 4.5L20.5 8 12 3.5Z'/><path d='M3.5 12.2l8.5 4.5 8.5-4.5'/><path d='M3.5 16.4l8.5 4.5 8.5-4.5'/>"
+        }
+        "star" => {
+            "<path d='M12 3.2l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.4l-5.2 2.8 1-5.8-4.2-4.1 5.8-.8L12 3.2Z'/>"
+        }
+        "inbox" => {
+            "<path d='M4 5.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-13Z'/><path d='M4 13.5h4.2l1.6 2.5h4.4l1.6-2.5H20'/>"
+        }
+        "drafts" => {
+            "<path d='M6 3.5h8l4 4v13a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 6 3.5Z'/><path d='M14 3.5v4h4M8.5 12h7M8.5 15.8h5'/>"
+        }
+        "done" => {
+            "<circle cx='12' cy='12' r='8.5'/><path d='M8.5 12.2l2.3 2.3 4.8-5'/>"
+        }
+        "archive" => {
+            "<rect x='3' y='4' width='18' height='4.5' rx='1.2'/><path d='M4.5 8.5v10a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-10M9.5 13h5'/>"
+        }
+        "sent" => {
+            "<path d='M20.5 3.5L10.5 13.5M20.5 3.5l-6.5 17-3.5-7-7-3.5 17-6.5Z'/>"
+        }
+        "cached" => {
+            "<ellipse cx='12' cy='6.5' rx='7.5' ry='3'/><path d='M4.5 6.5v11c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-11'/><path d='M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3'/>"
+        }
+        _ => return None,
+    })
 }
 
 fn traffic_markup(name: &str) -> Option<&'static str> {
@@ -195,5 +250,27 @@ mod tests {
         assert_ne!(svg_bytes("inbox"), svg_bytes("cached"));
         assert_ne!(svg_bytes("compose"), svg_bytes("add"));
         assert!(svg_bytes("nonexistent").is_none());
+
+        for nav_icon in [
+            "today",
+            "agents",
+            "calendar",
+            "projects",
+            "contacts",
+            "accounts",
+            "star",
+            "inbox",
+            "drafts",
+            "done",
+            "archive",
+            "sent",
+            "cached",
+        ] {
+            let text = String::from_utf8(svg_bytes(nav_icon).expect("nav icon")).expect("utf-8");
+            assert!(
+                text.contains("viewBox='0 0 24 24'") && text.contains("stroke-width='1.85'"),
+                "expected crisp 24x24 outline for {nav_icon}, got {text}"
+            );
+        }
     }
 }

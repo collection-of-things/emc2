@@ -21,9 +21,10 @@ use time::Date;
 use crate::{
     Inbox, now_millis, theme,
     ui::{
-        ANIMATION_PUMP_MS, ActionKind, card, compact_button, empty_state, empty_state_with_actions,
-        feedback_banner, icon_button, keep_pointer_focus, segment_tab as tab,
-        segmented_group as tabs, text_button, text_line,
+        ANIMATION_PUMP_MS, ActionKind, animated_tab_body, card, compact_button, empty_state,
+        empty_state_with_actions, feedback_banner, icon_button, keep_pointer_focus,
+        segment_tab as tab, segmented_group as tabs, sliding_segment_tab, sliding_segmented_tabs,
+        text_button, text_line,
     },
 };
 
@@ -598,26 +599,39 @@ impl Inbox {
     }
 
     fn today_tabs(&self, cx: &mut Context<Self>) -> Div {
+        const TODAY_TAB_SLOT_WIDTH: f32 = 104.;
         let items = self.commitments();
         let loaded = self.work.workspace.data.is_some();
-        tabs(TodayTab::ALL.into_iter().map(|item| {
-            let id = match item {
-                TodayTab::Open => "today-open",
-                TodayTab::Waiting => "today-waiting",
-                TodayTab::Completed => "today-completed",
-            };
-            let count = items.iter().filter(|work| item.includes(work)).count();
-            tab(
-                id,
-                item.label(),
-                loaded.then_some(count),
-                self.work.today_tab == item,
-            )
-            .on_click(cx.listener(move |inbox, _, _, cx| {
-                inbox.work.today_tab = item;
-                cx.notify();
-            }))
-        }))
+        let active_index = TodayTab::ALL
+            .iter()
+            .position(|tab| *tab == self.work.today_tab)
+            .unwrap_or(0);
+        let tab_items: Vec<Stateful<Div>> = TodayTab::ALL
+            .into_iter()
+            .map(|item| {
+                let id = match item {
+                    TodayTab::Open => "today-open",
+                    TodayTab::Waiting => "today-waiting",
+                    TodayTab::Completed => "today-completed",
+                };
+                let count = items.iter().filter(|work| item.includes(work)).count();
+                sliding_segment_tab(
+                    id,
+                    item.label(),
+                    loaded.then_some(count),
+                    self.work.today_tab == item,
+                    TODAY_TAB_SLOT_WIDTH,
+                )
+                .on_click(cx.listener(move |inbox, _, _, cx| {
+                    if inbox.work.today_tab != item {
+                        inbox.work.today_tab = item;
+                        inbox.pump_animations(ANIMATION_PUMP_MS, cx);
+                        cx.notify();
+                    }
+                }))
+            })
+            .collect();
+        sliding_segmented_tabs("today-tabs", active_index, TODAY_TAB_SLOT_WIDTH, tab_items)
     }
 
     fn work_meta(&self, item: &Commitment, now: u64) -> String {
@@ -680,8 +694,12 @@ impl Inbox {
             .filter(|item| tab.includes(item))
             .collect();
         workspace::sort_work(&mut items, now);
+        let active_index = TodayTab::ALL
+            .iter()
+            .position(|candidate| *candidate == tab)
+            .unwrap_or(0);
         if items.is_empty() {
-            return Self::work_empty(
+            let empty = Self::work_empty(
                 "today-body",
                 empty_state(
                     "today",
@@ -689,6 +707,13 @@ impl Inbox {
                     "Track work from an email when it needs a reply or follow-up.",
                 ),
             );
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(animated_tab_body("today-body-panel", active_index, empty));
         }
         let groups: Vec<(&str, Vec<&Commitment>)> = if tab == TodayTab::Open {
             let (due, later): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| item.due(now));
@@ -699,7 +724,7 @@ impl Inbox {
         } else {
             vec![(tab.label(), items)]
         };
-        Self::work_column(
+        let column = Self::work_column(
             "today-body",
             div()
                 .flex()
@@ -716,7 +741,14 @@ impl Inbox {
                             .collect(),
                     )
                 })),
-        )
+        );
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(animated_tab_body("today-body-panel", active_index, column))
     }
 
     fn calendar_nav(&self, cx: &mut Context<Self>) -> Div {

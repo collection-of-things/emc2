@@ -50,8 +50,8 @@ use emc2_gpui_prototype::{
     reader_model::{Reader, ReaderSettings},
     settings_sections::Section,
     sidebar_layout::{
-        AccentColor, AppearanceMode, Density, Heading, ReaderToolbarMode, ReadingPane,
-        SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
+        AccentColor, AppearanceMode, Density, DesignSystem, Heading, ReaderToolbarMode,
+        ReadingPane, SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
     },
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
@@ -1002,6 +1002,12 @@ impl Inbox {
         self.save_appearance(cx);
     }
 
+    fn set_design_system(&mut self, system: DesignSystem, cx: &mut Context<Self>) {
+        self.sidebar.appearance.design_system = system;
+        theme::set_design_system(system);
+        self.save_appearance(cx);
+    }
+
     fn set_custom_theme(&mut self, id: String, cx: &mut Context<Self>) {
         if let Some(theme) = self.custom_themes.get(&id).cloned() {
             self.custom_themes.active_id = Some(id);
@@ -1552,9 +1558,21 @@ impl Inbox {
             } else {
                 inbox.retry_initial_snapshot(cx);
             }
-        }))
-        .into_any_element();
-        ui::error_toast("refresh-error-toast", message, Some(retry))
+        }));
+        let mut actions = div().flex().items_center().gap_1().child(retry);
+        if self.snapshot.is_some() {
+            let dismiss = ui::icon_button("refresh-error-toast-dismiss", "close", "Dismiss")
+                .on_click(cx.listener(|inbox, _, _, cx| {
+                    inbox.refresh_error = None;
+                    cx.notify();
+                }));
+            actions = actions.child(dismiss);
+        }
+        ui::error_toast(
+            "refresh-error-toast",
+            message,
+            Some(actions.into_any_element()),
+        )
     }
 
     fn retry_initial_snapshot(&mut self, cx: &mut Context<Self>) {

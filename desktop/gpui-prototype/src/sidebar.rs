@@ -2,7 +2,7 @@
 
 use emc2_gpui_prototype::{
     mail::MailView,
-    sidebar_layout::Heading,
+    sidebar_layout::{DesignSystem, Heading},
     workspace::WorkPage,
 };
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb, rgba};
@@ -48,10 +48,18 @@ fn rail_item(
     active: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
+    let system = theme::design_system();
     rail_row_styled(id, icon, label, palette.nav_ink, palette.nav_ink)
+        .rounded(px(theme::control_radius()))
         .when(active, |row| {
             row.bg(rgba(palette.nav_selected))
                 .font_weight(FontWeight::MEDIUM)
+                .when(system != DesignSystem::Minimal, |row| {
+                    row.when(system == DesignSystem::Brutalist, |r| r.border_2())
+                        .when(system != DesignSystem::Brutalist, |r| r.border_1())
+                        .border_color(theme::surface_border(palette))
+                        .shadow(theme::button_shadows(palette, false))
+                })
         })
         .hover(move |row| row.bg(rgba(palette.nav_selected)))
 }
