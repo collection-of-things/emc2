@@ -1,7 +1,7 @@
 ---
 import { GITHUB_REPO } from "../lib/site";
 
-// The seven questions visitors actually ask, as a quiet reading list.
+// The questions visitors actually ask, as a quiet reading list.
 const items: { q: string; a: string }[] = [
   {
     q: "What does Emc² cost?",
@@ -21,7 +21,11 @@ const items: { q: string; a: string }[] = [
   },
   {
     q: "Is there a Mac build for Intel?",
-    a: "Yes. Every release has one DMG for Apple silicon and one for Intel, and Linux gets an AppImage. To update, install the newer download from the same releases.",
+    a: "Yes. Every release has one DMG for Apple silicon and one for Intel, and Linux gets an AppImage.",
+  },
+  {
+    q: "How do updates work?",
+    a: "In the app, open Settings, then About and storage, and check for updates. Update & restart downloads the new version, verifies it and reopens the app. Versions before 0.5.10 need one last manual install.",
   },
   {
     q: "Can my AI assistant use it?",
