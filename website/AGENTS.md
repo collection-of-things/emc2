@@ -40,7 +40,8 @@ logic; keep it green when touching `src/lib`.
   content cards (bento, privacy, download) with dark ink re-pinned inside
   them in the light theme, plus a `--line` hairline — no glass, no
   backdrop-filter,
-  Newsreader headings over a Geist body, and radii 24px panels / 18px cards
+  the privacy section as one deep `--room` panel over the blurred night
+  painting, Newsreader headings over a Geist body, and radii 24px panels / 18px cards
   / pills. Reference tokens; do not hardcode colours or sizes.
 - Two themes: `:root[data-theme="dark"]` re-points the tokens to a neutral
   black field and grey surfaces with no hue; white text and the pink stay. An inline head script in
@@ -86,7 +87,12 @@ logic; keep it green when touching `src/lib`.
   own keys. `FeaturesDemo.tsx` is the command demo: a hairline-separated
   feature list (icon, title, keycap, always-on note) that auto-advances
   one item every 4.5s while the hairline under the active item fills
-  pink; a click or arrow key picks and restarts. `RailCrop` in the bento
+  pink; a click or arrow key picks and restarts. `Keyboard.tsx` is the lit
+  board under it: a picture of the shortcuts for pointer-and-keyboard
+  screens, hidden from assistive tech, whose legends follow the visitor's
+  OS. `CommandPalette.tsx` is the page's ⌘K / Ctrl K window, a native
+  `<dialog>` drawn as an app fragment; it reads installer links from the
+  page when it opens and never holds a URL of its own. `RailCrop` in the bento
   is a clickable account list. The other bento crops are still pictures
   of the app (`.bcrop.still`: inert, aria-hidden, no hover or focus). The
   shared app fragments and bento crops live in

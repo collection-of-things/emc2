@@ -23,28 +23,35 @@ links on an older page.
 
 ## What is on the page
 
-- The hero: "One inbox for every account." over a rounded panel filled with
-  a Constable cloud study (Van Gogh's *The Starry Night* in the dark theme). Inside it, the app's real three-pane inbox window at
+- The hero: "One inbox for every account." set large on the left with the
+  paragraph, buttons and release line beside it. A rail under both names what
+  connects and holds the window-style control. Below is a rounded panel filled
+  with a Constable cloud study (Van Gogh's *The Starry Night* in the dark theme). Inside it, the app's real three-pane inbox window at
   true size, where three new messages arrive and sort themselves. While the
   window is on screen it answers the app's own keys: arrows move through
   mail, 0-3 switch accounts, p hides personal information, / searches; an
   eye button in the pane head does the same masking. A segmented control
   restyles the window's chrome per desktop OS. The primary download button
   names the visitor's OS and links its installer; the meta line under it
-  carries version, release date, download size and links.
+  carries version, download size and links.
 - "Built for the keyboard.": six commands - search, archive, teach sorting,
   hide personal information, density, compose - with their keys; selecting
   one shows its live app fragment in a framed window on the painted panel
   beside it, auto-advancing until the visitor takes over. Rows select on
   click, keys and a short hover rest, so a still pointer never cycles them.
+  Under them sits a 60% keyboard with the six command keys lit and K outlined.
+  While it is on screen the visitor's own keys dip its caps and pick commands.
+  Its legends follow the visitor's OS, and it shows only on
+  pointer-and-keyboard screens wider than 900px.
 - "Everything in its place.": a bento of seven cards. Each card shows a
   contained well at the top - tabs and rows, the account rail, search, the
   teach sheet, compose, privacy masking and the calendar - trimmed to fit,
   with the title and text below.
-- "Private by design.": two columns; the left stacks "encrypted on disk"
-  and "no server in between", the right is the AI card, which shows the
-  exact payload the sorter sends. Each card keeps its small live vignette;
-  the AI/MCP switches work.
+- "Private by design.": a deep panel inset from the frame, over the blurred
+  night painting. A large pink 0 stands beside "servers in between" and the
+  app's direct-connection row. Two cards follow: "encrypted on disk" and the
+  AI card, with working AI/MCP switches and the exact payload the sorter
+  sends.
 - "Why switch.": a comparison table against Thunderbird, Mailspring and
   Spark, with sources.
 - "Free on every desktop.": one card per OS; the visitor's own gets the
@@ -53,7 +60,10 @@ links on an older page.
   and macOS cards fold open first-launch warning help (SmartScreen,
   notarization). The note under the cards names the GitHub repository and
   appends the live star and download counts once both load.
-- "Questions": the seven FAQ rows.
+- "Questions": the eight FAQ rows.
+- Commands: ⌘K / Ctrl K, or the header's search button, opens the page's own
+  command window with every installer, section and project link and the theme
+  switch, filtered as you type.
 - A painted footer: a Boudin beach (Whistler's Chelsea nocturne in the dark
   theme) whose top edge fades into the field, breathing like the hero. The
   call to action is a tab joined to the full-width links bar, with GitHub,
@@ -77,7 +87,7 @@ The frame and 3D styling are present in the initial HTML and need no query flags
 The header is 52px tall on desktop and 48px at tablet and phone widths, with
 white text and matching 32px controls on the frame's blue; Download uses the
 footer's pink finish. The desktop navigation stays centered between the
-"Emc²" word and the action group: a theme toggle, an outline star with the
+"Emc²" word and the action group: the Commands button, a theme toggle, an outline star with the
 live GitHub star count, and Download.
 Unavailable counts stay hidden. Below 1025px, a native Menu disclosure keeps
 section links available and closes after navigation, Escape or an outside
@@ -104,8 +114,9 @@ counterpart that loads only once the dark theme shows.
 - `src/components/` - one Astro component per section. `Painting.astro`
   renders each panel's responsive artwork over its inline placeholder,
   and `Compare.astro` is the switch table. The Preact islands are
-  `InboxWindow.tsx` (the hero's live inbox) and `FeaturesDemo.tsx` (the
-  command demo, which takes its painting as the `art` slot).
+  `InboxWindow.tsx` (the hero's live inbox), `FeaturesDemo.tsx` (the
+  command demo, which takes its painting as the `art` slot and mounts
+  `Keyboard.tsx`) and `CommandPalette.tsx` (the ⌘K window).
 - `src/components/app/` - the shared app fragments and bento crops in
   `fragments.tsx` and the fragment building blocks (window bar, mail rows,
   avatars, privacy masking) in `ui.tsx`.
