@@ -2,7 +2,9 @@ name: CI
 
 # Runs automatically on ready (non-draft) pull requests to main and on later
 # pushes, plus manual dispatch. Documentation-only changes are skipped and a
-# newer push cancels the older run.
+# newer push cancels the older run. Linux jobs run on Instabox through its GitHub
+# App; a job that stays queued is explained on the Instabox dashboard's CI page.
+# Windows jobs stay on GitHub because Instabox has no Windows runner label.
 on:
   pull_request:
     branches: [main]
@@ -24,7 +26,7 @@ jobs:
   plan:
     name: Plan & budget
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 3
     permissions:
       actions: write
@@ -46,7 +48,7 @@ jobs:
         run: |
           visibility="$(gh api "repos/$REPO" --jq .visibility || echo unknown)"
           if [ "$visibility" = public ]; then
-            echo "Public repository: hosted standard runners are not billed."
+            echo "Public repository: GitHub Actions minutes are not billed; Instabox usage follows its plan."
             echo "ok=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -84,7 +86,7 @@ jobs:
     name: Test (Scripts)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_scripts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -116,7 +118,7 @@ jobs:
     name: Test (Rust mail service)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_rust_server == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: "1.99.0"
@@ -143,7 +145,7 @@ jobs:
     name: Test (GPUI Linux)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_gpui == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: "1.99.0"
@@ -208,7 +210,7 @@ jobs:
     name: Check
     if: always() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
     needs: [plan, test-scripts, windows, test-rust-server, test-gpui, test-gpui-windows]
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 2
     steps:
       - name: Summarize and verify CI results

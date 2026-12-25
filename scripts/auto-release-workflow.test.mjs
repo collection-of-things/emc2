@@ -20,13 +20,13 @@ test("only the budgeted CI, intersects and unified release workflows remain", ()
   assert.match(intersects, /timeout-minutes: 10/);
   assert.match(intersects, /EMC2_CARGO_JOBS: "4"/);
   assert.deepEqual(ci.match(/runs-on: \S+/g), [
-    "runs-on: ubuntu-latest",
-    "runs-on: ubuntu-latest",
+    "runs-on: instabox-medium",
+    "runs-on: instabox-medium",
     "runs-on: windows-latest",
-    "runs-on: ubuntu-latest",
-    "runs-on: ubuntu-latest",
+    "runs-on: instabox-medium",
+    "runs-on: instabox-medium",
     "runs-on: windows-latest",
-    "runs-on: ubuntu-latest",
+    "runs-on: instabox-medium",
   ]);
   assert.match(ci, /name: Test \(Rust mail service\)[\s\S]*cargo test --locked --manifest-path server-rs\/Cargo\.toml -j 4/);
   assert.match(ci, /name: Test \(GPUI Linux\)[\s\S]*cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);

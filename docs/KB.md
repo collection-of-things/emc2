@@ -1987,10 +1987,10 @@ Keep credentials, personal contact details, absolute machine paths, private host
 [CI](../.github/workflows/ci.yml) runs automatically on non-draft pull requests
 to `main` (opened, reopened, ready for review and later pushes) and on manual
 dispatch. Changes touching only Markdown or `docs/` are skipped.
-Every job runs on GitHub-hosted runners: a budget gate and
-`tsc --noEmit` on `ubuntu-latest` capped at 2 and 8 minutes, `npm test` on
-`ubuntu-latest` capped at 15 minutes, and Windows portability tests on
-`windows-latest` capped at 15 minutes. The Windows job runs
+Linux jobs run on Instabox (`instabox-medium`): the budget gate, script tests,
+Rust mail service tests, GPUI tests and the final check. Windows portability
+and GPUI tests run on GitHub's `windows-latest`
+([ADR 0236](adr/0236-instabox-linux-ci.md)). The Windows job runs
 `desktop/mac-source-update.test.ts`, `scripts/auto-release-workflow.test.mjs`,
 `scripts/web-deploy.test.mjs`, `scripts/web-startup.test.mjs` and
 `server/browser-access.test.ts`; Linux-only deployment tests skip there with a

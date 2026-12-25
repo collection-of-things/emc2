@@ -215,8 +215,10 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   checksums. Existing tags must match the run commit and cannot be moved or
   deleted. The workflow creates no source version commit.
 - Pull-request CI runs automatically on ready pull requests and skips
-  documentation-only changes. It is free while the repository is public and
-  capped if it becomes private ([ADR 0105](docs/adr/0105-automatic-public-pr-ci.md)).
+  documentation-only changes. Linux jobs run on Instabox and use its plan;
+  Windows jobs are free on GitHub while the repository is public
+  ([ADR 0236](docs/adr/0236-instabox-linux-ci.md)). Runs are capped if it becomes
+  private ([ADR 0105](docs/adr/0105-automatic-public-pr-ci.md)).
   Skipped or absent checks are not passing application verification. Review dependency advisories, licenses
   and updates manually.
 - Repository protections and Actions enablement are separate settings. Deleting
