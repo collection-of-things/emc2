@@ -1,0 +1,252 @@
+name: Instabox release probe
+on:
+  push:
+    branches: [ci/instabox-release-probe]
+permissions:
+  contents: read
+env:
+  RUSTUP_TOOLCHAIN: "1.99.0"
+  RELEASE_CHANNEL: stable
+jobs:
+  linux:
+    name: Package (linux-x64)
+    runs-on: instabox-medium
+    # Building on Ubuntu 22.04 keeps the AppImage usable on older distributions.
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUST_TARGET: x86_64-unknown-linux-gnu
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+    steps:
+      - name: Prepare the Ubuntu 22.04 container
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends build-essential ca-certificates curl file git sudo xz-utils zstd
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          curl --fail --silent --show-error --location \
+            https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init \
+            --output "$RUNNER_TEMP/rustup-init"
+          echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $RUNNER_TEMP/rustup-init" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          fetch-tags: true
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          install: "false"
+          cache: "false"
+      - name: Set build version
+        env:
+          EMC2_BUILD_REF: ${{ github.sha }}
+          EMC2_RELEASE_VERSION: ""
+          EMC2_NIGHTLY_VERSION: ""
+        run: node scripts/set-build-version.mjs
+      - name: Install GPUI build dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
+            libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: |
+            server-rs
+            desktop/gpui-prototype
+          cache-key-suffix: linux-x64
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build native binaries
+        run: |
+          cargo build --release --locked --target "$RUST_TARGET" --manifest-path desktop/gpui-prototype/Cargo.toml --bin emc2-gpui-prototype -j 4
+          cargo build --release --locked --target "$RUST_TARGET" --manifest-path server-rs/Cargo.toml --bin emc2-mail-service -j 4
+      - name: Create GPUI AppImage
+        run: |
+          tool="$RUNNER_TEMP/appimagetool"
+          curl --fail --silent --show-error --location \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+            --output "$tool"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check --strict
+          chmod +x "$tool"
+          bins="$RUNNER_TEMP/linux-bins"
+          mkdir -p "$bins"
+          cp "desktop/gpui-prototype/target/$RUST_TARGET/release/emc2-gpui-prototype" "$bins/"
+          cp "server-rs/target/$RUST_TARGET/release/emc2-mail-service" "$bins/"
+          bash scripts/package-gpui-linux.sh "$bins" "$tool"
+      - name: Check bundled Rust mail service
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+        run: |
+          appimages=(release/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          "${appimages[0]}" --check-startup --user-data-dir "$RUNNER_TEMP/emc2-gpui-check"
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-linux-x64
+          path: release/*.AppImage
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+      - name: Report newest glibc needed
+        run: |
+          for b in "$RUNNER_TEMP"/linux-bins/*; do
+            echo "$b $(objdump -T "$b" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
+          done
+
+  windows:
+    name: Package (windows-x64)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PLATFORM: windows-x64
+      RUST_TARGET: x86_64-pc-windows-msvc
+      EMC2_CARGO_JOBS: "4"
+      CARGO_INCREMENTAL: "0"
+      ARTIFACT: |
+        release/*.exe
+        release/*.zip
+        release/latest.yml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          fetch-tags: true
+      - name: Exclude build directories from Windows Defender
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP -ErrorAction SilentlyContinue
+      - name: Setup Node & dependencies
+        uses: ./.github/actions/setup-node
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: |
+            server-rs
+            desktop/gpui-prototype
+          cache-key-suffix: windows-x64
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Set build version
+        env:
+          EMC2_BUILD_REF: ${{ github.sha }}
+          EMC2_RELEASE_VERSION: ""
+          EMC2_NIGHTLY_VERSION: ""
+        run: node scripts/set-build-version.mjs
+      - name: Verify icons
+        run: npm run check:icons
+      - name: Ensure NSIS is installed
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis --no-progress -y
+          }
+      - name: Create GPUI installer (Windows)
+        run: npm run package:gpui
+      - name: Verify updater metadata and installer integrity
+        run: node --import tsx scripts/check-release-assets.ts ${{ env.PLATFORM }}
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ env.PLATFORM }}
+          path: ${{ env.ARTIFACT }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  macos-arm64:
+    name: Package (macos-arm64)
+    runs-on: instabox-macos
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail {0}
+    env:
+      PLATFORM: macos-arm64
+      RUST_TARGET: aarch64-apple-darwin
+      CARGO_INCREMENTAL: "0"
+      ARTIFACT: release/*-mac-arm64-gpui.dmg
+    steps: &macos-gpui-steps
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          fetch-tags: true
+      - name: Setup Node.js
+        uses: ./.github/actions/setup-node
+        with:
+          install: "false"
+          cache: "false"
+      - name: Setup Rust & build cache
+        uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          target: ${{ env.RUST_TARGET }}
+          workspaces: |
+            server-rs
+            desktop/gpui-prototype
+          cache-key-suffix: ${{ env.PLATFORM }}
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+      - name: Set build version
+        env:
+          EMC2_BUILD_REF: ${{ github.sha }}
+          EMC2_RELEASE_VERSION: ""
+          EMC2_NIGHTLY_VERSION: ""
+        run: node scripts/set-build-version.mjs
+      - name: Ensure Metal tools are available
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Ensure Rosetta can run the x64 startup check
+        if: env.RUST_TARGET == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Build and smoke-check the GPUI installer
+        env:
+          EMC2_REQUIRE_STARTUP_CHECK: "1"
+        run: bash scripts/package-gpui-macos.sh "$RUST_TARGET"
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-${{ env.PLATFORM }}
+          path: ${{ env.ARTIFACT }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  macos-x64:
+    name: Package (macos-x64)
+    runs-on: instabox-macos
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail {0}
+    env:
+      PLATFORM: macos-x64
+      RUST_TARGET: x86_64-apple-darwin
+      CARGO_INCREMENTAL: "0"
+      ARTIFACT: release/*-mac-x64-gpui.dmg
+    steps: *macos-gpui-steps
+
