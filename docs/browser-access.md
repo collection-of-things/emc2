@@ -1,9 +1,8 @@
-# Browser and phone access
+# Phone access
 
 [Back to the README](../README.md#guides)
 
-Pair a phone with your desktop inbox, or run a separate browser host. Both
-use private Tailscale HTTPS and passkeys for phone access.
+Pair a phone with your desktop inbox over private Tailscale HTTPS and passkeys.
 
 ## Pair a phone with your desktop inbox
 
@@ -19,19 +18,15 @@ need its own account setup or profile. Keep Emc² running to use the inbox.
 Quitting makes it unavailable; reopening restores approved browser trust
 after the private route is verified. Use **Remove** beside a paired phone
 in Settings to revoke its passkey and browser access. Use the desktop
-app for Google sign-in and local assistant or backup management.
+app for Google or Microsoft sign-in and local assistant or backup management.
 
 ## Local browser access
 
-The optional browser target uses the same mail interface without Electron. It
-requires Node 24.x and installed dependencies. Build once with `npm run
-build:web`, then run `npm run start:web` and open the configured `APP_URL`.
-The default is `http://127.0.0.1:3001`; `MAIL_WEB_PORT` changes the listener port.
-For direct `start:web` access, `APP_URL` must use the same port. A separate
-frontend or proxy can use another port.
-
-This build does not package or compile Electron. The local service must remain
-running.
+> **Note:** The standalone Node/React browser target (`npm run build:web` /
+> `npm run start:web`) was retired when Emc² moved to the native GPUI desktop
+> app and bundled Rust mail service. Use **Settings → Phone access** above to
+> reach your running desktop inbox from a phone over Tailscale Serve. The
+> notes below remain for historical reference on earlier self-hosted web setups.
 
 ### Refresh an installed web build
 

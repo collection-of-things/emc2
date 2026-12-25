@@ -94,8 +94,10 @@ browser, terminal, Node or Electron.
   image-description redaction and suppress known-private image URLs in privacy
   mode ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
 - Keep the loopback listener, desktop-session auth, origin and CSRF checks
-  and navigation restrictions. A GPUI window gets a fresh
-  desktop token and never the database key.
+  and navigation restrictions. On Windows, the tray host unlocks the database
+  key and hands each GPUI window a fresh desktop token without exposing
+  `MAIL_DATA_KEY`; on macOS and Linux, the GPUI process unlocks the key from
+  Keychain or Secret Service and passes it to the bundled `emc2-mail-service`.
 - Treat `MAIL_DATA_KEY` and `MAIL_DESKTOP_TOKEN` as secrets. `settings.env` in
   app data is unencrypted; never commit or log it.
 - Keep encrypted storage and OS key protection. If encryption or the OS key
@@ -103,8 +105,11 @@ browser, terminal, Node or Electron.
   exception: a fresh or already-fallback Linux profile may use a private local
   key with a visible warning; never replace or bypass an existing protected
   key ([ADR 0027](docs/adr/0027-linux-local-key-fallback.md)).
-- MCP stays off by default, with sending behind its own opt-in. MCP
-  read/archive tools change mailbox state even with sending off.
+- MCP stays off by default and requires per-agent grant tokens for mailbox
+  access. No MCP tool sends mail directly (approved reply proposals save local
+  drafts), while read, archive, and workspace metadata tools still act within
+  their granted scopes and per-assistant caps without overriding protected
+  security/verification mail.
 - A Sent-copy warning can follow successful delivery. Never retry a send
   because copying to Sent failed.
 - Keep credentials, mailbox data, personal details, private conversation

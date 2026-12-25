@@ -74,9 +74,7 @@ must match [desktop/gpui-prototype/src/theme.rs](desktop/gpui-prototype/src/them
 and build from the shared primitives in
 [desktop/gpui-prototype/src/ui.rs](desktop/gpui-prototype/src/ui.rs).
 
-See [ADR 0235](docs/adr/0235-canonical-gpui-design-system.md). Older Lumen,
-Zen/Arc, and Electron CSS specs in historical ADRs do not apply to new desktop
-UI work.
+See [ADR 0235](docs/adr/0235-canonical-gpui-design-system.md). Historical CSS specs in earlier ADRs do not apply to new desktop UI work.
 
 ## Core principles
 
@@ -153,10 +151,29 @@ rather than duplicating styles inline:
 - `ui::empty_state` and `ui::empty_state_with_actions` for full-pane centered empty states
 - `ui::count_badge`, `ui::shortcut_hint`, `ui::text_line` for compact text
 
+## Selectable design systems
+
+**Settings → Appearance** lets users pick from five design systems defined in
+`desktop/gpui-prototype/src/theme.rs` and `sidebar_layout.rs`, each adjusting
+control/card radii, border treatments, and surface shadows while preserving
+palette contrast and layout geometry:
+
+| Design system | Control / card radius | Surface treatment |
+| --- | --- | --- |
+| **Minimal** (default) | `6px` / `8px` | Flat surfaces, `rule` hairline borders, no shadows |
+| **Skeuomorphic** | `8px` / `11px` | Subtle highlight and depth shadows with tactile borders |
+| **Glass** | `10px` / `14px` | Translucent raised surfaces with soft drop shadows |
+| **Brutalist** | `0px` / `0px` | Sharp corners, 2px `ink` borders, hard offset shadows |
+| **Soft** | `11px` / `16px` | Generous rounded corners and diffused ambient shadows |
+
+All five design systems work with System, Light, and Dark modes, preset themes,
+accent colors, and custom JSON themes.
+
 ## Semantics preserved across views
 
 - **Sidebar group order:** Workspace, Mail, Accounts ([ADR 0139](docs/adr/0139-brand-shape-and-color-in-neutral-interface.md)).
 - **Inbox categories:** Primary, Social, Promotions, Newsletters, Transactions, Updates ([ADR 0024](docs/adr/0024-inbox-category-tabs.md)). Category inks use `palette().category_ink` with Primary matching the blue accent.
 - **Mail rows:** Full width renders a single 38px row (unread dot/checkbox hover swap, sender, subject + quieter preview, date, hover actions). Split view renders a 54px two-line row using the same flat surface, hover fill, and subtle neutral rounded selected-mail highlight (`selected` fill, no left accent bar). Unread rows use heavier sender/subject weight in primary ink; read rows use regular weight in `read_ink`.
 - **Privacy & images:** Remote images load by default; the toolbar toggle hides them locally. Privacy mode masks identities/logos and starts with images hidden for that session ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
-- **Window chrome:** The outer frame is opaque (`#f7f7f5` light / `#141414` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos.
+- **Notifications:** In-app toasts appear in the bottom-right corner as compact cards with a stacked overflow control when more than three are waiting.
+- **Window chrome:** The outer frame is opaque (`#f7f7f5` light / `#141414` dark) across Windows, macOS, and Linux so rounded viewport and control corners antialias cleanly without translucent alpha-blending halos. On macOS, window traffic-light buttons sit inline after the Emc² logo in the header.
