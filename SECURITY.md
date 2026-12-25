@@ -58,7 +58,9 @@ findings. It supplements the scope above and does not widen it.
    Remote images load by default unless the user toggles them off or enables
    Privacy mode ([ADR 0127](docs/adr/0127-default-images-and-flush-mail-list.md)).
 2. **Local software and web pages → loopback mail service.** The bundled service
-   listens on an ephemeral `127.0.0.1` loopback port chosen per launch.
+   listens on `127.0.0.1:32145` by default (so registered OAuth redirect URIs
+   and saved MCP client configs stay stable across restarts; because loopback
+   ports are host-wide, another local OS user could bind the port first).
    `/api/*` checks the `Host` header, an `Origin` allowlist (strictly the
    service's own origin in release builds), the per-launch `X-Desktop-Token`,
    and a CSRF token for mutations.

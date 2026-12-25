@@ -15,6 +15,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+const PORT: u16 = 32145;
 const FALLBACK: &str = "Mail encryption key is protected only by file permissions. Set up GNOME Keyring or KWallet for system encryption on new profiles.";
 
 pub struct Desktop {
@@ -144,10 +145,7 @@ impl Desktop {
 
         let binary = env::current_exe()?.with_file_name("emc2-mail-service");
         let token = hex_random::<32>()?;
-        let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
-            .local_addr()?
-            .port();
-        let origin = format!("http://127.0.0.1:{port}");
+        let origin = format!("http://127.0.0.1:{PORT}");
         let mut command = Command::new(binary);
         for (name, _) in env::vars_os() {
             if name.to_string_lossy().starts_with("MAIL_") {
@@ -161,7 +159,7 @@ impl Desktop {
             .env("MAIL_DESKTOP_TOKEN", &token)
             .env("MAIL_DESKTOP_SIDECAR", "1")
             .env("APP_URL", &origin)
-            .env("SERVER_PORT", port.to_string())
+            .env("SERVER_PORT", PORT.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -184,12 +182,12 @@ impl Desktop {
             }
         });
         startup.recv_timeout(Duration::from_secs(15))
-            .map_err(|_| "The bundled mail service did not start. Close other Emc² apps and try again.")?;
+            .map_err(|_| "The bundled mail service did not start. Close other Emc² apps and check that port 32145 is free.")?;
         if !check {
             service.report_online()?;
         }
         Ok(Self {
-            api: MailApi::connect(port, token)?,
+            api: MailApi::connect(PORT, token)?,
             preference: profile.join("reader-images"),
             warning: fallback.then_some(FALLBACK),
             check,
