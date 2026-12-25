@@ -8,8 +8,8 @@
 
 One inbox for every account, on Windows, macOS and Linux.
 
-Emc² brings Gmail, iCloud, Fastmail, Yahoo and other IMAP accounts into one
-desktop email client. Read, search and reply across accounts without switching
+Emc² brings Gmail, Outlook/Microsoft 365, iCloud, Fastmail, Yahoo and other IMAP accounts into one
+native desktop email client built with GPUI and Rust. Read, search and reply across accounts without switching
 between mail apps. The installed app includes its runtime, so you do not need
 a browser, terminal or separate Node installation.
 
@@ -20,20 +20,23 @@ a browser, terminal or separate Node installation.
 
 ## What you can do
 
-- Read all your accounts in one inbox, with category tabs and account filters.
+- Open to **Today** by default for confirmed replies and follow-ups, or switch your opening view to **Needs attention**, **Inbox**, or a saved view in Settings.
+- Triage your inbox with AI-curated **Needs attention** (one-line reasons with Reply, Snooze, and Done quick actions) and **Inbox** category tabs with account filters.
 - Search cached mail and drafts, then save searches you use often.
 - Archive, pin, snooze and select messages with the keyboard or mouse.
 - Write replies with templates and signatures, use Undo send, or schedule a send.
+- Customize your workspace with Light/Dark modes, five selectable design systems (Minimal, Skeuomorphic, Glass, Brutalist, Soft), accents, and custom themes.
 - Import contacts, review unsubscribe destinations and keep local calendar events.
 - Add AI sorting or connect an AI client through scoped MCP permissions when you choose.
-- Bring an OpenAI, Anthropic, OpenRouter, DeepSeek, Groq, Mistral or xAI API key to [prepare replies for review](docs/ai-and-agents.md#configure-a-reply-provider).
+- Bring an OpenAI, Anthropic, OpenRouter, DeepSeek, Groq, Mistral or xAI API key to [prepare replies for review](docs/ai-and-agents.md#configure-a-reply-provider) or power Needs attention triage.
+- Update directly in place from **Settings → About and storage** on Windows, macOS, and Linux.
 
 ## Get started
 
 1. [Download the latest release](https://github.com/collection-of-things/emc2/releases/latest)
    for your system and [install it](docs/install.md#install).
 2. Open Emc² and [connect an account](docs/accounts.md#connect-an-account). The connection
-   dialog guides you through Google sign-in or an app password.
+   dialog guides you through Google or Microsoft sign-in, or an app password.
 3. Read and sort your mail. Local sorting works without an AI key; use Teach
    to make rules for a sender or group of messages.
 
@@ -100,9 +103,9 @@ Pick the guide for what you want to do.
 
 | Guide | What it covers |
 | --- | --- |
-| [Accounts](docs/accounts.md) | Google sign-in, app passwords, custom IMAP and sync recovery. |
-| [Using your inbox](docs/mail-guide.md) | Search, saved views, compose, contacts, unsubscribe review and shortcuts. |
-| [Browser and phone access](docs/browser-access.md) | Local hosting, profile protection, Tailscale and passkey pairing. |
+| [Accounts](docs/accounts.md) | Google and Microsoft sign-in, app passwords, custom IMAP and sync recovery. |
+| [Using your inbox](docs/mail-guide.md) | Today, AI-curated Needs attention, search, saved views, compose, appearance, contacts and shortcuts. |
+| [Phone access](docs/browser-access.md) | Pair a phone with your desktop inbox over private Tailscale HTTPS and passkeys. |
 | [AI sorting and agents](docs/ai-and-agents.md) | Optional Jev sorting, MCP permissions and draft review. |
 | [Storage and backups](docs/storage-and-backups.md) | Encryption, local data, backup contents and restore limits. |
 | [Command line](docs/cli.md) | Connect the CLI to the running app with scoped permissions. |

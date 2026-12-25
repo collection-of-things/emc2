@@ -8,7 +8,7 @@ Windows, macOS and Linux desktop, plus an experimental standalone Android IMAP/S
 
 ## Stack
 
-Native GPUI desktop app in Rust with a bundled Rust mail service and local encrypted SQLite persistence, released for Windows, macOS and Linux ([ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)). The earlier Electron app with React and TypeScript is no longer released; the React interface and Node service remain for the optional browser target. The user explicitly corrected the initial browser implementation and requested a desktop app matching the video frames.
+Native GPUI desktop app in Rust (`desktop/gpui-prototype/`) with a bundled Rust mail service (`server-rs/`) and local encrypted SQLite persistence, released for Windows, macOS and Linux ([ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)). The user explicitly corrected the initial browser implementation and requested a desktop app matching the video frames.
 
 ## Product Purpose
 
@@ -16,17 +16,9 @@ Build the email aggregation client demonstrated in Ryan Vogel's supplied video. 
 
 ## Capabilities and Constraints
 
-One inbox across accounts, split into Primary, Social, Promotions, Newsletters, Transactions and Updates tabs. A small importance marker flags high-relevance mail. Keyboard navigation and account filtering. Teachable sorting. Optional Inbox autopilot uses local or Jev classification to move only new lowest-relevance mail in user-selected non-Primary categories into reversible Handled; it is off by default, skips the first import and never changes provider read or archive state. Gmail OAuth and IMAP providers. Installable Windows, macOS and Linux applications with their own runtime and local app-data storage. Optional local MCP access lets AI clients read cached mail and reply through the running app. MCP is off by default, uses an encrypted persistent bearer token, and requires a separate opt-in for sending replies. In the React interface, Settings includes Interaction controls for keyboard shortcuts and single-click or double-click opening, plus Accounts, Sorting, Connection, MCP and About. Double-click remains the default. The reader preserves supported sender formatting through a bounded safe subset; remote images load by default and a toolbar button beside Privacy hides them. While personal text is hidden, images start hidden and the same button shows them for that session; image URLs containing detected private information stay blocked.
+One inbox across accounts, split into Primary, Social, Promotions, Newsletters, Transactions and Updates tabs. A small importance marker flags high-relevance mail. Keyboard navigation and account filtering. Teachable sorting. Optional Inbox autopilot uses local or Jev classification to move only new lowest-relevance mail in user-selected non-Primary categories into reversible Handled; it is off by default, skips the first import and never changes provider read or archive state. Gmail OAuth, Microsoft Graph OAuth (Outlook and Microsoft 365) and IMAP/SMTP providers. Installable Windows, macOS and Linux applications with their own runtime and local app-data storage (`0600` encrypted SQLite with `PRAGMA secure_delete = ON`). Optional local MCP access lets AI clients read cached mail and propose drafts or actions through the running app. MCP is off by default, uses encrypted per-agent grant tokens with per-assistant quotas (100 pending proposals, 100 inbox rules, 200 work records), cannot override protected security/verification mail, and never sends mail directly (approved replies open as local drafts). Native Settings covers all 14 sections across 5 groups (Connections, Mail, Assistants, Preferences, System), including Keyboard and mouse (double-click remains the default), Appearance (Light/Dark modes, five selectable design systems, accents, custom themes, transparency), AI and agents, encrypted workspace backups, and About and storage. The reader preserves supported sender formatting through a bounded safe subset (HTML nesting capped at 56 levels); remote images load by default and a toolbar button beside Privacy hides them. While Privacy is on, personal text and quoted reply text are hidden, images start hidden and the same button shows them for that session, and image URLs containing detected private information stay blocked.
 
-The GPUI app has no in-app updater: users install a newer release over it.
-Electron 0.4.0 on Windows upgrades into the GPUI installer through its own
-updater, and the installer keeps the existing encrypted profile. On macOS, GPUI
-keeps its own Keychain-protected profile and does not import the Electron one;
-Electron's in-place DMG replacement ([ADR 0080](docs/adr/0080-macos-automatic-replacement.md))
-applies only to Electron releases. Local source installation remains available
-for maintainers. The app uses explicit ad-hoc signing, without a developer
-certificate or notarization, and never bypasses macOS trust acceptance.
-See [the source-installation decision](docs/adr/0011-macos-source-installation.md).
+The GPUI app includes a direct in-place self-updater in **Settings → About and storage** across Windows, macOS, and Linux. It checks GitHub Releases, verifies each downloaded asset's SHA-256 digest against the release's `SHA256SUMS.txt`, replaces the installed app with automatic rollback on failure, and restarts Emc². Windows releases also publish `latest.yml` for legacy 0.4.0 upgrades. Local source installation remains available for maintainers. macOS releases use explicit ad-hoc signing, without a developer certificate or notarization, and never bypass macOS trust acceptance. See [the source-installation decision](docs/adr/0011-macos-source-installation.md).
 
 This is a maintainer-led open-source project. Public contributions must exclude
 personal information, local machine details, credentials and private runtime
@@ -35,8 +27,7 @@ and [the macOS signature correction](docs/adr/0010-ad-hoc-macos-signatures.md).
 
 ## Evidence on Hand
 
-Emc² opens to Needs attention, which shows unread, important and pinned Primary mail.
-Today remains available for confirmed work. Users confirm
+Emc² opens to **Today** by default for confirmed work (Open, Waiting, and Completed tabs); users can change the opening view to **Needs attention**, **Inbox**, or a saved view in **Settings → Inbox**. **Needs attention** uses AI agent triage to surface threads that need action, showing one-line reasons with Reply, Snooze, and Done quick actions (or a direct link to AI settings when no provider is configured). Users confirm
 commitments and link their evidence, then explicitly complete, cancel or reopen
 each deliverable. Projects group conversations and decisions with approval
 before combining accounts. Sent and All cached views expose the imported
@@ -63,7 +54,7 @@ qsgWf9eTSH3hwijq.mp4. Full machine transcript in .reference/transcript.txt. Gmai
 
 ## Brand Commitments
 
-Use a macOS-style interface in light and dark with a collapsible full-height sidebar, per-pane headers, selectable themes and accents, optional OS-material transparency, calm near-neutral working panes, a reading pane beside the list, and short, smooth state transitions. Keep compact inbox density available, and preserve keyboard navigation and reduced-motion support. No decorative cards, pills, or slogans. No live browser testing, per user instruction.
+Use a macOS-style interface in light and dark with a collapsible full-height sidebar, per-pane headers, five selectable design systems (Minimal, Skeuomorphic, Glass, Brutalist, Soft), selectable themes and accents, optional OS-material transparency, calm near-neutral working panes, a reading pane beside the list, bottom-right toast notifications, and short, smooth state transitions. Keep compact inbox density available, and preserve keyboard navigation and reduced-motion support. No decorative cards, pills, or slogans. No live browser testing, per user instruction.
 
 ## Saved views, contacts and unsubscribe review
 

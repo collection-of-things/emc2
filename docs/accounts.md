@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md#guides)
 
-Set up Gmail, iCloud, Fastmail, Yahoo or a custom IMAP account. Use the connection
+Set up Gmail, Outlook / Microsoft 365, iCloud, Fastmail, Yahoo or a custom IMAP account. Use the connection
 dialog for credentials.
 
 ## Connect an account
@@ -56,11 +56,25 @@ Google apps left in external testing may require periodic reconnection. See
 [Google's authorization
 documentation](https://developers.google.com/workspace/gmail/api/auth/web-server).
 
+### Outlook and Microsoft 365
+
+For personal Outlook and Microsoft 365 accounts, Emc² uses Microsoft Graph OAuth:
+
+1. In [Microsoft Entra](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade), register an app supporting personal Microsoft accounts, Microsoft 365 work or school accounts, or both.
+2. Add delegated Microsoft Graph permissions: `offline_access`, `openid`, `User.Read`, `Mail.ReadWrite`, and `Mail.Send`.
+3. Register `http://127.0.0.1:32145/api/oauth/microsoft/callback` as a Web redirect URI.
+4. Save the Application (client) ID and client secret under **Settings → Google and connections**, then connect the account under **Settings → Accounts**.
+
+Emc² records the account's stable Microsoft Graph `id` (`microsoftOid`) during sign-in and rejects reconnections that resolve to a different Microsoft identity.
+
 ## Other providers
 
 Choose iCloud, Fastmail or Yahoo and follow the dialog's app-password link. Custom
 IMAP supports a separate incoming username, a TLS IMAP host/port, and SMTP on port
-465 with TLS or 587 with required STARTTLS.
+465 with TLS or 587 with required STARTTLS. Outgoing SMTP tries the custom
+username first and falls back to the account email address if authentication
+with the custom username is rejected; pre-submission connection errors are
+classified as rejected rather than unknown.
 
 iCloud requires an [app-specific
 password](https://support.apple.com/en-ie/102525). Enter credentials only in the
@@ -86,9 +100,15 @@ details show only a fixed category, operation, allowlisted code and optional HTT
 status, without raw provider errors or credentials.
 
 A partial listing retains cached mail and batches already fetched. Only a complete
-inbox listing archives cached messages absent from the provider. A cleanup warning
+inbox listing archives cached messages absent from the provider. Oversized or
+deeply nested MIME messages (exceeding header, part, or attachment limits) fall
+back to headers-only visibility (`bodyUnavailable`) instead of aborting the
+account's sync. A cleanup warning
 preserves the sync result. Fresh Gmail mail appears in groups of up to ten while
 later downloads run; cached-only changes share page writes.
+
+Removing an account also cleans up its local commitments, projects, decisions,
+attention triage records, and orphaned summaries.
 
 Unchanged messages are not rewritten. Renderer notifications share one active read
 and one pending refresh, including a refresh requested during a failed read. These

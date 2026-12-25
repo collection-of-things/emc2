@@ -9,35 +9,33 @@ setup, required checks, coordination and releases.
 
 Released desktop builds are the native GPUI app in `desktop/gpui-prototype/`
 (Rust) with the bundled Rust mail service in `server-rs/` and encrypted SQLite
-storage. Build, run and test them with the
-[GPUI guide](../desktop/gpui-prototype/README.md) and the source builds in
-[Install Emc²](install.md). The original interface was based on Ryan Vogel's
-video.
+storage (`0600` permissions, `PRAGMA secure_delete = ON`). Build, run and test
+them with the [GPUI guide](../desktop/gpui-prototype/README.md) and the source
+builds in [Install Emc²](install.md). The original interface was based on Ryan
+Vogel's video.
 
-The earlier Electron app (`desktop/*.ts`, React and TypeScript in `src/`) and the
-Node mail service in `server/` are no longer released. They still run the
-browser target and the Windows GPUI source preview, and the commands below
-still build them.
+Use Rust 1.99 via rustup and Node 24.22.1 or a newer 24.x from `.nvmrc` for
+development:
 
-Use Node 24.22.1 or a newer 24.x from `.nvmrc` for development:
-
-```powershell
+```sh
 npm ci
-npm run dev
+npm run dev          # Builds and launches GPUI + server-rs on an isolated temporary profile
+npm run test:rust    # Runs server-rs and desktop/gpui-prototype tests serially (-j 1)
+npm test             # Runs scripts/*.test.mjs serially
 ```
 
-`npm run dev` launches the Electron app with React Fast Refresh and live CSS
-updates. Choose Quit in the macOS application menu or the Windows/Linux tray menu
-to stop its development server. Restart this command after changing desktop or
-backend code. UI changes that require a full reload can reset an unsent draft.
-OAuth uses the same [callback registration](accounts.md#advanced-google-oauth-setup)
-in development. `npm start` opens the last
-production build, created with `npm run build`. `npm run package` creates the
-Electron Windows installer; `npm run package:gpui` creates the released GPUI
-Windows installer. `npm run check:desktop` checks production startup, database
-access and API isolation without driving the UI; `npm run dev -- --check-startup`
-also checks the hot reload client and development API proxy. `npm run dev:web`
-retains the earlier browser development target; it is not needed to use the app.
+`npm run dev` builds and launches the native GPUI app against `server-rs/` on
+an isolated temporary profile so development never touches saved accounts. Use
+`npm run dev -- --check-startup` to verify `server-rs/` starts and serves
+`/api/state` without opening a window, or `npm run dev -- --release` for a
+release build. OAuth uses the same
+[callback registration](accounts.md#advanced-google-oauth-setup) in development
+(`127.0.0.1:32145`).
+
+Package desktop installers locally with `npm run package:gpui` (Windows NSIS),
+`bash scripts/package-gpui-macos.sh <target>` (macOS DMG), or
+`bash scripts/package-gpui-linux.sh <binary-directory> <appimagetool>` (Linux
+AppImage).
 
 ## CI
 
@@ -86,59 +84,36 @@ Manual dispatch requires an existing stable `v<major>.<minor>.<patch>` tag
 matching `package.json`. A tag push alone starts no workflow.
 
 New installer filenames use the GitHub-safe `Emc2-` prefix; the application name
-stays Emc². Linux x64 installers end in `linux-x86_64.AppImage`. CI validates the
-Windows/Linux manifest version, filename, size and SHA512 against the packaged
-installer before upload. See [ADR 0039](adr/0039-release-update-assets.md).
+stays Emc². Linux x64 installers end in `linux-x86_64.AppImage`. CI validates
+release assets and publishes `SHA256SUMS.txt` (plus `latest.yml` on Windows for
+legacy 0.4.0 upgrades). See [ADR 0039](adr/0039-release-update-assets.md).
 
-To cut a Windows build locally:
-
-```powershell
-node scripts/release.mjs --patch
-```
-
-That bumps the version, packages, prints the installer's SHA-256, and uploads it
-to the GitHub release when a GitHub remote exists. Delete the superseded
-installers in `release/`, which is ignored by git, so nothing there reaches either
-host.
-
-The installer is unsigned, so Windows SmartScreen can warn on first run.
-Compatible Windows and Linux AppImage builds offer updates through the update icon
-when a newer stable release supplies verified metadata. Installation requires an
-explicit action and waits for mail operations and draft saves.
-
-On macOS, the update action verifies the matching published DMG and staged app,
-drains mail and drafts, then replaces the app after normal quit and requests a
-restart through macOS. It preserves quarantine and retains the previous app for
-recovery. No source build or developer tools are involved.
-
-See [the macOS replacement decision](adr/0080-macos-automatic-replacement.md).
-Installing a newer version over an older one keeps your mail and settings. Native
-update/restart acceptance requires separate testing.
+The Windows installer is unsigned, so Windows SmartScreen can warn on first run.
+macOS releases are ad-hoc signed and not notarized. Installed GPUI builds on
+Windows, macOS, and Linux support direct in-place self-updating under
+**Settings → About and storage** (`desktop/gpui-prototype/src/updates.rs`): the
+app checks GitHub Releases, verifies each downloaded asset's SHA-256 digest
+against `SHA256SUMS.txt`, replaces the installed app with automatic rollback on
+failure, and restarts Emc². Installing a newer version over an older one keeps
+your mail and settings. Native update/restart acceptance requires separate
+testing.
 
 ## Verification
 
-The following notes describe earlier checks, not passing evidence for your current
-checkout or installed app. For current work, follow [required
-verification](../CONTRIBUTING.md#verify) and the [installed smoke
-recipe](installed-smoke.md).
+Follow [required verification](../CONTRIBUTING.md#verify) and the
+[installed smoke recipe](installed-smoke.md) for current work:
 
-The macOS Apple silicon candidate builds as a DMG and ZIP. Its packaged startup
-check passed through the desktop launch path, including encrypted database access,
-renderer loading, native menu roles and API isolation. A maintainer confirmed the
-inbox window was visible. Intel runtime, live account operations and
-downloaded-app Gatekeeper acceptance remain unverified.
+- `cargo test --locked -j 1 --manifest-path server-rs/Cargo.toml` covers the
+  Rust mail service, encrypted SQLite store, MIME parsing and headers-only
+  fallback, provider clients, outbox dispatch, workspace backups, and MCP
+  authentication and quotas.
+- `cargo test --locked -j 1 --manifest-path desktop/gpui-prototype/Cargo.toml`
+  covers the GPUI desktop app, design system contrast checks, Settings rail and
+  controls, reader/composer formatting and privacy mode, and the in-app updater.
+- `npm test` runs `scripts/*.test.mjs` serially for packaging, release workflow,
+  commit-email hygiene, and website download/release helpers.
+- `node scripts/check-mcp.mjs` verifies an isolated MCP initialize/tools-list
+  handshake and confirms unauthenticated requests return `401`.
 
-Strict TypeScript and production builds pass. Tests cover sender-rule precedence,
-visual classification, header validation, message-link rendering and privacy,
-desktop navigation restrictions, configuration preservation, and MCP
-authentication, mail reads and mocked reply operations. `node
-scripts/check-mcp.mjs` checks an MCP initialize/tools-list handshake against a
-separate temporary server and verifies requests without a token get 401.
-Development and packaged native startup checks passed, including encrypted
-database access and rejection of requests outside the desktop session.
-
-The email-link repair was tested in a browser with synthetic mail: mouse and
-keyboard activation, quoted URLs, address privacy and escaped HTML. Native Windows
-and macOS browser handoff were not tested for this repair. Real account sign-in,
-mailbox operations and delivery remain unverified until provider credentials are
-supplied.
+Real account sign-in, mailbox operations, delivery, and native installer
+acceptance remain unverified until run on the target OS with explicit scope.

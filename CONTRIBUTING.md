@@ -89,29 +89,23 @@ partially covered scope; describe remaining work in the existing task record.
 
 Rust 1.99 via rustup (for the shipping GPUI app and Rust mail service) plus
 Node 24.22.1 or a newer 24.x (see `.nvmrc`) and npm (for scripts, packaging and
-legacy web/Electron targets). From the repository root:
+CI tests). From the repository root:
 
 ```sh
 npm ci
 npm run dev          # Builds and launches GPUI + server-rs on an isolated temporary profile
 npm run test:rust    # Runs server-rs and desktop/gpui-prototype tests serially (-j 1)
+npm test             # Runs scripts/*.test.mjs serially
 ```
 
 Released desktop builds are the GPUI app (`desktop/gpui-prototype/`) and the
 Rust mail service (`server-rs/`, [ADR 0227](docs/adr/0227-gpui-rust-replaces-electron.md)).
 Use `npm run dev -- --check-startup` to verify `server-rs/` starts and serves
 `/api/state` without opening a window, or `npm run dev -- --release` for a
-release build. Legacy Electron development remains available via
-`npm run dev:electron`.
+release build.
 
-`npm run dev:web` is the optional legacy browser target under `legacy/electron/`.
-Follow the required password, external encryption-key and isolated-profile
-setup in [Local browser access](docs/browser-access.md#local-browser-access).
-Export these startup variables before launching; `.env` is not the browser
-security configuration. The browser gate authenticates browser requests;
-desktop requests retain their per-launch token. Never commit secrets. Other
-environment variables (Jev/`TYPESAFE_*`, `MAIL_*`) are described in
-[README.md](README.md) and [docs/KB.md](docs/KB.md).
+Other environment variables (Jev/`TYPESAFE_*`, `MAIL_*`) are described in
+[README.md](README.md) and [docs/KB.md](docs/KB.md). Never commit secrets.
 
 ## Branches and commits
 
@@ -126,34 +120,29 @@ environment variables (Jev/`TYPESAFE_*`, `MAIL_*`) are described in
 
 | Change | Run |
 | --- | --- |
-| Application | `npm test` and `npm run build` (build = strict `tsc`; there is no lint script) |
-| MCP | Also `node scripts/check-mcp.mjs` (isolated handshake and access check; not live delivery) |
+| Scripts / release / website helpers | `npm test` |
+| MCP | `cargo test --locked -j 1 --manifest-path server-rs/Cargo.toml` and `node scripts/check-mcp.mjs` (isolated handshake and access check; not live delivery) |
 | GPUI app (`desktop/gpui-prototype/`) | `cargo test --locked -j 1 --manifest-path desktop/gpui-prototype/Cargo.toml`, then startup on the affected OS per [docs/installed-smoke.md](docs/installed-smoke.md) |
 | Rust mail service (`server-rs/`) | `cargo test --locked -j 1 --manifest-path server-rs/Cargo.toml` |
-| Electron, preload, storage, packaging | Also `npm run check:desktop` with an isolated profile per [docs/KB.md](docs/KB.md); require startup result and exit |
 | Native Windows, macOS or Linux | Startup on the affected OS and architecture (macOS needs desktop and Keychain access) |
 | Android (`android/`) | Bounded unit tests, lint, APK build and synthetic Device Hub smoke per [docs/android.md](docs/android.md); desktop checks still apply to shared/root application changes |
 | Documentation only | Relative links, command names, factual claims, `git diff --check` |
 
 - Tests use `cargo test --locked -j 1` for `server-rs/` and
-  `desktop/gpui-prototype/`, and `tsx --test` over `legacy/electron/server/`,
-  `legacy/electron/desktop/`, `legacy/electron/src/` and `scripts/` test files.
-  `npm test` runs JS files serially so mounted UI checks do not compete for CPU;
-  individual test and CI step deadlines still apply.
-  Run one JS file with `node --import tsx --test <file>`.
+  `desktop/gpui-prototype/`, and `node --test` over `scripts/*.test.mjs`.
+  `npm test` runs script tests serially; individual test and CI step deadlines
+  still apply. Run one script test with `node --test <file>`.
 - There is no `scripts/documentation.py`; do not invent doc commands.
 - Report live sign-in, mailbox changes, sending, interactive UI and
   downloaded-app acceptance separately from automated results.
 - Follow the live-browser-testing restriction in PRODUCT.md.
 
-For phone-access changes, run `server/phone-access.test.ts`,
-`server/phone-passkeys.test.ts`, `server/browser-keyring.test.ts`,
-`src/phone-pairing.test.tsx`, `scripts/phone-auth.test.mjs`,
-`server/browser-access.test.ts` and `src/phone-access.test.tsx` serially through
-the bounded wrapper below, then the strict build. Use injected CLI/probes and
+For phone-access changes, run the phone-access Rust tests in `server-rs/` and
+`desktop/gpui-prototype/` serially through the bounded wrapper below. Use
 synthetic DNS names and temporary profiles. OS-key tests inject fake credential
-entries and must not inspect saved host credentials. Do not mutate shared host routes as a unit test. Separate
-live TLS route proof from phone-device and provider OAuth acceptance.
+entries and must not inspect saved host credentials. Do not mutate shared host
+routes as a unit test. Separate live TLS route proof from phone-device and
+provider OAuth acceptance.
 
 ### Bounded local verification
 
@@ -165,9 +154,9 @@ Do not silently install a runner or run without containment when it is missing.
 test -x "$FLEET_BIN" || exit 125
 "$FLEET_BIN" verification bounded --memory-mib 2048 --timeout 120 -- \
   env NODE_OPTIONS=--max-old-space-size=1024 \
-  node --import tsx --test src/snooze.test.tsx
-"$FLEET_BIN" verification bounded --memory-mib 3072 --timeout 180 -- \
-  env NODE_OPTIONS=--max-old-space-size=2048 npm run build
+  node --test scripts/dev-gpui.test.mjs
+"$FLEET_BIN" verification bounded --memory-mib 4096 --timeout 600 -- \
+  cargo test --locked -j 1 --manifest-path server-rs/Cargo.toml
 ```
 
 Replace the test path with the affected file or add `--test-name-pattern`
@@ -175,10 +164,9 @@ before it. Run files serially. For a required full-suite check, use a bounded
 serial run after checking existing evidence:
 
 ```sh
-"$FLEET_BIN" verification bounded --memory-mib 2048 --timeout 900 -- \
+"$FLEET_BIN" verification bounded --memory-mib 2048 --timeout 300 -- \
   env NODE_OPTIONS=--max-old-space-size=1024 \
-  node --import tsx --test --test-concurrency=1 --test-timeout=120000 \
-  legacy/electron/server/*.test.ts legacy/electron/desktop/*.test.ts legacy/electron/src/*.test.tsx scripts/*.test.mjs
+  npm test
 ```
 
 The wrapper sets the cgroup memory limit, disables swap, applies an external
@@ -251,10 +239,8 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   `bash scripts/package-gpui-macos.sh <target>` (DMG) and
   `bash scripts/package-gpui-linux.sh <binary-directory> <appimagetool>`
   (AppImage). They need Rust 1.99 and, on macOS, Xcode with its Metal toolchain.
-  Output goes to `release/`. `npm run package`, `npm run package:mac` and
-  `npm run package:mac:dir` still build the unreleased Electron app.
-- `npm run release` builds and publishes an Electron Windows installer locally;
-  releases use the workflow instead. It and manual workflow dispatch require
+  Output goes to `release/`.
+- Release publication uses the GitHub Actions release workflow and requires
   explicit release authorization.
 - Never commit generated output or local app data.
 

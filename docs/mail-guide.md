@@ -23,10 +23,14 @@ in Primary. Numbered account controls filter the view.
 
 ### Needs attention and Handled
 
-Needs attention opens first. It shows unread, important or pinned Primary
-mail, plus messages you explicitly moved to Primary. A routine unread email
-can leave the view once you read it. Important and pinned mail stays until
-you handle it, snooze it, archive it or change its routing.
+Emc² opens to **Today** by default; you can switch your opening view to
+**Needs attention**, **Inbox**, or a saved view in **Settings → Inbox**.
+
+**Needs attention** uses AI agent triage over unread inbox threads to surface
+only messages that need your action. Each surfaced thread shows a one-line
+reason with **Reply**, **Snooze**, and **Done** quick actions. When no AI
+provider key is configured, Needs attention shows a direct setup state linking
+to **Settings → AI and agents**.
 
 Use **Mark handled** when a message no longer needs you. It disappears from
 Needs attention and Inbox, and stays in your provider's mailbox. Handled lists
@@ -36,11 +40,11 @@ inbox** or **Undo** to restore it. A new reply arrives as its own email.
 Choose **Move to tab** from an email's action menu to correct its category.
 You can also apply the same tab to future mail from that sender in this account.
 Choose **Use sorting rules** to reset the override on one message. You can remove
-a future sender rule under **Settings**, **Sorting and Teach**.
+a future sender rule under **Settings → Sorting and Teach**.
 
-Sender logos use the brand library first, with a third-party favicon service as
-fallback. The first uncached favicon lookup sends the sender's domain to that
-service, then caches the result on this computer. See [the security
+Sender logos check the built-in brand library first, then look up BIMI records
+for the sender's registrable base domain and verified site hosts before caching
+the result on this computer. See [the security
 policy](../SECURITY.md#trust-boundaries). Senders on Gmail, Outlook, iCloud and
 similar hosts keep their initial, because their favicon would be the provider's
 logo rather than their own.
@@ -56,10 +60,11 @@ decision](adr/0109-importance-marker-instead-of-row-sizing.md).
 
 ### Today and projects
 
-Today has manually confirmed Needs reply, Needs work and
-Waiting lists. Each item links to its evidence and changes only through explicit
-confirmation. Clients and projects groups selected conversations and decisions,
-with approval before combining accounts.
+**Today** is the default landing view, organized into **Open**, **Waiting**,
+and **Completed** tabs for manually confirmed work (Needs reply, Needs work,
+and Waiting). Each item links to its evidence and changes only through explicit
+confirmation. **Projects** groups selected conversations and decisions, with
+approval before combining accounts.
 
 ### Search across accounts
 
@@ -74,9 +79,15 @@ written to disk.
 
 ### Reading pane and appearance
 
-Opened mail shows beside the list by default; Settings, Appearance can switch to
-Full width, which opens mail in place of the list. The same section offers System,
-Light and Dark modes, themes, accents and transparency.
+Opened mail shows beside the list by default; **Settings → Appearance** can
+switch to Full width, which opens mail in place of the list. The same section
+offers System, Light and Dark modes, five selectable design systems (**Minimal**
+default, **Skeuomorphic**, **Glass**, **Brutalist**, and **Soft**), preset
+themes, accent colors, animations, and transparency.
+
+Settings is organized into five groups (Connections, Mail, Assistants,
+Preferences, and System) covering all 14 native sections with a live rail
+filter.
 
 ### Custom themes
 
@@ -175,22 +186,27 @@ Gmail reuses cached bodies and checks labels.
 
 ### Formatted messages, remote images and privacy
 
-Bodies preserve a bounded, safe subset of the sender's formatted layout, with
-readable plain text when formatting is unavailable or rejected. Sender scripts,
-forms, stylesheets and resource-loading CSS are excluded. Images load by
-default. The image button beside the eye (Privacy) in the toolbar hides them in
-every email until you turn them back on; the choice is remembered.
+Bodies preserve a bounded, safe subset of the sender's formatted layout (with
+HTML element nesting capped at 56 levels), with readable plain text when
+formatting is unavailable or rejected. Sender scripts, forms, stylesheets and
+resource-loading CSS are excluded. Images load by default. The image button
+beside the eye (Privacy) in the toolbar hides them in every email until you
+turn them back on; the choice is remembered.
 
-While personal text is hidden, images start hidden too. The same button shows
-them until you turn hiding on again; image descriptions and captions stay
-masked and image URLs containing detected private information stay blocked.
-Image pixels may contain personal information.
+While Privacy mode is on, personal text and quoted reply text in the composer
+stay hidden, and images start hidden too. The same button shows images until
+you turn hiding on again; image descriptions and captions stay masked and image
+URLs containing detected private information stay blocked. Image pixels may
+contain personal information.
 
 Loading remote images can tell the sender you opened the email. HTTP and HTTPS
 links open in your default browser on desktop. Personal-information hiding
 suppresses links containing known recipient names or email addresses. Received
-attachments show metadata and an explicit, cancellable download for parts up to 25
-MiB; automatic imports retain their smaller limits.
+attachments show metadata and an explicit, cancellable download for parts up to
+25 MiB; automatic imports retain their smaller limits. Attachment filenames
+have Unicode bidi/format control characters and path separators stripped,
+downloaded temporary files use `0600` permissions, and macOS downloads are
+tagged with `com.apple.quarantine`.
 
 Formatted composition uses a separate bounded outbound subset. Embedded images,
 arbitrary CSS, tables and pasted HTML are not supported; paste inserts text.
@@ -286,12 +302,13 @@ Pins do not change the provider mailbox or mail sorting.
 
 ### Notifications and send warnings
 
-In-app notifications report new unread arrivals after the initial import,
-sending and action outcomes. Each notice is an individual compact card; when
-more than three are waiting, the older ones collect in a stacked overflow control and
-can be expanded back into individual cards. Errors and delivery warnings remain
-until dismissed. A send warning can mean delivery succeeded but the Sent copy
-failed; check the stated outcome before sending again.
+In-app toasts appear in the bottom-right corner to report new unread arrivals
+after the initial import, sending and action outcomes. Each notice is an
+individual compact card; when more than three are waiting, the older ones
+collect in a stacked overflow control and can be expanded back into individual
+cards. Errors and delivery warnings remain until dismissed. A send warning can
+mean delivery succeeded but the Sent copy failed; check the stated outcome
+before sending again.
 
 ## Contacts
 
