@@ -270,9 +270,14 @@ fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .unwrap_or_default()
         .as_nanos();
     let temporary = path.with_file_name(format!(".{name}.{nonce}.part"));
-    let result = fs::File::options()
-        .write(true)
-        .create_new(true)
+    let mut opts = fs::File::options();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let result = opts
         .open(&temporary)
         .and_then(|mut file| {
             // A replacement is never more readable than the file it replaces or a
@@ -289,6 +294,18 @@ fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temporary, path));
+    #[cfg(target_os = "macos")]
+    if result.is_ok() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let value = format!("0083;{ts:x};Emc2;");
+        let _ = std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", &value])
+            .arg(path)
+            .status();
+    }
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }

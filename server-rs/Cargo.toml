@@ -21,7 +21,7 @@ if-addrs = "0.15"
 imap-proto = "0.17"
 jiff = "1.1"
 laravel-rust = { version = "=0.2.0", default-features = false }
-lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "ring"] }
 mail-parser = { version = "1", features = ["full_encoding"] }
 quoted_printable = "0.5"
 regex = "1"
@@ -30,7 +30,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 scrypt = { version = "0.12", default-features = false }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

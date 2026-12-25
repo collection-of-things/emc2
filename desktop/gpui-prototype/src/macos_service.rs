@@ -17,8 +17,6 @@ use std::{
 use zeroize::Zeroizing;
 
 const KEYCHAIN_SERVICE: &str = "Emc² GPUI Mail Storage";
-const DESKTOP_PORT: u16 = 32145;
-
 pub struct Sidecar {
     child: Child,
     input: Option<ChildStdin>,
@@ -54,7 +52,7 @@ impl Sidecar {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        let port = if smoke { 0 } else { DESKTOP_PORT };
+        let port = 0u16;
         let binary = env::current_exe()?.with_file_name("emc2-mail-service");
         let mut child = Command::new(binary)
             .current_dir(&profile)
@@ -94,7 +92,7 @@ impl Sidecar {
             }
         });
         let actual_port = listener.recv_timeout(Duration::from_secs(15)).map_err(|_| {
-            "The bundled mail service could not start. Check whether another Emc² app is using port 32145."
+            "The bundled mail service could not start. Check whether another Emc² app is blocking startup."
         })?;
         if port != 0 && port != actual_port {
             return Err("The mail service did not bind the expected loopback port.".into());

@@ -44,6 +44,7 @@ pub(crate) fn client() -> Result<&'static Client> {
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
+                .connect_timeout(super::CONNECT)
                 .timeout(IO)
                 .build()
                 .ok()
@@ -679,6 +680,7 @@ async fn sync_inbox(
             } else {
                 "raw"
             };
+            let mut too_large = false;
             let message = match read(
                 client
                     .get(format!("{endpoint}/messages/{id}?format={format}"))
@@ -692,7 +694,22 @@ async fn sync_inbox(
             .await
             {
                 Ok(message) => message,
-                Err(error) if !exists && error.is::<ResponseTooLarge>() => continue,
+                Err(error) if !exists && error.is::<ResponseTooLarge>() => {
+                    too_large = true;
+                    match read(
+                        client
+                            .get(format!(
+                                "{endpoint}/messages/{id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date&metadataHeaders=Message-ID"
+                            ))
+                            .bearer_auth(access),
+                        JSON_LIMIT,
+                    )
+                    .await
+                    {
+                        Ok(meta) => meta,
+                        Err(_) => continue,
+                    }
+                }
                 Err(error) => return Err(error),
             };
             ensure!(opaque(&message["id"])? == id, "Gmail identity changed");
@@ -709,6 +726,27 @@ async fn sync_inbox(
                     mail: json!({}),
                     attachments: Vec::new(),
                 }
+            } else if too_large {
+                let mut raw_headers = String::new();
+                if let Some(headers) = message["payload"]["headers"].as_array() {
+                    for h in headers {
+                        if let (Some(name), Some(val)) = (h["name"].as_str(), h["value"].as_str()) {
+                            raw_headers.push_str(name);
+                            raw_headers.push_str(": ");
+                            raw_headers.push_str(&val.replace(['\r', '\n'], " "));
+                            raw_headers.push_str("\r\n");
+                        }
+                    }
+                }
+                raw_headers.push_str("\r\n");
+                let mut incoming = mime::parse_headers(account, &id, raw_headers.as_bytes(), unread)?;
+                if let Some(date) = message["internalDate"]
+                    .as_str()
+                    .and_then(|value| value.parse::<i64>().ok())
+                {
+                    incoming.mail["date"] = date.into();
+                }
+                incoming
             } else {
                 let encoded = message["raw"]
                     .as_str()
@@ -716,10 +754,14 @@ async fn sync_inbox(
                 let raw = URL_SAFE_NO_PAD
                     .decode(encoded)
                     .or_else(|_| URL_SAFE.decode(encoded))?;
-                if raw.len() > mime::RAW_LIMIT {
-                    continue;
-                }
-                let mut incoming = mime::parse(account, &id, &raw, unread)?;
+                let mut incoming = if raw.len() > mime::RAW_LIMIT {
+                    match mime::parse_headers(account, &id, &raw[..raw.len().min(65536)], unread) {
+                        Ok(headers_only) => headers_only,
+                        Err(_) => continue,
+                    }
+                } else {
+                    mime::parse(account, &id, &raw, unread)?
+                };
                 if let Some(date) = message["internalDate"]
                     .as_str()
                     .and_then(|value| value.parse::<i64>().ok())
@@ -755,10 +797,12 @@ async fn sync_inbox(
         );
         page_token = Some(token);
     }
-    ensure!(
-        revision_at(client, endpoint, access).await? == revision,
-        "Gmail mailbox changed"
-    );
+    if revision_at(client, endpoint, access).await? != revision {
+        if !fresh.is_empty() {
+            return Ok(fresh);
+        }
+        anyhow::bail!("Gmail mailbox changed");
+    }
     let account = account.clone();
     tokio::task::spawn_blocking(move || {
         store.finish_provider_sync(

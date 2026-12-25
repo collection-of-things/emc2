@@ -255,12 +255,9 @@ async fn bimi(logos: &Logos, host: &str) -> anyhow::Result<Option<Image>> {
         .resolver
         .get_or_try_init(|| async { TokioResolver::builder_tokio()?.build() })
         .await?;
-    let mut candidates = vec![host];
-    if base(host) != host {
-        candidates.push(base(host));
-    }
+    let candidate = base(host);
     let mut failure = None;
-    for candidate in candidates {
+    for candidate in [candidate] {
         let answer = match dns.txt_lookup(format!("default._bimi.{candidate}.")).await {
             Ok(answer) => answer,
             Err(error) if error.is_no_records_found() || error.is_nx_domain() => continue,
@@ -507,12 +504,6 @@ fn icon_location(icons: &[Value], host: &str) -> Option<String> {
                 + 4 * i32::from(site.as_ref().is_some_and(|url| url.path() == "/"))
                 + 2 * i32::from(alias || title || named)
                 + i32::from(!slug.ends_with("-badge"))
-        } else if named {
-            3
-        } else if alias {
-            2
-        } else if title {
-            1
         } else {
             continue;
         };

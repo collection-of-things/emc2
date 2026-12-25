@@ -197,7 +197,9 @@ impl Service {
         let path = profile.canonicalize()?;
         let lock = ProfileLock::acquire(&path)?;
         let key = Zeroizing::new(lock.resolve_or_create_install_key()?.as_str().to_owned());
-        let port = 32145u16;
+        let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
         let data_dir = path.join("mail");
         let config_path = path.join("settings.env");
         let static_dir = path.join("no-preview-web-assets");
