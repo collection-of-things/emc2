@@ -208,7 +208,8 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   source version. Tag pushes alone do not start this workflow.
 - Release checks include actionlint, tests, strict builds and installers for
   Windows x64, macOS arm64, macOS x64 and Linux x64. macOS and Linux run
-  isolated startup checks. Every job uses a GitHub-hosted runner; macOS x64
+  isolated startup checks. Linux and macOS jobs run on Instabox and Windows runs
+  on GitHub ([ADR 0236](docs/adr/0236-instabox-ci-runners.md)); macOS x64
   keeps its x64 Node guard. Tests run once on Linux.
 - Publishing waits for every platform job, validates the complete installer
   and updater manifest set, rejects artifact digest mismatches and generates

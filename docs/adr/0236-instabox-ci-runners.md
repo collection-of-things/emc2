@@ -32,5 +32,6 @@ Windows runner label ([Instabox CI](https://instabox.sh/docs/use-cases/ci.md)).
   public repositories.
 - macOS installers are built with the Xcode that Instabox ships, not the one on
   GitHub's `macos-15`.
-- To return to GitHub, restore the earlier `runs-on` labels and remove the
-  container.
+- To return to GitHub, restore the earlier `runs-on` labels, remove the
+  container and its preparation step, and restore the runner assertions in
+  `scripts/auto-release-workflow.test.mjs`.

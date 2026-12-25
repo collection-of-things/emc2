@@ -1995,7 +1995,8 @@ and GPUI tests run on GitHub's `windows-latest`
 `scripts/web-deploy.test.mjs`, `scripts/web-startup.test.mjs` and
 `server/browser-access.test.ts`; Linux-only deployment tests skip there with a
 stated reason ([ADR 0116](adr/0116-windows-pr-test-job.md)). The repository is
-public, so these runs are not billed and the gate passes. If it becomes private, or a visibility
+public, so GitHub does not bill the Windows jobs and the gate passes; Linux jobs
+use the Instabox plan. If it becomes private, or a visibility
 lookup fails (`unknown`), the gate skips CI jobs after 150 executed runs in a
 calendar month; draft-PR runs that skip every job are not counted. Only a
 repository known to be private also disables the workflow until a maintainer
