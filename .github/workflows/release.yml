@@ -181,6 +181,8 @@ jobs:
       RUST_TARGET: x86_64-unknown-linux-gnu
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,8 +191,8 @@ jobs:
           ref: ${{ github.sha }}
       - name: Install GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
             libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
       - name: Setup Rust & build cache
@@ -212,8 +214,9 @@ jobs:
     timeout-minutes: 45
     env:
       RUST_TARGET: x86_64-unknown-linux-gnu
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
       - name: Require successful checks
         if: needs.checks.result != 'success'
@@ -223,7 +226,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
         with:
@@ -237,8 +241,8 @@ jobs:
         run: node scripts/set-build-version.mjs
       - name: Install GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
             libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
       - name: Setup Rust & build cache
@@ -247,8 +251,8 @@ jobs:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           target: ${{ env.RUST_TARGET }}
           workspaces: |
-            desktop/gpui-prototype -> ../../target
-            server-rs -> ../target
+            server-rs
+            desktop/gpui-prototype
           cache-key-suffix: linux-x64
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
       - name: Build native binaries
@@ -263,7 +267,11 @@ jobs:
             --output "$tool"
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check --strict
           chmod +x "$tool"
-          bash scripts/package-gpui-linux.sh "$CARGO_TARGET_DIR/$RUST_TARGET/release" "$tool"
+          bins="$RUNNER_TEMP/linux-bins"
+          mkdir -p "$bins"
+          cp "desktop/gpui-prototype/target/$RUST_TARGET/release/emc2-gpui-prototype" "$bins/"
+          cp "server-rs/target/$RUST_TARGET/release/emc2-mail-service" "$bins/"
+          bash scripts/package-gpui-linux.sh "$bins" "$tool"
       - name: Check bundled Rust mail service
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -309,7 +317,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Exclude build directories from Windows Defender
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP -ErrorAction SilentlyContinue
       - name: Setup Node & dependencies
@@ -371,7 +380,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
         with:
