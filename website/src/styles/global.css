@@ -22,6 +22,14 @@
   --accent: var(--pink);
   --cta: var(--pink);
   --cta-ink: #fcffff;
+  /* the privacy room: the sky taken down to its deepest tone */
+  --room: #04283a;
+  /* the on-page keyboard: a plate in the frame's tone, pale plastic caps */
+  --kbd-plate: color-mix(in srgb, var(--surface), #00131f 14%);
+  --kbd-cap: linear-gradient(to bottom, #ffffff, #dcebf2);
+  --kbd-cap-ink: #0a3a50;
+  --kbd-cap-edge: rgba(0, 30, 50, 0.3);
+  --kbd-hint: var(--pink);
   /* the browser chrome colour the head script sets per theme */
   --theme-color: #1880ab;
 
@@ -33,7 +41,6 @@
   /* type */
   --font: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: "Newsreader Variable", "Newsreader", Georgia, "Times New Roman", serif;
-  --fs-display: clamp(40px, 4.4vw, 60px);
   --fs-h2: clamp(32px, 3vw, 44px);
   --fs-h3: 18px;
   --fs-body: 17px;
@@ -87,6 +94,12 @@
   --sky: #000000;
   --field-sky: #050505;
   --field-pink: #8a0c52; /* blooms dimmed so they glow low on the black */
+  --room: #070707;
+  --kbd-plate: #0b0b0b;
+  --kbd-cap: linear-gradient(to bottom, #2a2a2a, #1b1b1b);
+  --kbd-cap-ink: #e9e9e9;
+  --kbd-cap-edge: rgba(0, 0, 0, 0.7);
+  --kbd-hint: color-mix(in srgb, var(--pink), #fff 35%);
   --surface: #121212;
   --raised: #1e1e1e;
   --line: rgba(255, 255, 255, 0.12);
@@ -477,6 +490,41 @@ section {
   min-width: 1ch;
 }
 
+.bar-cmd {
+  padding-inline: 9px 10px;
+  color: var(--bar-ink);
+  cursor: pointer;
+}
+
+.bar-cmd kbd {
+  min-width: 34px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.bar-cmd:active {
+  box-shadow: var(--skeuo-pressed-shadow, none);
+  transform: translateY(1px);
+}
+
+/* the chord needs a keyboard and the button needs script; the menu covers
+   small screens */
+.no-js .bar-cmd {
+  display: none;
+}
+
+@media (hover: none), (max-width: 1024px) {
+  .bar-cmd {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-cmd:active {
+    transform: none;
+  }
+}
+
 .bar .bar-download {
   height: var(--bar-control-h);
   padding: 8px 16px;
@@ -597,35 +645,93 @@ section {
   padding-top: clamp(72px, 10vh, 120px);
 }
 
+/* the headline sets the left column's width and the copy takes what is left.
+   Its size follows this block, not the viewport, so its two lines never wrap */
+.hero-copy {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: clamp(32px, 5vw, 72px);
+  align-items: end;
+}
+
 .hero-h {
   font-family: var(--serif);
-  font-size: var(--fs-display);
-  font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.02em;
+  font-size: clamp(44px, 9.2cqw, 108px);
+  font-weight: 450;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+}
+
+.hero-h span {
+  display: block;
 }
 
 .hero-sub {
-  margin-top: 20px;
-  max-width: 640px;
+  max-width: 44ch;
   color: var(--soft);
-  font-size: 19px;
-  line-height: 1.55;
+  font-size: 17px;
+  line-height: 1.5;
 }
 
 .hero-actions {
-  margin-top: 32px;
+  margin-top: 24px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.hero-side {
-  margin-left: auto;
+.btn-lg {
+  padding: 14px 22px;
+  font-size: 16px;
 }
 
-/* the window-style switch sits on the CTA row, right aligned */
+/* what connects, and the window style, on one hairline */
+.hero-rail {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  margin-top: clamp(24px, 3.2vh, 40px);
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.hero-providers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  padding: 0;
+  list-style: none;
+  color: var(--soft);
+  font-size: var(--fs-small);
+}
+
+.hero-providers li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+/* brand-coloured marks sit on a white tile so they read on either field */
+.hero-providers svg {
+  box-sizing: content-box;
+  padding: 4px;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.hero-providers .hero-providers-any {
+  color: var(--faint);
+}
+
+/* the window-style switch closes the hero rail, right aligned */
 .os-switch {
   display: inline-flex;
   gap: 2px;
@@ -658,7 +764,7 @@ section {
 }
 
 .hero-meta {
-  margin-top: 16px;
+  margin-top: 14px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -758,19 +864,15 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   }
 
   .hero-h {
-    font-size: clamp(34px, 9.6vw, 44px);
+    font-size: clamp(40px, 13.4cqw, 64px);
   }
 
-  .hero-sub {
-    font-size: 17px;
+  .hero-providers {
+    gap: 6px 12px;
   }
 
-  .hero-side {
-    margin-left: 0;
-  }
-
-  .hero-actions {
-    gap: 12px;
+  .hero-providers .hero-providers-any {
+    display: none;
   }
 
   .hero-panel {
@@ -783,6 +885,28 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
     top: 20px;
     left: 12px;
     right: 12px;
+  }
+}
+
+@media (max-width: 980px) {
+  .hero-copy {
+    grid-template-columns: 1fr;
+    row-gap: 22px;
+  }
+
+  .hero-rail {
+    margin-top: 0;
+  }
+}
+
+/* marks only on phones: the paragraph above already names them */
+@media (max-width: 520px) {
+  .hero-providers li span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -808,6 +932,12 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   .feat-touch {
     display: block;
   }
+}
+
+.feat-try {
+  margin-top: 12px;
+  font-size: var(--fs-small);
+  color: var(--faint);
 }
 
 /* the feature list, set like a spec sheet: hairline-separated items whose
@@ -975,6 +1105,138 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   justify-content: center;
   width: 100%;
   max-height: 100%;
+}
+
+/* --- the on-page keyboard --- */
+
+.kbd {
+  --plate-pad: clamp(10px, 1.4cqw, 18px);
+  --kgap: clamp(4px, 0.62cqw, 8px);
+  /* a quarter of a plain key: 60 to a row, less the plate and the gaps */
+  --u: calc((min(100cqw, 940px) - 2 * var(--plate-pad) - 14 * var(--kgap)) / 60);
+  grid-column: 1 / -1;
+  justify-self: center;
+  display: grid;
+  gap: var(--kgap);
+  padding: var(--plate-pad);
+  border-radius: var(--radius);
+  background: var(--kbd-plate);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 20, 40, 0.38),
+    0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.kbd-row {
+  display: flex;
+  gap: var(--kgap);
+}
+
+/* a cap is a well (the travel) with a top that sits proud of it */
+.kcap {
+  --travel: 4px;
+  position: relative;
+  flex: none;
+  /* quarter-units, plus the gaps a wide key swallows */
+  width: calc(var(--w) * var(--u) + (var(--w) / 4 - 1) * var(--kgap));
+  height: calc(4 * var(--u) + var(--travel));
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--kbd-cap-edge);
+  color: var(--kbd-cap-ink);
+  font-size: clamp(10px, 1.24cqw, 15px);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.kcap-top {
+  position: absolute;
+  inset: 0 0 var(--travel);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 7px 8px;
+  border-radius: inherit;
+  background: var(--kbd-cap);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: transform 90ms var(--ease-out);
+}
+
+.kcap.mod {
+  font-size: clamp(8px, 0.98cqw, 12px);
+}
+
+.kcap.mod .kcap-top {
+  justify-content: flex-end;
+}
+
+/* what the key does, under its legend */
+.kcap-s {
+  font-size: clamp(8px, 0.88cqw, 11px);
+  white-space: nowrap;
+}
+
+/* the keys Emc² answers to */
+.kcap.lit {
+  background: color-mix(in srgb, var(--pink), #000 45%);
+  color: var(--cta-ink);
+  cursor: pointer;
+}
+
+.kcap.lit .kcap-top {
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--pink), #fff 12%), var(--pink) 60%);
+}
+
+/* K is the other half of the Commands chord: marked, not lit */
+.kcap.hint .kcap-top {
+  box-shadow: inset 0 0 0 1.5px var(--kbd-hint);
+}
+
+.kcap.hint .kcap-s {
+  color: var(--kbd-hint);
+}
+
+/* the command showing in the demo */
+.kcap.lit.on .kcap-top {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 2px var(--kbd-plate), 0 0 0 4px var(--white);
+}
+
+.kcap.down .kcap-top,
+.kcap:active .kcap-top {
+  transform: translateY(var(--travel));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kcap-top {
+    transition: none;
+  }
+}
+
+/* with the board under it the demo is shorter, so the list, the window and
+   the keys share one screen */
+@media (hover: hover) and (min-width: 901px) {
+  .feat-grid {
+    /* the board sizes its keys from this width */
+    container-type: inline-size;
+    row-gap: 36px;
+  }
+
+  .feat-panel {
+    height: 470px;
+  }
+
+  .feat-panel .frag-swap {
+    padding: 40px 56px;
+  }
+}
+
+@media (hover: none), (max-width: 900px) {
+  .kbd,
+  .feat-try {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -1210,17 +1472,109 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
 
 /* ------------------------------------------------------------ privacy */
 
-.priv-cards {
-  margin-top: 48px;
+/* a full-bleed room inside the frame: the night painting, blurred and
+   veiled, so the copy sits on a near-solid ground */
+.priv {
+  --line: rgba(252, 255, 255, 0.14);
+  position: relative;
+  isolation: isolate;
+  margin-inline: calc(var(--frame-rail, 16px) + clamp(8px, 1.2vw, 20px));
+  margin-bottom: var(--section-gap);
+  padding-block: clamp(72px, 11vh, 128px);
+  border-radius: var(--radius-lg);
+  background: var(--room);
+  overflow: clip;
+}
+
+:root[data-theme="dark"] .priv {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.priv-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.priv-art .art {
+  filter: blur(18px);
+  transform: scale(1.08);
+}
+
+:root[data-theme="dark"] .priv-art .art {
+  filter: blur(18px) grayscale(1) brightness(0.8);
+}
+
+/* heaviest where the copy sits, lifting toward the right edge */
+.priv-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, color-mix(in srgb, var(--room) 74%, transparent) 46%, transparent 130%),
+    color-mix(in srgb, var(--room) 50%, transparent);
+}
+
+.zero {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 5vw, 80px);
+  margin-top: clamp(40px, 7vh, 80px);
+}
+
+.zero-n {
+  font-family: var(--serif);
+  font-size: clamp(190px, 28vw, 380px);
+  font-weight: 400;
+  font-variant-numeric: lining-nums;
+  line-height: 0.8;
+  letter-spacing: -0.06em;
+  color: var(--pink);
+}
+
+.zero-h {
+  font-family: var(--serif);
+  font-size: var(--fs-h2);
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.zero-p {
+  margin-top: 12px;
+  max-width: 44ch;
+  color: var(--soft);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+.zero-conn {
+  margin-top: 24px;
+  max-width: 420px;
+}
+
+.priv-cards {
+  margin-top: clamp(48px, 8vh, 88px);
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
   gap: 16px;
 }
 
-/* the AI card is twice the content: it takes the right column top to bottom */
-.pcard:last-child {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+/* the AI card is twice the content: the switches, then the exact payload */
+.pcard-ai {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 28px;
+}
+
+.pcard-payload {
+  display: flex;
+  flex-direction: column;
+}
+
+.pcard-payload .payload {
+  flex: 1;
 }
 
 .pcard {
@@ -1237,7 +1591,7 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   font-weight: 500;
 }
 
-.pcard > p {
+.pcard p {
   margin-top: 8px;
   font-size: 15px;
   line-height: 1.5;
@@ -1252,7 +1606,7 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
 
 /* the exact payload the sorter sends, shown as real code */
 .pcard .payload-cap {
-  margin-top: 16px;
+  margin-top: 0;
   font-size: 13px;
   color: var(--soft);
 }
@@ -1284,14 +1638,17 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   color: var(--faint);
 }
 
-@media (max-width: 900px) {
-  .priv-cards {
+@media (max-width: 1000px) {
+  .priv-cards,
+  .pcard-ai {
     grid-template-columns: 1fr;
   }
+}
 
-  .pcard:last-child {
-    grid-column: auto;
-    grid-row: auto;
+@media (max-width: 760px) {
+  .zero {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 }
 
@@ -3730,11 +4087,6 @@ button.mrow:hover:not(.on) {
 .switch-c {
   font-size: 12px;
   color: var(--app-text-3);
-  transition: opacity 160ms;
-}
-
-.switch-c.swap {
-  opacity: 0;
 }
 
 .switch-text {
@@ -3743,8 +4095,34 @@ button.mrow:hover:not(.on) {
 }
 
 .switch-text .switch-c {
-  display: block;
+  display: grid;
   margin-top: 2px;
+}
+
+/* both wordings sit unseen in the visible one's cell, so the line is always
+   as tall as the longer and flipping a switch never moves the card */
+.switch-c[data-on]::before,
+.switch-c[data-on]::after,
+[data-switch-text] {
+  grid-area: 1 / 1;
+}
+
+.switch-c[data-on]::before,
+.switch-c[data-on]::after {
+  content: attr(data-off);
+  visibility: hidden;
+}
+
+.switch-c[data-on]::after {
+  content: attr(data-on);
+}
+
+[data-switch-text] {
+  transition: opacity 160ms;
+}
+
+[data-switch-text].swap {
+  opacity: 0;
 }
 
 .toggle {
@@ -3921,7 +4299,8 @@ button.mrow:hover:not(.on) {
   html:not(.no-js) .hero-h,
   html:not(.no-js) .hero-sub,
   html:not(.no-js) .hero-actions,
-  html:not(.no-js) .hero-meta {
+  html:not(.no-js) .hero-meta,
+  html:not(.no-js) .hero-rail {
     animation: hero-rise 600ms var(--ease-out) calc(var(--d, 0ms)) backwards;
   }
 
@@ -3935,6 +4314,10 @@ button.mrow:hover:not(.on) {
 
   html:not(.no-js) .hero-meta {
     --d: 210ms;
+  }
+
+  html:not(.no-js) .hero-rail {
+    --d: 280ms;
   }
 
   html:not(.no-js) .hero-panel {
@@ -4099,7 +4482,8 @@ button.mrow:hover:not(.on) {
     .hero-h,
     .hero-sub,
     .hero-actions,
-    .hero-meta {
+    .hero-meta,
+    .hero-rail {
       opacity: calc(1 - min(1, var(--p) * 2.86));
       transform: translateY(calc(-32px * min(1, var(--p) * 2.86)));
     }
@@ -4186,7 +4570,8 @@ button.mrow:hover:not(.on) {
     html:not(.no-js) .hero-h,
     html:not(.no-js) .hero-sub,
     html:not(.no-js) .hero-actions,
-    html:not(.no-js) .hero-meta {
+    html:not(.no-js) .hero-meta,
+    html:not(.no-js) .hero-rail {
       opacity: calc(1 - min(1, var(--p) * 2.86));
       transform: translateY(calc(-32px * min(1, var(--p) * 2.86)));
     }
@@ -4981,3 +5366,112 @@ button.mrow:hover:not(.on) {
   --skeuo-secondary-fill: linear-gradient(to bottom, #f4f7f9 0, #e2e9ee 100%);
 }
 
+/* ----------------------------------------------------- commands window */
+
+.pal {
+  width: min(600px, calc(100vw - 32px));
+  max-height: none;
+  margin: 14vh auto auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+}
+
+.pal::backdrop {
+  background: rgba(0, 12, 20, 0.55);
+}
+
+.pal-win {
+  display: flex;
+  flex-direction: column;
+  max-height: min(520px, 68vh);
+  border-radius: 14px;
+  background: var(--app-surface);
+  box-shadow: var(--app-shadow), var(--shadow-win);
+  overflow: hidden;
+  font-size: 14px;
+}
+
+.pal-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 10px;
+  color: var(--app-text-3);
+}
+
+.pal-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--app-text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.pal-field input::placeholder {
+  color: var(--app-faintest);
+}
+
+.pal-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 6px 6px;
+}
+
+.pal-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* groups are a gap, not a label */
+.pal-item.first:not(:first-child) {
+  margin-top: 10px;
+}
+
+.pal-item[aria-selected="true"] {
+  background: var(--app-selected);
+}
+
+.pal-item svg {
+  flex: none;
+  color: var(--app-text-3);
+}
+
+.pal-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.pal-detail {
+  color: var(--app-text-3);
+  font-size: 12px;
+}
+
+.pal-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--app-text-3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pal[open] {
+    animation: pal-in 180ms var(--ease-out);
+  }
+
+  @keyframes pal-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+}
