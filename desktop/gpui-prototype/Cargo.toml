@@ -67,5 +67,4 @@ zeroize = "1"
 [target.'cfg(windows)'.dev-dependencies]
 
 [profile.release]
-lto = "thin"
 strip = "symbols"
