@@ -99,23 +99,30 @@ async fn connect(account: &Value) -> anyhow::Result<AsyncSmtpConnection> {
         session.starttls(tls, &hello).await?;
     }
     anyhow::ensure!(session.is_encrypted(), "SMTP TLS required");
-    let login = account["credentials"]["username"]
+    let email = string(&account["email"]).unwrap_or_default();
+    let password = string(&account["credentials"]["password"])?;
+    let username = account["credentials"]["username"]
         .as_str()
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| string(&account["email"]).unwrap_or_default());
-    anyhow::ensure!(!login.is_empty(), "SMTP username unavailable");
-    let credentials = Credentials::new(
-        login,
-        string(&account["credentials"]["password"])?,
-    );
-    anyhow::ensure!(
-        session
-            .auth(&[Mechanism::Plain, Mechanism::Login], &credentials)
-            .await?
-            .has_code(235),
-        "SMTP authentication was not accepted"
-    );
+        .filter(|value| !value.is_empty());
+    let primary = username.unwrap_or(&email);
+    anyhow::ensure!(!primary.is_empty(), "SMTP username unavailable");
+    let primary_creds = Credentials::new(primary.to_owned(), password.clone());
+    let authed = match session
+        .auth(&[Mechanism::Plain, Mechanism::Login], &primary_creds)
+        .await
+    {
+        Ok(resp) if resp.has_code(235) => true,
+        _ if username.is_some() && !email.is_empty() && primary != email => {
+            let fallback_creds = Credentials::new(email, password);
+            session
+                .auth(&[Mechanism::Plain, Mechanism::Login], &fallback_creds)
+                .await?
+                .has_code(235)
+        }
+        Ok(_) => false,
+        Err(err) => return Err(err.into()),
+    };
+    anyhow::ensure!(authed, "SMTP authentication was not accepted");
     Ok(session)
 }
 
