@@ -44,5 +44,4 @@ serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
 
 [profile.release]
-lto = "thin"
 strip = "symbols"

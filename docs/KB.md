@@ -1987,15 +1987,16 @@ Keep credentials, personal contact details, absolute machine paths, private host
 [CI](../.github/workflows/ci.yml) runs automatically on non-draft pull requests
 to `main` (opened, reopened, ready for review and later pushes) and on manual
 dispatch. Changes touching only Markdown or `docs/` are skipped.
-Every job runs on GitHub-hosted runners: a budget gate and
-`tsc --noEmit` on `ubuntu-latest` capped at 2 and 8 minutes, `npm test` on
-`ubuntu-latest` capped at 15 minutes, and Windows portability tests on
-`windows-latest` capped at 15 minutes. The Windows job runs
+Linux jobs run on Instabox (`instabox-medium`): the budget gate, script tests,
+Rust mail service tests, GPUI tests and the final check. Windows portability
+and GPUI tests run on GitHub's `windows-latest`
+([ADR 0236](adr/0236-instabox-ci-runners.md)). The Windows job runs
 `desktop/mac-source-update.test.ts`, `scripts/auto-release-workflow.test.mjs`,
 `scripts/web-deploy.test.mjs`, `scripts/web-startup.test.mjs` and
 `server/browser-access.test.ts`; Linux-only deployment tests skip there with a
 stated reason ([ADR 0116](adr/0116-windows-pr-test-job.md)). The repository is
-public, so these runs are not billed and the gate passes. If it becomes private, or a visibility
+public, so GitHub does not bill the Windows jobs and the gate passes; Linux jobs
+use the Instabox plan. If it becomes private, or a visibility
 lookup fails (`unknown`), the gate skips CI jobs after 150 executed runs in a
 calendar month; draft-PR runs that skip every job are not counted. Only a
 repository known to be private also disables the workflow until a maintainer
@@ -2003,11 +2004,10 @@ re-enables it ([ADR 0105](adr/0105-automatic-public-pr-ci.md)). [Build installer
 to `main` (new source major or minor version, otherwise the next patch, tagged
 and published after all four installer
 jobs pass) and on manual dispatch of an existing stable tag. Docs-only pushes,
-`[skip release]` and `Release ` commits are skipped. Checks, Linux and
-publishing use `ubuntu-latest`; Windows and macOS also use GitHub-hosted
-runners; tests
+`[skip release]` and `Release ` commits are skipped. Linux and macOS
+jobs run on Instabox and Windows runs on GitHub; tests
 run once, on Linux. See [ADR 0064](adr/0064-balanced-auto-release.md) and
-[ADR 0065](adr/0065-github-hosted-runners.md). Merge groups, other branch pushes, tag pushes
+[ADR 0236](adr/0236-instabox-ci-runners.md). Merge groups, other branch pushes, tag pushes
 and schedules start no workflow. Automatic patch release, the earlier CI and CodeQL workflow files and the Dependabot configuration
 are removed. Dependency review and auto-merge helpers remain absent. See
 [ADR 0063](adr/0063-manual-release-only-actions.md); ADRs 0061 and 0062 remain
@@ -2037,9 +2037,9 @@ No workflow creates a version commit; only the push lane creates a release tag.
 | Platform | Architecture | Installer | Runner |
 | --- | --- | --- | --- |
 | Windows | x64 | NSIS `.exe` | `windows-2025` |
-| macOS | Apple silicon arm64 | `.dmg` | `macos-15` |
-| macOS | Intel x64 | `.dmg` | `macos-15`, cross-compiled; startup check under Rosetta ([ADR 0231](adr/0231-macos-x64-cross-build-on-apple-silicon.md)) |
-| Linux | x64 | `.AppImage` | `ubuntu-latest` |
+| macOS | Apple silicon arm64 | `.dmg` | `instabox-macos` |
+| macOS | Intel x64 | `.dmg` | `instabox-macos`, cross-compiled; startup check under Rosetta ([ADR 0231](adr/0231-macos-x64-cross-build-on-apple-silicon.md)) |
+| Linux | x64 | `.AppImage` | `instabox-medium`, in an `ubuntu:22.04` container |
 
 Build jobs read Node 24.22.1 from `.nvmrc`; `package.json` requires
 `>=24.22.1 <25`. The app uses Electron's bundled Node. Actions retain their

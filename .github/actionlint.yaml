@@ -1,0 +1,4 @@
+self-hosted-runner:
+  labels:
+    - instabox-medium
+    - instabox-macos

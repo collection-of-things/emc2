@@ -2,7 +2,9 @@ name: CI
 
 # Runs automatically on ready (non-draft) pull requests to main and on later
 # pushes, plus manual dispatch. Documentation-only changes are skipped and a
-# newer push cancels the older run.
+# newer push cancels the older run. Linux jobs run on Instabox through its GitHub
+# App; a job that stays queued is explained on the Instabox dashboard's CI page.
+# Windows jobs stay on GitHub because Instabox has no Windows runner label.
 on:
   pull_request:
     branches: [main]
@@ -24,7 +26,7 @@ jobs:
   plan:
     name: Plan & budget
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 3
     permissions:
       actions: write
@@ -46,7 +48,7 @@ jobs:
         run: |
           visibility="$(gh api "repos/$REPO" --jq .visibility || echo unknown)"
           if [ "$visibility" = public ]; then
-            echo "Public repository: hosted standard runners are not billed."
+            echo "Public repository: GitHub Actions minutes are not billed; Instabox usage follows its plan."
             echo "ok=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -84,7 +86,7 @@ jobs:
     name: Test (Scripts)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_scripts == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -116,7 +118,7 @@ jobs:
     name: Test (Rust mail service)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_rust_server == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: "1.99.0"
@@ -143,13 +145,15 @@ jobs:
     name: Test (GPUI Linux)
     needs: plan
     if: needs.plan.outputs.ok == 'true' && needs.plan.outputs.test_gpui == 'true'
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 25
     env:
       RUSTUP_TOOLCHAIN: "1.99.0"
       RUST_TARGET: x86_64-unknown-linux-gnu
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,8 +161,8 @@ jobs:
           persist-credentials: false
       - name: Install GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
             libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
       - name: Setup Rust & build cache
@@ -206,7 +210,7 @@ jobs:
     name: Check
     if: always() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft)
     needs: [plan, test-scripts, windows, test-rust-server, test-gpui, test-gpui-windows]
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 2
     steps:
       - name: Summarize and verify CI results

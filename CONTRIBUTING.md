@@ -208,15 +208,18 @@ The [journey map](docs/user-journeys.md) identifies focused checks; the
   source version. Tag pushes alone do not start this workflow.
 - Release checks include actionlint, tests, strict builds and installers for
   Windows x64, macOS arm64, macOS x64 and Linux x64. macOS and Linux run
-  isolated startup checks. Every job uses a GitHub-hosted runner; macOS x64
+  isolated startup checks. Linux and macOS jobs run on Instabox and Windows runs
+  on GitHub ([ADR 0236](docs/adr/0236-instabox-ci-runners.md)); macOS x64
   keeps its x64 Node guard. Tests run once on Linux.
 - Publishing waits for every platform job, validates the complete installer
   and updater manifest set, rejects artifact digest mismatches and generates
   checksums. Existing tags must match the run commit and cannot be moved or
   deleted. The workflow creates no source version commit.
 - Pull-request CI runs automatically on ready pull requests and skips
-  documentation-only changes. It is free while the repository is public and
-  capped if it becomes private ([ADR 0105](docs/adr/0105-automatic-public-pr-ci.md)).
+  documentation-only changes. Linux jobs run on Instabox and use its plan;
+  Windows jobs are free on GitHub while the repository is public
+  ([ADR 0236](docs/adr/0236-instabox-ci-runners.md)). Runs are capped if it becomes
+  private ([ADR 0105](docs/adr/0105-automatic-public-pr-ci.md)).
   Skipped or absent checks are not passing application verification. Review dependency advisories, licenses
   and updates manually.
 - Repository protections and Actions enablement are separate settings. Deleting
