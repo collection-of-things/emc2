@@ -444,7 +444,7 @@ fn open(file: &str, password: &Value) -> Result<Value> {
         integer(&payload["manifest"]["formatVersion"], 1) == Some(1),
         VERSION
     );
-    validate(payload).map_err(|_| anyhow!(DAMAGED))
+    validate(payload)
 }
 
 fn decode_field(value: &Value, size: usize) -> Result<Vec<u8>> {
@@ -490,7 +490,7 @@ fn text(value: &Value) -> Option<&str> {
 
 fn ids(value: &Value) -> Option<()> {
     let items = value.as_array()?;
-    (items.len() <= 10_000 && items.iter().all(|item| id(item).is_some())).then_some(())
+    (items.len() <= 100_000 && items.iter().all(|item| id(item).is_some())).then_some(())
 }
 
 fn options(value: &Value, choices: &[&str]) -> Option<()> {
@@ -646,9 +646,11 @@ pub fn valid_attachment_file(file: &Value) -> Option<usize> {
         regex::Regex::new(r"^[A-Za-z0-9_!#$&^.+-]+/[A-Za-z0-9_!#$&^.+-]+$").unwrap()
     });
     if matches!(filename, "." | "..")
-        || filename
-            .chars()
-            .any(|c| c <= '\u{1f}' || matches!(c, '\u{7f}' | '/' | '\\' | ':'))
+        || filename.chars().any(|c| {
+            c <= '\u{1f}'
+                || matches!(c, '\u{7f}' | '/' | '\\' | ':')
+                || crate::providers::mime::is_bidi_or_format(c)
+        })
         || !MEDIA.is_match(media)
     {
         return None;
@@ -689,7 +691,10 @@ fn valid_content(v: &mut Value, draft: bool) -> Option<()> {
     }
     id(fields.get("accountId")?)?;
     if draft {
-        id(fields.get("id")?)?;
+        let did = id(fields.get("id")?)?;
+        if !drafts::draft_id(did) {
+            return None;
+        }
         time(fields.get("revision")?)?;
         time(fields.get("updatedAt")?)?;
         fields.get("sendUnknown")?.as_bool()?;
@@ -920,12 +925,19 @@ pub fn validate(mut payload: Value) -> Result<Value> {
         }
         let mut seen_records = HashSet::new();
         let mut counted = counts();
-        for row in records {
-            shape(row, &["kind", "id", "value"], &[], true)?;
+        let mut legacy_counts: std::collections::HashMap<String, u64> =
+            std::collections::HashMap::new();
+        let mut kept = Vec::with_capacity(records.len());
+        for mut row in std::mem::take(records) {
+            shape(&mut row, &["kind", "id", "value"], &[], true)?;
             let kind = row["kind"].as_str()?.to_owned();
             let record_id = id(&row["id"])?.to_owned();
             if !seen_records.insert((kind.clone(), record_id.clone())) {
                 return None;
+            }
+            if matches!(kind.as_str(), "autoLabel" | "inboxTabOverride") {
+                *legacy_counts.entry(kind).or_insert(0) += 1;
+                continue;
             }
             let v = &mut row["value"];
             valid_record(&kind, v)?;
@@ -938,13 +950,15 @@ pub fn validate(mut payload: Value) -> Result<Value> {
                 return None;
             }
             counted[&kind] = (counted[&kind].as_u64()? + 1).into();
+            kept.push(row);
         }
+        *records = kept;
         (KINDS.into_iter().all(|kind| {
             expected.get(kind).and_then(|n| integer(n, 100_000)) == counted[kind].as_u64()
         }) && expected.iter().all(|(kind, count)| {
             KINDS.contains(&kind.as_str())
                 || (matches!(kind.as_str(), "autoLabel" | "inboxTabOverride")
-                    && integer(count, 100_000) == Some(0))
+                    && integer(count, 100_000) == Some(*legacy_counts.get(kind).unwrap_or(&0)))
         }))
         .then_some(())
     }

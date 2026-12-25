@@ -23,10 +23,7 @@ pub async fn deliver(account: &Value, payload: &Value) -> Delivery {
     };
     let mut session = match tokio::time::timeout(CONNECT, connect(account)).await {
         Ok(Ok(session)) => session,
-        Ok(Err(error)) if error.downcast_ref().is_some_and(rejected_response) => {
-            return Delivery::Rejected;
-        }
-        _ => return Delivery::Unknown,
+        _ => return Delivery::Rejected,
     };
     let outcome = submit(&mut session, from, recipients, &raw).await;
     drop(session);
@@ -102,17 +99,30 @@ async fn connect(account: &Value) -> anyhow::Result<AsyncSmtpConnection> {
         session.starttls(tls, &hello).await?;
     }
     anyhow::ensure!(session.is_encrypted(), "SMTP TLS required");
-    let credentials = Credentials::new(
-        string(&account["email"])?,
-        string(&account["credentials"]["password"])?,
-    );
-    anyhow::ensure!(
-        session
-            .auth(&[Mechanism::Plain, Mechanism::Login], &credentials)
-            .await?
-            .has_code(235),
-        "SMTP authentication was not accepted"
-    );
+    let email = string(&account["email"]).unwrap_or_default();
+    let password = string(&account["credentials"]["password"])?;
+    let username = account["credentials"]["username"]
+        .as_str()
+        .filter(|value| !value.is_empty());
+    let primary = username.unwrap_or(&email);
+    anyhow::ensure!(!primary.is_empty(), "SMTP username unavailable");
+    let primary_creds = Credentials::new(primary.to_owned(), password.clone());
+    let authed = match session
+        .auth(&[Mechanism::Plain, Mechanism::Login], &primary_creds)
+        .await
+    {
+        Ok(resp) if resp.has_code(235) => true,
+        _ if username.is_some() && !email.is_empty() && primary != email => {
+            let fallback_creds = Credentials::new(email, password);
+            session
+                .auth(&[Mechanism::Plain, Mechanism::Login], &fallback_creds)
+                .await?
+                .has_code(235)
+        }
+        Ok(_) => false,
+        Err(err) => return Err(err.into()),
+    };
+    anyhow::ensure!(authed, "SMTP authentication was not accepted");
     Ok(session)
 }
 

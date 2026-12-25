@@ -564,6 +564,9 @@ impl Inbox {
 
     /// Returns the formatted quoted parent text that will be appended to a reply, if any.
     pub(crate) fn quick_reply_quoted_text(&self) -> Option<String> {
+        if self.settings.privacy {
+            return None;
+        }
         let raw = self.body.as_ref()?.quote_text();
         if raw.trim().is_empty() {
             return None;

@@ -88,14 +88,31 @@ impl Events {
     }
 }
 
-pub async fn subscribe(dispatch: Inject<crate::outbox::Dispatch>) -> EventStream {
+pub async fn subscribe(
+    dispatch: Inject<crate::outbox::Dispatch>,
+    settings: Inject<crate::app::Settings>,
+) -> EventStream {
     let mut receiver = dispatch.events.live.subscribe();
+    let generation = settings.current_token_generation();
     EventStream::new(stream! {
         yield Event::new("ready", "null");
         loop {
+            if settings.current_token_generation() != generation {
+                break;
+            }
             match receiver.recv().await {
-                Ok((name, data)) => yield Event::new(name, wire_json::encode(&data)),
-                Err(RecvError::Lagged(_)) => yield Event::new("mail-changed", "null"),
+                Ok((name, data)) => {
+                    if settings.current_token_generation() != generation {
+                        break;
+                    }
+                    yield Event::new(name, wire_json::encode(&data));
+                }
+                Err(RecvError::Lagged(_)) => {
+                    if settings.current_token_generation() != generation {
+                        break;
+                    }
+                    yield Event::new("mail-changed", "null");
+                }
                 Err(RecvError::Closed) => break,
             }
         }

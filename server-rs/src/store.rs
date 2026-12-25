@@ -115,21 +115,32 @@ impl Store {
         if env::var("MAIL_DESKTOP_SIDECAR").as_deref() == Ok("1") {
             ensure!(key.len() == 32, "The existing mail store key is invalid");
             let path = directory.join("mail.sqlite");
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
             {
-                Ok(_) => {
-                    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-                    db.execute_batch(
-                        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
-                         CREATE TABLE records (kind TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY(kind,id));
-                         CREATE TABLE attachment_chunks (id TEXT, seq INTEGER, value TEXT NOT NULL, PRIMARY KEY(id,seq));",
-                    )?;
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let needs_init = match opts.open(&path) {
+                Ok(_) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    fs::metadata(&path).map(|m| m.len() == 0).unwrap_or(false)
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error.into()),
+            };
+            if needs_init {
+                let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                db.execute_batch(
+                    "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;
+                     CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, value TEXT NOT NULL, PRIMARY KEY(kind,id));
+                     CREATE TABLE IF NOT EXISTS attachment_chunks (id TEXT, seq INTEGER, value TEXT NOT NULL, PRIMARY KEY(id,seq));",
+                )?;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
             }
         }
         Self::open(directory, &key)
@@ -1525,6 +1536,8 @@ impl Store {
             "historyImport",
             "autoLabel",
             "autoLabelRun",
+            "commitment",
+            "workspaceMailState",
         ] {
             let keys = {
                 let mut select =
@@ -1564,6 +1577,54 @@ impl Store {
             "DELETE FROM records WHERE kind = 'mailSummary' AND NOT EXISTS (SELECT 1 FROM records m WHERE m.kind = 'mail' AND m.id = records.id)",
             [],
         )?;
+        let projects = {
+            let mut select = db.prepare_cached("SELECT id, value FROM records WHERE kind = 'project'")?;
+            let mut rows = select.query([])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push((
+                    row.get::<_, String>(0)?,
+                    decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?,
+                ));
+            }
+            out
+        };
+        let mut removed_projects = std::collections::HashSet::new();
+        for (project_id, mut project) in projects {
+            if let Some(ids) = project["accountIds"].as_array_mut() {
+                let before = ids.len();
+                ids.retain(|entry| entry != &account_id);
+                if ids.len() != before {
+                    if ids.is_empty() {
+                        remove_record(&db, "project", &project_id)?;
+                        removed_projects.insert(project_id);
+                    } else {
+                        self.put_record(&db, "project", &project_id, &project)?;
+                    }
+                }
+            }
+        }
+        if !removed_projects.is_empty() {
+            let decisions = {
+                let mut select =
+                    db.prepare_cached("SELECT id, value FROM records WHERE kind = 'decision'")?;
+                let mut rows = select.query([])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let value = decrypt(&self.cipher, row.get_ref(1)?.as_str()?)?;
+                    if value["projectId"]
+                        .as_str()
+                        .is_some_and(|pid| removed_projects.contains(pid))
+                    {
+                        out.push(row.get::<_, String>(0)?);
+                    }
+                }
+                out
+            };
+            for decision_id in decisions {
+                remove_record(&db, "decision", &decision_id)?;
+            }
+        }
         for kind in ["account", "coverage", "googleCalendar", "notificationPolicy"] {
             remove_record(&db, kind, id)?;
         }
@@ -1593,6 +1654,7 @@ impl Store {
         &self,
         target: Option<&str>,
         email: &str,
+        microsoft_oid: Option<&str>,
         access: &str,
         refresh: Option<&str>,
         expires_at: i64,
@@ -1622,6 +1684,15 @@ impl Store {
             ));
         }
         let mut account = matches.into_iter().next().unwrap_or_else(|| json!({}));
+        if let Some(existing_oid) = account["credentials"]["microsoftOid"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            && microsoft_oid != Some(existing_oid)
+        {
+            return Ok(Err(
+                "Sign in with the same Microsoft account identity that was originally connected.",
+            ));
+        }
         let id = account["id"]
             .as_str()
             .map(str::to_owned)
@@ -1649,15 +1720,18 @@ impl Store {
         fields.shift_remove("error");
         fields.shift_remove("syncFailure");
         fields.shift_remove("syncWarning");
-        fields.insert(
-            "credentials".into(),
-            json!({
-                "refreshToken": refresh,
-                "accessToken": wire_json::literal(access),
-                "accessTokenExpiresAt": expires_at,
-                "tenantId": wire_json::literal(tenant_id),
-            }),
-        );
+        let mut creds = json!({
+            "refreshToken": refresh,
+            "accessToken": wire_json::literal(access),
+            "accessTokenExpiresAt": expires_at,
+            "tenantId": wire_json::literal(tenant_id),
+        });
+        if let Some(oid) = microsoft_oid
+            && let Some(obj) = creds.as_object_mut()
+        {
+            obj.insert("microsoftOid".into(), wire_json::literal(oid).into());
+        }
+        fields.insert("credentials".into(), creds);
         self.put_record(&db, "account", &id, &account)?;
         db.commit()?;
         Ok(Ok(account))
@@ -1946,14 +2020,46 @@ impl Store {
         );
         let rules = all(&self.cipher, &db, "rule")?;
         let mut fresh = Vec::new();
+        let mut by_message_id: Option<std::collections::HashMap<String, String>> = None;
         for (remote, unread, incoming) in batch {
-            let id = cached
+            let mut id = cached
                 .get(&remote)
                 .cloned()
                 .unwrap_or_else(|| format!("{account_id}:{remote}"));
-            let previous = get(&self.cipher, &db, "mail", &id)?;
+            let mut previous = get(&self.cipher, &db, "mail", &id)?;
             if previous.is_none() && cached.contains_key(&remote) {
                 continue;
+            }
+            let mut rebound = false;
+            if previous.is_none()
+                && let Some((validity, _)) = remote.split_once(':')
+                && let Some(inc) = incoming.as_ref()
+                && let Some(mid) = inc.mail["messageId"].as_str().filter(|s| !s.is_empty())
+            {
+                let index = by_message_id.get_or_insert_with(|| {
+                    let mut map = std::collections::HashMap::new();
+                    for (old_remote, old_id) in cached {
+                        if old_remote
+                            .split_once(':')
+                            .is_some_and(|(old_v, _)| old_v != validity)
+                            && let Ok(Some(old_mail)) = get(&self.cipher, &db, "mail", old_id)
+                            && let Some(old_mid) =
+                                old_mail["messageId"].as_str().filter(|s| !s.is_empty())
+                        {
+                            map.entry(old_mid.to_owned())
+                                .or_insert_with(|| old_id.clone());
+                        }
+                    }
+                    map
+                });
+                if let Some(old_id) = index.remove(mid)
+                    && let Some(mut old_mail) = get(&self.cipher, &db, "mail", &old_id)?
+                {
+                    old_mail["remoteId"] = wire_json::literal(&remote).into();
+                    id = old_id;
+                    previous = Some(old_mail);
+                    rebound = true;
+                }
             }
             ensure!(
                 previous
@@ -1965,7 +2071,9 @@ impl Store {
             let mut mail = match (previous.as_ref(), incoming) {
                 (Some(mail), metadata) => {
                     let mut mail = mail.clone();
-                    if let Some(metadata) = metadata {
+                    if !rebound
+                        && let Some(metadata) = metadata
+                    {
                         for field in ["labelIds", "threadId"] {
                             if let Some(value) = metadata.mail.get(field) {
                                 mail[field] = value.clone();
@@ -2322,6 +2430,7 @@ impl Store {
         writer.busy_timeout(std::time::Duration::from_secs(5))?;
         writer.pragma_update(None, "synchronous", "FULL")?;
         writer.pragma_update(None, "temp_store", "MEMORY")?;
+        writer.pragma_update(None, "secure_delete", "ON")?;
         Ok(writer)
     }
 

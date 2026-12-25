@@ -3,7 +3,7 @@ pub(crate) mod gmail;
 pub(crate) mod imap;
 pub(crate) mod microsoft;
 pub mod microsoft_oauth;
-mod mime;
+pub(crate) mod mime;
 pub mod oauth;
 mod smtp;
 

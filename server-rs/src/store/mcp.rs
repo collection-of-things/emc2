@@ -241,6 +241,12 @@ impl Store {
                 }
                 if mark {
                     ensure!(selected["direction"] != "sent", "Cannot handle Sent mail");
+                    if mail_summary::is_protected_mail(&selected) {
+                        return Err(Refused::Handled(
+                            "Security-alert and verification emails cannot be marked handled by an assistant.",
+                        )
+                        .into());
+                    }
                     selected["handled"] = json!({"at":now,"by":"agent","reason":input["reason"],
                         "agentId":agent_id,"agentName":agent.as_ref().context("Missing grant")?["name"]});
                 } else {
@@ -275,6 +281,14 @@ impl Store {
         ensure!(
             get(&self.cipher, db, "account", &account_id)?.is_some(),
             "Unknown proposal account"
+        );
+        let pending_count = all(&self.cipher, db, "proposal")?
+            .iter()
+            .filter(|p| p["agentId"] == agent_id && p["status"] == "pending")
+            .count();
+        ensure!(
+            pending_count < 100,
+            "Pending proposal limit reached for this assistant"
         );
         let id = Uuid::new_v4().to_string();
         let mut proposal = json!({"id":id,"agentId":agent_id,"accountId":account,"action":action,"payload":payload});
@@ -374,6 +388,11 @@ impl Store {
             authorize_rule(agent_id, &rules[pos], false)?;
             crate::providers::string(&rules.remove(pos)["id"])?
         } else {
+            let agent_rules = rules.iter().filter(|r| r["agentId"] == agent_id).count();
+            ensure!(
+                agent_rules < 100,
+                "Inbox rule limit reached for this assistant"
+            );
             Uuid::new_v4().to_string()
         };
         let messages = all(&self.cipher, db, "mail")?;
@@ -539,6 +558,19 @@ impl Store {
             );
             return Ok(existing);
         }
+        let existing_work = all(&self.cipher, db, kind)?;
+        let agent_work_count = existing_work
+            .iter()
+            .filter(|item| {
+                item["id"]
+                    .as_str()
+                    .is_some_and(|item_id| item_id.starts_with("agent-"))
+            })
+            .count();
+        ensure!(
+            agent_work_count < 200,
+            "Assistant work record limit reached"
+        );
         input["id"] = id.clone().into();
         input["revision"] = 1.into();
         input["updatedAt"] = now_millis()?.into();

@@ -63,6 +63,7 @@ pub(crate) fn client() -> Result<&'static Client> {
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
+                .connect_timeout(super::CONNECT)
                 .timeout(IO)
                 .build()
                 .ok()
@@ -1133,6 +1134,7 @@ mod tests {
             .connect_microsoft(
                 None,
                 "user@example.test",
+                Some("oid-1"),
                 "access-1",
                 Some("refresh-1"),
                 jiff::Timestamp::now().as_millisecond() + 3_600_000,
@@ -1219,6 +1221,7 @@ mod tests {
             .connect_microsoft(
                 None,
                 "user@example.test",
+                Some("oid-1"),
                 "expired-access",
                 Some("refresh-old"),
                 0,

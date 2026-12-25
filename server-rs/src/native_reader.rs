@@ -118,7 +118,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                 {
                     close(&mut stack, &mut roots);
                 }
-                if stack.len() >= 96 {
+                if stack.len() >= 56 {
                     return None;
                 }
                 let element = (!contains(dropped, &raw)
@@ -165,7 +165,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                     }
                 } else if implicit {
                     count += 1;
-                    if count > 4000 || stack.len() >= 96 {
+                    if count > 4000 || stack.len() >= 56 {
                         return None;
                     }
                     push(
@@ -180,7 +180,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                 }
             }
             Token::String(s) => {
-                if stack.len() >= 96 {
+                if stack.len() >= 56 {
                     return None;
                 }
                 let target = match stack.last_mut() {

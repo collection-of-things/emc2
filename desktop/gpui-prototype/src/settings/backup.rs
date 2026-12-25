@@ -378,7 +378,7 @@ impl Inbox {
                     div()
                         .text_size(px(theme::PREVIEW_SIZE))
                         .text_color(rgb(palette.muted))
-                        .child("Save an encrypted copy of your Emc² workspace or merge a backup into this profile. Backups include settings, Inbox state, projects, commitments, saved items, sorting rules, sender logos, contacts, templates, signatures, drafts and assistant definitions. Credentials, OAuth tokens, agent secrets, MCP tokens and cached provider mail bodies are never exported."),
+                        .child("Save an encrypted copy of your Emc² workspace or merge a backup into this profile. Backups include Inbox state, projects, commitments, decisions, sorting rules, templates, signatures, drafts and assistant proposals. Settings, sender logos, contacts, credentials, OAuth tokens, agent secrets, MCP tokens and cached provider mail bodies are not exported."),
                 )
                 .child(
                     div()

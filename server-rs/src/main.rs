@@ -45,7 +45,7 @@ use std::{
     io::{BufRead, Read, Write},
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -59,6 +59,7 @@ async fn main() -> Result<()> {
         .context("Invalid SERVER_PORT")?;
     let settings = app::Settings::from_env(port)?;
     let desktop_token = settings.desktop_token_handle();
+    let token_generation = settings.token_generation();
     let store = store::Store::from_env()?;
     store.hold_outbox(true)?;
     let tray_mode = std::env::var("MAIL_DESKTOP_TRAY").as_deref() == Ok("1");
@@ -69,11 +70,14 @@ async fn main() -> Result<()> {
     let service = app.serve(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
     if tray_mode {
         let (parent_closed, closed) = tokio::sync::oneshot::channel();
+        let tray_dispatch = dispatch.clone();
         std::thread::spawn(move || {
             read_tray_commands(
                 std::io::stdin().lock(),
                 std::io::stdout().lock(),
                 &desktop_token,
+                Some(&token_generation),
+                Some(&tray_dispatch),
             );
             let _ = parent_closed.send(());
         });
@@ -119,7 +123,13 @@ fn valid_tray_token(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn read_tray_commands(input: impl BufRead, mut output: impl Write, desktop_token: &RwLock<String>) {
+fn read_tray_commands(
+    input: impl BufRead,
+    mut output: impl Write,
+    desktop_token: &RwLock<String>,
+    token_generation: Option<&AtomicU64>,
+    dispatch: Option<&outbox::Dispatch>,
+) {
     for line in input.lines().map_while(|line| line.ok()) {
         let trimmed = line.trim_end_matches('\r');
         if let Some(token) = trimmed.strip_prefix("SESSION ") {
@@ -127,6 +137,12 @@ fn read_tray_commands(input: impl BufRead, mut output: impl Write, desktop_token
                 *desktop_token
                     .write()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = token.to_owned();
+                if let Some(generation) = token_generation {
+                    generation.fetch_add(1, Ordering::SeqCst);
+                }
+                if let Some(dispatch) = dispatch {
+                    dispatch.events.changed();
+                }
                 let _ = writeln!(output, "PROFILE_SESSION");
                 let _ = output.flush();
             }
@@ -136,6 +152,12 @@ fn read_tray_commands(input: impl BufRead, mut output: impl Write, desktop_token
             *desktop_token
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = token.to_owned();
+            if let Some(generation) = token_generation {
+                generation.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Some(dispatch) = dispatch {
+                dispatch.events.changed();
+            }
         }
     }
 }
@@ -159,10 +181,12 @@ mod tests {
         let session = "a".repeat(64);
         let revoked = "b".repeat(64);
         let token = RwLock::new(initial.clone());
+        let generation = AtomicU64::new(0);
         let input = format!("SESSION invalid\nSESSION {session}\nREVOKE {revoked}\n");
         let mut output = Vec::new();
-        read_tray_commands(input.as_bytes(), &mut output, &token);
+        read_tray_commands(input.as_bytes(), &mut output, &token, Some(&generation), None);
         assert_eq!(String::from_utf8(output).unwrap(), "PROFILE_SESSION\n");
         assert_eq!(*token.read().unwrap(), revoked);
+        assert_eq!(generation.load(Ordering::SeqCst), 2);
     }
 }
