@@ -116,7 +116,7 @@ test("the Windows installer ships only the native GPUI + Rust NSIS installer", (
 test("macOS release jobs ship only the native GPUI DMGs", () => {
   const arm = job("macos-arm64");
   const intel = job("macos-x64");
-  for (const [body, arch, runner] of [[arm, "arm64", "macos-15"], [intel, "x64", "macos-15"]]) {
+  for (const [body, arch, runner] of [[arm, "arm64", "instabox-macos"], [intel, "x64", "instabox-macos"]]) {
     assert.ok(body.includes(`name: Package (macos-${arch})\n`));
     assert.ok(body.includes(`PLATFORM: macos-${arch}\n`));
     assert.ok(body.includes(`runs-on: ${runner}\n`));
@@ -174,12 +174,12 @@ test("Linux packages only the native x64 AppImage while release tests run in par
   assert.match(releaseGpuiLinux, /cache-key-suffix: ci-gpui-linux/);
   assert.match(releaseGpuiLinux, /cargo test --locked --manifest-path desktop\/gpui-prototype\/Cargo\.toml -j 4/);
   const linux = job("linux");
-  assert.match(linux, /runs-on: ubuntu-22\.04/);
+  assert.match(linux, /runs-on: instabox-medium\n[^\n]*\n    container: ubuntu:22\.04\n/);
   assert.match(linux, /actions\/checkout@[^\n]+\n        with:\n          persist-credentials: false\n          ref: \$\{\{ github\.sha \}\}/);
   assert.match(linux, /EMC2_RELEASE_VERSION: \$\{\{ needs\.checks\.outputs\.version \}\}/);
   assert.match(linux, /run: node scripts\/set-build-version\.mjs/);
   assert.match(linux, /uses: \.\/\.github\/actions\/setup-rust[\s\S]*workspaces: \|\n            server-rs\n            desktop\/gpui-prototype[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path desktop\/gpui-prototype\/Cargo\.toml --bin emc2-gpui-prototype -j 4[\s\S]*cargo build --release --locked --target "\$RUST_TARGET" --manifest-path server-rs\/Cargo\.toml --bin emc2-mail-service -j 4/);
-  assert.doesNotMatch(linux, /CARGO_TARGET_DIR:/);
+  assert.doesNotMatch(linux, /CARGO_TARGET_DIR/);
   assert.match(linux, /appimagetool-x86_64\.AppImage[\s\S]*sha256sum --check --strict[\s\S]*bash scripts\/package-gpui-linux\.sh/);
   assert.match(linux, /--check-startup --user-data-dir "\$RUNNER_TEMP\/emc2-gpui-check"[\s\S]*name: installer-linux-x64\n          path: release\/\*\.AppImage/);
   assert.doesNotMatch(linux, /electron-builder|latest-linux\.yml|check-release-assets\.ts/);
