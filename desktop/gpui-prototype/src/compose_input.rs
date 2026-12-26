@@ -96,6 +96,8 @@ pub struct ComposeInput {
 pub struct FormStyle {
     pub masked: bool,
     pub multiline: bool,
+    /// Pasted line breaks become spaces instead of disappearing.
+    pub join_lines: bool,
     pub limit: usize,
     pub placeholder: &'static str,
 }
@@ -242,10 +244,12 @@ impl ComposeInput {
             };
             let multiline = matches!(self.index, 2 | Self::QUICK_REPLY)
                 || self.index == Self::FORM && self.form.multiline;
+            let joined = (self.index == Self::FORM && self.form.join_lines)
+                .then(|| ComposeText::join_lines(text));
             self.field
                 .replace(
                     range,
-                    text,
+                    joined.as_deref().unwrap_or(text),
                     limit,
                     multiline,
                     composition,

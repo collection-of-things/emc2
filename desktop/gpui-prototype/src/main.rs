@@ -30,6 +30,7 @@ mod work_pages;
 use reader_pane::reader_icon;
 use shell::{icon_control, toolbar_button, toolbar_icon, toolbar_toggle};
 
+use motion::Inert;
 use ui::{ControlTooltip, control, control_base, focused_control};
 
 use std::{
@@ -1545,9 +1546,7 @@ impl Inbox {
             Some(actions.into_any_element()),
             t,
         )
-        .when(self.refresh_error.is_none(), |toast| {
-            toast.child(motion::shield())
-        })
+        .inert(self.refresh_error.is_none())
     }
 
     fn retry_initial_snapshot(&mut self, cx: &mut Context<Self>) {

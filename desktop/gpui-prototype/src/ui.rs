@@ -14,7 +14,7 @@ use gpui::{
 
 use emc2_gpui_prototype::sidebar_layout::DesignSystem;
 
-use crate::{motion, theme};
+use crate::{motion::{self, Inert}, theme};
 
 /// Blends two `0xRRGGBB` colors for a state change at progress `t`.
 pub(crate) fn lerp_rgb(from: u32, to: u32, t: f32) -> Rgba {
@@ -874,7 +874,7 @@ pub(crate) fn animated_sidebar<R: IntoElement>(
         .overflow_hidden()
         .opacity(t)
         .child(rail())
-        .when(!open, |rail| rail.child(motion::shield()))
+        .inert(!open)
         .into_any_element()
 }
 

@@ -149,6 +149,10 @@ impl Inbox {
     }
 
     fn disconnect_account(&mut self, id: String, cx: &mut Context<Self>) {
+        // A cancelled question is still on screen while it folds away.
+        if self.settings_pages.confirm_disconnect.as_ref() != Some(&id) {
+            return;
+        }
         self.settings_pages.history_imports.remove(&id);
         self.account_request(
             "Account disconnected.",

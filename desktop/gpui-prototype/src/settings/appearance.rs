@@ -14,7 +14,7 @@ use gpui::{
 
 use crate::{
     Inbox,
-    motion::{self, Reveal},
+    motion::{self, Inert, Reveal},
     theme,
     ui::{
         ActionKind, ControlTooltip, compact_button, keep_pointer_focus, section_heading,
@@ -308,7 +308,7 @@ fn unavailable_while_editing(editing: bool, choices: impl IntoElement) -> Div {
         .flex_col()
         .opacity(1. - 0.55 * t)
         .child(choices)
-        .when(editing, |group| group.child(motion::shield()))
+        .inert(editing)
 }
 
 impl Inbox {

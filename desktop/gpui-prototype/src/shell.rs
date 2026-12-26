@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::{
-    Inbox, motion,
+    Inbox, motion::{self, Inert},
     settings::SettingsField,
     theme,
     ui::{ControlTooltip, control_base, focused_control, keep_pointer_focus},
@@ -255,7 +255,7 @@ impl Inbox {
                                 }
                             }
                         }))))
-                .when(!open, |dialog| dialog.child(motion::shield()))
+                .inert(!open)
             )
     }
 

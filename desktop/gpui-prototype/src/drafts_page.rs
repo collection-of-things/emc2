@@ -261,7 +261,13 @@ impl Inbox {
         revision: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.drafts_state.busy {
+        // A cancelled question is still on screen while it folds away.
+        let confirmed = self
+            .drafts_state
+            .confirm_discard
+            .as_ref()
+            .is_some_and(|(account, draft, _)| *account == account_id && *draft == draft_id);
+        if self.drafts_state.busy || !confirmed {
             return;
         }
         if self.composer_has_unsaved_draft(&account_id, &draft_id, cx) {

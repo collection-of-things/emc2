@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::{
     AttachmentState, ControlTooltip, Inbox, PRIVATE_SAVE_TYPES, download_dir,
-    motion::{self, Reveal},
+    motion::{self, Inert, Reveal},
     now_millis, reader,
     shell::{icon_control, toolbar_icon, toolbar_toggle},
     theme, ui, write_download,
@@ -1602,7 +1602,7 @@ impl Inbox {
                             }
                         })
                         .child(element)
-                        .when(!show_rail, |slot| slot.child(motion::shield())),
+                        .inert(!show_rail),
                 )
             })
     }

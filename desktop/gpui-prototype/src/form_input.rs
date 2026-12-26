@@ -113,6 +113,7 @@ impl Inbox {
         if active == self.form.bound {
             return;
         }
+        self.finish_form_composition(window, cx);
         if active.is_some() {
             self.form.editor.update(cx, |input, _| input.open_form(None));
             self.form.focus.focus(window);
@@ -121,6 +122,23 @@ impl Inbox {
             self.focus.focus(window);
         }
         self.form.bound = active;
+    }
+
+    /// Saves text an input method is still composing to the field it was typed
+    /// in, before the editor moves to another one.
+    fn finish_form_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(field) = self.form.bound.clone() else {
+            return;
+        };
+        let text = self.form.editor.update(cx, |input, cx| {
+            input.field.is_composing().then(|| {
+                input.blur(window, cx);
+                input.field.committed().to_owned()
+            })
+        });
+        if let Some(text) = text {
+            self.set_form_value(field, text, cx);
+        }
     }
 
     fn form_text_changed(&mut self, cx: &mut Context<Self>) {
@@ -226,6 +244,7 @@ impl Inbox {
             let form = FormStyle {
                 masked,
                 multiline,
+                join_lines: field == SettingsField::ProjectName,
                 limit: field.max_chars(),
                 placeholder,
             };
@@ -264,5 +283,29 @@ impl Inbox {
                 }),
             )
             .child(div().w_full().min_w_0().child(shown))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::MailApi;
+
+    #[gpui::test]
+    fn composed_text_stays_with_the_field_it_was_typed_in(cx: &mut gpui::TestAppContext) {
+        // Port 1 refuses connections, so the inbox renders with no mail.
+        let api = MailApi::connect(1, "a".repeat(64)).unwrap();
+        let (inbox, cx) = cx.add_window_view(|window, cx| Inbox::new(api, None, None, window, cx));
+        inbox.update_in(cx, |inbox, window, cx| {
+            inbox.focus_form_field(SettingsField::ProjectName, cx);
+            inbox.sync_form_input(window, cx);
+            inbox.form.editor.update(cx, |input, _| {
+                input.field.replace(None, "にほん", 120, false, Some(None));
+            });
+            inbox.focus_form_field(SettingsField::SectionFilter, cx);
+            inbox.sync_form_input(window, cx);
+            assert_eq!(inbox.work.project_name, "にほん");
+            assert!(inbox.settings_pages.section_filter.is_empty());
+        });
     }
 }

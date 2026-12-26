@@ -182,6 +182,11 @@ impl ComposeText {
             ..self.text[..range.end].encode_utf16().count()
     }
 
+    /// Turns the line breaks of pasted text into spaces, for one-line names.
+    pub fn join_lines(text: &str) -> String {
+        text.replace("\r\n", " ").replace(['\r', '\n'], " ")
+    }
+
     pub fn replace(
         &mut self,
         range: Option<Range<usize>>,
@@ -387,6 +392,14 @@ mod tests {
             assert_eq!(field.selection(), 0..7);
             assert!(!field.is_composing());
         }
+    }
+
+    #[test]
+    fn joining_lines_keeps_the_words_apart() {
+        assert_eq!(
+            ComposeText::join_lines("Launch\r\nplan\nfor\rspring"),
+            "Launch plan for spring"
+        );
     }
 
     #[test]

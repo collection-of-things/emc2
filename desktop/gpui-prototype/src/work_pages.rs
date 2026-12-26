@@ -1323,7 +1323,7 @@ impl Inbox {
                             SettingsField::ProjectName,
                             &self.work.project_name,
                             "Q2 launch",
-                            false,
+                            self.settings.privacy,
                             false,
                             cx,
                         ),

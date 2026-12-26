@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AnyElement, Div, IntoElement, ParentElement, Pixels, Styled, canvas, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, IntoElement, ParentElement, Pixels, Styled, canvas, div, prelude::*, px};
 
 use crate::theme;
 
@@ -459,7 +459,7 @@ pub(crate) fn collapse_from<E: IntoElement>(
         .overflow_hidden()
         .opacity(t)
         .child(content)
-        .when(!open, |section| section.child(shield()))
+        .inert(!open)
         .into_any_element()
 }
 
@@ -482,9 +482,27 @@ pub(crate) trait Reveal: ParentElement + Sized {
 
 impl<E: ParentElement> Reveal for E {}
 
-/// Covers a surface that is leaving, so a late click cannot repeat its action.
-pub(crate) fn shield() -> impl IntoElement {
-    div().absolute().top_0().left_0().size_full().occlude()
+/// Keeps a visible surface from being used, for example while it leaves, so a
+/// late click or key press cannot repeat its action.
+pub(crate) trait Inert: InteractiveElement + ParentElement + Sized {
+    /// Call last: the cover has to sit above the other children.
+    fn inert(self, inert: bool) -> Self {
+        if !inert {
+            return self;
+        }
+        // A focused button clicks when Enter or Space is released.
+        self.capture_key_down(|event, _, cx| stop_press(&event.keystroke.key, cx))
+            .capture_key_up(|event, _, cx| stop_press(&event.keystroke.key, cx))
+            .child(div().absolute().top_0().left_0().size_full().occlude())
+    }
+}
+
+impl<E: InteractiveElement + ParentElement> Inert for E {}
+
+fn stop_press(key: &str, cx: &mut App) {
+    if matches!(key, "enter" | "space") {
+        cx.stop_propagation();
+    }
 }
 
 #[cfg(test)]
@@ -500,6 +518,49 @@ mod tests {
 
     fn at(registry: &mut Registry, start: Instant, ms: u64) {
         registry.begin(start + Duration::from_millis(ms));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn an_inert_surface_ignores_enter(cx: &mut gpui::TestAppContext) {
+        struct Question {
+            inert: bool,
+            clicks: usize,
+            focus: gpui::FocusHandle,
+        }
+        impl gpui::Render for Question {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                cx: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let button = div()
+                    .id("confirm")
+                    .track_focus(&self.focus)
+                    .size_full()
+                    .on_click(cx.listener(|question, _, _, _| question.clicks += 1));
+                div().size_full().child(button).inert(self.inert)
+            }
+        }
+        let (question, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window);
+            Question { inert: false, clicks: 0, focus }
+        });
+        let release_enter = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+        };
+        release_enter(cx);
+        assert_eq!(question.read_with(cx, |question, _| question.clicks), 1);
+        question.update(cx, |question, cx| {
+            question.inert = true;
+            cx.notify();
+        });
+        release_enter(cx);
+        assert_eq!(question.read_with(cx, |question, _| question.clicks), 1);
     }
 
     #[test]

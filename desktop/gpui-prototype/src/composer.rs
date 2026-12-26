@@ -1,5 +1,5 @@
 use super::*;
-use crate::motion::{self, Reveal};
+use crate::motion::{self, Inert, Reveal};
 use emc2_gpui_prototype::compose::{
     Attachment, Content, Draft, Outbox, draft_outbox_status,
 };
@@ -15,9 +15,10 @@ pub struct Composer {
     status: String,
     validation_failed: bool,
     last_field: usize,
-    /// Outbox and preferences are loading. Unlike `busy` this never locks the
-    /// fields, so the first characters typed into a new message are kept.
-    loading: bool,
+    /// The latest read of the Outbox and preferences. A newer read replaces and
+    /// cancels it, so an old Outbox never lands after a send. Unlike `busy` it
+    /// never locks the fields, so the first characters typed are kept.
+    _refresh: Option<gpui::Task<()>>,
     from_open: bool,
     minimized: bool,
     show_cc: bool,
@@ -806,21 +807,19 @@ impl Inbox {
         let Some(form) = &mut self.composer else {
             return;
         };
-        if form.busy || form.loading {
+        if form.busy {
             return;
         }
         let api = self.api.clone();
-        form.loading = true;
         let work = cx
             .background_executor()
             .spawn(async move { (api.outbox(), api.preferences()) });
-        cx.spawn(async move |this, cx| {
+        form._refresh = Some(cx.spawn(async move |this, cx| {
             let (outbox, preferences) = work.await;
             this.update(cx, |inbox, cx| {
                 let Some(form) = inbox.composer.as_mut() else {
                     return;
                 };
-                form.loading = false;
                 form.undo_delay = preferences
                     .ok()
                     .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
@@ -835,8 +834,7 @@ impl Inbox {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -1048,7 +1046,7 @@ impl Inbox {
                 .h(px(card_height))
                 .opacity(t)
                 .child(pane)
-                .when(!open, |card| card.child(motion::shield())),
+                .inert(!open),
         )
     }
 
