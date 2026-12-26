@@ -593,12 +593,19 @@ impl Inbox {
 
     /// Puts the account's signature and any quoted message under an empty first
     /// line, and leaves the caret there. Forwarded text already in the message
-    /// stays below the signature.
+    /// stays below the signature. A forward that would outgrow what the mail
+    /// service saves stays unsigned, so it can still be sent.
     fn open_with_closing(&mut self, quoted: Option<&str>, cx: &mut Context<Self>) {
         let Some(account) = self.composer.as_ref().map(|form| form.account.clone()) else {
             return;
         };
         let closing = message_closing(&self.signature_block(&account), quoted);
+        if !fits(&self.compose_inputs[2].read(cx).field.text, &closing) {
+            if let Some(form) = &mut self.composer {
+                form.status = "The message is too long to add your signature.".into();
+            }
+            return;
+        }
         self.compose_inputs[2].update(cx, |input, cx| {
             if input.field.text.is_empty() {
                 input.set_text(closing, cx);
@@ -961,7 +968,9 @@ impl Inbox {
             return;
         }
         let saved_body = (body.committed().to_owned(), body.committed_styles().clone());
-        if queue && (content.to.is_empty() || content.body.is_empty()) {
+        let signature = self.signature_block(&self.composer.as_ref().unwrap().account);
+        let form = self.composer.as_mut().unwrap();
+        if queue && (content.to.is_empty() || unwritten(&content.body, &signature)) {
             form.validation_failed = true;
             form.status = "Add a recipient and message before sending.".into();
             cx.notify();
@@ -1162,6 +1171,10 @@ impl Inbox {
             if form.from_open {
                 form.from_open = false;
                 self.compose_from_focus.focus(window);
+                cx.notify();
+            } else if form.template_menu {
+                form.template_menu = false;
+                self.compose_inputs[2].read(cx).focus.focus(window);
                 cx.notify();
             } else {
                 self.close_composer(window, cx);
@@ -1857,6 +1870,18 @@ fn message_closing(signature: &str, quoted: Option<&str>) -> String {
     }
 }
 
+/// The longest message the mail service saves, in UTF-16 units.
+const MESSAGE_LIMIT: usize = 1_000_000;
+
+fn fits(text: &str, added: &str) -> bool {
+    text.encode_utf16().count() + added.encode_utf16().count() <= MESSAGE_LIMIT
+}
+
+/// A message without any text of its own, only the signature it opened with.
+fn unwritten(body: &str, signature: &str) -> bool {
+    body.is_empty() || !signature.is_empty() && body.trim() == signature.trim()
+}
+
 /// Where the written text ends and its signature, forwarded message or trailing
 /// quote begins.
 fn written_end(text: &str, signature: &str) -> usize {
@@ -1926,6 +1951,26 @@ mod tests {
         assert_eq!(message_closing("", Some(&quoted)), format!("\n\n{quoted}"));
         assert_eq!(message_closing("", None), "");
         assert_eq!(signature_block(" \n "), "");
+    }
+
+    #[test]
+    fn a_signature_alone_is_not_a_message() {
+        let signature = signature_block("Best,\nAda");
+        assert!(unwritten("", "") && unwritten("", &signature));
+        assert!(unwritten(&signature, &signature));
+        assert!(unwritten(signature.trim_start(), &signature));
+        assert!(!unwritten(&format!("Hi{signature}"), &signature));
+        assert!(!unwritten(&format!("{signature}\n\n> Old"), &signature));
+        assert!(!unwritten("Hi", ""));
+    }
+
+    #[test]
+    fn a_signature_that_does_not_fit_is_left_out() {
+        let forward = "é".repeat(MESSAGE_LIMIT - 4);
+        assert!(fits(&forward, "Best"));
+        assert!(!fits(&forward, "Best,"));
+        // An emoji takes two of the units the mail service counts.
+        assert!(fits(&forward, "👋👋") && !fits(&forward, "👋👋👋"));
     }
 
     #[test]
