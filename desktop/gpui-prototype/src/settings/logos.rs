@@ -1,6 +1,6 @@
 use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb};
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::Reveal, theme};
 
 use super::{ActionKind, compact_button, help_disclosure_toggle, setting_row, settings_card};
 
@@ -89,15 +89,12 @@ impl Inbox {
                             })),
                         ),
                     )
-                    .when(about_open, |section| {
+                    .reveal("logos-about", about_open, 8., |section| {
                         section.child(
                             div()
                                 .w_full()
                                 .p_3()
-                                .rounded(px(theme::CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(rgb(palette.rule))
-                                .bg(rgb(palette.soft))
+                                .map(theme::inset)
                                 .text_size(px(theme::PREVIEW_SIZE))
                                 .text_color(rgb(palette.muted))
                                 .child("Fetch missing company logos for cached senders from theSVG, an open brand icon library. Logos stay cached on this computer; unknown companies keep their letter."),

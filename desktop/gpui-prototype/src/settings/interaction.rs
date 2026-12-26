@@ -299,7 +299,7 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::control_radius()))
                         .border_1()
                         .border_color(rgb(if active {
                             palette.accent

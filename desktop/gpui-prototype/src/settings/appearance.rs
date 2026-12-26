@@ -13,14 +13,16 @@ use gpui::{
 };
 
 use crate::{
-    Inbox, theme,
+    Inbox,
+    motion::{self, Reveal},
+    theme,
     ui::{
         ActionKind, ControlTooltip, compact_button, keep_pointer_focus, section_heading,
         segment_tab, segmented_group, setting_row, switch,
     },
 };
 
-use super::settings_card;
+use super::{settings_card, theme_editor};
 
 const OPACITY_STEP: u8 = 5;
 
@@ -53,7 +55,7 @@ fn design_system_choice_card(
                         rgba(0xffffffd8).into()
                     },
                     offset: point(px(0.), px(-1.)),
-                    blur_radius: px(0.),
+                    blur_radius: px(theme::HARD_SHADOW_BLUR),
                     spread_radius: px(0.),
                 },
                 BoxShadow {
@@ -94,7 +96,7 @@ fn design_system_choice_card(
             vec![BoxShadow {
                 color: rgb(palette.ink).into(),
                 offset: point(px(2.5), px(2.5)),
-                blur_radius: px(0.),
+                blur_radius: px(theme::HARD_SHADOW_BLUR),
                 spread_radius: px(0.),
             }],
         ),
@@ -230,9 +232,13 @@ fn theme_choice_card(
         .flex_1()
         .min_w_0()
         .p_2()
-        .rounded(px(theme::CARD_RADIUS))
+        .rounded(px(theme::card_radius()))
         .border_1()
-        .border_color(rgb(if active { palette.accent } else { palette.rule }))
+        .border_color(if active {
+            rgb(palette.accent).into()
+        } else {
+            theme::surface_border(palette)
+        })
         .bg(rgb(if active {
             palette.selected
         } else {
@@ -253,7 +259,7 @@ fn theme_choice_card(
                 .w_full()
                 .h(px(44.))
                 .p(px(5.))
-                .rounded(px(theme::CONTROL_RADIUS))
+                .rounded(px(theme::control_radius()))
                 .border_1()
                 .border_color(rgb(rule_color))
                 .bg(rgb(frame_color))
@@ -263,14 +269,14 @@ fn theme_choice_card(
                     div()
                         .w(px(18.))
                         .h_full()
-                        .rounded(px(theme::SEGMENT_RADIUS))
+                        .rounded(px(theme::segment_radius()))
                         .bg(rgb(raised_color)),
                 )
                 .child(
                     div()
                         .flex_1()
                         .h_full()
-                        .rounded(px(theme::SEGMENT_RADIUS))
+                        .rounded(px(theme::segment_radius()))
                         .bg(rgb(pane_color))
                         .border_l_2()
                         .border_color(rgb(accent_color)),
@@ -291,6 +297,20 @@ fn theme_choice_card(
                 .child(label),
         )
 }
+/// Dims choices that a live theme preview would override, so a click on them
+/// never looks ignored.
+fn unavailable_while_editing(editing: bool, choices: impl IntoElement) -> Div {
+    let t = motion::toggle("theme-preview-active", editing);
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .flex_col()
+        .opacity(1. - 0.55 * t)
+        .child(choices)
+        .when(editing, |group| group.child(motion::shield()))
+}
+
 impl Inbox {
     pub(crate) fn appearance_section(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette();
@@ -299,6 +319,11 @@ impl Inbox {
         let scheme = ThemeScheme::from_dark(dark);
         let selected_custom: Option<CustomTheme> = self.custom_themes.active_theme().cloned();
         let library_full = self.custom_themes.is_full();
+        // The editor paints its own palette over the app until it closes.
+        let editing = matches!(
+            self.settings_pages.theme_dialog,
+            Some(theme_editor::ThemeDialog::Editor(_))
+        );
 
         let mode_row = setting_row(
             "Mode",
@@ -312,6 +337,13 @@ impl Inbox {
                 )
                 .on_click(cx.listener(move |inbox, _, _, cx| {
                     inbox.set_appearance_mode(mode, cx);
+                    // While a theme is being edited, show that mode's palette.
+                    let dark = match mode {
+                        AppearanceMode::System => inbox.system_dark,
+                        AppearanceMode::Light => false,
+                        AppearanceMode::Dark => true,
+                    };
+                    inbox.set_theme_editor_scheme(ThemeScheme::from_dark(dark), cx);
                 }))
             })),
         );
@@ -483,7 +515,10 @@ impl Inbox {
                             ),
                     ),
             )
-            .child(div().w_full().flex().flex_col().gap_2().children(theme_rows))
+            .child(unavailable_while_editing(
+                editing,
+                div().w_full().flex().flex_col().gap_2().children(theme_rows),
+            ))
             .child(library_actions)
             .when(library_full, |container| {
                 container.child(
@@ -548,7 +583,8 @@ impl Inbox {
             .into_any_element();
 
         let mut card_rows = vec![mode_row, design_system_row, theme_row];
-        if selected_custom.is_none() {
+        let accent_shown = selected_custom.is_none();
+        if motion::popover("appearance-accent", accent_shown).is_some() {
             let accent_row = setting_row(
                 "Accent",
                 Some(SharedString::from(format!(
@@ -591,7 +627,8 @@ impl Inbox {
                         .child(div().size(px(18.)).rounded_full().bg(rgb(swatch)))
                     })),
             );
-            card_rows.push(accent_row);
+            let accent_row = unavailable_while_editing(editing, accent_row);
+            card_rows.push(motion::collapse("appearance-accent", accent_shown, || accent_row));
         }
 
         let sidebar_row = setting_row(
@@ -632,7 +669,8 @@ impl Inbox {
             })),
         ));
 
-        if prefs.transparency != WindowTransparency::Off {
+        let translucent = prefs.transparency != WindowTransparency::Off;
+        if motion::popover("appearance-opacity", translucent).is_some() {
             let opacity = prefs.window_opacity;
             let dec = opacity.saturating_sub(OPACITY_STEP);
             let inc = (opacity + OPACITY_STEP).min(100);
@@ -683,7 +721,7 @@ impl Inbox {
                     })
                 }));
 
-            window_rows.push(setting_row(
+            window_rows.push(motion::collapse("appearance-opacity", translucent, || setting_row(
                 "Window opacity",
                 Some("Adjust how opaque the translucent window frame appears.".into()),
                 div()
@@ -722,7 +760,7 @@ impl Inbox {
                             .text_color(rgb(palette.muted))
                             .child(format!("{opacity}%")),
                     ),
-            ));
+            )));
         }
 
         window_rows.push(setting_row(
@@ -741,8 +779,9 @@ impl Inbox {
             })),
         ));
 
-        if prefs.reading_pane == ReadingPane::FullWidth {
-            window_rows.push(setting_row(
+        let full_width = prefs.reading_pane == ReadingPane::FullWidth;
+        if motion::popover("appearance-reader-toolbar", full_width).is_some() {
+            window_rows.push(motion::collapse("appearance-reader-toolbar", full_width, || setting_row(
                 "Full-width reader toolbar",
                 Some("Choose how navigation and actions appear above a full-width message.".into()),
                 segmented_group(ReaderToolbarMode::ALL.into_iter().map(|mode| {
@@ -756,7 +795,7 @@ impl Inbox {
                         inbox.set_reader_toolbar(mode, cx);
                     }))
                 })),
-            ));
+            )));
         }
 
         window_rows.push(setting_row(
@@ -851,9 +890,21 @@ impl Inbox {
             .flex_col()
             .gap_3()
             .child(settings_card(card_rows))
-            .when_some(self.theme_dialog_card(cx), |container, card| {
-                container.child(card)
-            })
+            .when_some(
+                motion::held(
+                    "theme-dialog",
+                    self.settings_pages.theme_dialog.as_ref(),
+                    motion::popover,
+                ),
+                |container, (dialog, _)| {
+                    container.reveal(
+                        "theme-dialog",
+                        self.settings_pages.theme_dialog.is_some(),
+                        12.,
+                        |slot| slot.child(self.theme_dialog_card(&dialog, cx)),
+                    )
+                },
+            )
             .child(section_heading("Window and layout"))
             .child(settings_card(window_rows))
     }

@@ -12,7 +12,7 @@ use emc2_gpui_prototype::{
 };
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::{self, Reveal}, theme};
 
 use super::{
     ActionKind, SettingsField, compact_button, section_heading, segment_tab, segmented_group,
@@ -424,7 +424,7 @@ impl Inbox {
             ))
             .child(settings_card(self.delivery_rows(cx)))
             .child(settings_card(self.desktop_rows(cx)))
-            .when(self.settings_pages.notifications.preview_open, |section| {
+            .reveal("notif-preview", self.settings_pages.notifications.preview_open, 12., |section| {
                 section.child(settings_card(self.notification_preview_rows()))
             })
             .child(
@@ -506,7 +506,7 @@ impl Inbox {
                         })),
                 )
             } else {
-                setting_row("Loading account policy…", None, div())
+                crate::ui::skeleton_row("account-policy")
             }]));
             return cards;
         };
@@ -643,8 +643,11 @@ impl Inbox {
                 cx.notify();
             })),
         ));
-        if state.exceptions_open {
-            rows.extend(self.exception_rows(&account_id, policy, editable, cx));
+        if motion::popover("notif-exceptions", state.exceptions_open).is_some() {
+            let exceptions = self.exception_rows(&account_id, policy, editable, cx);
+            rows.push(motion::collapse("notif-exceptions", state.exceptions_open, || {
+                crate::ui::card_rows(exceptions)
+            }));
         }
         if state.saving {
             rows.push(setting_row("Saving policy…", None, div()));
@@ -944,7 +947,7 @@ impl Inbox {
                         prefs.sound == sound,
                     );
                     if busy || (sound == NotificationSound::Custom && !custom) {
-                        tab.opacity(0.5).cursor_default()
+                        tab.map_tab(|tab| tab.opacity(0.5).cursor_default())
                     } else {
                         tab.on_click(cx.listener(move |inbox, _, _, cx| {
                             inbox.update_notifications(cx, |p| p.sound = sound);

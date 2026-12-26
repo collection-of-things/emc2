@@ -3,6 +3,7 @@ use std::{ops::Range, time::Duration};
 use emc2_gpui_prototype::{
     compose_format::{EditorLine, Format, Gutter},
     compose_text::{ComposeText, Movement},
+    sidebar_layout::DesignSystem,
 };
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
@@ -83,6 +84,20 @@ pub struct ComposeInput {
     dragging: bool,
     caret_visible: bool,
     caret_blink: Option<Task<()>>,
+    form: FormStyle,
+    /// How far a long single-line value is scrolled to keep the caret in view.
+    scroll: Pixels,
+    /// A click that opened this field, waiting for the first text layout.
+    pending_click: Option<Point<Pixels>>,
+}
+
+/// How the shared form input presents the field it currently edits.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct FormStyle {
+    pub masked: bool,
+    pub multiline: bool,
+    pub limit: usize,
+    pub placeholder: &'static str,
 }
 
 impl ComposeInput {
@@ -90,6 +105,9 @@ impl ComposeInput {
     pub const COMMANDS: usize = 6;
     pub const SCHEDULE: usize = 7;
     pub const QUICK_REPLY: usize = 8;
+    /// The one editor that Settings, account setup and project forms share.
+    /// `form_input.rs` binds it to whichever field is active.
+    pub const FORM: usize = 9;
     pub fn new(owner: WeakEntity<Inbox>, focus: FocusHandle, index: usize) -> Self {
         Self {
             owner,
@@ -100,7 +118,31 @@ impl ComposeInput {
             dragging: false,
             caret_visible: true,
             caret_blink: None,
+            form: FormStyle::default(),
+            scroll: px(0.),
+            pending_click: None,
         }
+    }
+
+    /// Points the shared form input at a field. Called while the owner renders,
+    /// so it does not notify; the caller is already drawing this input.
+    pub fn bind_form(&mut self, text: &str, form: FormStyle) {
+        self.form = form;
+        if self.field.committed() != text {
+            self.field = text.to_owned().into();
+            self.layout = None;
+        }
+    }
+
+    /// Forgets the previous field's caret, scroll and undo state.
+    pub fn open_form(&mut self, click: Option<Point<Pixels>>) {
+        self.field = String::new().into();
+        self.layout = None;
+        self.dragging = false;
+        self.scroll = px(0.);
+        self.pending_click = click;
+        self.caret_blink = None;
+        self.caret_visible = true;
     }
 
     pub fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
@@ -138,7 +180,10 @@ impl ComposeInput {
     }
 
     fn editable(&self, cx: &App) -> bool {
-        if matches!(self.index, Self::SEARCH | Self::COMMANDS | Self::QUICK_REPLY) {
+        if matches!(
+            self.index,
+            Self::SEARCH | Self::COMMANDS | Self::QUICK_REPLY | Self::FORM
+        ) {
             return true;
         }
         self.owner
@@ -172,7 +217,9 @@ impl ComposeInput {
     }
 
     fn private(&self, cx: &App) -> bool {
-        self.owner
+        // The user is editing this field, so its own text stays visible.
+        self.index != Self::FORM
+            && self.owner
             .upgrade()
             .is_some_and(|owner| owner.read(cx).settings.privacy)
     }
@@ -190,14 +237,17 @@ impl ComposeInput {
                 1 => 998,
                 2 => 100_000,
                 Self::SEARCH => 8192,
+                Self::FORM => self.form.limit,
                 _ => 10_000,
             };
+            let multiline = matches!(self.index, 2 | Self::QUICK_REPLY)
+                || self.index == Self::FORM && self.form.multiline;
             self.field
                 .replace(
                     range,
                     text,
                     limit,
-                    matches!(self.index, 2 | Self::QUICK_REPLY),
+                    multiline,
                     composition,
                 );
             self.layout = None;
@@ -223,7 +273,8 @@ impl ComposeInput {
 
     fn copy(&self, cx: &mut Context<Self>) {
         let range = self.field.selection();
-        if !range.is_empty() {
+        // Like other password fields, a masked one never reaches the clipboard.
+        if !range.is_empty() && !self.form.masked {
             cx.write_to_clipboard(ClipboardItem::new_string(self.field.text[range].to_owned()));
         }
     }
@@ -249,6 +300,44 @@ impl ComposeInput {
             });
         self.reset_caret(cx);
         cx.notify();
+    }
+
+    /// After a paint, places the click that opened the field and scrolls a
+    /// single line to its caret. Returns whether the frame is already right.
+    fn settle_form(&mut self, viewport: Bounds<Pixels>) -> bool {
+        if self.index != Self::FORM {
+            return true;
+        }
+        if let Some(position) = self.pending_click.take()
+            && let Some(index) = self.index_at(position)
+        {
+            self.field.place(index, false);
+            return false;
+        }
+        if self.form.multiline {
+            self.scroll = px(0.);
+            return true;
+        }
+        let Some((caret, _)) = self
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.position_for_index(self.field.caret()))
+        else {
+            return true;
+        };
+        // Room for the caret itself at the right edge.
+        let right = viewport.right() - px(2.);
+        let shift = if caret.x > right {
+            caret.x - right
+        } else if caret.x < viewport.left() {
+            caret.x - viewport.left()
+        } else {
+            return true;
+        };
+        let scroll = (self.scroll + shift).max(px(0.));
+        let moved = scroll != self.scroll;
+        self.scroll = scroll;
+        !moved
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,7 +481,7 @@ impl Render for ComposeInput {
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCaretBlinkTime() } != u32::MAX;
         #[cfg(not(windows))]
         let blink_enabled = true;
-        if self.index == 2 && focused && !private && self.editable(cx) && blink_enabled {
+        if focused && !private && self.editable(cx) && blink_enabled {
             if self.caret_blink.is_none() {
                 self.blink_caret(cx);
             }
@@ -447,8 +536,19 @@ impl Render for ComposeInput {
                 ));
             }
         }
+        let form = self.index == Self::FORM;
+        let masked = form && self.form.masked;
         let display = if private && !self.field.text.is_empty() {
             "••••••••".to_owned()
+        } else if masked {
+            highlights = highlights
+                .into_iter()
+                .map(|(range, mark)| {
+                    let start = masked_index(&self.field.text, range.start);
+                    (start..masked_index(&self.field.text, range.end), mark)
+                })
+                .collect();
+            MASK.repeat(self.field.text.chars().count())
         } else {
             self.field.text.clone()
         };
@@ -457,6 +557,7 @@ impl Render for ComposeInput {
             Self::COMMANDS => "Search commands",
             Self::SCHEDULE => "YYYY-MM-DDTHH:MM",
             Self::QUICK_REPLY => "Write a reply…",
+            Self::FORM => self.form.placeholder,
             _ => "",
         };
         let placeholder = !hint.is_empty() && display.is_empty();
@@ -474,7 +575,12 @@ impl Render for ComposeInput {
         } else {
             let text = StyledText::new(display).with_highlights(highlights);
             let layout = text.layout().clone();
-            (text.into_any_element(), TextGeometry::Plain(layout))
+            let geometry = if masked {
+                TextGeometry::Masked(layout, self.field.text.clone())
+            } else {
+                TextGeometry::Plain(layout)
+            };
+            (text.into_any_element(), geometry)
         };
         let surface = InputSurface {
             input: cx.entity(),
@@ -487,6 +593,7 @@ impl Render for ComposeInput {
             .key_context(match self.index {
                 Self::COMMANDS => "ComposeInput CommandsInput",
                 2 | Self::QUICK_REPLY => "ComposeInput ComposeBody",
+                Self::FORM if self.form.multiline => "ComposeInput ComposeBody",
                 _ => "ComposeInput",
             })
             .track_focus(&self.focus)
@@ -499,16 +606,13 @@ impl Render for ComposeInput {
             } else {
                 theme::NAV_HEIGHT
             }))
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::control_radius()))
             .px_2()
             .py_1()
+            // Reserved for keyboard focus and validation, invisible at rest.
             .border_1()
-            .border_color(rgb(if self.index == 2 && focused {
-                theme::palette().muted
-            } else {
-                theme::palette().control_border
-            }))
-            .bg(rgb(theme::palette().raised))
+            .border_color(gpui::transparent_black())
+            .bg(rgb(theme::field_fill()))
             .when(self.index == 2, |input| {
                 input
                     .font_family(theme::UI_FONT)
@@ -536,13 +640,23 @@ impl Render for ComposeInput {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .border_color(if focused {
-                        rgb(theme::palette().quiet_border).into()
-                    } else {
-                        gpui::transparent_black()
+                    .map(|field| {
+                        if theme::design_system() == DesignSystem::Minimal {
+                            field.border_color(if focused {
+                                rgb(theme::palette().quiet_border).into()
+                            } else {
+                                gpui::transparent_black()
+                            })
+                        } else {
+                            theme::outline(field)
+                        }
                     })
                     .bg(rgb(theme::palette().raised))
-                    .hover(|field| field.bg(rgb(theme::palette().control_hover)))
+                    .when(!focused, |field| {
+                        field.hover(|field| {
+                            field.bg(rgb(theme::hover_fill(theme::field_fill())))
+                        })
+                    })
             })
             .when(self.index == Self::QUICK_REPLY, |input| {
                 input
@@ -555,7 +669,26 @@ impl Render for ComposeInput {
                     .px_2p5()
                     .py_2()
             })
-            .when(self.index != 2 && self.index != Self::QUICK_REPLY, |input| {
+            .when(form, |input| {
+                // The surrounding field draws the fill, border and radius.
+                input
+                    .size_full()
+                    .min_h(px(0.))
+                    .px_3()
+                    .py_0()
+                    .border_0()
+                    .rounded(px(0.))
+                    .bg(gpui::transparent_black())
+                    .flex()
+                    .map(|input| {
+                        if self.form.multiline {
+                            input.py_2()
+                        } else {
+                            input.items_center().whitespace_nowrap()
+                        }
+                    })
+            })
+            .when(!matches!(self.index, 2 | Self::QUICK_REPLY | Self::FORM), |input| {
                 input.focus(theme::focus_ring)
             })
             .on_action(navigation!(Left, Left, false))
@@ -583,7 +716,7 @@ impl Render for ComposeInput {
             .on_action(cx.listener(|input, _: &Copy, _, cx| input.copy(cx)))
             .on_action(cx.listener(|input, _: &Cut, _, cx| {
                 input.copy(cx);
-                if !input.field.selection().is_empty() {
+                if !input.field.selection().is_empty() && !input.form.masked {
                     input.replace(None, "", None, cx);
                 }
             }))
@@ -614,6 +747,17 @@ impl Render for ComposeInput {
                                 .text_color(rgb(theme::palette().muted))
                                 .child("/"),
                         )
+                } else if form && !self.form.multiline {
+                    input.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .overflow_hidden()
+                            .child(div().flex_none().child(surface)),
+                    )
+                } else if form {
+                    input.child(div().flex_1().min_w_0().child(surface))
                 } else {
                     input.child(surface)
                 }
@@ -621,9 +765,29 @@ impl Render for ComposeInput {
     }
 }
 
+/// Drawn once per character of a masked value.
+const MASK: &str = "•";
+
+/// The byte offset in the masked display for byte `index` of the real text.
+fn masked_index(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .take_while(|(start, _)| *start < index)
+        .count()
+        * MASK.len()
+}
+
+/// The byte offset in the real text for byte `index` of the masked display.
+fn unmasked_index(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index / MASK.len())
+        .map_or(text.len(), |(start, _)| start)
+}
+
 #[derive(Clone)]
 enum TextGeometry {
     Plain(TextLayout),
+    /// Bullets standing in for the real text, kept to translate positions.
+    Masked(TextLayout, String),
     Blocks(Vec<(EditorLine, TextLayout)>),
 }
 
@@ -636,6 +800,7 @@ impl TextGeometry {
         };
         match self {
             Self::Plain(layout) => Some(index(layout)),
+            Self::Masked(layout, text) => Some(unmasked_index(text, index(layout))),
             Self::Blocks(rows) => {
                 let row = rows.partition_point(|(_, layout)| layout.bounds().top() <= position.y);
                 let (line, layout) = rows.get(row.saturating_sub(1))?;
@@ -647,6 +812,7 @@ impl TextGeometry {
     fn position_for_index(&self, index: usize) -> Option<(Point<Pixels>, Pixels)> {
         let (layout, index) = match self {
             Self::Plain(layout) => (layout, index),
+            Self::Masked(layout, text) => (layout, masked_index(text, index)),
             Self::Blocks(rows) => {
                 let row = rows
                     .partition_point(|(line, _)| line.range.start <= index)
@@ -760,7 +926,10 @@ impl Element for InputSurface {
         window: &mut Window,
         cx: &mut App,
     ) {
-        text.prepaint(window, cx);
+        let scroll = self.input.read(cx).scroll;
+        window.with_element_offset(point(-scroll, px(0.)), |window| {
+            text.prepaint(window, cx);
+        });
     }
 
     fn paint(
@@ -784,7 +953,7 @@ impl Element for InputSurface {
             );
             if !self.private
                 && input.field.selection().is_empty()
-                && (input.index != 2 || input.caret_visible)
+                && input.caret_visible
                 && let Some((origin, height)) = self.layout.position_for_index(input.field.caret())
             {
                 window.paint_quad(fill(
@@ -797,8 +966,30 @@ impl Element for InputSurface {
                 ));
             }
         }
-        self.input.update(cx, |input, _| {
-            input.layout = (!self.private).then(|| self.layout.clone())
+        let viewport = window.content_mask().bounds;
+        let settled = self.input.update(cx, |input, _| {
+            input.layout = (!self.private).then(|| self.layout.clone());
+            input.settle_form(viewport)
         });
+        if !settled {
+            let input = self.input.clone();
+            window.on_next_frame(move |_, cx| input.update(cx, |_, cx| cx.notify()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_positions_follow_characters_not_bytes() {
+        let secret = "aé🦀z";
+        for (index, (start, _)) in secret.char_indices().enumerate() {
+            assert_eq!(masked_index(secret, start), index * MASK.len());
+            assert_eq!(unmasked_index(secret, index * MASK.len()), start);
+        }
+        assert_eq!(masked_index(secret, secret.len()), 4 * MASK.len());
+        assert_eq!(unmasked_index(secret, 4 * MASK.len()), secret.len());
     }
 }

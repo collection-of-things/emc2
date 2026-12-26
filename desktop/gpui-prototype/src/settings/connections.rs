@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb,
 };
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::{self, Reveal}, theme};
 
 use super::{
     ActionKind, JEV_PROVIDERS, SettingsField, compact_button, disclosure_header, settings_card,
@@ -182,10 +182,7 @@ impl Inbox {
             .w_full()
             .px_3()
             .py_2()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgb(palette.rule))
-            .bg(rgb(palette.pane))
+            .map(theme::surface)
             .flex()
             .items_center()
             .justify_between()
@@ -280,7 +277,7 @@ impl Inbox {
             .into_any_element(),
         ];
 
-        if google_open {
+        if motion::popover("google-setup", google_open).is_some() {
             let google_redirect = self.api.oauth_redirect_uri("google");
             let mut body = div()
                 .w_full()
@@ -303,10 +300,7 @@ impl Inbox {
                     div()
                         .w_full()
                         .p_3()
-                        .rounded(px(theme::CONTROL_RADIUS))
-                        .border_1()
-                        .border_color(rgb(palette.rule))
-                        .bg(rgb(palette.soft))
+                        .map(theme::inset)
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -423,9 +417,8 @@ impl Inbox {
                                 )),
                             ),
                         )
-                        .when(provider_open, |section| {
-                            section.child(crate::ui::dropdown_menu(
-                                "jev-provider-menu",
+                        .reveal("jev-provider-menu", provider_open, 6., |section| {
+                            section.child(crate::ui::menu_surface(
                                 JEV_PROVIDERS
                                     .into_iter()
                                     .map(|(id, label, detail)| {
@@ -499,7 +492,7 @@ impl Inbox {
                             )),
                         ),
                 );
-            google_rows.push(body.into_any_element());
+            google_rows.push(motion::collapse("google-setup", google_open, || body));
         }
 
         let ms_open = self.settings_pages.microsoft_setup_open;
@@ -528,7 +521,7 @@ impl Inbox {
             .into_any_element(),
         ];
 
-        if ms_open {
+        if motion::popover("microsoft-setup", ms_open).is_some() {
             let ms_redirect = self.api.oauth_redirect_uri("microsoft");
             let mut body = div()
                 .w_full()
@@ -548,10 +541,7 @@ impl Inbox {
                     div()
                         .w_full()
                         .p_3()
-                        .rounded(px(theme::CONTROL_RADIUS))
-                        .border_1()
-                        .border_color(rgb(palette.rule))
-                        .bg(rgb(palette.soft))
+                        .map(theme::inset)
                         .flex()
                         .flex_col()
                         .gap_2()
@@ -681,7 +671,7 @@ impl Inbox {
                             )),
                         ),
                 );
-            ms_rows.push(body.into_any_element());
+            ms_rows.push(motion::collapse("microsoft-setup", ms_open, || body));
         }
 
         div()

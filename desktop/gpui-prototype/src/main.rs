@@ -18,7 +18,9 @@ mod theme;
 mod ui;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod window_close;
+mod form_input;
 mod mail_list;
+mod motion;
 mod reader_pane;
 mod settings_view;
 mod shell;
@@ -103,7 +105,6 @@ struct Inbox {
     reader_toggles: [FocusHandle; 2],
     appearance_focus: FocusHandle,
     mail_control_focus: [FocusHandle; 8],
-    account_fields: [FocusHandle; 7],
     account_buttons: [FocusHandle; 5],
     scroll: UniformListScrollHandle,
     list_width: Option<Pixels>,
@@ -123,6 +124,10 @@ struct Inbox {
     undo: Option<Undo>,
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
+    /// The composer that was just closed, still drawn while it leaves.
+    closing_composer: Option<composer::Composer>,
+    /// Whether the reader is wide enough for the contact rail.
+    sender_rail_fits: bool,
     compose_inputs: [gpui::Entity<compose_input::ComposeInput>; 5],
     compose_from_focus: FocusHandle,
     compose_close_focus: FocusHandle,
@@ -156,9 +161,7 @@ struct Inbox {
     drafts_page: bool,
     drafts_state: drafts_page::DraftsState,
     sidebar: SidebarLayout,
-    sidebar_closing: bool,
-    sidebar_close_token: u64,
-    animation_pump_until: Option<std::time::Instant>,
+    form: form_input::FormInput,
     #[cfg(not(target_os = "macos"))]
     mac_controls_hovered: bool,
     #[cfg(target_os = "linux")]
@@ -192,7 +195,6 @@ enum ListRow {
 struct AccountForm {
     provider: &'static str,
     fields: [String; 7],
-    last_field: usize,
 }
 
 /// `EMC2_GPUI_APPEARANCE=light|dark` pins the launch scheme over saved and system modes.
@@ -210,6 +212,9 @@ fn download_dir() -> PathBuf {
         .filter(|path| path.is_dir())
         .unwrap_or_else(env::temp_dir)
 }
+
+/// Opacity that turning on transparency starts from, visible on any wallpaper.
+const TRANSLUCENT_START_OPACITY: u8 = 60;
 
 const REFRESH_FAILED_STATUS: &str = "Inbox refresh failed. Retrying…";
 
@@ -340,7 +345,6 @@ impl AccountForm {
         Self {
             provider,
             fields: ["", "", "", "", "993", "", "465"].map(str::to_owned),
-            last_field: 0,
         }
     }
 }
@@ -450,6 +454,8 @@ impl Inbox {
                     .update(cx, |input, cx| input.blur(window, cx));
             },
         ));
+        let (form, form_subscriptions) = form_input::FormInput::new(window, cx);
+        compose_subscriptions.extend(form_subscriptions);
         let (commands, command_subscriptions) = commands::Commands::new(owner, window, cx);
         compose_subscriptions.extend(command_subscriptions);
         let preview = preference.is_some();
@@ -465,6 +471,10 @@ impl Inbox {
             })
             .detach();
         }
+        compose_subscriptions.push(cx.observe_window_activation(window, |_, _, _| {
+            // The system setting can change while the app is in the background.
+            theme::refresh_reduced_motion();
+        }));
         compose_subscriptions.push(cx.observe_window_appearance(window, |inbox, window, cx| {
             let dark = matches!(
                 window.appearance(),
@@ -541,7 +551,6 @@ impl Inbox {
             ],
             appearance_focus: cx.focus_handle().tab_stop(true),
             mail_control_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            account_fields: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             account_buttons: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             scroll: UniformListScrollHandle::new(),
             list_width: None,
@@ -561,6 +570,8 @@ impl Inbox {
             undo: None,
             confirm_trash: None,
             composer: None,
+            closing_composer: None,
+            sender_rail_fits: true,
             compose_inputs,
             compose_from_focus: cx.focus_handle().tab_stop(true),
             compose_close_focus: cx.focus_handle().tab_stop(true),
@@ -589,9 +600,7 @@ impl Inbox {
             drafts_page: false,
             drafts_state: drafts_page::DraftsState::default(),
             sidebar,
-            sidebar_closing: false,
-            sidebar_close_token: 0,
-            animation_pump_until: None,
+            form,
             #[cfg(not(target_os = "macos"))]
             mac_controls_hovered: false,
             #[cfg(target_os = "linux")]
@@ -912,69 +921,8 @@ impl Inbox {
         }
     }
 
-    pub(crate) fn pump_animations(&mut self, duration_ms: u64, cx: &mut Context<Self>) {
-        if !theme::animations_enabled() || duration_ms == 0 {
-            return;
-        }
-        let deadline = std::time::Instant::now() + Duration::from_millis(duration_ms.saturating_add(32));
-        if let Some(existing) = &mut self.animation_pump_until {
-            if deadline > *existing {
-                *existing = deadline;
-            }
-            return;
-        }
-        self.animation_pump_until = Some(deadline);
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            loop {
-                executor.timer(Duration::from_millis(16)).await;
-                let keep_going = this
-                    .update(cx, |inbox, cx| {
-                        let active = theme::animations_enabled()
-                            && inbox
-                                .animation_pump_until
-                                .is_some_and(|until| std::time::Instant::now() < until);
-                        cx.notify();
-                        if !active {
-                            inbox.animation_pump_until = None;
-                        }
-                        active
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.open = !self.sidebar.open;
-        self.sidebar_close_token = self.sidebar_close_token.wrapping_add(1);
-        if self.sidebar.open || !theme::animations_enabled() {
-            self.sidebar_closing = false;
-        } else {
-            self.sidebar_closing = true;
-            let token = self.sidebar_close_token;
-            let executor = cx.background_executor().clone();
-            cx.spawn(async move |this, cx| {
-                executor
-                    .timer(Duration::from_millis(ui::SIDEBAR_ANIMATION_MS + 20))
-                    .await;
-                let _ = this.update(cx, |inbox, cx| {
-                    if !inbox.sidebar.open
-                        && inbox.sidebar_close_token == token
-                        && inbox.sidebar_closing
-                    {
-                        inbox.sidebar_closing = false;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
-        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
     }
@@ -997,7 +945,6 @@ impl Inbox {
     }
 
     fn save_appearance(&mut self, cx: &mut Context<Self>) {
-        self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
         self.save_sidebar();
         cx.notify();
         cx.refresh_windows();
@@ -1046,6 +993,14 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A fully opaque frame hides the effect the user just asked for.
+        if self.sidebar.appearance.transparency == WindowTransparency::Off
+            && transparency != WindowTransparency::Off
+            && self.sidebar.appearance.window_opacity == 100
+        {
+            self.sidebar.appearance.window_opacity = TRANSLUCENT_START_OPACITY;
+            theme::set_window_opacity(TRANSLUCENT_START_OPACITY);
+        }
         self.sidebar.appearance.transparency = transparency;
         theme::set_transparency(transparency);
         window.set_background_appearance(if theme::translucent() {
@@ -1175,14 +1130,13 @@ impl Inbox {
     fn choose_account_provider(
         &mut self,
         provider: &'static str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.setup_pending && self.composer.is_none() && imap_provider(provider).is_some() {
             self.setup = Some(AccountForm::new(provider));
             self.status = None;
             self.settings_pages.clear_feedback();
-            self.account_fields[0].focus(window);
+            self.focus_form_field(settings::SettingsField::Account(0), cx);
         }
         cx.notify();
     }
@@ -1558,7 +1512,7 @@ impl Inbox {
         .detach();
     }
 
-    fn refresh_error_toast(&self, message: String, cx: &mut Context<Self>) -> impl IntoElement {
+    fn refresh_error_toast(&self, message: String, t: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let retry = ui::compact_button(
             "refresh-error-toast-retry",
             if self.refresh_busy {
@@ -1589,7 +1543,11 @@ impl Inbox {
             "refresh-error-toast",
             message,
             Some(actions.into_any_element()),
+            t,
         )
+        .when(self.refresh_error.is_none(), |toast| {
+            toast.child(motion::shield())
+        })
     }
 
     fn retry_initial_snapshot(&mut self, cx: &mut Context<Self>) {
@@ -1657,56 +1615,6 @@ impl Inbox {
     }
 
     /// Typing into the inline account form, wherever Settings shows it.
-    fn setup_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.setup.is_none() {
-            return false;
-        }
-        let key = &event.keystroke;
-        if key.key == "escape" {
-            self.close_account_form(window, cx);
-        } else if !self.setup_pending
-            && let Some(index) = self
-                .account_fields
-                .iter()
-                .position(|field| field.is_focused(window))
-        {
-            self.setup.as_mut().unwrap().last_field = index;
-            if key.key == "enter" && !key.modifiers.modified() {
-                self.submit_setup(window, cx);
-                cx.stop_propagation();
-                return true;
-            }
-            let form = self.setup.as_mut().unwrap();
-            let value = &mut form.fields[index];
-            if key.key == "backspace" {
-                value.pop();
-            } else if key.modifiers.secondary() && key.key == "a" {
-                value.clear();
-            } else {
-                let text = if key.modifiers.secondary() && key.key == "v" {
-                    cx.read_from_clipboard().and_then(|item| item.text())
-                } else {
-                    key.key_char.clone()
-                };
-                if let Some(text) = text {
-                    value.extend(
-                        text.chars()
-                            .filter(|c| !c.is_control())
-                            .take(1000usize.saturating_sub(value.chars().count())),
-                    );
-                }
-            }
-        }
-        cx.stop_propagation();
-        cx.notify();
-        true
-    }
-
     fn submit_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(snapshot), Some(form)) = (&self.snapshot, &self.setup) else {
             return;
@@ -1716,7 +1624,6 @@ impl Inbox {
         }
         let provider = form.provider;
         if let Err(error) = imap_setup(provider, &form.fields) {
-            self.account_fields[form.last_field].focus(window);
             self.status = Some(error.into());
             cx.notify();
             return;
@@ -1744,11 +1651,6 @@ impl Inbox {
                             Some("Account connected. Sync will start automatically.".to_owned());
                     }
                     Err(_) => {
-                        if inbox.account_buttons[2].is_focused(window)
-                            && let Some(form) = &inbox.setup
-                        {
-                            inbox.account_fields[form.last_field].focus(window);
-                        }
                         inbox.status = Some(
                             "Account connection could not be confirmed. Check the settings and try again."
                                 .into(),
@@ -2102,6 +2004,11 @@ impl Inbox {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        if self.form.editing(window)
+            && !(modifiers.secondary() && matches!(event.keystroke.key.as_str(), "," | "k"))
+        {
+            return self.form_key(event, window, cx);
+        }
         if self.preview
             && event.keystroke.key == ","
             && modifiers.secondary()
@@ -2123,19 +2030,17 @@ impl Inbox {
             return;
         }
         if !self.mail_page() && self.composer.is_none() && !self.commands.visible() {
-            if self.setup.is_some()
-                && (event.keystroke.key == "escape"
-                    || self
-                        .account_fields
-                        .iter()
-                        .any(|field| field.is_focused(window)))
-                && event.keystroke.key != "tab"
-                && self.setup_key(event, window, cx)
-            {
-                return;
-            }
-            if self.work_project_key(event, window, cx) {
-                return;
+            if event.keystroke.key == "escape" {
+                if self.setup.is_some() {
+                    self.close_account_form(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if self.project_form_open() {
+                    self.close_project_form(cx);
+                    cx.stop_propagation();
+                    return;
+                }
             }
             if self.settings_key(event, cx) {
                 return;
@@ -2225,14 +2130,6 @@ impl Inbox {
             }
         }
         if event.keystroke.key == "tab" {
-            if let Some(form) = &mut self.setup
-                && let Some(index) = self
-                    .account_fields
-                    .iter()
-                    .position(|field| field.is_focused(window))
-            {
-                form.last_field = index;
-            }
             if event.keystroke.modifiers.shift {
                 window.focus_prev();
             } else {
@@ -2573,7 +2470,14 @@ impl Inbox {
                 }
                 true
             }
-            InteractionAction::Density => true,
+            InteractionAction::Density => {
+                let next = match self.sidebar.appearance.density {
+                    Density::Comfortable => Density::Compact,
+                    Density::Compact => Density::Comfortable,
+                };
+                self.set_density(next, cx);
+                true
+            }
             _ => false,
         }
     }
@@ -2582,12 +2486,15 @@ impl Inbox {
 impl Render for Inbox {
     /// Lays out the source rail, virtual inbox, and resizable reading pane.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        motion::begin_frame();
         if self.setup.is_some()
             && !self.setup_pending
             && self.settings_page != Some(Section::Accounts)
         {
             self.setup = None;
         }
+        self.sync_form_input(window, cx);
+        let trash = (self.confirm_trash.is_some() || self.batch_trash()).then(|| self.batch_trash());
         let has_detail = self.has_detail_pane();
         let full_width_reader = has_detail
             && self.sidebar.appearance.reading_pane == ReadingPane::FullWidth;
@@ -2631,22 +2538,15 @@ impl Render for Inbox {
                         error.clone(),
                     ))
                 } else {
-                    this.child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(theme::LABEL_SIZE))
-                            .text_color(rgb(theme::palette().muted))
-                            .child("Loading inbox…"),
-                    )
+                    this.child(ui::skeleton_list("inbox-skeleton", theme::row_height(split)))
                 }
             })
             .when(self.snapshot.is_some(), |this| {
                 if self.rows.is_empty() {
+                    if self.controls.search_pending() {
+                        return this
+                            .child(ui::skeleton_list("search-skeleton", theme::row_height(split)));
+                    }
                     if self.view == MailView::Attention && !self.controls.has_active_filters() {
                         return this.child(self.attention_empty_state(cx));
                     }
@@ -2729,6 +2629,9 @@ impl Render for Inbox {
                     inbox.drag_start = Some((event.position.x, inbox.split_list_width(window)));
                 }),
             );
+        self.sender_rail_fits = has_detail
+            && self.reader_width((!full_width_reader).then_some(list_width), window)
+                >= px(theme::SENDER_RAIL_MIN_READER);
         let detail = if has_detail {
             let mut reader = div().flex_1().min_w_0().flex().flex_col();
             if self.preview {
@@ -2804,8 +2707,7 @@ impl Render for Inbox {
                     }
                 }
             }
-            let reader_list_width = if full_width_reader { None } else { Some(list_width) };
-            reader.child(self.reader(reader_list_width, window, cx))
+            reader.child(self.reader(cx))
         } else {
             div()
         };
@@ -2875,7 +2777,6 @@ impl Render for Inbox {
             )
             .child(ui::animated_sidebar(
                 self.sidebar.open,
-                self.sidebar_closing,
                 theme::SIDEBAR_WIDTH,
                 || self.source_rail(window, cx),
             ))
@@ -2917,13 +2818,13 @@ impl Render for Inbox {
                             .flex_col()
                             .child(theme::viewport_surface())
                             .when_some(self.settings_page, |viewport, section| {
-                                viewport.child(self.settings_view(section, cx))
+                                viewport.child(motion::page("settings", self.settings_view(section, cx)))
                             })
                             .when_some(self.work_page, |viewport, page| {
-                                viewport.child(self.work_view(page, cx))
+                                viewport.child(motion::page(page.label(), self.work_view(page, cx)))
                             })
                             .when(self.drafts_page, |viewport| {
-                                viewport.child(self.drafts_view(cx))
+                                viewport.child(motion::page("drafts", self.drafts_view(cx)))
                             })
                             .when(self.mail_page(), |viewport| {
                                 viewport
@@ -2944,37 +2845,19 @@ impl Render for Inbox {
                                     )
                             }),
                     )
-                    .when(self.composer.is_some(), |workspace| {
-                        workspace.child(
-                            div()
-                                .id("floating-composer")
-                                .occlude()
-                                .absolute()
-                                .right(px(theme::COMPOSE_MARGIN))
-                                .bottom(px(theme::COMPOSE_MARGIN))
-                                .w(relative(theme::COMPOSE_WIDTH_FRACTION))
-                                .h(relative(theme::COMPOSE_HEIGHT_FRACTION))
-                                .when(self.compose_expanded(), |card| {
-                                    card.w(relative(0.9)).h(relative(0.9))
-                                })
-                                .when(self.compose_minimized(), |card| card.h(px(65.)))
-                                .when(!self.compose_expanded(), |card| {
-                                    card.max_w(px(theme::COMPOSE_WIDTH))
-                                        .max_h(px(theme::COMPOSE_HEIGHT))
-                                })
-                                .child(self.compose_pane(window, cx)),
-                        )
-                    }),
+                    .children(self.floating_composer(window, cx)),
             )
-            .when(self.confirm_trash.is_some() || self.batch_trash(), |root| {
-                root.child(self.trash_modal(cx))
+            .when_some(motion::held("trash-dialog", trash.as_ref(), motion::panel), |root, (batch, t)| {
+                root.child(self.trash_modal(batch, t, cx))
             })
             .when(self.commands.visible(), |root| {
                 root.child(self.command_palette(cx))
             })
-            .when_some(self.refresh_error.clone(), |root, message| {
-                root.child(self.refresh_error_toast(message, cx))
-            });
+            .when_some(
+                motion::held("error-toast", self.refresh_error.as_ref(), motion::panel),
+                |root, (message, t)| root.child(self.refresh_error_toast(message, t, cx)),
+            )
+            .child(motion::driver());
         #[cfg(not(target_os = "macos"))]
         let root = root.when_some(self.window_caption(window, cx), |root, caption| {
             root.child(caption)
@@ -3116,6 +2999,7 @@ fn run_window(
                 .detach();
             }
             theme::load_fonts(cx).expect("load bundled typefaces");
+            theme::refresh_reduced_motion();
             compose_input::bind_keys(cx);
             #[cfg(not(target_os = "linux"))]
             cx.on_window_closed(|cx| {

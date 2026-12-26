@@ -5,16 +5,18 @@ use emc2_gpui_prototype::sidebar_layout::WindowControlsStyle;
 #[cfg(windows)]
 use gpui::WindowControlArea;
 use gpui::{
-    ClickEvent, Context, CursorStyle, Div, FocusHandle, FontWeight, Pixels, Window, div,
+    ClickEvent, Context, Div, FocusHandle, FontWeight, Pixels, Window, div,
     prelude::*, px, relative, rgb,
 };
 
 use crate::{
-    Inbox, theme,
+    Inbox, motion,
+    settings::SettingsField,
+    theme,
     ui::{ControlTooltip, control_base, focused_control, keep_pointer_focus},
 };
 #[cfg(not(target_os = "macos"))]
-use crate::ui::{animated_window_controls, traffic_light_glyph};
+use crate::ui::traffic_light_glyph;
 
 #[cfg(target_os = "linux")]
 pub(crate) const LINUX_RESIZE_BORDER: f32 = 6.;
@@ -93,9 +95,10 @@ pub(crate) fn toolbar_button(
         .when(enabled, |button| {
             button.hover(|style| {
                 style
-                    .bg(rgb(theme::palette().control_hover))
+                    .bg(rgb(theme::hover_fill(theme::palette().raised)))
                     .text_color(rgb(theme::palette().ink))
             })
+            .active(|style| style.bg(rgb(theme::pressed_fill(theme::palette().raised))))
         })
         .when(!enabled, |button| button.cursor_default())
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
@@ -212,15 +215,19 @@ pub(crate) fn caption_button(
 
 
 impl Inbox {
-    pub(crate) fn trash_modal(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        div().id("trash-overlay").absolute().inset_0().occlude()
+    /// Asks before moving mail to Trash. `t` is how far the dialog has
+    /// arrived; while it leaves, clicks already reach the page behind it.
+    pub(crate) fn trash_modal(&self, batch: bool, t: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let open = self.confirm_trash.is_some() || self.batch_trash();
+        div().id("trash-overlay").absolute().inset_0().when(open, |overlay| overlay.occlude())
+            .opacity(t)
             .bg(gpui::rgba(theme::BACKDROP)).flex().items_center().justify_center()
-            .child(div().w(px(theme::TRASH_DIALOG_WIDTH)).max_w(relative(0.9))
-                .rounded(px(theme::DIALOG_RADIUS)).border_1().border_color(rgb(theme::palette().rule))
-                .bg(rgb(theme::palette().pane)).p_4().flex().flex_col().gap_3().map(theme::menu_shadow)
+            .child(theme::floating_surface(div()).w(px(theme::TRASH_DIALOG_WIDTH)).max_w(relative(0.9))
+                .relative().top(px(motion::travel(10., t)))
+                .p_4().flex().flex_col().gap_3()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Move to Trash"))
                 .child(div().text_color(rgb(theme::palette().muted)).child(
-                    if self.batch_trash() {
+                    if batch {
                         "Move the selected emails to their provider’s Trash? This does not permanently delete them."
                     } else {
                         "Move this email to your provider’s Trash? It will be removed from this view. This does not permanently delete it."
@@ -248,6 +255,7 @@ impl Inbox {
                                 }
                             }
                         }))))
+                .when(!open, |dialog| dialog.child(motion::shield()))
             )
     }
 
@@ -257,11 +265,16 @@ impl Inbox {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> Div {
-        let form = self.setup.as_ref().unwrap();
-        let value = if i == 1 {
-            "•".repeat(form.fields[i].chars().count())
-        } else {
-            form.fields[i].clone()
+        let value = self
+            .setup
+            .as_ref()
+            .and_then(|form| form.fields.get(i))
+            .map_or("", String::as_str);
+        let placeholder = match i {
+            0 => "you@example.com",
+            3 => "imap.example.com",
+            5 => "smtp.example.com",
+            _ => "",
         };
         div()
             .flex()
@@ -275,31 +288,15 @@ impl Inbox {
                     .text_color(rgb(theme::palette().muted))
                     .child(label),
             )
-            .child(
-                div()
-                    .id(("account-field", i))
-                    .h(px(theme::FIELD_HEIGHT))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .rounded(px(theme::CONTROL_RADIUS))
-                    .bg(rgb(theme::palette().raised))
-                    .border_1()
-                    .border_color(rgb(theme::palette().control_border))
-                    .cursor(CursorStyle::IBeam)
-                    .track_focus(&self.account_fields[i])
-                    .focus(theme::focus_ring)
-                    .child(value)
-                    .on_click(cx.listener(move |inbox, _, window, cx| {
-                        if let Some(form) = &mut inbox.setup {
-                            form.last_field = i;
-                        }
-                        inbox.account_fields[i].focus(window);
-                        cx.notify();
-                    })),
-            )
+            .child(self.settings_text_box(
+                ("account-field", i),
+                SettingsField::Account(i),
+                value,
+                placeholder,
+                i == 1,
+                false,
+                cx,
+            ))
     }
 
     pub(crate) fn has_detail_pane(&self) -> bool {
@@ -407,10 +404,17 @@ impl Inbox {
         let hovered = self.mac_controls_hovered;
         let group = div()
             .id("mac-window-controls")
+            // Without this the root's focus listener prevents the default on
+            // mouse down, and Windows then drops the press on the buttons.
+            // The group, not each button, blocks it so hovering any button
+            // still reveals all three glyphs.
+            .occlude()
             .flex_none()
             .flex()
             .items_center()
-            .gap_1p5()
+            // A definite width: when the group measures short, the drag strip
+            // beside it slides over the buttons and swallows their clicks.
+            .w(px(3. * theme::TRAFFIC_LIGHT_HIT))
             .on_hover(cx.listener(|inbox, is_hovered: &bool, _, cx| {
                 if inbox.mac_controls_hovered != *is_hovered {
                     inbox.mac_controls_hovered = *is_hovered;
@@ -447,7 +451,7 @@ impl Inbox {
                 TrafficAction::Maximize,
                 cx,
             ));
-        animated_window_controls("mac-window-controls-reveal", group)
+        group.into_any_element()
     }
 
     pub(crate) fn workspace_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -715,7 +719,7 @@ impl Inbox {
             WindowControlsStyle::MacOs => {
                 let _ = window;
                 Some(
-                    base.px_3()
+                    base.px_2()
                         .items_center()
                         .child(self.mac_window_controls(cx)),
                 )
@@ -745,15 +749,25 @@ fn traffic_light_button(
 ) -> gpui::Stateful<Div> {
     let button = div()
         .id(id)
-        .size(px(12.))
-        .rounded_full()
-        .bg(rgb(color))
+        .group(id)
+        .w(px(theme::TRAFFIC_LIGHT_HIT))
+        .h(px(theme::CONTROL_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
         .tooltip(move |_, cx| cx.new(|_| ControlTooltip(tooltip)).into())
-        .child(traffic_light_glyph(id, icon, ink, hovered));
+        .child(
+            div()
+                .id("dot")
+                .size(px(theme::TRAFFIC_LIGHT_SIZE))
+                .rounded_full()
+                .bg(rgb(color))
+                .flex()
+                .items_center()
+                .justify_center()
+                .group_active(id, move |dot| dot.bg(rgb(theme::mix(0x000000, color, 0.22))))
+                .child(traffic_light_glyph(id, icon, ink, hovered)),
+        );
     #[cfg(windows)]
     {
         let _ = cx;

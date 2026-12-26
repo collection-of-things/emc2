@@ -122,6 +122,7 @@ static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_OPACITY);
 static FLUSH_VIEWPORT: AtomicBool = AtomicBool::new(false);
 static COMPACT_DENSITY: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
 // Like appearance, input modality belongs to the single native window. A
 // pointer click (including programmatic focus after it) must not draw a halo.
 static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);
@@ -501,6 +502,11 @@ pub fn clear_preview() {
     }
 }
 
+/// Whether the last input was a key press rather than the pointer.
+pub fn keyboard_focus() -> bool {
+    KEYBOARD_FOCUS.load(Ordering::Relaxed)
+}
+
 pub fn set_keyboard_focus(visible: bool) -> bool {
     KEYBOARD_FOCUS.swap(visible, Ordering::Relaxed) != visible
 }
@@ -545,6 +551,7 @@ pub fn design_system() -> DesignSystem {
 pub fn set_design_system(system: DesignSystem) {
     DESIGN_SYSTEM.store(system.index() as u8, Ordering::Relaxed);
 }
+/// Corner radius of buttons, fields, rows and other controls.
 pub fn control_radius() -> f32 {
     match design_system() {
         DesignSystem::Minimal => CONTROL_RADIUS,
@@ -554,6 +561,7 @@ pub fn control_radius() -> f32 {
         DesignSystem::Soft => 11.,
     }
 }
+/// Corner radius of cards and menus.
 pub fn card_radius() -> f32 {
     match design_system() {
         DesignSystem::Minimal => CARD_RADIUS,
@@ -563,156 +571,210 @@ pub fn card_radius() -> f32 {
         DesignSystem::Soft => 16.,
     }
 }
+/// Corner radius of the filled primary action.
+pub fn primary_radius() -> f32 {
+    match design_system() {
+        DesignSystem::Minimal => PRIMARY_RADIUS,
+        _ => control_radius(),
+    }
+}
+/// Corner radius of dialogs and the composer.
+pub fn dialog_radius() -> f32 {
+    match design_system() {
+        DesignSystem::Minimal => DIALOG_RADIUS,
+        DesignSystem::Skeuomorphic => 13.,
+        DesignSystem::Glass => 16.,
+        DesignSystem::Brutalist => 0.,
+        DesignSystem::Soft => 18.,
+    }
+}
+/// Corner radius of tooltips.
+pub fn tooltip_radius() -> f32 {
+    TOOLTIP_RADIUS.min(control_radius())
+}
+/// Corner radius of the pane that holds mail, Settings and work pages.
+pub fn viewport_radius() -> f32 {
+    match design_system() {
+        DesignSystem::Minimal | DesignSystem::Skeuomorphic => VIEWPORT_RADIUS,
+        DesignSystem::Glass => 16.,
+        DesignSystem::Brutalist => 0.,
+        DesignSystem::Soft => 18.,
+    }
+}
+/// Corner radius of the category tabs, concentric with [`viewport_radius`].
+pub fn viewport_tab_radius() -> f32 {
+    inner_radius(viewport_radius(), VIEWPORT_CONTENT_INSET)
+}
+/// Corner radius of an item nested inside a control or menu.
 pub fn segment_radius() -> f32 {
     inner_radius(control_radius(), 2.)
 }
 pub fn surface_border(palette: Palette) -> Hsla {
     match design_system() {
         DesignSystem::Minimal => rgb(palette.rule).into(),
-        DesignSystem::Skeuomorphic => {
-            if is_dark() {
-                rgba(0xffffff26).into()
-            } else {
-                rgba(0x00000028).into()
-            }
-        }
-        DesignSystem::Glass => {
-            if is_dark() {
-                rgba(0xffffff33).into()
-            } else {
-                rgba(0xffffffa8).into()
-            }
-        }
+        DesignSystem::Skeuomorphic => ink_alpha(palette, 0x26),
+        DesignSystem::Glass => ink_alpha(palette, 0x1c),
         DesignSystem::Brutalist => rgb(palette.ink).into(),
-        DesignSystem::Soft => {
-            if is_dark() {
-                rgba(0xffffff14).into()
-            } else {
-                rgba(0x00000010).into()
-            }
-        }
+        DesignSystem::Soft => ink_alpha(palette, 0x10),
     }
 }
+
+/// The palette ink at `alpha`. Borders built from it read the same way over
+/// light and dark surfaces, unlike separate black and white hairlines.
+fn ink_alpha(palette: Palette, alpha: u32) -> Hsla {
+    rgba((palette.ink << 8) | alpha).into()
+}
+
+/// The fill of a control or raised surface in the active design system: glass
+/// lets the frame through, skeuomorphic catches light along its top edge.
+pub fn fill(base: u32) -> gpui::Background {
+    match design_system() {
+        DesignSystem::Glass => glass_fill(base, 0xc8).into(),
+        DesignSystem::Skeuomorphic => gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(rgb(mix(0xffffff, base, 0.08)), 0.),
+            gpui::linear_color_stop(rgb(mix(0x000000, base, 0.05)), 1.),
+        ),
+        _ => rgb(base).into(),
+    }
+}
+
+/// One soft drop shadow. Only the strength changes between modes: the offset
+/// and blur stay the same, and dark mode never swaps the shadow for a glow.
+fn drop_shadow(light: u32, dark: u32, y: f32, blur: f32) -> BoxShadow {
+    BoxShadow {
+        color: rgba(if is_dark() { dark } else { light }).into(),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+    }
+}
+
+/// A crisp shadow edge. GPUI paints nothing at all for a blur of zero.
+pub const HARD_SHADOW_BLUR: f32 = 0.5;
+
+fn hard_shadow(palette: Palette, offset: f32) -> BoxShadow {
+    BoxShadow {
+        color: rgb(palette.ink).into(),
+        offset: point(px(offset), px(offset)),
+        blur_radius: px(HARD_SHADOW_BLUR),
+        spread_radius: px(0.),
+    }
+}
+
+/// Resting shadow of cards and raised panels.
 pub fn surface_shadows(palette: Palette) -> Vec<BoxShadow> {
-    let dark = is_dark();
     match design_system() {
         DesignSystem::Minimal => Vec::new(),
-        DesignSystem::Skeuomorphic => vec![
-            BoxShadow {
-                color: if dark {
-                    rgba(0xffffff1f).into()
-                } else {
-                    rgba(0xffffffcc).into()
-                },
-                offset: point(px(0.), px(-1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-            },
-            BoxShadow {
-                color: if dark {
-                    rgba(0x00000088).into()
-                } else {
-                    rgba(0x0000002e).into()
-                },
-                offset: point(px(0.), px(3.)),
-                blur_radius: px(7.),
-                spread_radius: px(0.),
-            },
-        ],
-        DesignSystem::Glass => vec![BoxShadow {
-            color: if dark {
-                rgba(0x00000055).into()
-            } else {
-                rgba(0x0f172a18).into()
-            },
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(18.),
-            spread_radius: px(-2.),
-        }],
-        DesignSystem::Brutalist => vec![BoxShadow {
-            color: rgb(palette.ink).into(),
-            offset: point(px(3.), px(3.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-        }],
-        DesignSystem::Soft => vec![
-            BoxShadow {
-                color: if dark {
-                    rgba(0x0000005c).into()
-                } else {
-                    rgba(0x18181b1a).into()
-                },
-                offset: point(px(0.), px(6.)),
-                blur_radius: px(16.),
-                spread_radius: px(0.),
-            },
-            BoxShadow {
-                color: if dark {
-                    rgba(0xffffff0c).into()
-                } else {
-                    rgba(0xffffffb8).into()
-                },
-                offset: point(px(0.), px(-2.)),
-                blur_radius: px(6.),
-                spread_radius: px(0.),
-            },
-        ],
+        DesignSystem::Skeuomorphic => vec![drop_shadow(0x0000002a, 0x00000080, 3., 7.)],
+        DesignSystem::Glass => vec![drop_shadow(0x0000001c, 0x00000060, 6., 18.)],
+        DesignSystem::Brutalist => vec![hard_shadow(palette, 3.)],
+        DesignSystem::Soft => vec![drop_shadow(0x0000001a, 0x0000005c, 6., 16.)],
     }
 }
-pub fn button_shadows(palette: Palette, primary: bool) -> Vec<BoxShadow> {
-    let dark = is_dark();
+
+/// Resting shadow of buttons and the active segment.
+pub fn button_shadows(palette: Palette) -> Vec<BoxShadow> {
     match design_system() {
         DesignSystem::Minimal => Vec::new(),
-        DesignSystem::Skeuomorphic => vec![
-            BoxShadow {
-                color: if primary {
-                    rgba(0xffffff44).into()
-                } else if dark {
-                    rgba(0xffffff24).into()
-                } else {
-                    rgba(0xffffffd8).into()
-                },
-                offset: point(px(0.), px(-1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-            },
-            BoxShadow {
-                color: if dark {
-                    rgba(0x00000090).into()
-                } else {
-                    rgba(0x00000038).into()
-                },
-                offset: point(px(0.), px(2.)),
-                blur_radius: px(4.),
-                spread_radius: px(0.),
-            },
-        ],
-        DesignSystem::Glass => vec![BoxShadow {
-            color: if dark {
-                rgba(0xffffff16).into()
-            } else {
-                rgba(0x0f172a14).into()
-            },
-            offset: point(px(0.), px(2.)),
-            blur_radius: px(8.),
-            spread_radius: px(0.),
-        }],
-        DesignSystem::Brutalist => vec![BoxShadow {
-            color: rgb(palette.ink).into(),
-            offset: point(px(2.), px(2.)),
-            blur_radius: px(0.),
-            spread_radius: px(0.),
-        }],
-        DesignSystem::Soft => vec![BoxShadow {
-            color: if dark {
-                rgba(0x00000048).into()
-            } else {
-                rgba(0x18181b18).into()
-            },
-            offset: point(px(0.), px(3.)),
-            blur_radius: px(10.),
-            spread_radius: px(0.),
-        }],
+        DesignSystem::Skeuomorphic => vec![drop_shadow(0x00000033, 0x00000080, 1., 3.)],
+        DesignSystem::Glass => vec![drop_shadow(0x00000014, 0x00000048, 2., 8.)],
+        DesignSystem::Brutalist => vec![hard_shadow(palette, 2.)],
+        DesignSystem::Soft => vec![drop_shadow(0x00000014, 0x00000048, 3., 10.)],
+    }
+}
+
+/// Applies the design system's border width and color.
+pub fn outline<E: Styled>(element: E) -> E {
+    let element = if design_system() == DesignSystem::Brutalist {
+        element.border_2()
+    } else {
+        element.border_1()
+    };
+    element.border_color(surface_border(palette()))
+}
+
+/// Border and resting shadow of a filled button. Minimal keeps only a clear
+/// border, so keyboard focus changes its color and not the layout.
+pub fn button_frame<E: Styled>(element: E) -> E {
+    if design_system() == DesignSystem::Minimal {
+        element.border_1().border_color(gpui::transparent_black())
+    } else {
+        outline(element).shadow(button_shadows(palette()))
+    }
+}
+
+/// Dresses a card-like panel: radius, border, fill and resting shadow. Every
+/// raised surface in the app goes through this, so a design system change
+/// reaches all of them.
+pub fn surface<E: Styled>(element: E) -> E {
+    let palette = palette();
+    let fill: Hsla = if design_system() == DesignSystem::Glass {
+        glass_fill(palette.raised, 0xc8)
+    } else {
+        rgb(palette.raised).into()
+    };
+    outline(element)
+        .rounded(px(card_radius()))
+        .bg(fill)
+        .shadow(surface_shadows(palette))
+}
+
+/// Dresses a quiet panel nested inside a card, such as inline help.
+pub fn inset<E: Styled>(element: E) -> E {
+    outline(element)
+        .rounded(px(control_radius()))
+        .bg(rgb(palette().soft))
+}
+
+/// Dresses a dialog or the composer: a [`surface`] that floats above others.
+pub fn floating_surface<E: Styled>(element: E) -> E {
+    let palette = palette();
+    menu_shadow(outline(element))
+        .rounded(px(dialog_radius()))
+        .bg(rgb(palette.raised))
+}
+
+/// A resting fill nudged toward the ink. Light fills darken and dark fills
+/// lighten by the same share, so states read equally in both modes.
+pub fn state_fill(base: u32, amount: f32) -> u32 {
+    mix(palette().ink, base, amount)
+}
+/// Fill of a tonal control under the pointer.
+pub fn hover_fill(base: u32) -> u32 {
+    state_fill(base, 0.07)
+}
+/// Fill of a tonal control while pressed.
+pub fn pressed_fill(base: u32) -> u32 {
+    state_fill(base, 0.13)
+}
+/// Fill of a text field, visible against cards and the pane without a border.
+pub fn field_fill() -> u32 {
+    let palette = palette();
+    mix(palette.ink, palette.raised, 0.07)
+}
+/// Shape of a text field. Its border slot stays reserved, so the accent line of
+/// the active field never moves anything. Set the border color after this.
+pub fn field_frame<T: Styled>(element: T) -> T {
+    let element = if design_system() == DesignSystem::Minimal {
+        element.border_1().border_color(gpui::transparent_black())
+    } else {
+        outline(element)
+    };
+    element.rounded(px(control_radius()))
+}
+/// Trough of segmented controls.
+pub fn segment_track() -> u32 {
+    let palette = palette();
+    mix(palette.ink, palette.raised, 0.07)
+}
+/// Active segment: always the lighter tone, raised out of its trough.
+pub fn segment_pill() -> u32 {
+    let palette = palette();
+    if is_dark() {
+        mix(palette.ink, palette.raised, 0.2)
+    } else {
+        palette.raised
     }
 }
 pub fn glass_fill(base: u32, alpha: u32) -> Hsla {
@@ -753,6 +815,31 @@ pub fn animations_enabled() -> bool {
 }
 pub fn set_animations_enabled(enabled: bool) {
     ANIMATIONS_ENABLED.store(enabled, Ordering::Relaxed);
+}
+/// Whether the system asks for less movement. Fades stay; travel is dropped.
+pub fn reduced_motion() -> bool {
+    REDUCED_MOTION.load(Ordering::Relaxed)
+}
+/// Rereads the system motion preference, at launch and when the window is
+/// activated again after a visit to system settings.
+pub fn refresh_reduced_motion() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut animate: i32 = 1;
+        // SAFETY: this action writes one BOOL to the supplied pointer.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                (&raw mut animate).cast(),
+                0,
+            )
+        };
+        REDUCED_MOTION.store(read != 0 && animate == 0, Ordering::Relaxed);
+    }
 }
 pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_dark(prefs.mode.resolve_dark(system_dark));
@@ -825,7 +912,7 @@ pub fn viewport_edge_inset() -> f32 {
 
 pub fn row_height(split: bool) -> f32 {
     if compact_density() {
-        if split { 54. } else { 32. }
+        if split { 46. } else { 32. }
     } else if split {
         ROW_HEIGHT
     } else {
@@ -868,6 +955,7 @@ pub const VIEWPORT_EDGE_INSET: f32 = 1.;
 pub const VIEWPORT_RADIUS: f32 = 12.;
 pub const VIEWPORT_CONTENT_INSET: f32 = 8.;
 pub const VIEWPORT_PADDING: f32 = VIEWPORT_CONTENT_INSET - VIEWPORT_EDGE_INSET;
+#[cfg(test)]
 pub const VIEWPORT_TAB_RADIUS: f32 = inner_radius(VIEWPORT_RADIUS, VIEWPORT_CONTENT_INSET);
 pub const HEADER_SEARCH_HEIGHT: f32 = 30.;
 pub const HEADER_SEARCH_WIDTH: f32 = 480.;
@@ -911,9 +999,16 @@ pub const TRAFFIC_MIN_INK: u32 = 0x995700;
 #[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_MAX_INK: u32 = 0x006500;
 #[cfg(not(target_os = "macos"))]
+/// Narrowest reader that still shows the contact rail beside the message.
+pub const SENDER_RAIL_MIN_READER: f32 = 580.;
+pub const SENDER_RAIL_WIDTH: f32 = 228.;
+/// Diameter of a Mac window button, and the wider column that takes its clicks.
+pub const TRAFFIC_LIGHT_SIZE: f32 = 12.;
+pub const TRAFFIC_LIGHT_HIT: f32 = 20.;
 pub const TRAFFIC_CONTROLS_WIDTH: f32 = 76.;
 pub const LIST_TOOLBAR_HEIGHT: f32 = 38.;
 pub const CONTROL_RADIUS: f32 = 6.;
+#[cfg(test)]
 pub const SEGMENT_RADIUS: f32 = inner_radius(CONTROL_RADIUS, 2.);
 pub const CARD_RADIUS: f32 = 8.;
 pub const PRIMARY_RADIUS: f32 = 8.;
@@ -1117,6 +1212,85 @@ mod tests {
             }
         };
         0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    }
+
+    /// Serializes tests that change the process-wide appearance.
+    static APPEARANCE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn state_fills_and_shadows_are_built_the_same_way_in_both_modes() {
+        let _guard = APPEARANCE.lock().unwrap_or_else(|lock| lock.into_inner());
+        let shape = |shadows: Vec<BoxShadow>| {
+            shadows
+                .into_iter()
+                .map(|s| (s.offset, s.blur_radius, s.spread_radius))
+                .collect::<Vec<_>>()
+        };
+        for system in DesignSystem::ALL {
+            set_design_system(system);
+            let mut shapes = Vec::new();
+            for dark in [false, true] {
+                set_dark(dark);
+                let palette = palette();
+                for shadow in surface_shadows(palette).iter().chain(&button_shadows(palette)) {
+                    let expected: Hsla = rgb(palette.ink).into();
+                    assert!(
+                        shadow.color.l == 0. || shadow.color == expected,
+                        "{system:?} draws a glow instead of a shadow"
+                    );
+                }
+                shapes.push((
+                    shape(surface_shadows(palette)),
+                    shape(button_shadows(palette)),
+                ));
+            }
+            assert_eq!(shapes[0], shapes[1], "{system:?} shadows change shape with the mode");
+        }
+        set_design_system(DesignSystem::Minimal);
+        for preset in ThemePreset::ALL {
+            set_preset(preset);
+            for dark in [false, true] {
+                set_dark(dark);
+                let p = palette();
+                assert!(
+                    luminance(segment_pill()) > luminance(segment_track()),
+                    "{preset:?} active segment must be the raised, lighter tone"
+                );
+                assert!(contrast_ratio_u32(p.ink, segment_pill()) >= 4.5);
+                assert!(contrast_ratio_u32(p.muted, segment_track()) >= 4.5, "{preset:?} {dark}");
+                assert!(contrast_ratio_u32(p.muted, field_fill()) >= 4.5, "{preset:?} {dark}");
+                let toward_ink = |from: u32, to: u32| {
+                    contrast_ratio_u32(p.ink, to) < contrast_ratio_u32(p.ink, from)
+                };
+                assert!(toward_ink(p.soft, hover_fill(p.soft)), "hover must be visible");
+                assert!(toward_ink(hover_fill(p.soft), pressed_fill(p.soft)));
+            }
+        }
+        set_preset(ThemePreset::Graphite);
+        set_dark(false);
+    }
+
+    #[test]
+    fn every_design_system_changes_shape_across_surfaces() {
+        let _guard = APPEARANCE.lock().unwrap_or_else(|lock| lock.into_inner());
+        let mut seen = Vec::new();
+        for system in DesignSystem::ALL {
+            set_design_system(system);
+            let shape = [
+                control_radius(),
+                card_radius(),
+                primary_radius(),
+                dialog_radius(),
+                viewport_radius(),
+            ];
+            assert!(!seen.contains(&shape), "{system:?} looks like another system");
+            assert!(segment_radius() <= control_radius());
+            assert!(viewport_tab_radius() <= viewport_radius());
+            seen.push(shape);
+        }
+        set_design_system(DesignSystem::Minimal);
+        assert_eq!(control_radius(), CONTROL_RADIUS);
+        assert_eq!(viewport_tab_radius(), VIEWPORT_TAB_RADIUS);
     }
 
     #[test]
@@ -1481,6 +1655,7 @@ mod tests {
 
     #[test]
     fn custom_theme_preview_overrides_active_palette_and_clears() {
+        let _guard = APPEARANCE.lock().unwrap_or_else(|lock| lock.into_inner());
         let custom = emc2_gpui_prototype::custom_themes::generate_palette(
             "#1a1b26",
             "#7aa2f7",
@@ -1519,7 +1694,7 @@ pub fn mark_corners<T: Styled>(element: T, small: f32, large: f32) -> T {
 }
 
 pub fn mark<T: Styled>(element: T) -> T {
-    element.rounded(px(PRIMARY_RADIUS))
+    element.rounded(px(primary_radius()))
 }
 
 pub fn hover() -> Hsla {
@@ -1563,9 +1738,15 @@ pub fn viewport_surface() -> impl gpui::IntoElement {
                 window.paint_quad(fill(bounds, color));
                 return;
             }
-            let r = px(VIEWPORT_RADIUS)
+            let r = px(viewport_radius())
                 .min(bounds.size.width / 2.)
                 .min(bounds.size.height / 2.);
+            if design_system() == DesignSystem::Brutalist {
+                let ink = rgb(palette().ink);
+                window.paint_quad(fill(bounds, ink));
+                window.paint_quad(fill(bounds.inset(px(2.)), color));
+                return;
+            }
             window.paint_quad(fill(
                 Bounds::new(
                     bounds.origin + point(r, px(0.)),
@@ -1599,13 +1780,20 @@ pub fn viewport_surface() -> impl gpui::IntoElement {
     .size_full()
 }
 
+/// Elevation of tooltips: a tight shadow, in scale with one line of text.
+pub fn tooltip_shadow<T: Styled>(element: T) -> T {
+    element.shadow(match design_system() {
+        DesignSystem::Brutalist => vec![hard_shadow(palette(), 2.)],
+        _ => vec![drop_shadow(0x0000001a, 0x00000066, 2., 6.)],
+    })
+}
+
+/// Elevation of menus and dialogs above the page.
 pub fn menu_shadow<T: Styled>(element: T) -> T {
-    element.shadow(vec![BoxShadow {
-        color: rgba(if is_dark() { 0x00000080 } else { 0x15051024 }).into(),
-        offset: point(px(0.), px(8.)),
-        blur_radius: px(28.),
-        spread_radius: px(0.),
-    }])
+    element.shadow(match design_system() {
+        DesignSystem::Brutalist => vec![hard_shadow(palette(), 4.)],
+        _ => vec![drop_shadow(0x00000024, 0x00000080, 8., 28.)],
+    })
 }
 
 pub fn avatar(label: String, index: usize, size: f32) -> Div {

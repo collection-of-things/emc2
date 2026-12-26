@@ -11,7 +11,7 @@ use emc2_gpui_prototype::{
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
 use crate::{
-    AccountForm, Inbox, theme,
+    AccountForm, Inbox, motion, theme,
     ui::{action_button, section_heading},
 };
 
@@ -328,13 +328,14 @@ impl Inbox {
                         })),
                     ),
             ));
-            if let Some(rename) = self
+            let renaming = self
                 .settings_pages
                 .renaming_account
                 .as_ref()
-                .filter(|rename| !privacy && rename.id == account.id)
-            {
-                connected.push(setting_row(
+                .filter(|rename| !privacy && rename.id == account.id);
+            let rename_key = format!("rename:{}", account.id);
+            if let Some((rename, _)) = motion::held(&rename_key, renaming, motion::popover) {
+                connected.push(motion::collapse(&rename_key, renaming.is_some(), || setting_row(
                     "Account name",
                     Some("Leave empty to show the email address.".into()),
                     div()
@@ -379,11 +380,14 @@ impl Inbox {
                                 },
                             )),
                         ),
-                ));
+                )));
             }
-            if self.settings_pages.confirm_disconnect.as_deref() == Some(account.id.as_str()) {
+            let confirming =
+                self.settings_pages.confirm_disconnect.as_deref() == Some(account.id.as_str());
+            let confirm_key = format!("disconnect:{}", account.id);
+            if motion::popover(&confirm_key, confirming).is_some() {
                 let id = account.id.clone();
-                connected.push(setting_row(
+                connected.push(motion::collapse(&confirm_key, confirming, || setting_row(
                     format!("Disconnect {label}?"),
                     Some(DISCONNECT_WARNING.into()),
                     div()
@@ -418,7 +422,7 @@ impl Inbox {
                                 },
                             )),
                         ),
-                ));
+                )));
             }
         }
         if connected.is_empty() {
@@ -442,7 +446,11 @@ impl Inbox {
             .child(section_heading("Connected accounts"))
             .child(settings_card(connected))
             .child(section_heading("Add account"))
-            .child(settings_card(add))
+            .child(motion::page(
+                // Choosing a provider or going back swaps the whole card.
+                self.setup.as_ref().map_or("providers", |form| form.provider),
+                settings_card(add),
+            ))
             .when(!history.is_empty(), |section| {
                 section
                     .child(section_heading("History import"))
@@ -502,8 +510,8 @@ impl Inbox {
                     ActionKind::Secondary,
                     available,
                 )
-                .on_click(cx.listener(move |inbox, _, window, cx| {
-                    inbox.choose_account_provider(id, window, cx);
+                .on_click(cx.listener(move |inbox, _, _, cx| {
+                    inbox.choose_account_provider(id, cx);
                 })),
             )
         }));

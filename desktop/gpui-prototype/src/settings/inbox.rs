@@ -235,7 +235,7 @@ impl Inbox {
         let view_rows: Vec<AnyElement> = if self.settings_pages.saved_views_loading
             && self.settings_pages.saved_views.is_none()
         {
-            vec![setting_row("Loading saved views…", None, div())]
+            vec![crate::ui::skeleton_row("saved-views")]
         } else if self.settings_pages.saved_views_error && saved_views.is_empty() {
             vec![setting_row(
                 "Saved views could not be loaded",

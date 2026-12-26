@@ -13,15 +13,17 @@ use emc2_gpui_prototype::{
     },
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, KeyDownEvent, SharedString, Stateful, Window, div,
+    Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
     prelude::*, px, rgb, rgba,
 };
 use time::Date;
 
 use crate::{
-    Inbox, now_millis, theme,
+    Inbox, now_millis,
+    settings::SettingsField,
+    theme,
     ui::{
-        ANIMATION_PUMP_MS, ActionKind, animated_tab_body, card, compact_button, empty_state,
+        ActionKind, animated_tab_body, card, compact_button, empty_state,
         empty_state_with_actions, feedback_banner, icon_button, keep_pointer_focus,
         segment_tab as tab, segmented_group as tabs, sliding_segment_tab, sliding_segmented_tabs,
         text_button, text_line,
@@ -76,11 +78,11 @@ pub(crate) struct WorkState {
     recent_contacts: bool,
     project: Option<String>,
     project_form_open: bool,
-    project_name: String,
+    pub(crate) project_name: String,
     project_source_ids: Vec<String>,
     project_confirmed_accounts: Vec<String>,
     project_saving: bool,
-    project_error: Option<String>,
+    pub(crate) project_error: Option<String>,
     contact_saving: Option<String>,
     contact_error: Option<String>,
     proposal_pending: Option<String>,
@@ -178,7 +180,7 @@ fn notice(text: &'static str) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::control_radius()))
         .bg(rgb(palette.selected))
         .text_size(px(theme::PREVIEW_SIZE))
         .text_color(rgb(palette.muted))
@@ -573,18 +575,7 @@ impl Inbox {
                 "The mail service did not answer. Refresh to try again.",
             ))
         } else {
-            Some(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(theme::LABEL_SIZE))
-                    .text_color(rgb(theme::palette().muted))
-                    .child("Loading…"),
-            )
+            Some(crate::ui::skeleton_list(icon, theme::row_height(true)))
         }
     }
 
@@ -625,7 +616,6 @@ impl Inbox {
                 .on_click(cx.listener(move |inbox, _, _, cx| {
                     if inbox.work.today_tab != item {
                         inbox.work.today_tab = item;
-                        inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                         cx.notify();
                     }
                 }))
@@ -956,6 +946,7 @@ impl Inbox {
             );
         let day = self.work.day;
         let entries = self.entries_for(day, &events, &snoozed);
+        let events_loading = self.work.events.data.is_none() && self.work.events.pending;
         let agenda = div()
             .id("calendar-agenda")
             .w(px(288.))
@@ -980,6 +971,7 @@ impl Inbox {
                     )
                     .child(text_line(
                         match entries.len() {
+                            0 if events_loading => "Loading…".to_owned(),
                             0 => "Nothing scheduled".to_owned(),
                             1 => "1 item".to_owned(),
                             count => format!("{count} items"),
@@ -988,7 +980,10 @@ impl Inbox {
                         palette.muted,
                     )),
             )
-            .when(entries.is_empty(), |agenda| {
+            .when(entries.is_empty() && events_loading, |agenda| {
+                agenda.child(crate::ui::skeleton_text("agenda"))
+            })
+            .when(entries.is_empty() && !events_loading, |agenda| {
                 agenda.child(empty_state(
                     "calendar",
                     "Nothing scheduled",
@@ -1124,10 +1119,10 @@ impl Inbox {
         (source_ids, accounts.into_iter().collect())
     }
 
-    fn open_project_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_project_form(&mut self, cx: &mut Context<Self>) {
         let candidates = self.project_source_candidates();
         self.work.project_form_open = true;
-        self.focus.focus(window);
+        self.focus_form_field(SettingsField::ProjectName, cx);
         self.work.project_name.clear();
         self.work.project_confirmed_accounts.clear();
         self.work.project_error = None;
@@ -1135,11 +1130,10 @@ impl Inbox {
             .first()
             .map(|(id, _, _)| vec![id.clone()])
             .unwrap_or_default();
-        self.pump_animations(ANIMATION_PUMP_MS, cx);
         cx.notify();
     }
 
-    fn close_project_form(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_project_form(&mut self, cx: &mut Context<Self>) {
         if self.work.project_saving {
             return;
         }
@@ -1170,7 +1164,7 @@ impl Inbox {
         cx.notify();
     }
 
-    fn submit_new_project(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_new_project(&mut self, cx: &mut Context<Self>) {
         if self.work.project_saving {
             return;
         }
@@ -1242,67 +1236,9 @@ impl Inbox {
         .detach();
     }
 
-    pub(crate) fn work_project_key(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.work_page != Some(WorkPage::Projects) || !self.work.project_form_open {
-            return false;
-        }
-        let key = &event.keystroke;
-        if key.key == "escape" {
-            self.close_project_form(cx);
-            cx.stop_propagation();
-            return true;
-        }
-        if key.key == "enter" && !key.modifiers.modified() {
-            self.submit_new_project(cx);
-            cx.stop_propagation();
-            return true;
-        }
-        if key.key == "backspace" {
-            if self.work.project_name.pop().is_some() {
-                self.work.project_error = None;
-                cx.notify();
-            }
-            cx.stop_propagation();
-            return true;
-        }
-        if key.key == "v" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                let remaining = 120usize.saturating_sub(self.work.project_name.chars().count());
-                let sanitized: String = text
-                    .chars()
-                    .map(|ch| if ch == '\r' || ch == '\n' { ' ' } else { ch })
-                    .filter(|ch| !ch.is_control())
-                    .take(remaining)
-                    .collect();
-                if !sanitized.is_empty() {
-                    self.work.project_name.push_str(&sanitized);
-                    self.work.project_error = None;
-                    cx.notify();
-                }
-            }
-            cx.stop_propagation();
-            return true;
-        }
-        if !key.modifiers.control
-            && !key.modifiers.platform
-            && !key.modifiers.alt
-            && let Some(text) = key.key_char.as_deref()
-            && !text.is_empty()
-            && text.chars().all(|ch| !ch.is_control())
-            && self.work.project_name.chars().count() < 120
-        {
-            self.work.project_name.push_str(text);
-            self.work.project_error = None;
-            cx.notify();
-            cx.stop_propagation();
-            return true;
-        }
-        false
+    /// Whether the new project form is on screen, so Escape closes it first.
+    pub(crate) fn project_form_open(&self) -> bool {
+        self.work_page == Some(WorkPage::Projects) && self.work.project_form_open
     }
 
     fn projects_actions(&self, cx: &mut Context<Self>) -> Div {
@@ -1328,7 +1264,7 @@ impl Inbox {
                 ActionKind::Primary,
                 true,
             )
-            .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx))),
+            .on_click(cx.listener(|inbox, _, _, cx| inbox.open_project_form(cx))),
         )
     }
 
@@ -1346,10 +1282,7 @@ impl Inbox {
             && (!multi_account || confirmed_current);
         let form = div()
             .p_5()
-            .rounded(px(theme::CARD_RADIUS))
-            .bg(rgb(palette.pane))
-            .border_1()
-            .border_color(rgb(palette.rule))
+            .map(theme::surface)
             .flex()
             .flex_col()
             .gap_4()
@@ -1385,31 +1318,15 @@ impl Inbox {
                             .child("Project name"),
                     )
                     .child(
-                        div()
-                            .id("project-name-input")
-                            .on_mouse_down(
-                                gpui::MouseButton::Left,
-                                cx.listener(|inbox, _, window, _| inbox.focus.focus(window)),
-                            )
-                            .h(px(34.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .bg(rgb(palette.raised))
-                            .border_1()
-                            .border_color(rgb(palette.accent))
-                            .text_size(px(theme::LABEL_SIZE))
-                            .text_color(rgb(if name_empty {
-                                palette.muted
-                            } else {
-                                palette.ink
-                            }))
-                            .child(if name_empty {
-                                "Type a project name (e.g. Q2 launch)".to_owned()
-                            } else {
-                                self.private(&self.work.project_name)
-                            }),
+                        self.settings_text_box(
+                            "project-name-input",
+                            SettingsField::ProjectName,
+                            &self.work.project_name,
+                            "Q2 launch",
+                            false,
+                            false,
+                            cx,
+                        ),
                     ),
             )
             .child(
@@ -1503,7 +1420,7 @@ impl Inbox {
                     keep_pointer_focus(div().id("project-confirm-multi-account"))
                         .px_3()
                         .py_2()
-                        .rounded(px(theme::CONTROL_RADIUS))
+                        .rounded(px(theme::control_radius()))
                         .bg(rgb(palette.soft))
                         .flex()
                         .items_center()
@@ -1629,7 +1546,7 @@ impl Inbox {
                     ActionKind::Primary,
                     true,
                 )
-                .on_click(cx.listener(|inbox, _, window, cx| inbox.open_project_form(window, cx)))
+                .on_click(cx.listener(|inbox, _, _, cx| inbox.open_project_form(cx)))
                 .into_any_element();
                 empty_state_with_actions(
                     "projects",
@@ -1682,7 +1599,7 @@ impl Inbox {
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .rounded(px(theme::CONTROL_RADIUS))
+                .rounded(px(theme::control_radius()))
                 .cursor_pointer()
                 .tab_index(0)
                 .border_1()
@@ -1982,10 +1899,7 @@ impl Inbox {
             .flex()
             .flex_col()
             .gap_2()
-            .rounded(px(theme::CARD_RADIUS))
-            .border_1()
-            .border_color(rgb(palette.rule))
-            .bg(rgb(palette.raised))
+            .map(theme::surface)
             .child(
                 div()
                     .flex()
@@ -2234,7 +2148,6 @@ impl Inbox {
                 cx.listener(|inbox, _, _, cx| {
                     inbox.work.recent_contacts = false;
                     inbox.work.contact_error = None;
-                    inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                     cx.notify();
                 }),
             ),
@@ -2247,7 +2160,6 @@ impl Inbox {
             .on_click(cx.listener(|inbox, _, _, cx| {
                 inbox.work.recent_contacts = true;
                 inbox.work.contact_error = None;
-                inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                 cx.notify();
             })),
         ])
@@ -2406,7 +2318,7 @@ impl Inbox {
                             .flex_none()
                             .px_2()
                             .py(px(3.))
-                            .rounded(px(theme::CONTROL_RADIUS))
+                            .rounded(px(theme::control_radius()))
                             .bg(rgb(palette.soft))
                             .text_size(px(theme::META_SIZE))
                             .font_weight(FontWeight::MEDIUM)
@@ -2484,7 +2396,6 @@ impl Inbox {
                     .on_click(cx.listener(|inbox, _, _, cx| {
                         inbox.work.recent_contacts = true;
                         inbox.work.contact_error = None;
-                        inbox.pump_animations(ANIMATION_PUMP_MS, cx);
                         cx.notify();
                     }))
                     .into_any_element();
