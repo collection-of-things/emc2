@@ -14,6 +14,6 @@
   "allowedAttributes": [
     "style", "href", "src", "alt", "width", "height", "align", "valign",
     "bgcolor", "color", "size", "colspan", "rowspan", "cellpadding", "cellspacing",
-    "border", "start"
+    "border", "start", "background", "class", "id"
   ]
 }

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use html5gum::{DefaultEmitter, Token, Tokenizer};
@@ -10,14 +11,18 @@ use crate::native_privacy::{
     MASK, js_whitespace, recipient_entries, redact, redact_parts, unquote,
 };
 
+mod sheet;
+
 enum Node {
     Text(String),
     Element(Element),
 }
 
 struct Element {
+    name: String,
     tag: String,
     attrs: BTreeMap<String, String>,
+    css: Css,
     children: Vec<Node>,
 }
 
@@ -57,7 +62,7 @@ fn implicitly_closes(open: &str, next: &str) -> bool {
     includes(closes, open)
 }
 
-fn parse(html: &str) -> Option<Vec<Node>> {
+fn parse(html: &str) -> Option<(Vec<Node>, Vec<String>)> {
     static POLICY: LazyLock<Value> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../shared/mail-content-policy.json")).unwrap()
     });
@@ -76,9 +81,14 @@ fn parse(html: &str) -> Option<Vec<Node>> {
     let mut emitter = DefaultEmitter::default();
     emitter.naively_switch_states(true);
     let mut roots = Vec::new();
-    let mut stack: Vec<(String, Option<Element>)> = Vec::new();
-    fn push(stack: &mut [(String, Option<Element>)], roots: &mut Vec<Node>, node: Node) {
-        if let Some((_, parent)) = stack.last_mut() {
+    let mut style_sources = Vec::new();
+    let mut stack: Vec<(String, Option<Element>, Option<String>)> = Vec::new();
+    fn push(
+        stack: &mut [(String, Option<Element>, Option<String>)],
+        roots: &mut Vec<Node>,
+        node: Node,
+    ) {
+        if let Some((_, parent, _)) = stack.last_mut() {
             if let Some(parent) = parent {
                 parent.children.push(node);
             }
@@ -86,9 +96,18 @@ fn parse(html: &str) -> Option<Vec<Node>> {
             roots.push(node);
         }
     }
-    fn close(stack: &mut Vec<(String, Option<Element>)>, roots: &mut Vec<Node>) {
-        if let Some((_, Some(node))) = stack.pop() {
-            push(stack, roots, Node::Element(node));
+    fn close(
+        stack: &mut Vec<(String, Option<Element>, Option<String>)>,
+        roots: &mut Vec<Node>,
+        style_sources: &mut Vec<String>,
+    ) {
+        if let Some((_, node, capture)) = stack.pop() {
+            if let Some(capture) = capture {
+                style_sources.push(capture);
+            }
+            if let Some(node) = node {
+                push(stack, roots, Node::Element(node));
+            }
         }
     }
     let mut count = 0;
@@ -105,25 +124,44 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                 let mut raw = String::from_utf8(tag.name.to_vec()).ok()?;
                 let foreign = stack
                     .iter()
-                    .any(|(name, _)| matches!(name.as_str(), "svg" | "math"));
+                    .any(|(name, _, _)| matches!(name.as_str(), "svg" | "math"));
                 if raw == "image" && !foreign {
                     raw = "img".into();
                 }
-                if raw == "form" && stack.iter().any(|(name, _)| name == "form") {
+                if raw == "form" && stack.iter().any(|(name, _, _)| name == "form") {
                     continue;
                 }
                 while stack
                     .last()
-                    .is_some_and(|(name, _)| implicitly_closes(name, &raw))
+                    .is_some_and(|(name, _, _)| implicitly_closes(name, &raw))
                 {
-                    close(&mut stack, &mut roots);
+                    close(&mut stack, &mut roots, &mut style_sources);
                 }
                 if stack.len() >= 56 {
                     return None;
                 }
+                let capture = (raw == "style"
+                    && stack
+                        .iter()
+                        .all(|(ancestor, node, _)| node.is_some() || ancestor == "head")
+                    && tag
+                        .attributes
+                        .get(b"type".as_slice())
+                        .and_then(|attribute| std::str::from_utf8(&attribute.value).ok())
+                        .is_none_or(|kind| {
+                            let kind = kind.trim_matches(js_whitespace);
+                            kind.is_empty() || kind.eq_ignore_ascii_case("text/css")
+                        })
+                    && tag
+                        .attributes
+                        .get(b"media".as_slice())
+                        .and_then(|attribute| std::str::from_utf8(&attribute.value).ok())
+                        .is_none_or(|media| sheet::media_matches(media)))
+                .then_some(String::new());
                 let element = (!contains(dropped, &raw)
-                    && stack.last().is_none_or(|(_, parent)| parent.is_some()))
+                    && stack.last().is_none_or(|(_, parent, _)| parent.is_some()))
                 .then(|| Element {
+                    name: raw.clone(),
                     tag: if contains(allowed, &raw) {
                         raw.clone()
                     } else {
@@ -142,6 +180,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                             })
                         })
                         .collect(),
+                    css: Css::default(),
                     children: vec![],
                 });
                 if includes(VOID, &raw)
@@ -151,17 +190,19 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                         push(&mut stack, &mut roots, Node::Element(element));
                     }
                 } else {
-                    stack.push((raw, element));
+                    stack.push((raw, element, capture));
                 }
             }
             Token::EndTag(tag) => {
                 let name = tag.name.as_slice();
                 let implicit = matches!(name, b"br" | b"p");
                 if name != b"br"
-                    && let Some(start) = stack.iter().rposition(|(open, _)| open.as_bytes() == name)
+                    && let Some(start) = stack
+                        .iter()
+                        .rposition(|(open, _, _)| open.as_bytes() == name)
                 {
                     while stack.len() > start {
-                        close(&mut stack, &mut roots);
+                        close(&mut stack, &mut roots, &mut style_sources);
                     }
                 } else if implicit {
                     count += 1;
@@ -172,8 +213,10 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                         &mut stack,
                         &mut roots,
                         Node::Element(Element {
+                            name: String::from_utf8(name.to_vec()).ok()?,
                             tag: String::from_utf8(name.to_vec()).ok()?,
                             attrs: BTreeMap::new(),
+                            css: Css::default(),
                             children: vec![],
                         }),
                     );
@@ -183,9 +226,13 @@ fn parse(html: &str) -> Option<Vec<Node>> {
                 if stack.len() >= 56 {
                     return None;
                 }
+                if let Some((_, _, Some(capture))) = stack.last_mut() {
+                    capture.push_str(&String::from_utf8_lossy(&s));
+                    continue;
+                }
                 let target = match stack.last_mut() {
-                    Some((_, Some(parent))) => &mut parent.children,
-                    Some((_, None)) => continue,
+                    Some((_, Some(parent), _)) => &mut parent.children,
+                    Some((_, None, _)) => continue,
                     None => &mut roots,
                 };
                 let s = String::from_utf8_lossy(&s);
@@ -199,7 +246,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
         }
     }
     while !stack.is_empty() {
-        close(&mut stack, &mut roots);
+        close(&mut stack, &mut roots, &mut style_sources);
     }
     fn parts_cleanup(nodes: &mut [Node], depth: usize) -> Option<()> {
         if depth > 48 {
@@ -214,7 +261,7 @@ fn parse(html: &str) -> Option<Vec<Node>> {
         Some(())
     }
     parts_cleanup(&mut roots, 0)?;
-    Some(roots)
+    Some((roots, style_sources))
 }
 
 fn parts(nodes: &[Node], result: &mut Vec<String>) {
@@ -232,7 +279,7 @@ fn parts(nodes: &[Node], result: &mut Vec<String>) {
 }
 
 pub fn formatted_text(html: &str) -> String {
-    let Some(nodes) = parse(html) else {
+    let Some((nodes, _)) = parse(html) else {
         return String::new();
     };
     let mut text = Vec::new();
@@ -340,153 +387,324 @@ fn dimension(value: &str, width: bool) -> Option<Option<f64>> {
     (px > 0.0 && px <= 1200.0).then_some(Some(px))
 }
 
-/// Inline declarations of one element, in source order and lowercased. Both
-/// `prune` and `style` read them, so they agree on what a declaration says.
+#[derive(Clone)]
+struct Declaration {
+    key: Rc<str>,
+    value: Rc<str>,
+    important: bool,
+}
+
+/// Computed declarations of one element, ordered so the last one wins.
+#[derive(Clone, Default)]
 struct Css {
-    declarations: Vec<(String, String)>,
+    declarations: Vec<Declaration>,
+}
+
+const KNOWN_PROPERTIES: &[&str] = &[
+    "background",
+    "background-color",
+    "background-image",
+    "background-position",
+    "background-repeat",
+    "background-size",
+    "border",
+    "border-bottom",
+    "border-bottom-color",
+    "border-bottom-style",
+    "border-bottom-width",
+    "border-color",
+    "border-left",
+    "border-left-color",
+    "border-left-style",
+    "border-left-width",
+    "border-radius",
+    "border-right",
+    "border-right-color",
+    "border-right-style",
+    "border-right-width",
+    "border-style",
+    "border-top",
+    "border-top-color",
+    "border-top-style",
+    "border-top-width",
+    "border-width",
+    "clear",
+    "color",
+    "display",
+    "float",
+    "font",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "height",
+    "line-height",
+    "list-style",
+    "list-style-type",
+    "margin",
+    "margin-bottom",
+    "margin-left",
+    "margin-right",
+    "margin-top",
+    "max-height",
+    "max-width",
+    "mso-hide",
+    "opacity",
+    "overflow",
+    "overflow-x",
+    "overflow-y",
+    "padding",
+    "padding-bottom",
+    "padding-left",
+    "padding-right",
+    "padding-top",
+    "text-align",
+    "text-decoration",
+    "text-decoration-line",
+    "vertical-align",
+    "visibility",
+    "width",
+];
+
+fn strip_important_flag(value: &str) -> (&str, bool) {
+    let trimmed = value.trim_end_matches(js_whitespace);
+    if let Some((before, after)) = trimmed.rsplit_once('!')
+        && after
+            .trim_matches(js_whitespace)
+            .eq_ignore_ascii_case("important")
+    {
+        (before.trim_end_matches(js_whitespace), true)
+    } else {
+        (trimmed, false)
+    }
+}
+
+fn parse_declarations(source: &str, known_only: bool) -> Vec<Declaration> {
+    let end = source
+        .char_indices()
+        .nth(8000)
+        .map_or(source.len(), |(i, _)| i);
+    split_declarations(&source[..end])
+        .into_iter()
+        .filter_map(|declaration| {
+            let (key, value) = declaration.split_once(':')?;
+            let key = key.trim_matches(js_whitespace).to_ascii_lowercase();
+            if known_only && !KNOWN_PROPERTIES.contains(&key.as_str()) {
+                return None;
+            }
+            let raw = value.trim_matches(js_whitespace);
+            let (raw, important) = strip_important_flag(raw);
+            let value = if matches!(key.as_str(), "background" | "background-image") {
+                raw.to_owned()
+            } else {
+                raw.to_ascii_lowercase()
+            };
+            Some(Declaration {
+                key: key.into(),
+                value: value.into(),
+                important,
+            })
+        })
+        .collect()
+}
+
+fn valid_opacity(value: &str) -> bool {
+    let number = value.strip_suffix('%').unwrap_or(value).trim();
+    !number.is_empty() && number.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+fn valid_box_dimension(value: &str) -> bool {
+    if matches!(
+        value,
+        "auto" | "none" | "max-content" | "min-content" | "fit-content"
+    ) {
+        return true;
+    }
+    length_parts(value)
+        .is_some_and(|(amount, unit)| amount >= 0.0 && (!unit.is_empty() || amount == 0.0))
+}
+
+fn valid_css_value(key: &str, value: &str) -> bool {
+    match key {
+        "display" => includes(
+            "none block inline inline-block inline-table table table-cell table-row table-row-group table-header-group table-footer-group table-caption flex inline-flex grid inline-grid list-item contents flow-root run-in compact marker",
+            value,
+        ),
+        "visibility" => includes("visible hidden collapse", value),
+        "opacity" => valid_opacity(value),
+        "height" | "max-height" => valid_box_dimension(value),
+        "overflow" | "overflow-x" | "overflow-y" => {
+            includes("visible hidden clip scroll auto", value)
+        }
+        "mso-hide" => includes("all none screen", value),
+        "float" => includes("left right none inline-start inline-end", value),
+        "clear" => includes("left right both none inline-start inline-end", value),
+        _ => true,
+    }
 }
 
 impl Css {
     fn parse(attrs: &BTreeMap<String, String>) -> Self {
-        let Some(source) = attrs.get("style") else {
-            return Self {
-                declarations: vec![],
-            };
-        };
-        let end = source
-            .char_indices()
-            .nth(8000)
-            .map_or(source.len(), |(i, _)| i);
-        let declarations = split_declarations(&source[..end])
-            .into_iter()
-            .filter_map(|declaration| {
-                let (key, value) = declaration.split_once(':')?;
-                let value = value.trim_matches(js_whitespace).to_ascii_lowercase();
-                Some((
-                    key.trim_matches(js_whitespace).to_ascii_lowercase(),
-                    strip_important(&value).to_owned(),
-                ))
-            })
-            .collect();
+        let declarations = attrs
+            .get("style")
+            .map_or_else(Vec::new, |source| parse_declarations(source, false));
         Self { declarations }
     }
 
-    fn get(&self, key: &str) -> Option<&str> {
+    fn valid_get(&self, key: &str) -> Option<&str> {
         self.declarations
             .iter()
             .rev()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
+            .find(|declaration| {
+                declaration.key.as_ref() == key && valid_css_value(key, declaration.value.as_ref())
+            })
+            .map(|declaration| declaration.value.as_ref())
+    }
+}
+
+fn element_info(element: &Element) -> sheet::ElementInfo {
+    sheet::ElementInfo {
+        name: element.name.clone(),
+        id: element.attrs.get("id").cloned(),
+        classes: element.attrs.get("class").map_or_else(Vec::new, |classes| {
+            classes
+                .split_ascii_whitespace()
+                .take(sheet::ELEMENT_CLASS_LIMIT)
+                .map(str::to_owned)
+                .collect()
+        }),
+    }
+}
+
+/// Applies sheet rules in cascade order, then removes the selectors' inputs.
+/// Inline declarations are always kept, even when the sheet matching budget ends.
+fn cascade_nodes(
+    nodes: &mut [Node],
+    sheet: &sheet::Sheet,
+    budget: &mut sheet::MatchBudget,
+    path: &mut Vec<sheet::ElementInfo>,
+) {
+    for node in nodes {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        let info = element_info(element);
+        path.push(info);
+        let matched = sheet.matches(path, budget);
+        let inline = Css::parse(&element.attrs);
+        let mut declarations = matched.normal;
+        declarations.extend(
+            inline
+                .declarations
+                .iter()
+                .filter(|declaration| !declaration.important)
+                .cloned(),
+        );
+        declarations.extend(matched.important);
+        declarations.extend(
+            inline
+                .declarations
+                .iter()
+                .filter(|declaration| declaration.important)
+                .cloned(),
+        );
+        element.css = Css { declarations };
+        element.attrs.remove("class");
+        element.attrs.remove("id");
+
+        cascade_nodes(&mut element.children, sheet, budget, path);
+        path.pop();
+    }
+}
+
+fn cascade(nodes: &mut [Node], sheet: &sheet::Sheet) -> sheet::MatchBudget {
+    let mut budget = sheet::MatchBudget::default();
+    cascade_nodes(nodes, sheet, &mut budget, &mut Vec::new());
+    budget
+}
+
+#[cfg(test)]
+fn cascade_metrics(html: &str) -> (usize, usize, bool) {
+    let Some((mut nodes, sources)) = parse(html) else {
+        return (0, 0, false);
+    };
+    let sheet = sheet::Sheet::parse(&sources);
+    let budget = cascade(&mut nodes, &sheet);
+    (budget.steps, budget.applied, budget.stopped)
+}
+
+#[derive(Default)]
+struct CssScanState {
+    quote: Option<char>,
+    escaped: bool,
+    parens: usize,
+    brackets: usize,
+}
+
+impl CssScanState {
+    /// Tracks CSS strings, escapes and nested grouping while returning whether
+    /// this character is usable as a top-level delimiter.
+    fn push(&mut self, c: char) -> bool {
+        if self.escaped {
+            self.escaped = false;
+            return false;
+        }
+        if let Some(active) = self.quote {
+            if c == '\n' || c == '\r' {
+                self.quote = None;
+                return self.parens == 0 && self.brackets == 0;
+            }
+            if c == '\\' {
+                self.escaped = true;
+            } else if c == active {
+                self.quote = None;
+            }
+            return false;
+        }
+        if c == '\'' || c == '"' {
+            self.quote = Some(c);
+            return false;
+        }
+        let top = self.parens == 0 && self.brackets == 0;
+        match c {
+            '(' => self.parens += 1,
+            ')' => self.parens = self.parens.saturating_sub(1),
+            '[' => self.brackets += 1,
+            ']' => self.brackets = self.brackets.saturating_sub(1),
+            _ => {}
+        }
+        top
+    }
+
+    fn masked(&self) -> bool {
+        self.quote.is_some() || self.escaped
     }
 }
 
 fn split_declarations(source: &str) -> Vec<&str> {
     let mut result = Vec::new();
     let mut start = 0;
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
+    let mut scan = CssScanState::default();
     for (index, c) in source.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-            continue;
-        }
-        if let Some(active) = quote {
-            if c == active {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ';' if depth == 0 => {
-                result.push(&source[start..index]);
-                start = index + 1;
-            }
-            _ => {}
+        if scan.push(c) && c == ';' {
+            result.push(&source[start..index]);
+            start = index + 1;
         }
     }
     result.push(&source[start..]);
     result
 }
 
-fn strip_important(value: &str) -> &str {
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
-    let mut bang = None;
-    for (index, c) in value.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-            continue;
-        }
-        if let Some(active) = quote {
-            if c == active {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            '!' if depth == 0 => bang = Some(index),
-            _ => {}
-        }
-    }
-    if let Some(index) = bang
-        && value[index + 1..].trim_matches(js_whitespace) == "important"
-    {
-        return value[..index].trim_end_matches(js_whitespace);
-    }
-    value.trim_matches(js_whitespace)
-}
-
 fn split_tokens(value: &str) -> Vec<&str> {
     let mut result = Vec::new();
     let mut start = None;
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
+    let mut scan = CssScanState::default();
     for (index, c) in value.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-            continue;
-        }
-        if let Some(active) = quote {
-            if c == active {
-                quote = None;
+        if scan.push(c) && c.is_whitespace() {
+            if let Some(first) = start.take() {
+                result.push(&value[first..index]);
             }
-            continue;
-        }
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            _ if depth == 0 && c.is_whitespace() => {
-                if let Some(first) = start.take() {
-                    result.push(&value[first..index]);
-                }
-            }
-            _ => {
-                if start.is_none() {
-                    start = Some(index);
-                }
-            }
+        } else if start.is_none() {
+            start = Some(index);
         }
     }
     if let Some(first) = start {
@@ -1004,6 +1222,10 @@ struct Style {
     width_zero: bool,
     height_zero: bool,
     max_width: Option<f64>,
+    max_height: Option<f64>,
+    max_width_tiny: bool,
+    max_height_tiny: bool,
+    attribute_tiny: bool,
     bold: bool,
     regular: bool,
     italic: bool,
@@ -1016,6 +1238,7 @@ struct Style {
     margin_bottom: Option<f64>,
     margins: [MarginValue; 4],
     background: Option<u32>,
+    background_image: Option<BackgroundImage>,
     color: Option<u32>,
     font_size: Option<f64>,
     resolved_font_size: f64,
@@ -1029,7 +1252,10 @@ struct Style {
     start: Option<i64>,
     plain: bool,
     colspan: Option<i64>,
+    rowspan: Option<i64>,
     grid: bool,
+    side: Option<&'static str>,
+    clear: bool,
 }
 
 impl Style {
@@ -1065,6 +1291,16 @@ impl Style {
                 self.height_zero = true;
             }
         }
+    }
+
+    fn tracking(&self) -> bool {
+        self.attribute_tiny
+            || self.max_width_tiny
+            || self.max_height_tiny
+            || self.width.is_some_and(|px| px <= 2.0)
+            || self.height.is_some_and(|px| px <= 2.0)
+            || self.width_zero
+            || self.height_zero
     }
 
     fn set_font_size(&mut self, value: Option<FontSizeValue>, inherited: f64) {
@@ -1179,8 +1415,17 @@ impl Style {
         if let Some(value) = self.colspan {
             object.insert("colspan".into(), value.into());
         }
+        if let Some(value) = self.rowspan {
+            object.insert("rowspan".into(), value.into());
+        }
         if self.grid {
             object.insert("grid".into(), true.into());
+        }
+        if let Some(value) = &self.side {
+            object.insert("side".into(), (*value).into());
+        }
+        if self.clear {
+            object.insert("clear".into(), true.into());
         }
         Value::Object(object)
     }
@@ -1227,12 +1472,345 @@ fn apply_colour_value(target: &mut Option<u32>, value: Option<ColourValue>) {
     }
 }
 
+#[derive(Clone, Default)]
+struct BackgroundImage {
+    source: String,
+    fit: Option<&'static str>,
+    width: Option<f64>,
+    width_percent: Option<f64>,
+    height: Option<f64>,
+    height_percent: Option<f64>,
+    position: [f64; 2],
+    offset: [f64; 2],
+    repeat: Option<&'static str>,
+}
+
+impl BackgroundImage {
+    fn object(&self, source: &str) -> Value {
+        let mut object = serde_json::Map::new();
+        object.insert("source".into(), source.into());
+        if let Some(fit) = self.fit {
+            object.insert("fit".into(), fit.into());
+        }
+        if let Some(width) = self.width {
+            object.insert("width".into(), json_number(width));
+        }
+        if let Some(width) = self.width_percent {
+            object.insert("widthPercent".into(), json_number(width));
+        }
+        if let Some(height) = self.height {
+            object.insert("height".into(), json_number(height));
+        }
+        if let Some(height) = self.height_percent {
+            object.insert("heightPercent".into(), json_number(height));
+        }
+        object.insert(
+            "position".into(),
+            Value::Array(
+                self.position
+                    .iter()
+                    .map(|value| json_number(*value))
+                    .collect(),
+            ),
+        );
+        if self.offset.iter().any(|value| *value != 0.0) {
+            object.insert(
+                "offset".into(),
+                Value::Array(
+                    self.offset
+                        .iter()
+                        .map(|value| json_number(*value))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some(repeat) = self.repeat {
+            object.insert("repeat".into(), repeat.into());
+        }
+        Value::Object(object)
+    }
+}
+
+fn split_layers(value: &str) -> Vec<&str> {
+    let mut result = Vec::new();
+    let mut start = 0;
+    let mut scan = CssScanState::default();
+    for (index, c) in value.char_indices() {
+        if scan.push(c) && c == ',' {
+            result.push(&value[start..index]);
+            start = index + 1;
+        }
+    }
+    result.push(&value[start..]);
+    result
+}
+
+fn css_url(token: &str) -> Option<String> {
+    let token = token.trim_matches(js_whitespace);
+    if token.len() < 5
+        || !token
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("url("))
+        || !token.ends_with(')')
+        || token.contains('\\')
+    {
+        return None;
+    }
+    let inner = token[4..token.len() - 1].trim_matches(js_whitespace);
+    if inner.is_empty() {
+        return None;
+    }
+    if let Some(quote) = inner
+        .as_bytes()
+        .first()
+        .copied()
+        .filter(|b| matches!(b, b'\'' | b'"'))
+    {
+        if inner.len() < 2 || inner.as_bytes()[inner.len() - 1] != quote {
+            return None;
+        }
+        let inner = &inner[1..inner.len() - 1];
+        return (!inner.is_empty()).then_some(inner.to_owned());
+    }
+    (!inner
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '\'' | '"')))
+    .then_some(inner.to_owned())
+}
+
+fn first_url(value: &str) -> Option<String> {
+    split_layers(value)
+        .into_iter()
+        .find_map(|layer| css_url(layer.trim_matches(js_whitespace)))
+}
+
+fn position_axis(token: &str, horizontal: bool) -> Option<(f64, f64)> {
+    let keyword = if horizontal {
+        match token {
+            "left" => Some(0.0),
+            "center" => Some(50.0),
+            "right" => Some(100.0),
+            _ => None,
+        }
+    } else {
+        match token {
+            "top" => Some(0.0),
+            "center" => Some(50.0),
+            "bottom" => Some(100.0),
+            _ => None,
+        }
+    };
+    if let Some(percent) = keyword {
+        return Some((percent, 0.0));
+    }
+    let (amount, unit) = length_parts(token)?;
+    if unit == "%" {
+        return Some((amount.clamp(0.0, 100.0), 0.0));
+    }
+    let scale = match unit {
+        "px" => 1.0,
+        "pt" => 4.0 / 3.0,
+        "em" | "rem" => 16.0,
+        _ => return None,
+    };
+    Some((0.0, (amount * scale).clamp(0.0, 1200.0)))
+}
+
+fn background_position(value: &str) -> Option<([f64; 2], [f64; 2])> {
+    let lower = value.to_ascii_lowercase();
+    let tokens = split_tokens(&lower);
+    if tokens.is_empty() || tokens.len() > 2 {
+        return None;
+    }
+    let vertical_first = matches!(tokens[0], "top" | "bottom");
+    let x_token = if vertical_first && tokens.len() == 2 {
+        tokens[1]
+    } else if vertical_first {
+        "center"
+    } else {
+        tokens[0]
+    };
+    let y_token = if tokens.len() == 1 && !vertical_first {
+        "center"
+    } else if vertical_first {
+        tokens[0]
+    } else {
+        tokens[1]
+    };
+    let (x, x_offset) = position_axis(x_token, true)?;
+    let (y, y_offset) = position_axis(y_token, false)?;
+    Some(([x, y], [x_offset, y_offset]))
+}
+
+fn background_size(style: &mut BackgroundImage, value: &str) {
+    let lower = value.to_ascii_lowercase();
+    let tokens = split_tokens(&lower);
+    if tokens.len() == 1 && matches!(tokens[0], "cover" | "contain") {
+        style.fit = Some(if tokens[0] == "cover" {
+            "cover"
+        } else {
+            "contain"
+        });
+        style.width = None;
+        style.width_percent = None;
+        style.height = None;
+        style.height_percent = None;
+        return;
+    }
+    if tokens.is_empty() || tokens.len() > 2 {
+        return;
+    }
+    let parse = |token: &str| {
+        if token == "auto" {
+            return Some((None, None));
+        }
+        let (amount, unit) = length_parts(token)?;
+        if unit == "%" {
+            return Some((None, Some(amount.clamp(0.0, 100.0))));
+        }
+        let scale = match unit {
+            "px" => 1.0,
+            "pt" => 4.0 / 3.0,
+            "em" | "rem" => 16.0,
+            _ => return None,
+        };
+        Some((Some((amount * scale).clamp(0.0, 1200.0)), None))
+    };
+    let width = parse(tokens[0]);
+    let height = if tokens.len() == 2 {
+        parse(tokens[1])
+    } else {
+        Some((None, None))
+    };
+    if let (Some((width, width_percent)), Some((height, height_percent))) = (width, height) {
+        style.fit = None;
+        style.width = width;
+        style.width_percent = width_percent;
+        style.height = height;
+        style.height_percent = height_percent;
+    }
+}
+
+fn background_repeat(value: &str) -> Option<Option<&'static str>> {
+    match value
+        .trim_matches(js_whitespace)
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "no-repeat" => Some(Some("none")),
+        "repeat-x" => Some(Some("x")),
+        "repeat-y" => Some(Some("y")),
+        "repeat" => Some(None),
+        _ => None,
+    }
+}
+
+fn apply_background_image(style: &mut Style, value: &str) {
+    if let Some(source) = first_url(value) {
+        let image = style.background_image.get_or_insert_with(Default::default);
+        image.source = source;
+    } else if let Some(image) = &mut style.background_image {
+        image.source.clear();
+    }
+}
+
+fn apply_background_shorthand_image(style: &mut Style, value: &str) {
+    let layer = split_layers(value)
+        .into_iter()
+        .find(|layer| {
+            split_tokens(layer)
+                .iter()
+                .any(|token| css_url(token).is_some())
+        })
+        .unwrap_or(value);
+    let tokens = split_tokens(layer);
+    let source = tokens.iter().find_map(|token| css_url(token));
+    let mut image = BackgroundImage {
+        source: source.unwrap_or_default(),
+        ..Default::default()
+    };
+    for token in &tokens {
+        if let Some(repeat) = background_repeat(token) {
+            image.repeat = repeat;
+        }
+    }
+    let slash = tokens.iter().position(|token| {
+        css_url(token).is_none()
+            && (*token == "/"
+                || (token.contains('/')
+                    && !token.contains('(')
+                    && colour(&token.to_ascii_lowercase(), false).is_none()))
+    });
+    let position_end = slash.unwrap_or(tokens.len());
+    let mut position_tokens = Vec::new();
+    for token in &tokens[..position_end] {
+        let lower = token.to_ascii_lowercase();
+        if css_url(token).is_some()
+            || background_repeat(&lower).is_some()
+            || colour(&lower, false).is_some()
+            || includes(
+                "scroll fixed local border-box padding-box content-box none",
+                &lower,
+            )
+        {
+            continue;
+        }
+        position_tokens.push(lower);
+    }
+    if let Some(slash) = slash
+        && let Some((before, _)) = tokens[slash].split_once('/')
+        && !before.is_empty()
+    {
+        position_tokens.push(before.to_ascii_lowercase());
+    }
+    if !position_tokens.is_empty()
+        && let Some((position, offset)) = background_position(&position_tokens.join(" "))
+    {
+        image.position = position;
+        image.offset = offset;
+    }
+    if let Some(slash) = slash {
+        let token = tokens[slash];
+        let mut size_tokens = Vec::new();
+        let mut next = slash + 1;
+        if token != "/"
+            && let Some((_, after)) = token.split_once('/')
+            && !after.is_empty()
+        {
+            size_tokens.push(after);
+        }
+        while size_tokens.len() < 2
+            && let Some(token) = tokens.get(next)
+        {
+            let lower = token.to_ascii_lowercase();
+            let size_token = matches!(lower.as_str(), "auto" | "cover" | "contain")
+                || length_parts(&lower)
+                    .is_some_and(|(_, unit)| matches!(unit, "%" | "px" | "pt" | "em" | "rem"));
+            if !size_token {
+                break;
+            }
+            size_tokens.push(token);
+            next += 1;
+        }
+        if !size_tokens.is_empty() {
+            background_size(&mut image, &size_tokens.join(" "));
+        }
+    }
+    style.background_image = (!image.source.is_empty()).then_some(image);
+}
+
 fn apply_background(style: &mut Style, value: &str) {
     let tokens = split_tokens(value);
     // `none` in the shorthand is the missing image, so a color still wins.
-    if let Some(value) = tokens.iter().find_map(|token| colour(token, false)) {
+    if let Some(value) = tokens
+        .iter()
+        .find_map(|token| colour(&token.to_ascii_lowercase(), false))
+    {
         apply_colour_value(&mut style.background, Some(value));
-    } else if tokens.contains(&"none") {
+    } else if tokens
+        .iter()
+        .any(|token| token.eq_ignore_ascii_case("none"))
+    {
         style.background = None;
     }
 }
@@ -1259,18 +1837,30 @@ struct Inherited {
     font_size: f64,
     line_pixels: Option<f64>,
     cell_padding: Option<f64>,
+    color: Option<u32>,
+}
+
+impl Default for Inherited {
+    fn default() -> Self {
+        Self {
+            font_size: 16.0,
+            line_pixels: None,
+            cell_padding: None,
+            color: None,
+        }
+    }
 }
 
 /// Reads presentation from attributes and inline CSS into typed, clamped
 /// values. CSS wins over attributes, and anything unrecognized is ignored.
-fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> Style {
+fn style(attrs: &BTreeMap<String, String>, css: &Css, tag: &str, inherited: Inherited) -> Style {
     let Inherited {
         font_size: inherited_font_size,
         line_pixels,
         cell_padding,
+        color: inherited_color,
     } = inherited;
     let get = |key: &str| attrs.get(key).map_or("", String::as_str);
-    let css = Css::parse(attrs);
     let mut style = Style {
         resolved_font_size: inherited_font_size,
         ..Default::default()
@@ -1281,6 +1871,12 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
     if let Some(value) = dimension_attribute(get("height"), false) {
         style.set_height(value);
     }
+    style.attribute_tiny = [get("width"), get("height")].iter().any(|value| {
+        value
+            .trim_matches(js_whitespace)
+            .parse::<f64>()
+            .is_ok_and(|number| number <= 2.0)
+    });
     if tag == "font"
         && let Some(px) = font_attribute_size(get("size"))
     {
@@ -1322,6 +1918,12 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
     ) {
         apply_colour_value(&mut style.color, Some(value));
     }
+    if !get("background").trim_matches(js_whitespace).is_empty() {
+        style.background_image = Some(BackgroundImage {
+            source: get("background").trim_matches(js_whitespace).into(),
+            ..Default::default()
+        });
+    }
     if matches!(tag, "td" | "th")
         && let Some(padding) = cell_padding
     {
@@ -1332,6 +1934,7 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
     }
     if matches!(tag, "td" | "th") {
         style.colspan = integer_attr(get("colspan"), 2, 20);
+        style.rowspan = integer_attr(get("rowspan"), 2, 50);
     }
     if tag == "table" {
         style.grid = get("border")
@@ -1340,8 +1943,10 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
             .is_ok_and(|border| border > 0.0);
     }
 
-    for (key, value) in &css.declarations {
-        match key.as_str() {
+    for declaration in &css.declarations {
+        let key = declaration.key.as_ref();
+        let value = declaration.value.as_ref();
+        match key {
             "font-size" => style.set_font_size(
                 font_size_value(value, inherited_font_size),
                 inherited_font_size,
@@ -1363,21 +1968,49 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
         style.line_height = line_pixels.and_then(|px| line_ratio(px / style.resolved_font_size));
     }
 
-    for (key, value) in &css.declarations {
-        match key.as_str() {
+    for declaration in &css.declarations {
+        let key = declaration.key.as_ref();
+        let value = declaration.value.as_ref();
+        match key {
             "width" => {
-                if let Some(value) = dimension_value(value, true) {
+                if value == "auto" {
+                    style.width = None;
+                    style.width_percent = None;
+                    style.width_zero = false;
+                } else if let Some(value) = dimension_value(value, true) {
                     style.set_width(value);
                 }
             }
             "height" => {
-                if let Some(value) = dimension_value(value, false) {
+                if value == "auto" {
+                    style.height = None;
+                    style.height_zero = false;
+                } else if let Some(value) = dimension_value(value, false) {
                     style.set_height(value);
                 }
             }
             "max-width" => {
-                if let Some(DimensionValue::Px(px)) = dimension_value(value, false) {
-                    style.max_width = Some(px);
+                if value == "none" || value == "100%" {
+                    style.max_width = None;
+                    style.max_width_tiny = false;
+                } else if let Some(dimension) = dimension_value(value, false) {
+                    if let DimensionValue::Px(px) = dimension {
+                        style.max_width = Some(px);
+                    }
+                    style.max_width_tiny = matches!(dimension, DimensionValue::Zero)
+                        || matches!(dimension, DimensionValue::Px(px) if px <= 2.0);
+                }
+            }
+            "max-height" => {
+                if let Some(dimension) = dimension_value(value, false) {
+                    if let DimensionValue::Px(px) = dimension {
+                        style.max_height = Some(px);
+                    }
+                    if matches!(dimension, DimensionValue::Zero)
+                        || matches!(dimension, DimensionValue::Px(px) if px <= 2.0)
+                    {
+                        style.max_height_tiny = true;
+                    }
                 }
             }
             "text-align" => {
@@ -1431,8 +2064,39 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
                     apply_colour_value(&mut style.background, colour(value, false));
                 }
             }
-            "background" => apply_background(&mut style, value),
-            "color" => apply_colour_value(&mut style.color, colour(value, false)),
+            "background" => {
+                apply_background(&mut style, value);
+                apply_background_shorthand_image(&mut style, value);
+            }
+            "background-image" => apply_background_image(&mut style, value),
+            "background-position" => {
+                if let Some((position, offset)) = background_position(value) {
+                    let image = style.background_image.get_or_insert_with(Default::default);
+                    image.position = position;
+                    image.offset = offset;
+                }
+            }
+            "background-size" => {
+                let image = style.background_image.get_or_insert_with(Default::default);
+                background_size(image, value);
+            }
+            "background-repeat" => {
+                if let Some(repeat) = background_repeat(value) {
+                    style
+                        .background_image
+                        .get_or_insert_with(Default::default)
+                        .repeat = repeat;
+                }
+            }
+
+            "color" => {
+                if value == "inherit" {
+                    style.color = Some(inherited_color.unwrap_or(0));
+                } else {
+                    apply_colour_value(&mut style.color, colour(value, false));
+                }
+            }
+
             "line-height" => {
                 if let Some(value) = line_height_value(value) {
                     apply_line_height(&mut style, value);
@@ -1549,6 +2213,26 @@ fn style(attrs: &BTreeMap<String, String>, tag: &str, inherited: Inherited) -> S
         }
     }
 
+    if !matches!(tag, "td" | "th" | "tr" | "tbody" | "li") {
+        if tag == "table" && matches!(align, Some("left" | "right")) {
+            style.side = align;
+        }
+        if matches!(
+            css.valid_get("display"),
+            Some("inline-block" | "inline-table" | "table-cell")
+        ) {
+            style.side = Some("inline".into());
+        } else if matches!(css.valid_get("display"), Some("block" | "inline" | "table")) {
+            style.side = None;
+        }
+        style.side = match css.valid_get("float") {
+            Some("left") => Some("left"),
+            Some("right") => Some("right"),
+            _ => style.side,
+        };
+    }
+    style.clear = matches!(css.valid_get("clear"), Some("left" | "right" | "both"));
+
     style.margin_top = match style.margins[0] {
         MarginValue::Px(px) => Some(px.clamp(0.0, 64.0)),
         _ => None,
@@ -1600,7 +2284,7 @@ fn opacity_zero(value: &str) -> bool {
     value.parse::<f64>().is_ok_and(|value| value == 0.0)
 }
 
-fn font_zero(attrs: &BTreeMap<String, String>, tag: &str, inherited: bool) -> bool {
+fn font_zero(attrs: &BTreeMap<String, String>, css: &Css, tag: &str, inherited: bool) -> bool {
     let mut zero = inherited;
     if zero
         && tag == "font"
@@ -1611,9 +2295,10 @@ fn font_zero(attrs: &BTreeMap<String, String>, tag: &str, inherited: bool) -> bo
     {
         zero = false;
     }
-    let css = Css::parse(attrs);
-    for (key, value) in &css.declarations {
-        let size = match key.as_str() {
+    for declaration in &css.declarations {
+        let key = declaration.key.as_ref();
+        let value = declaration.value.as_ref();
+        let size = match key {
             "font-size" => font_size_value(value, 16.0),
             "font" => font_shorthand_size(value, 16.0),
             _ => None,
@@ -1651,22 +2336,26 @@ fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> V
         let node = match node {
             Node::Text(text) => (!zero).then_some(Node::Text(text)),
             Node::Element(mut element) => {
-                let css = Css::parse(&element.attrs);
-                let display = css.get("display").is_some_and(|value| value == "none");
+                let css = &element.css;
+                let display = css
+                    .valid_get("display")
+                    .is_some_and(|value| value == "none");
                 let visibility = css
-                    .get("visibility")
+                    .valid_get("visibility")
                     .is_some_and(|value| matches!(value, "hidden" | "collapse"));
-                let opacity = css.get("opacity").is_some_and(opacity_zero);
-                let clipped = (css.get("max-height").is_some_and(zero_length)
-                    || css.get("height").is_some_and(zero_length))
+                let opacity = css.valid_get("opacity").is_some_and(opacity_zero);
+                let clipped = (css.valid_get("max-height").is_some_and(zero_length)
+                    || css.valid_get("height").is_some_and(zero_length))
                     && ["overflow", "overflow-x", "overflow-y"].iter().any(|key| {
-                        css.get(key)
+                        css.valid_get(key)
                             .is_some_and(|value| matches!(value, "hidden" | "clip"))
                     });
                 // Outlook bulletproof buttons use mso-hide:all on the real button;
                 // keep it when it contains a usable link.
-                let mso =
-                    css.get("mso-hide").is_some_and(|value| value == "all") && !has_link(&element);
+                let mso = css
+                    .valid_get("mso-hide")
+                    .is_some_and(|value| value == "all")
+                    && !has_link(&element);
                 if display || visibility || opacity || clipped || mso {
                     if element.tag == "img"
                         && let Some(source) =
@@ -1677,7 +2366,7 @@ fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> V
                     collect_hidden_images(&element.children, hidden_images);
                     None
                 } else {
-                    let child_zero = font_zero(&element.attrs, &element.tag, zero);
+                    let child_zero = font_zero(&element.attrs, &element.css, &element.tag, zero);
                     element.children = prune(element.children, child_zero, hidden_images);
                     Some(Node::Element(element))
                 }
@@ -1692,6 +2381,50 @@ fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> V
 
 pub fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or("")
+}
+
+fn element_tiny_dimensions(element: &Element) -> bool {
+    let style = style(
+        &element.attrs,
+        &element.css,
+        &element.tag,
+        Inherited::default(),
+    );
+    style.tracking()
+}
+
+fn element_background_draws(element: &Element) -> bool {
+    let style = style(
+        &element.attrs,
+        &element.css,
+        &element.tag,
+        Inherited::default(),
+    );
+    style.background_image.as_ref().is_some_and(|image| {
+        !image.source.is_empty() && style.height.is_some_and(|height| height > 2.0)
+    })
+}
+
+fn draws_content(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Text(text) => !text.trim_matches(js_whitespace).is_empty(),
+        Node::Element(element) => {
+            if element.tag == "hr" {
+                return true;
+            }
+            if element.tag == "img"
+                && !element_tiny_dimensions(element)
+                && element
+                    .attrs
+                    .get("src")
+                    .and_then(|source| safe_url(source, true))
+                    .is_some()
+            {
+                return true;
+            }
+            element_background_draws(element) || draws_content(&element.children)
+        }
+    })
 }
 
 struct Render<'a> {
@@ -1714,12 +2447,17 @@ impl Render<'_> {
         })
     }
 
-    fn image(&mut self, raw: &str, alt: &str, style: &Style, formatted: bool) -> Value {
+    fn image_access(&self, raw: &str) -> (Option<Url>, bool) {
         let source = safe_url(raw, true);
-        let tiny = style.width.is_some_and(|px| px <= 2.0)
-            || style.height.is_some_and(|px| px <= 2.0)
-            || style.width_zero
-            || style.height_zero;
+        let permitted = source
+            .as_ref()
+            .is_some_and(|url| self.images && self.permits(raw, url));
+        (source, permitted)
+    }
+
+    fn image(&mut self, raw: &str, alt: &str, style: &Style, formatted: bool) -> Value {
+        let (source, permitted) = self.image_access(raw);
+        let tiny = style.tracking();
         if let Some(source) = &source {
             if tiny {
                 self.tiny_sources.insert(source.as_str().to_owned());
@@ -1731,9 +2469,9 @@ impl Render<'_> {
         let alt =
             String::from_utf16_lossy(&crate::wire_json::units(&alt).take(500).collect::<Vec<_>>());
         let mut value = json!({"kind":"image", "alt":alt, "tiny":tiny});
-        if self.images
-            && !tiny
-            && let Some(source) = source.filter(|url| self.permits(raw, url))
+        if !tiny
+            && permitted
+            && let Some(source) = source
         {
             value["source"] = source.as_str().into();
         }
@@ -1756,7 +2494,7 @@ impl Render<'_> {
             Node::Text(s) => json!({"kind":"text", "text": self.rendered.next().unwrap_or(s)}),
             Node::Element(e) => {
                 let attr = |name: &str| e.attrs.get(name).map_or("", String::as_str);
-                let style = style(&e.attrs, &e.tag, inherited);
+                let style = style(&e.attrs, &e.css, &e.tag, inherited);
                 let within = Inherited {
                     font_size: style.resolved_font_size,
                     line_pixels: style.line_pixels,
@@ -1765,10 +2503,14 @@ impl Render<'_> {
                     } else {
                         inherited.cell_padding
                     },
+                    color: style.color.or(inherited.color),
                 };
                 if e.tag == "img" {
                     return self.image(attr("src"), attr("alt"), &style, true);
                 }
+                let has_content = style.background_image.as_ref().is_some_and(|image| {
+                    !image.source.is_empty() && !style.height.is_some_and(|height| height > 2.0)
+                }) && draws_content(&e.children);
                 let children: Vec<_> = e
                     .children
                     .into_iter()
@@ -1790,7 +2532,20 @@ impl Render<'_> {
                 if style.italic {
                     value["italic"] = true.into();
                 }
-                let typed = style.object(false);
+                let mut typed = style.object(false);
+                if let Some(image) = &style.background_image {
+                    let tracking = style.tracking();
+                    let contentless = !has_content && !style.height.is_some_and(|px| px > 2.0);
+                    let (source, permitted) = self.image_access(&image.source);
+                    if tracking || contentless {
+                        if let Some(source) = source {
+                            self.tiny_sources.insert(source.as_str().to_owned());
+                        }
+                    } else if permitted && let Some(source) = source {
+                        typed["backgroundImage"] = image.object(source.as_str());
+                        self.has_image = true;
+                    }
+                }
                 if typed.as_object().is_some_and(|object| !object.is_empty()) {
                     value["style"] = typed;
                 }
@@ -1802,11 +2557,10 @@ impl Render<'_> {
 
 pub fn render(mail: &Value, names: Option<&[String]>, images: bool) -> Value {
     let mut hidden_images = HashSet::new();
-    let nodes = prune(
-        parse(text(mail, "html")).unwrap_or_default(),
-        false,
-        &mut hidden_images,
-    );
+    let (mut nodes, sources) = parse(text(mail, "html")).unwrap_or_default();
+    let sheet = sheet::Sheet::parse(&sources);
+    cascade(&mut nodes, &sheet);
+    let nodes = prune(nodes, false, &mut hidden_images);
     let mut leaves = Vec::new();
     parts(&nodes, &mut leaves);
     let visible = leaves
@@ -1823,16 +2577,7 @@ pub fn render(mail: &Value, names: Option<&[String]>, images: bool) -> Value {
     };
     let nodes: Vec<_> = nodes
         .into_iter()
-        .map(|node| {
-            render.node(
-                node,
-                Inherited {
-                    font_size: 16.0,
-                    line_pixels: None,
-                    cell_padding: None,
-                },
-            )
-        })
+        .map(|node| render.node(node, Inherited::default()))
         .collect();
     let formatted = visible || render.has_image;
     let body = text(mail, "body");
@@ -1882,6 +2627,28 @@ pub fn render(mail: &Value, names: Option<&[String]>, images: bool) -> Value {
             .collect::<Vec<_>>()
     };
     json!({"subject":subject,"sender":sender,"address":address,"text":body,"nodes": if formatted { nodes } else { vec![] }, "images":fallback_images})
+}
+
+fn emitted_background(value: &Value, source: &str) -> bool {
+    if value["style"]["backgroundImage"]["source"] == source {
+        return true;
+    }
+    value["children"].as_array().is_some_and(|children| {
+        children
+            .iter()
+            .any(|child| emitted_background(child, source))
+    })
+}
+
+/// Reports whether rendering this message emits the given background image. It derives the answer from the real render path so reference checks cannot diverge.
+pub fn draws_background(mail: &Value, source: &Url) -> bool {
+    render(mail, None, true)["nodes"]
+        .as_array()
+        .is_some_and(|nodes| {
+            nodes
+                .iter()
+                .any(|node| emitted_background(node, source.as_str()))
+        })
 }
 
 fn clean(s: &str) -> String {
@@ -2589,5 +3356,388 @@ mod tests {
         assert!(formatted.contains("hidden copy"));
         assert!(formatted.contains("visible"));
         assert!(!output_text(&render_html(html)).contains("hidden copy"));
+    }
+
+    #[test]
+    fn style_blocks_cascade_media_and_hide() {
+        let rendered = render_html(
+            r#"<head><style>
+                .secret{display:none}
+                .clipped{max-height:0;overflow:hidden}
+                .zero{font-size:0}
+                .mso{mso-hide:all}
+                @media (max-width:600px){.mobile{display:none}}
+                @media (prefers-color-scheme:dark){.dark{display:none}}
+                div{color:red}
+                .shade{color:green}
+                #box{color:blue}
+                .important{font-size:24px!important}
+            </style></head>
+            <div class="secret">secret</div><div class="clipped">clipped</div><div class="zero">zero</div><div class="mso">mso</div>
+            <div class="mobile">mobile stays</div><div class="dark">dark stays</div>
+            <div id="box" class="shade important" style="color:yellow;font-size:10px">shown</div>"#,
+        );
+        let text = output_text(&rendered);
+        for hidden in ["secret", "clipped", "zero", "mso"] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+        assert!(text.contains("mobile stays"));
+        assert!(text.contains("dark stays"));
+        let mut divs = Vec::new();
+        tags(&rendered["nodes"], "div", &mut divs);
+        let div = divs
+            .iter()
+            .find(|div| div["style"]["fontSize"] == 24)
+            .unwrap();
+        assert_eq!(div["style"]["color"], 0xffff00);
+        let serialized = rendered.to_string();
+        assert!(!serialized.contains("secret"));
+        assert!(!serialized.contains("class"));
+        assert!(!serialized.contains("background-image:url"));
+    }
+
+    #[test]
+    fn sheet_specificity_and_source_order_cascade() {
+        let rendered = render_html(
+            r#"<style>div{color:red}.x{color:green}div{color:yellow}.x{color:blue}.x{color:green}</style><div class="x">x</div>"#,
+        );
+        assert_eq!(first_tag(&rendered, "div")["style"]["color"], 0x008000);
+
+        let rendered = render_html(
+            r#"<style>.x{color:green}#x{color:blue}.x{color:red}</style><div id="x" class="x">x</div>"#,
+        );
+        assert_eq!(first_tag(&rendered, "div")["style"]["color"], 0x0000ff);
+    }
+
+    #[test]
+    fn important_sheet_rules_beat_inline_and_mjml_pattern() {
+        let rendered = render_html(
+            r#"<style>
+            .x{width:20px!important}
+            @media screen and (min-width:480px){.mj-column-per-50{width:50%!important}}
+            </style><div class="x mj-column-per-50" style="width:100%">x</div>"#,
+        );
+        assert_eq!(first_tag(&rendered, "div")["style"]["widthPercent"], 50);
+
+        let rendered = render_html(
+            r#"<style>.x{font-size:30px!important}</style><div class="x" style="font-size:24px!important">x</div>"#,
+        );
+        assert_eq!(first_tag(&rendered, "div")["style"]["fontSize"], 24);
+    }
+
+    #[test]
+    fn style_block_does_not_change_formatted_text_or_privacy_alignment() {
+        let html = r#"<style>.gone{display:none}.name{color:red}</style><span class="gone">Ada hidden</span>Ada <span class="gone">x</span>Lovelace"#;
+        let formatted = formatted_text(html);
+        assert!(formatted.contains("Ada hidden"));
+        assert!(!formatted.contains("display:none"));
+        let names = vec!["Ada Lovelace".to_owned()];
+        let rendered = render(&mail(html), Some(&names), true);
+        let text = output_text(&rendered);
+        assert!(text.contains(MASK), "{text}");
+        assert!(!text.contains("Ada"), "{text}");
+        assert!(!text.contains("hidden"), "{text}");
+    }
+
+    #[test]
+    fn inherit_columns_clear_rowspan_and_dimension_clears() {
+        let rendered = render_html(
+            r#"<div style="color:#010203"><span style="color:inherit">x</span></div>
+            <div style="float:left">f</div><section class="unused" style="display:inline-block">i</section><div class="inline" style="display:inline-block">i</div><br style="clear:both">
+            <table><tr><td rowspan="3" style="float:left">c</td></tr></table>
+            <div style="width:100px;height:20px;max-width:200px;width:auto;height:auto;max-width:none">d</div>"#,
+        );
+        assert_eq!(first_tag(&rendered, "span")["style"]["color"], 0x010203);
+        let mut divs = Vec::new();
+        tags(&rendered["nodes"], "div", &mut divs);
+        assert_eq!(divs[1]["style"]["side"], "left");
+        assert_eq!(divs[2]["style"]["side"], "inline");
+        assert_eq!(first_tag(&rendered, "br")["style"]["clear"], true);
+        let td = first_tag(&rendered, "td");
+        assert_eq!(td["style"]["rowspan"], 3);
+        assert!(td["style"].get("side").is_none());
+        let clearance = divs.last().unwrap();
+        assert!(clearance["style"].get("width").is_none());
+        assert!(clearance["style"].get("height").is_none());
+        assert!(clearance["style"].get("maxWidth").is_none());
+    }
+
+    #[test]
+    fn stylesheet_width_does_not_unhide_tracking_pixel() {
+        let rendered = render_html(
+            r#"<style>img{width:100%;height:auto}</style><span>visible</span><img src="https://cdn.example.com/pixel.png" width="1" height="1">"#,
+        );
+        let mut found = Vec::new();
+        images(&rendered["nodes"], &mut found);
+        assert_eq!(found[0]["tiny"], true);
+        assert!(found[0].get("source").is_none());
+    }
+
+    #[test]
+    fn background_images_are_typed_and_safe() {
+        let rendered = render_html(
+            r#"<div style="height:20px;background:url('https://cdn.example.com/Bg.png') center/cover no-repeat">x</div>"#,
+        );
+        let image = &first_tag(&rendered, "div")["style"]["backgroundImage"];
+        assert_eq!(image["source"], "https://cdn.example.com/Bg.png");
+        assert_eq!(image["fit"], "cover");
+        assert_eq!(image["position"], json!([50, 50]));
+        assert_eq!(image["repeat"], "none");
+
+        let rendered = render_html(
+            r#"<div style="height:20px;background:url(https://cdn.example.com/size.png) center / 50% 30px no-repeat">x</div>"#,
+        );
+        let image = &first_tag(&rendered, "div")["style"]["backgroundImage"];
+        assert_eq!(image["widthPercent"], 50);
+        assert_eq!(image["height"], 30);
+
+        let rendered = render_html(
+            r#"<table><tr><td background="https://cdn.example.com/cell.png" height="30">x</td></tr></table>"#,
+        );
+        assert_eq!(
+            first_tag(&rendered, "td")["style"]["backgroundImage"]["source"],
+            "https://cdn.example.com/cell.png"
+        );
+
+        let rendered = render_html(
+            r#"<style>.bg{background-position:left top;background-size:50% 20px;background-repeat:repeat-x;background-image:url(https://cdn.example.com/block.png)}</style><div class="bg" style="height:20px">x</div>"#,
+        );
+        let image = &first_tag(&rendered, "div")["style"]["backgroundImage"];
+        assert_eq!(image["source"], "https://cdn.example.com/block.png");
+        assert_eq!(image["widthPercent"], 50);
+        assert_eq!(image["height"], 20);
+        assert_eq!(image["position"], json!([0, 0]));
+        assert_eq!(image["repeat"], "x");
+
+        let rendered = render_html(
+            r#"<div style="height:20px;background-image:url(https://cdn.example.com/block.png);background-position:bottom">x</div>"#,
+        );
+        assert_eq!(
+            first_tag(&rendered, "div")["style"]["backgroundImage"]["position"],
+            json!([50, 100])
+        );
+
+        let rendered = render_html(
+            r#"<div style="height:20px;background:rgb(0 0 0 / 50%) url(https://cdn.example.com/slash.png) center no-repeat">x</div>"#,
+        );
+        let image = &first_tag(&rendered, "div")["style"]["backgroundImage"];
+        assert_eq!(image["position"], json!([50, 50]));
+        assert!(image.get("width").is_none());
+        assert_eq!(first_tag(&rendered, "div")["style"]["background"], 0x808080);
+
+        let rendered = render_html(
+            r#"<div style="height:20px;background-image:url(https://cdn.example.com/old.png);background-position:right top;background-repeat:repeat-x;background-image:linear-gradient(red,blue);background-image:url(https://cdn.example.com/new.png)">x</div>"#,
+        );
+        let image = &first_tag(&rendered, "div")["style"]["backgroundImage"];
+        assert_eq!(image["source"], "https://cdn.example.com/new.png");
+        assert_eq!(image["position"], json!([100, 0]));
+        assert_eq!(image["repeat"], "x");
+    }
+
+    #[test]
+    fn background_images_reject_or_suppress_unsafe_uses() {
+        for declaration in [
+            "background-image:url(http://cdn.example.com/x.png)",
+            "background-image:url(data:image/png;base64,aaaa)",
+            "background-image:linear-gradient(red,blue)",
+            "background-image:url(https://localhost/x.png)",
+        ] {
+            let rendered = render_html(&format!(
+                r#"<div style="height:20px;{declaration}">x</div>"#
+            ));
+            assert!(
+                first_tag(&rendered, "div")["style"]
+                    .get("backgroundImage")
+                    .is_none(),
+                "{declaration}"
+            );
+        }
+
+        let rendered = render(
+            &mail(
+                r#"<div style="height:20px;background-image:url(https://cdn.example.com/x.png)">x</div>"#,
+            ),
+            None,
+            false,
+        );
+        assert!(
+            first_tag(&rendered, "div")["style"]
+                .get("backgroundImage")
+                .is_none()
+        );
+
+        for html in [
+            r#"<div style="width:1px;height:20px;background-image:url(https://cdn.example.com/x.png)">x</div>"#,
+            r#"<div style="background-image:url(https://cdn.example.com/x.png)"></div>"#,
+        ] {
+            let mut item = mail(html);
+            item["images"] = json!([{"src":"https://cdn.example.com/x.png","alt":""}]);
+            let rendered = render(&item, None, true);
+            assert_eq!(rendered["images"], json!([]), "{html}");
+            let mut divs = Vec::new();
+            tags(&rendered["nodes"], "div", &mut divs);
+            assert!(
+                divs.iter()
+                    .all(|div| div["style"].get("backgroundImage").is_none()),
+                "{html}"
+            );
+        }
+
+        let names = vec!["Ada Lovelace".to_owned()];
+        let rendered = render(
+            &mail(
+                r#"<div style="height:20px;background-image:url(https://cdn.example.com/Ada%20Lovelace.png)">x</div>"#,
+            ),
+            Some(&names),
+            true,
+        );
+        assert!(
+            first_tag(&rendered, "div")["style"]
+                .get("backgroundImage")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn unicode_important_spacing_and_invalid_values_do_not_reveal_hidden_content() {
+        for html in [
+            r#"<div style="display:none ! important">hidden</div>"#,
+            r#"<style>.x{display:none ! important}</style><div class="x">hidden</div>"#,
+            r#"<div style="display:none;display:foo">hidden</div>"#,
+            r#"<div style="visibility:hidden;visibility:foo">hidden</div>"#,
+            r#"<div style="opacity:0;opacity:foo">hidden</div>"#,
+            r#"<div style="height:0;height:foo;overflow:hidden">hidden</div>"#,
+        ] {
+            assert!(
+                !output_text(&render_html(html)).contains("hidden"),
+                "{html}"
+            );
+        }
+        let rendered = render_html(
+            r#"<style>.x{color:ééééééé! important}</style><div class="x" style="color:ééééééé! important;visibility:foo;visibility:visible">shown</div>"#,
+        );
+        assert!(output_text(&rendered).contains("shown"));
+    }
+
+    #[test]
+    fn important_precedence_table() {
+        let rendered =
+            render_html(r#"<div style="display:block!important;display:none">shown</div>"#);
+        assert!(output_text(&rendered).contains("shown"));
+        let rendered =
+            render_html(r#"<div style="display:none!important;display:block">hidden</div>"#);
+        assert!(!output_text(&rendered).contains("hidden"));
+
+        let rendered = render_html(r#"<div style="padding-top:5px!important;padding:0">x</div>"#);
+        assert_eq!(
+            first_tag(&rendered, "div")["style"]["padding"],
+            json!([5, 0, 0, 0])
+        );
+
+        let rendered = render_html(
+            r#"<style>.x{padding-top:6px!important}</style><div class="x" style="padding-top:2px">x</div>"#,
+        );
+        assert_eq!(
+            first_tag(&rendered, "div")["style"]["padding"],
+            json!([6, 0, 0, 0])
+        );
+        let rendered = render_html(
+            r#"<style>.x{padding-top:6px!important}</style><div class="x" style="padding-top:2px!important">x</div>"#,
+        );
+        assert_eq!(
+            first_tag(&rendered, "div")["style"]["padding"],
+            json!([2, 0, 0, 0])
+        );
+    }
+
+    #[test]
+    fn nonmatching_media_do_not_leak_and_desktop_copy_stays() {
+        let rendered = render_html(
+            r#"<style>
+            .m{display:none}
+            @media (max-width:600px){.m{display:block!important}.d{display:none!important}}
+            @media (prefers-color-scheme:dark){.dark{color:rgb(1,2,3)}}
+            </style><div class="m">mobile copy</div><div class="d">desktop copy</div><div class="dark">dark copy</div>"#,
+        );
+        let text = output_text(&rendered);
+        assert!(text.contains("desktop copy"), "{text}");
+        assert!(!text.contains("mobile copy"), "{text}");
+        let mut divs = Vec::new();
+        tags(&rendered["nodes"], "div", &mut divs);
+        let dark = divs
+            .iter()
+            .find(|div| div["children"].to_string().contains("dark copy"))
+            .unwrap();
+        assert!(dark["style"].get("color").is_none());
+    }
+
+    #[test]
+    fn hostile_sheet_bounds_finish() {
+        let start = std::time::Instant::now();
+        let mut sheet = String::new();
+        for _ in 0..1500 {
+            sheet.push_str("html body div div div div div .c{color:red}");
+        }
+        let mut html = format!("<style>{sheet}</style>");
+        let group = format!("{}x{}", "<div class='c'>".repeat(45), "</div>".repeat(45));
+        for _ in 0..45 {
+            html.push_str(&group);
+        }
+        html.push_str(r#"<div class='c' style='padding-top:5px'>last</div>"#);
+        assert!(html.encode_utf16().count() <= 256_000);
+        let first = cascade_metrics(&html);
+        assert_eq!(first, cascade_metrics(&html));
+        assert!(first.2, "budget did not stop: {first:?}");
+        assert!(first.0 <= sheet::MATCH_STEP_LIMIT);
+        assert!(first.1 <= sheet::APPLIED_DECLARATION_LIMIT);
+        let rendered = render_html(&html);
+        assert!(
+            rendered["nodes"]
+                .as_array()
+                .is_some_and(|nodes| !nodes.is_empty())
+        );
+        let mut divs = Vec::new();
+        tags(&rendered["nodes"], "div", &mut divs);
+        assert!(divs.iter().any(|div| {
+            div["children"].to_string().contains("last")
+                && div["style"]["padding"] == json!([5, 0, 0, 0])
+        }));
+        println!("hostile sheet render: {:?}", start.elapsed());
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn hostile_applied_declaration_budget_stops() {
+        let declarations = "color:red;".repeat(300);
+        let group = format!("{}x{}", "<div>".repeat(45), "</div>".repeat(45));
+        let mut html = format!("<style>*{{{declarations}}}</style>");
+        for _ in 0..45 {
+            html.push_str(&group);
+        }
+        let metrics = cascade_metrics(&html);
+        assert!(metrics.2, "budget did not stop: {metrics:?}");
+        assert!(metrics.1 <= sheet::APPLIED_DECLARATION_LIMIT);
+    }
+
+    #[test]
+    fn hostile_unbalanced_braces_finish() {
+        let declarations = "color:red;".repeat(3000);
+        let rendered = render_html(&format!(
+            r#"<style>.x{{{}{}</style><div class="x">x</div>"#,
+            declarations,
+            "{".repeat(2000)
+        ));
+        assert!(rendered["nodes"].is_array());
+    }
+
+    #[test]
+    fn hostile_declaration_lists_finish() {
+        let declarations = "color:red;".repeat(3000);
+        let rendered = render_html(&format!(r#"<div style="{declarations}">x</div>"#));
+        assert_eq!(first_tag(&rendered, "div")["style"]["color"], 0xff0000);
+        let rendered = render_html(&format!(
+            r#"<style>.x{{{declarations}}}</style><div class="x">x</div>"#
+        ));
+        assert_eq!(first_tag(&rendered, "div")["style"]["color"], 0xff0000);
     }
 }
