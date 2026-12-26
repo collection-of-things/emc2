@@ -1507,14 +1507,19 @@ struct BackgroundImage {
 }
 
 impl BackgroundImage {
-    /// Drawn at no visible size, so loading it could only report the open.
+    /// Drawn at no visible size, so loading it could only report the open. A
+    /// thin tile still counts as visible when it repeats along its thin side.
     fn unseen(&self) -> bool {
-        [self.width, self.height]
-            .iter()
-            .any(|px| px.is_some_and(|px| px <= 2.0))
-            || [self.width_percent, self.height_percent]
-                .iter()
-                .any(|percent| percent.is_some_and(|percent| percent <= 0.0))
+        let thin = |px: Option<f64>| px.is_some_and(|px| px <= 2.0);
+        let hidden = |px: Option<f64>, percent: Option<f64>, axis: &str| {
+            let repeats = self.repeat.is_none_or(|repeat| repeat == axis);
+            px.is_some_and(|px| px < 1.0)
+                || thin(px) && !repeats
+                || percent.is_some_and(|percent| percent <= 0.0)
+        };
+        thin(self.width) && thin(self.height)
+            || hidden(self.width, self.width_percent, "x")
+            || hidden(self.height, self.height_percent, "y")
     }
 
     fn object(&self, source: &str) -> Value {
@@ -3917,15 +3922,38 @@ mod tests {
 
     #[test]
     fn backgrounds_drawn_at_no_size_are_never_loaded() {
-        for size in ["0", "0 0", "auto 0", "1px 1px", "100% 0%", "2px"] {
-            let rendered = render_html(&format!(
-                r#"<div style="background-image:url(https://t.example.com/open.png);background-size:{size}">text</div>"#
-            ));
-            assert!(!rendered.to_string().contains("open.png"), "{size}");
+        let shown = |size: &str, repeat: &str| {
+            render_html(&format!(
+                r#"<div style="background-image:url(https://t.example.com/open.png);background-size:{size};background-repeat:{repeat}">text</div>"#
+            ))
+            .to_string()
+            .contains("open.png")
+        };
+        for size in [
+            "0",
+            "0 0",
+            "auto 0",
+            "1px 1px",
+            "2px 2px",
+            "100% 0%",
+            "0.5px 100%",
+        ] {
+            for repeat in ["repeat", "repeat-x", "repeat-y", "no-repeat"] {
+                assert!(!shown(size, repeat), "{size} {repeat}");
+            }
         }
-        let rendered = render_html(
-            r#"<div style="background-image:url(https://cdn.example.com/tile.png);background-size:24px">text</div>"#,
-        );
-        assert!(rendered.to_string().contains("tile.png"));
+        // A thin tile fills the box only when it repeats along its thin side.
+        for (size, repeat, visible) in [
+            ("100% 2px", "repeat-y", true),
+            ("100% 2px", "repeat", true),
+            ("100% 2px", "repeat-x", false),
+            ("100% 2px", "no-repeat", false),
+            ("1px 100%", "repeat-x", true),
+            ("2px", "repeat-y", false),
+            ("2px", "no-repeat", false),
+            ("24px", "no-repeat", true),
+        ] {
+            assert_eq!(shown(size, repeat), visible, "{size} {repeat}");
+        }
     }
 }

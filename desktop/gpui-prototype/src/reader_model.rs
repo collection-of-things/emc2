@@ -1528,7 +1528,8 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
 
 /// Gives the columns under a spanning cell what the cell still needs. Columns
 /// that no single cell uses take it all, so they do not vanish. Otherwise the
-/// flexible columns grow, and gutters and icons stay as they are.
+/// flexible columns grow, and gutters and icons stay as they are. When nothing
+/// can grow, the empty columns without a width take it.
 fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Extent) {
     let missing = |pick: &dyn Fn(&Column) -> f32, columns: &[Column], whole: f32| {
         (whole - columns.iter().map(pick).sum::<f32>()).max(0.)
@@ -1539,9 +1540,9 @@ fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Exten
         columns,
         extent.max,
     );
-    let unused = seen.iter().filter(|seen| !**seen).count();
-    if unused == 0 {
-        let open = |column: &Column| !column.empty && column.open();
+    let open = |column: &Column| !column.empty && column.open();
+    let unused = seen.contains(&false);
+    if !unused && columns.iter().any(open) {
         // Short labels look like icons, so they only grow when nothing else can.
         let roomy = columns.iter().any(|column| open(column) && !column.icon());
         let takes = |column: &Column| open(column) && !(roomy && column.icon());
@@ -1553,14 +1554,19 @@ fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Exten
         }
         return;
     }
-    let share = 1. / unused as f32;
+    let takes: Vec<bool> = columns
+        .iter()
+        .zip(seen)
+        .map(|(column, seen)| if unused { !seen } else { column.open() })
+        .collect();
+    let share = 1. / takes.iter().filter(|takes| **takes).count().max(1) as f32;
     let width = cell.style.width.map(|width| width + cell.style.inset());
     let px = width.map(|px| missing(&|column| column.px.unwrap_or(column.max), columns, px));
     let percent = cell
         .style
         .width_percent
         .map(|percent| missing(&|column| column.percent.unwrap_or(0.), columns, percent));
-    for (column, _) in columns.iter_mut().zip(seen).filter(|(_, seen)| !**seen) {
+    for (column, _) in columns.iter_mut().zip(takes).filter(|(_, takes)| *takes) {
         *column = Column {
             px: px
                 .map(|px| column.px.unwrap_or(column.max) + px * share)
@@ -3007,5 +3013,56 @@ mod tests {
             true,
         );
         assert_eq!((columns[1].px, columns[1].empty), (Some(20.), true));
+    }
+
+    #[test]
+    fn a_merged_cell_keeps_its_width_over_empty_columns() {
+        let plain = || serde_json::json!({});
+        let widths = |tree: serde_json::Value| {
+            let tree = nodes(tree);
+            let mut rows = rows("table", &tree);
+            complete(&mut rows);
+            let rows = stack(rows, true);
+            let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, true);
+            solve_columns(&columns, 620., false)
+        };
+        let sum = |widths: &[f32]| widths.iter().sum::<f32>();
+        // Labels on both sides of a cell that is two columns wide and two rows tall.
+        let sized = serde_json::json!({"colspan":2,"rowspan":2,"width":180});
+        let beside = widths(serde_json::json!([
+            cells(&[("Plan", plain()), ("Shared", sized), ("$5", plain())]),
+            cells(&[("Seats", plain()), ("$9", plain())]),
+        ]));
+        assert_eq!(sum(&beside[1..3]), 180., "{beside:?}");
+        // The sender can leave the cells below it empty instead.
+        let text = "Included with every plan";
+        let above = widths(serde_json::json!([
+            cells(&[
+                ("Plan", plain()),
+                (text, serde_json::json!({"colspan":2})),
+                ("$5", plain())
+            ]),
+            cells(&[
+                ("Seats", plain()),
+                ("", plain()),
+                ("", plain()),
+                ("$9", plain())
+            ]),
+        ]));
+        assert!(
+            sum(&above[1..3]) >= text_width(text, 15., false) - 1.,
+            "{above:?}"
+        );
+        // A row that ends one column early does not take that column away.
+        let fixed = serde_json::json!({"width":60});
+        let short = widths(serde_json::json!([
+            cells(&[("Plan", plain()), (text, serde_json::json!({"colspan":2}))]),
+            cells(&[("Seats", plain()), ("9", fixed)]),
+        ]));
+        assert_eq!(short[1], 60.);
+        assert!(
+            sum(&short[1..3]) >= text_width(text, 15., false) - 1.,
+            "{short:?}"
+        );
     }
 }
