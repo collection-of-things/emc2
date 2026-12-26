@@ -75,6 +75,9 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Most characters the message field accepts.
+pub const BODY_LIMIT: usize = 100_000;
+
 pub struct ComposeInput {
     owner: WeakEntity<Inbox>,
     pub focus: FocusHandle,
@@ -151,6 +154,17 @@ impl ComposeInput {
         self.field = text.into();
         self.layout = None;
         self.dragging = false;
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    /// Replaces a byte range of the message with text the app provides, such as
+    /// a signature or template, and leaves the caret after it. Formatting around
+    /// the range is kept.
+    pub fn insert(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        let range = self.field.to_utf16(range);
+        self.field.replace(Some(range), text, usize::MAX, true, None);
+        self.layout = None;
         self.reset_caret(cx);
         cx.notify();
     }
@@ -237,7 +251,7 @@ impl ComposeInput {
             let limit = match self.index {
                 0 => 10_000,
                 1 => 998,
-                2 => 100_000,
+                2 => BODY_LIMIT,
                 Self::SEARCH => 8192,
                 Self::FORM => self.form.limit,
                 _ => 10_000,

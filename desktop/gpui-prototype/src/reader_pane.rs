@@ -1108,6 +1108,19 @@ impl Inbox {
                                                     inbox.discard_quick_reply(window, cx);
                                                 })),
                                         )
+                                        .when(self.reply_has_signature(), |row| {
+                                            row.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .px_2()
+                                                    .truncate()
+                                                    .text_align(gpui::TextAlign::Right)
+                                                    .text_size(px(theme::META_SIZE))
+                                                    .text_color(rgb(palette.muted))
+                                                    .child("Sends with your signature"),
+                                            )
+                                        })
                                         .child(
                                             div()
                                                 .id("quick-reply-send")
