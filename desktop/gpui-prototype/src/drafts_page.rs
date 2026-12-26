@@ -12,7 +12,9 @@ use gpui::{
 };
 
 use crate::{
-    Inbox, now_millis, theme,
+    Inbox,
+    motion::{self, Reveal},
+    now_millis, theme,
     ui::{
         ActionKind, card, compact_button, count_badge, empty_state_with_actions, feedback_banner,
         icon_button, keep_pointer_focus, section_heading, status_pill, text_line,
@@ -259,7 +261,9 @@ impl Inbox {
         revision: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.drafts_state.busy {
+        // A cancelled question is still on screen while it folds away.
+        let asked = (account_id.clone(), draft_id.clone(), revision);
+        if self.drafts_state.busy || self.drafts_state.confirm_discard.as_ref() != Some(&asked) {
             return;
         }
         if self.composer_has_unsaved_draft(&account_id, &draft_id, cx) {
@@ -660,17 +664,7 @@ impl Inbox {
                 || (!self.drafts_state.loaded && self.drafts_state.loading));
 
         let drafts_section = if !self.drafts_state.loaded && self.drafts_state.loading {
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .py_16()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(theme::LABEL_SIZE))
-                .text_color(rgb(palette.muted))
-                .child("Loading…")
+            crate::ui::skeleton_list("drafts", theme::row_height(true))
         } else if self.drafts_state.failed && visible_drafts.is_empty() {
             let refresh = compact_button(
                 "drafts-empty-refresh",
@@ -930,7 +924,7 @@ impl Inbox {
                                 div()
                                     .id(SharedString::from(format!("discard-draft-{id}")))
                                     .size(px(theme::CONTROL_HEIGHT))
-                                    .rounded(px(theme::CONTROL_RADIUS))
+                                    .rounded(px(theme::control_radius()))
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -960,7 +954,8 @@ impl Inbox {
                 )
             });
 
-        if !confirming {
+        let confirm_key = format!("discard:{id}");
+        if motion::popover(&confirm_key, confirming).is_none() {
             return main_row.into_any_element();
         }
 
@@ -971,7 +966,7 @@ impl Inbox {
             .flex()
             .flex_col()
             .child(main_row)
-            .child(
+            .reveal(&confirm_key, confirming, 0., |row| row.child(
                 div()
                     .w_full()
                     .px_4()
@@ -1025,7 +1020,7 @@ impl Inbox {
                                 )),
                             ),
                     ),
-            )
+            ))
             .into_any_element()
     }
 

@@ -4,120 +4,20 @@
 //! buttons, icon controls, segmented tabs, switches, cards and text rows from
 //! this module so spacing, radii and focus behavior stay uniform.
 
-use std::{
-    collections::HashMap,
-    f32::consts::FRAC_PI_2,
-    f32::consts::PI,
-    sync::{LazyLock, Mutex},
-    time::Duration,
-};
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, ElementId, FocusHandle, FontWeight,
-    IntoElement, MouseButton, Rgba, SharedString, Stateful, Transformation, Window, div,
-    ease_out_quint, prelude::*, px, radians, rgb,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, FocusHandle, FontWeight, IntoElement,
+    MouseButton, Rgba, SharedString, Stateful, Transformation, Window, div, prelude::*, px,
+    radians, relative, rgb,
 };
 
 use emc2_gpui_prototype::sidebar_layout::DesignSystem;
 
-use crate::theme;
+use crate::{motion::{self, Inert}, theme};
 
-const SWITCH_ANIMATION_MS: u64 = 240;
-const SEGMENT_ANIMATION_MS: u64 = 200;
-const DISCLOSURE_ANIMATION_MS: u64 = 180;
-const DROPDOWN_ANIMATION_MS: u64 = 180;
-const REVEAL_ANIMATION_MS: u64 = 200;
-const TRAFFIC_GLYPH_ANIMATION_MS: u64 = 140;
-pub(crate) const SIDEBAR_ANIMATION_MS: u64 = 220;
-/// Frame-pump window long enough to drive any one-shot UI animation to completion.
-pub(crate) const ANIMATION_PUMP_MS: u64 = 280;
-
-static TOGGLE_TRANSITIONS: LazyLock<Mutex<HashMap<String, (bool, u64)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static INDEX_TRANSITIONS: LazyLock<Mutex<HashMap<String, (usize, usize, u64)>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Tracks active-index changes for multi-option controls (e.g. Today's Open/Waiting/Completed
-/// switcher) so an indicator pill can glide smoothly from the previous slot to the next one
-/// while staying still on initial mount or when animations are disabled.
-fn index_transition(key: &str, active_index: usize) -> Option<(usize, u64)> {
-    index_transition_with(key, active_index, theme::animations_enabled())
-}
-
-fn index_transition_with(key: &str, active_index: usize, enabled: bool) -> Option<(usize, u64)> {
-    let mut map = INDEX_TRANSITIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if map.len() > 256 && !map.contains_key(key) {
-        map.clear();
-    }
-    match map.get_mut(key) {
-        Some((prev_from, current, generation)) => {
-            if !enabled {
-                *prev_from = active_index;
-                *current = active_index;
-                *generation = 0;
-                return None;
-            }
-            if *current != active_index {
-                *prev_from = *current;
-                *current = active_index;
-                *generation = generation.saturating_add(1);
-                Some((*prev_from, *generation))
-            } else if *generation > 0 {
-                Some((*prev_from, *generation))
-            } else {
-                None
-            }
-        }
-        None => {
-            map.insert(key.to_owned(), (active_index, active_index, 0));
-            None
-        }
-    }
-}
-
-/// Smooth cubic ease-out curve that keeps mid-flight switch travel clearly visible.
-fn ease_out_cubic(t: f32) -> f32 {
-    let inv = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - inv * inv * inv
-}
-
-/// Tracks boolean state transitions by control key so controls animate smoothly
-/// on every user toggle while staying still on initial mount and when animations
-/// are turned off globally.
-fn toggle_transition(key: &str, state: bool) -> Option<u64> {
-    toggle_transition_with(key, state, theme::animations_enabled())
-}
-
-fn toggle_transition_with(key: &str, state: bool, enabled: bool) -> Option<u64> {
-    let mut map = TOGGLE_TRANSITIONS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if map.len() > 512 && !map.contains_key(key) {
-        map.clear();
-    }
-    match map.get_mut(key) {
-        Some((prev, generation)) => {
-            if !enabled {
-                *prev = state;
-                *generation = 0;
-                return None;
-            }
-            if *prev != state {
-                *prev = state;
-                *generation = generation.saturating_add(1);
-            }
-            (*generation > 0).then_some(*generation)
-        }
-        None => {
-            map.insert(key.to_string(), (state, 0));
-            None
-        }
-    }
-}
-
-fn lerp_rgb(from: u32, to: u32, t: f32) -> Rgba {
+/// Blends two `0xRRGGBB` colors for a state change at progress `t`.
+pub(crate) fn lerp_rgb(from: u32, to: u32, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
     let mix = |shift: u32| -> u32 {
         let a = ((from >> shift) & 0xff) as f32;
@@ -139,16 +39,14 @@ pub(crate) struct ControlTooltip(pub(crate) &'static str);
 impl Render for ControlTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().pt(px(theme::TOOLTIP_OFFSET)).child(
-            theme::menu_shadow(div())
+            theme::tooltip_shadow(theme::outline(div()))
                 .px_2()
                 .py_1()
-                .rounded(px(theme::TOOLTIP_RADIUS))
+                .rounded(px(theme::tooltip_radius()))
                 .bg(rgb(theme::palette().raised))
                 .text_color(rgb(theme::palette().ink))
                 .text_size(px(theme::PREVIEW_SIZE))
                 .whitespace_nowrap()
-                .border_1()
-                .border_color(rgb(theme::palette().quiet_border))
                 .child(self.0),
         )
     }
@@ -164,7 +62,7 @@ pub(crate) fn control_base(id: &'static str, label: &'static str) -> Stateful<Di
         .flex()
         .items_center()
         .text_size(px(theme::LABEL_SIZE))
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::control_radius()))
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
@@ -205,10 +103,10 @@ pub(crate) fn icon_button(
         .text_color(rgb(theme::palette().muted))
         .hover(|button| {
             button
-                .bg(rgb(theme::palette().control_hover))
+                .bg(rgb(theme::hover_fill(theme::palette().raised)))
                 .text_color(rgb(theme::palette().ink))
         })
-        .active(|button| button.opacity(0.8))
+        .active(|button| button.bg(rgb(theme::pressed_fill(theme::palette().raised))))
         .tab_index(0)
         .focus(theme::focus_ring)
         .child(theme::icon(icon))
@@ -222,8 +120,8 @@ pub(crate) fn text_button(id: &'static str, label: &'static str) -> Stateful<Div
         .px_3()
         .bg(rgb(palette.soft))
         .text_color(rgb(palette.ink))
-        .hover(|button| button.bg(rgb(palette.control_hover)))
-        .active(|button| button.opacity(0.82))
+        .hover(move |button| button.bg(rgb(theme::hover_fill(palette.soft))))
+        .active(move |button| button.bg(rgb(theme::pressed_fill(palette.soft))))
         .tab_index(0)
         .focus(theme::focus_ring)
 }
@@ -235,6 +133,129 @@ pub(crate) enum ActionKind {
     Ghost,
 }
 
+/// One muted bar standing in for a line of text while content loads.
+fn skeleton_bar(width: f32, height: f32) -> Div {
+    div()
+        .w(relative(width))
+        .h(px(height))
+        .flex_none()
+        .rounded(px(theme::segment_radius()))
+        .bg(rgb(theme::hover_fill(theme::palette().pane)))
+}
+
+/// Placeholder rows shaped like the list that is loading. They fade in, so a
+/// fast response never flashes them.
+pub(crate) fn skeleton_list(key: &str, row_height: f32) -> Div {
+    const WIDTHS: [(f32, f32); 5] = [(0.22, 0.62), (0.16, 0.48), (0.26, 0.7), (0.19, 0.4), (0.24, 0.55)];
+    let t = motion::arrive(&format!("skeleton:{key}"), motion::SKELETON);
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .px(px(theme::row_inset() + 8.))
+        .py_1p5()
+        .opacity(t)
+        .children((0..12).map(|row| {
+            let (sender, subject) = WIDTHS[row % WIDTHS.len()];
+            div()
+                .w_full()
+                .h(px(row_height))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(skeleton_bar(sender, 10.))
+                .child(skeleton_bar(subject, 10.))
+        }))
+}
+
+/// A placeholder settings row, for a card whose data is loading.
+pub(crate) fn skeleton_row(key: &str) -> AnyElement {
+    let t = motion::arrive(&format!("skeleton:{key}"), motion::SKELETON);
+    div()
+        .w_full()
+        .px_4()
+        .py_4()
+        .flex()
+        .flex_col()
+        .gap_2p5()
+        .opacity(t)
+        .child(skeleton_bar(0.24, 10.))
+        .child(skeleton_bar(0.46, 10.))
+        .into_any_element()
+}
+
+/// Placeholder lines for a message or card body that is loading.
+pub(crate) fn skeleton_text(key: &str) -> Div {
+    let t = motion::arrive(&format!("skeleton:{key}"), motion::SKELETON);
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .py_1()
+        .opacity(t)
+        .children([0.92, 0.84, 0.95, 0.6, 0.0, 0.88, 0.42].map(|width| skeleton_bar(width, 10.)))
+}
+
+/// Shared look of labelled buttons. Hover and press move the fill toward the
+/// ink by the same share in light and dark mode, and resting shadows come only
+/// from the design system.
+fn button_chrome(button: Stateful<Div>, kind: ActionKind, enabled: bool) -> Stateful<Div> {
+    let palette = theme::palette();
+    let (base, ink, hover, pressed) = match kind {
+        ActionKind::Primary => (
+            Some(palette.primary),
+            palette.primary_ink,
+            palette.primary_hover,
+            theme::state_fill(palette.primary, 0.28),
+        ),
+        ActionKind::Secondary => (
+            Some(palette.soft),
+            palette.ink,
+            theme::hover_fill(palette.soft),
+            theme::pressed_fill(palette.soft),
+        ),
+        ActionKind::Ghost => (
+            None,
+            palette.nav_ink,
+            theme::hover_fill(palette.raised),
+            theme::pressed_fill(palette.raised),
+        ),
+    };
+    button
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(if matches!(kind, ActionKind::Primary) {
+            theme::primary_radius()
+        } else {
+            theme::control_radius()
+        }))
+        .map(|button| {
+            if base.is_some() {
+                theme::button_frame(button)
+            } else {
+                // Reserved so keyboard focus only changes the color.
+                button.border_1().border_color(gpui::transparent_black())
+            }
+        })
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(ink))
+        .when_some(base, |button, base| button.bg(theme::fill(base)))
+        .focus(theme::focus_ring)
+        .map(|button| {
+            if enabled {
+                keep_pointer_focus(button)
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(theme::fill(hover)))
+                    .active(move |button| button.bg(theme::fill(pressed)))
+            } else {
+                button.opacity(0.5).cursor_default()
+            }
+        })
+}
+
 /// Labelled form action button: filled primary, quiet tonal secondary, or borderless ghost.
 pub(crate) fn action_button(
     id: &'static str,
@@ -243,146 +264,26 @@ pub(crate) fn action_button(
     kind: ActionKind,
     enabled: bool,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
-    let system = theme::design_system();
-    let ctrl_radius = theme::control_radius();
-    let (bg, ink, hover, radius) = match kind {
-        ActionKind::Primary => (
-            Some(palette.primary),
-            palette.primary_ink,
-            palette.primary_hover,
-            if system == DesignSystem::Minimal {
-                theme::PRIMARY_RADIUS
-            } else {
-                ctrl_radius
-            },
-        ),
-        ActionKind::Secondary => (
-            Some(palette.soft),
-            palette.ink,
-            palette.control_hover,
-            ctrl_radius,
-        ),
-        ActionKind::Ghost => (None, palette.nav_ink, palette.selected, ctrl_radius),
-    };
-    let is_primary = matches!(kind, ActionKind::Primary);
-    let has_styled_chrome = !matches!(kind, ActionKind::Ghost) && system != DesignSystem::Minimal;
-    div()
-        .id(id)
+    button_chrome(div().id(id).track_focus(focus), kind, enabled)
         .h(px(theme::FIELD_HEIGHT))
         .px_4()
-        .flex()
-        .items_center()
-        .rounded(px(radius))
-        .when(has_styled_chrome && system == DesignSystem::Brutalist, |b| b.border_2())
-        .when(!(has_styled_chrome && system == DesignSystem::Brutalist), |b| b.border_1())
-        .border_color(if has_styled_chrome {
-            theme::surface_border(palette)
-        } else {
-            gpui::transparent_black()
-        })
-        .when(has_styled_chrome, |b| {
-            b.shadow(theme::button_shadows(palette, is_primary))
-        })
         .text_size(px(theme::LABEL_SIZE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(ink))
-        .when_some(bg, |button, bg| {
-            if system == DesignSystem::Glass && !is_primary {
-                button.bg(theme::glass_fill(bg, if theme::is_dark() { 0xb0 } else { 0xd0 }))
-            } else {
-                button.bg(rgb(bg))
-            }
-        })
-        .track_focus(focus)
-        .focus(theme::focus_ring)
         .child(label)
-        .map(|button| {
-            if enabled {
-                keep_pointer_focus(button)
-                    .cursor_pointer()
-                    .hover(move |button| button.bg(rgb(hover)))
-                    .active(|button| button.opacity(0.84))
-            } else {
-                button.opacity(0.55).cursor_default()
-            }
-        })
 }
 
 /// Compact inline action button for Settings cards, editors and Agent review.
-/// Uses tonal secondary fill with no resting border and `PRIMARY_RADIUS` for primary actions.
 pub(crate) fn compact_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     kind: ActionKind,
     enabled: bool,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
-    let system = theme::design_system();
-    let ctrl_radius = theme::control_radius();
-    let (bg, ink, hover, radius) = match kind {
-        ActionKind::Primary => (
-            Some(palette.primary),
-            palette.primary_ink,
-            palette.primary_hover,
-            if system == DesignSystem::Minimal {
-                theme::PRIMARY_RADIUS
-            } else {
-                ctrl_radius
-            },
-        ),
-        ActionKind::Secondary => (
-            Some(palette.soft),
-            palette.ink,
-            palette.control_hover,
-            ctrl_radius,
-        ),
-        ActionKind::Ghost => (None, palette.nav_ink, palette.selected, ctrl_radius),
-    };
-    let is_primary = matches!(kind, ActionKind::Primary);
-    let has_styled_chrome = !matches!(kind, ActionKind::Ghost) && system != DesignSystem::Minimal;
-    div()
-        .id(id.into())
+    button_chrome(div().id(id.into()).tab_index(0), kind, enabled)
         .h(px(theme::CONTROL_HEIGHT))
         .px_3()
         .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius))
-        .when(has_styled_chrome && system == DesignSystem::Brutalist, |b| b.border_2())
-        .when(!(has_styled_chrome && system == DesignSystem::Brutalist), |b| b.border_1())
-        .border_color(if has_styled_chrome {
-            theme::surface_border(palette)
-        } else {
-            gpui::transparent_black()
-        })
-        .when(has_styled_chrome, |b| {
-            b.shadow(theme::button_shadows(palette, is_primary))
-        })
         .text_size(px(theme::PREVIEW_SIZE))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(ink))
-        .when_some(bg, |button, bg| {
-            if system == DesignSystem::Glass && !is_primary {
-                button.bg(theme::glass_fill(bg, if theme::is_dark() { 0xb0 } else { 0xd0 }))
-            } else {
-                button.bg(rgb(bg))
-            }
-        })
-        .tab_index(0)
-        .focus(theme::focus_ring)
         .child(label.into())
-        .map(|button| {
-            if enabled {
-                keep_pointer_focus(button)
-                    .cursor_pointer()
-                    .hover(move |button| button.bg(rgb(hover)))
-                    .active(|button| button.opacity(0.84))
-            } else {
-                button.opacity(0.55).cursor_default()
-            }
-        })
 }
 
 /// Compact pill badge for status labels and scopes.
@@ -418,96 +319,34 @@ pub(crate) fn toggle_chip(
 ) -> Stateful<Div> {
     let palette = theme::palette();
     let elem_id = id.into();
-    let key = format!("chip:{elem_id}");
-    let label_str = label.into();
-    let from_bg = if selected {
-        palette.soft
-    } else {
-        palette.selected
-    };
-    let to_bg = if selected {
-        palette.selected
-    } else {
-        palette.soft
-    };
-    let from_text = if selected { palette.muted } else { palette.ink };
-    let to_text = if selected { palette.ink } else { palette.muted };
-    let body: AnyElement = if let Some(generation) = toggle_transition(&key, selected) {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        div()
-            .h_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .border_1()
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .child(label_str)
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(SEGMENT_ANIMATION_MS))
-                    .with_easing(ease_out_cubic),
-                move |chip, delta| {
-                    let border_from = if selected { palette.soft } else { palette.accent };
-                    let border_to = if selected { palette.accent } else { palette.soft };
-                    chip.bg(lerp_rgb(from_bg, to_bg, delta))
-                        .text_color(lerp_rgb(from_text, to_text, delta))
-                        .border_color(if !selected && delta >= 0.99 {
-                            gpui::transparent_black()
-                        } else {
-                            lerp_rgb(border_from, border_to, delta).into()
-                        })
-                },
-            )
-            .into_any_element()
-    } else {
-        div()
-            .h_full()
-            .px_3()
-            .flex()
-            .items_center()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .border_1()
-            .border_color(if selected {
-                rgb(palette.accent).into()
-            } else {
-                gpui::transparent_black()
-            })
-            .bg(rgb(to_bg))
-            .font_weight(if selected {
-                FontWeight::MEDIUM
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(rgb(to_text))
-            .hover(move |chip| {
-                if selected {
-                    chip
-                } else {
-                    chip.bg(rgb(palette.control_hover))
-                        .text_color(rgb(palette.ink))
-                }
-            })
-            .child(label_str)
-            .into_any_element()
-    };
-
+    let t = motion::toggle(&format!("chip:{elem_id}"), selected);
+    let rest = lerp_rgb(palette.soft, palette.selected, t);
+    let mut edge: gpui::Hsla = rgb(palette.accent).into();
+    edge.a = t;
     keep_pointer_focus(div().id(elem_id))
         .h(px(theme::CONTROL_HEIGHT))
+        .px_3()
         .flex()
         .items_center()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::control_radius()))
         .border_1()
-        .border_color(gpui::transparent_black())
+        .border_color(edge)
+        .bg(rest)
         .text_size(px(theme::PREVIEW_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(lerp_rgb(palette.muted, palette.ink, t))
         .cursor_pointer()
         .tab_index(0)
         .focus(theme::focus_ring)
-        .child(body)
+        .hover(move |chip| {
+            chip.bg(rgb(theme::hover_fill(if selected {
+                palette.selected
+            } else {
+                palette.soft
+            })))
+            .text_color(rgb(palette.ink))
+        })
+        .child(label.into())
 }
 
 /// Sub-section heading inside Settings pages.
@@ -533,7 +372,7 @@ pub(crate) fn feedback_banner(message: impl Into<SharedString>, is_error: bool) 
         .w_full()
         .px_3()
         .py_2()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::control_radius()))
         .border_1()
         .border_color(rgb(if is_error {
             palette.danger
@@ -547,29 +386,30 @@ pub(crate) fn feedback_banner(message: impl Into<SharedString>, is_error: bool) 
 }
 
 /// Floating bottom-right red error toast for transient sync or refresh failures.
+/// `t` is how far it has arrived: it rises from the corner and sinks back.
 pub(crate) fn error_toast(
     id: impl Into<ElementId>,
     message: impl Into<SharedString>,
     action: Option<AnyElement>,
+    t: f32,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let system = theme::design_system();
     let surface = lerp_rgb(palette.raised, palette.danger, 0.14);
     div()
         .id(id)
         .occlude()
         .absolute()
         .right(px(14.))
-        .bottom(px(14.))
+        .bottom(px(14. - motion::travel(14., t)))
+        .opacity(t)
         .max_w(px(360.))
         .px_3()
         .py_2()
+        .map(theme::outline)
         .rounded(px(theme::control_radius()))
-        .when(system == DesignSystem::Brutalist, |t| t.border_2())
-        .when(system != DesignSystem::Brutalist, |t| t.border_1())
         .border_color(rgb(palette.danger))
         .bg(surface)
-        .shadow_lg()
+        .map(theme::menu_shadow)
         .flex()
         .items_center()
         .gap_2p5()
@@ -621,210 +461,142 @@ pub(crate) fn shortcut_hint(key: SharedString) -> Div {
         .child(key)
 }
 
-/// On/off toggle switch; knob slides smoothly and track interpolates accent color on toggle.
+/// On/off toggle switch; the knob slides and the track takes the accent color.
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    const KNOB: f32 = 14.;
     let palette = theme::palette();
     let elem_id = id.into();
     let key = format!("switch:{elem_id}");
-    let travel = (theme::SWITCH_WIDTH - 2. - 4. - 14.).max(0.);
-    let from_track = if on {
-        palette.control_border
-    } else {
-        palette.primary
-    };
-    let to_track = if on {
-        palette.primary
-    } else {
-        palette.control_border
-    };
-    let from_knob = if on { palette.pane } else { palette.primary_ink };
-    let to_knob = if on { palette.primary_ink } else { palette.pane };
-
-    let inner: AnyElement = if let Some(generation) = toggle_transition(&key, on) {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        div()
-            .size_full()
-            .p(px(2.))
-            .flex()
-            .items_center()
-            .rounded_full()
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(SWITCH_ANIMATION_MS))
-                    .with_easing(ease_out_cubic),
-                move |track, delta| {
-                    let knob_w = 14. + 3. * (PI * delta).sin();
-                    let available = (travel - (knob_w - 14.)).max(0.);
-                    let offset = if on {
-                        available * delta
-                    } else {
-                        available * (1. - delta)
-                    };
-                    track
-                        .bg(lerp_rgb(from_track, to_track, delta))
-                        .child(
-                            div()
-                                .ml(px(offset))
-                                .w(px(knob_w))
-                                .h(px(14.))
-                                .rounded_full()
-                                .shadow_xs()
-                                .bg(lerp_rgb(from_knob, to_knob, delta)),
-                        )
-                },
-            )
-            .into_any_element()
-    } else {
-        div()
-            .size_full()
-            .p(px(2.))
-            .flex()
-            .items_center()
-            .rounded_full()
-            .bg(rgb(to_track))
-            .child(
-                div()
-                    .ml(px(if on { travel } else { 0. }))
-                    .size(px(14.))
-                    .rounded_full()
-                    .shadow_xs()
-                    .bg(rgb(to_knob)),
-            )
-            .into_any_element()
-    };
-
+    let t = motion::toggle(&key, on);
+    let slid = motion::slide(&key, f32::from(u8::from(on)), motion::PRESS);
+    // The knob leans into its travel, then settles back to a circle.
+    let knob_width = KNOB + motion::travel(3., 0.) * (PI * t).sin();
+    let travel = theme::SWITCH_WIDTH - 2. - 4. - knob_width;
     keep_pointer_focus(div().id(elem_id))
         .flex_none()
         .w(px(theme::SWITCH_WIDTH))
         .h(px(theme::SWITCH_HEIGHT))
-        .rounded_full()
+        .p(px(2.))
+        .flex()
+        .items_center()
+        .rounded(px(if theme::design_system() == DesignSystem::Brutalist {
+            0.
+        } else {
+            theme::SWITCH_HEIGHT / 2.
+        }))
         .cursor_pointer()
         .tab_index(0)
         .border_1()
         .border_color(gpui::transparent_black())
+        .bg(lerp_rgb(palette.control_border, palette.primary, t))
         .focus(theme::focus_ring)
-        .active(|track| track.opacity(0.88))
-        .child(inner)
+        .child(
+            div()
+                .ml(px(travel * slid))
+                .w(px(knob_width))
+                .h(px(KNOB))
+                .rounded(px(if theme::design_system() == DesignSystem::Brutalist {
+                    0.
+                } else {
+                    KNOB / 2.
+                }))
+                .bg(lerp_rgb(palette.pane, palette.primary_ink, t)),
+        )
 }
 
-/// Container for mutually exclusive segmented options (Settings and work pages).
-pub(crate) fn segmented_group(children: impl IntoIterator<Item = Stateful<Div>>) -> Div {
-    let palette = theme::palette();
-    let system = theme::design_system();
-    let base_bg = if theme::is_dark() {
-        palette.pane
-    } else {
-        palette.soft
-    };
-    div()
-        .flex()
-        .flex_none()
-        .p(px(2.))
-        .gap_0p5()
-        .rounded(px(theme::control_radius()))
-        .when(system == DesignSystem::Brutalist, |g| g.border_2())
-        .when(system != DesignSystem::Brutalist, |g| g.border_1())
-        .border_color(theme::surface_border(palette))
-        .bg(if system == DesignSystem::Glass {
-            theme::glass_fill(base_bg, if theme::is_dark() { 0x99 } else { 0xc0 })
-        } else {
-            rgb(base_bg).into()
-        })
-        .children(children)
+/// One option of a [`segmented_group`], built with [`segment_tab`].
+pub(crate) struct Segment {
+    key: String,
+    active: bool,
+    tab: Stateful<Div>,
 }
 
-/// Segmented control with a gliding active indicator pill that slides smoothly between slots.
-pub(crate) fn sliding_segmented_tabs(
-    group_id: &'static str,
-    active_index: usize,
-    slot_width: f32,
-    tabs: Vec<Stateful<Div>>,
-) -> Div {
-    let palette = theme::palette();
-    let system = theme::design_system();
-    let base_bg = if theme::is_dark() {
-        palette.pane
-    } else {
-        palette.soft
-    };
-    let pill_bg = if theme::is_dark() {
-        palette.soft
-    } else {
-        palette.raised
-    };
-    let target_x = 2. + active_index as f32 * slot_width;
-    let transition = index_transition(group_id, active_index);
-    let indicator: AnyElement = if let Some((prev_index, generation)) = transition {
-        let from_x = 2. + prev_index as f32 * slot_width;
-        let anim_id = ElementId::Name(format!("{group_id}:slide:{generation}").into());
-        div()
-            .absolute()
-            .top(px(2.))
-            .bottom(px(2.))
-            .w(px(slot_width))
-            .rounded(px(theme::segment_radius()))
-            .border_1()
-            .border_color(theme::surface_border(palette))
-            .bg(if system == DesignSystem::Glass {
-                theme::glass_fill(pill_bg, if theme::is_dark() { 0xc8 } else { 0xe6 })
-            } else {
-                rgb(pill_bg).into()
-            })
-            .shadow(if system == DesignSystem::Minimal {
-                Vec::new()
-            } else {
-                theme::button_shadows(palette, false)
-            })
-            .when(system == DesignSystem::Minimal, |el| el.shadow_sm())
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(SWITCH_ANIMATION_MS))
-                    .with_easing(ease_out_cubic),
-                move |pill, delta| {
-                    let x = from_x + (target_x - from_x) * delta;
-                    pill.left(px(x))
-                },
-            )
-            .into_any_element()
-    } else {
-        div()
-            .absolute()
-            .top(px(2.))
-            .bottom(px(2.))
-            .left(px(target_x))
-            .w(px(slot_width))
-            .rounded(px(theme::segment_radius()))
-            .border_1()
-            .border_color(theme::surface_border(palette))
-            .bg(if system == DesignSystem::Glass {
-                theme::glass_fill(pill_bg, if theme::is_dark() { 0xc8 } else { 0xe6 })
-            } else {
-                rgb(pill_bg).into()
-            })
-            .shadow(if system == DesignSystem::Minimal {
-                Vec::new()
-            } else {
-                theme::button_shadows(palette, false)
-            })
-            .when(system == DesignSystem::Minimal, |el| el.shadow_sm())
-            .into_any_element()
-    };
+impl Segment {
+    /// Adjusts the tab element, for example to disable it.
+    pub(crate) fn map_tab(mut self, change: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Self {
+        self.tab = change(self.tab);
+        self
+    }
 
+    pub(crate) fn on_click(
+        self,
+        listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.map_tab(|tab| tab.on_click(listener))
+    }
+}
+
+/// The trough shared by segmented controls. The active pill is lighter than
+/// the trough in both modes and never needs a shadow or border to read.
+fn segment_trough() -> Div {
     div()
         .relative()
         .flex()
         .flex_none()
         .p(px(2.))
         .rounded(px(theme::control_radius()))
-        .when(system == DesignSystem::Brutalist, |g| g.border_2())
-        .when(system != DesignSystem::Brutalist, |g| g.border_1())
-        .border_color(theme::surface_border(palette))
-        .bg(if system == DesignSystem::Glass {
-            theme::glass_fill(base_bg, if theme::is_dark() { 0x99 } else { 0xc0 })
-        } else {
-            rgb(base_bg).into()
+        .bg(rgb(theme::segment_track()))
+        .when(theme::design_system() != DesignSystem::Minimal, theme::outline)
+}
+
+/// The raised pill behind the active option.
+fn segment_indicator(left: f32, width: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(2.))
+        .bottom(px(2.))
+        .left(px(left))
+        .w(px(width))
+        .rounded(px(theme::segment_radius()))
+        .bg(theme::fill(theme::segment_pill()))
+        .when(theme::design_system() != DesignSystem::Minimal, |pill| {
+            theme::outline(pill).shadow(theme::button_shadows(theme::palette()))
         })
-        .child(indicator)
+}
+
+/// Container for mutually exclusive options (Settings and work pages). The
+/// active pill slides to the chosen option at its painted position and width.
+pub(crate) fn segmented_group(segments: impl IntoIterator<Item = Segment>) -> Div {
+    let segments: Vec<Segment> = segments.into_iter().collect();
+    let Some(group) = segments.first().map(|first| format!("segments:{}", first.key)) else {
+        return div();
+    };
+    let pill = segments
+        .iter()
+        .find(|segment| segment.active)
+        .and_then(|segment| motion::measured(&segment.key))
+        .zip(motion::measured(&group))
+        .map(|((x, width), (origin, _))| {
+            segment_indicator(
+                motion::slide(&format!("{group}:x"), x - origin, motion::MOVE),
+                motion::slide(&format!("{group}:w"), width, motion::MOVE),
+            )
+        });
+    let unmeasured = pill.is_none();
+    segment_trough()
+        .child(motion::measure(group))
+        .children(pill)
+        .children(segments.into_iter().map(|segment| {
+            segment
+                .tab
+                // The first frame has no positions yet, so the tab fills itself.
+                .when(unmeasured && segment.active, |tab| {
+                    tab.bg(theme::fill(theme::segment_pill()))
+                })
+                .child(motion::measure(segment.key))
+        }))
+}
+
+/// Segmented control with equal slots, for tabs that also carry counts.
+pub(crate) fn sliding_segmented_tabs(
+    group_id: &'static str,
+    active_index: usize,
+    slot_width: f32,
+    tabs: Vec<Stateful<Div>>,
+) -> Div {
+    let slot = motion::slide(group_id, active_index as f32, motion::MOVE);
+    segment_trough()
+        .child(segment_indicator(2. + slot * slot_width, slot_width))
         .children(tabs)
 }
 
@@ -837,186 +609,87 @@ pub(crate) fn sliding_segment_tab(
     active: bool,
     slot_width: f32,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
-    keep_pointer_focus(div().id(id.into()))
-        .relative()
+    segment_slot(id.into(), label.into(), count, active)
         .w(px(slot_width))
+        .justify_center()
+        .text_size(px(theme::PREVIEW_SIZE))
+}
+
+/// A tab label over the pill. One weight for every state keeps the options
+/// from shifting sideways when the selection changes.
+fn segment_slot(id: ElementId, label: SharedString, count: Option<usize>, active: bool) -> Stateful<Div> {
+    let palette = theme::palette();
+    let t = motion::toggle(&format!("segment:{id}"), active);
+    keep_pointer_focus(div().id(id))
+        .relative()
         .h(px(theme::TAB_HEIGHT))
         .flex()
         .items_center()
-        .justify_center()
         .gap_1p5()
         .rounded(px(theme::segment_radius()))
         .border_1()
         .border_color(gpui::transparent_black())
-        .text_size(px(theme::PREVIEW_SIZE))
-        .font_weight(if active {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(rgb(if active { palette.ink } else { palette.muted }))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(lerp_rgb(palette.muted, palette.ink, t))
         .cursor_pointer()
         .tab_index(0)
         .focus(theme::focus_ring)
-        .when(!active, |tab| {
-            tab.hover(|tab| tab.text_color(rgb(palette.ink)))
-        })
-        .child(label.into())
+        .hover(move |tab| tab.text_color(rgb(palette.ink)))
+        .child(label)
         .when_some(count, |tab, count| tab.child(count_badge(count)))
 }
 
-/// Subtle directional slide + fade transition when switching tab panels (e.g. Today tabs).
+/// Slides and fades a tab's panel in from the side the selection moved from.
 pub(crate) fn animated_tab_body(
     group_id: &'static str,
     active_index: usize,
     body: Div,
 ) -> AnyElement {
-    if let Some((prev_index, generation)) = index_transition(group_id, active_index) {
-        let dir = if active_index >= prev_index { 1.0_f32 } else { -1.0_f32 };
-        let anim_id = ElementId::Name(format!("{group_id}:body:{generation}").into());
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(body)
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
-                    .with_easing(ease_out_cubic),
-                move |el, delta| {
-                    el.opacity(0.3 + 0.7 * delta)
-                        .ml(px(dir * 12. * (1. - delta)))
-                },
-            )
-            .into_any_element()
-    } else {
-        body.into_any_element()
+    let position = motion::tween(
+        &format!("{group_id}:body"),
+        active_index as f32,
+        motion::MOVE,
+    );
+    let offset = (active_index as f32 - position).clamp(-1., 1.);
+    if offset == 0. {
+        return body.into_any_element();
     }
+    body.opacity(1. - offset.abs())
+        .relative()
+        .left(px(offset.signum() * motion::travel(12., 1. - offset.abs())))
+        .into_any_element()
 }
 
-/// One option inside `segmented_group`, with optional trailing mono count and smooth activation.
+/// One option inside `segmented_group`, with an optional trailing mono count.
 pub(crate) fn segment_tab(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     count: Option<usize>,
     active: bool,
-) -> Stateful<Div> {
-    let palette = theme::palette();
-    let elem_id = id.into();
-    let key = format!("segment:{elem_id}");
-    let transition = toggle_transition(&key, active);
-    let label_str = label.into();
-    let pill_bg = if theme::is_dark() {
-        palette.soft
-    } else {
-        palette.raised
-    };
-    let pill_border = if theme::is_dark() {
-        palette.quiet_border
-    } else {
-        palette.rule
-    };
-    let body: AnyElement = if active {
-        if let Some(generation) = transition {
-            let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-            div()
-                .h_full()
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .rounded(px(theme::SEGMENT_RADIUS))
-                .border_1()
-                .border_color(rgb(pill_border))
-                .bg(rgb(pill_bg))
-                .text_color(rgb(palette.ink))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_sm()
-                .child(label_str)
-                .when_some(count, |tab, count| tab.child(count_badge(count)))
-                .with_animation(
-                    anim_id,
-                    Animation::new(Duration::from_millis(SEGMENT_ANIMATION_MS))
-                        .with_easing(ease_out_cubic),
-                    move |tab, delta| {
-                        tab.bg(lerp_rgb(palette.soft, pill_bg, delta))
-                            .opacity(0.25 + 0.75 * delta)
-                    },
-                )
-                .into_any_element()
-        } else {
-            div()
-                .h_full()
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .rounded(px(theme::SEGMENT_RADIUS))
-                .border_1()
-                .border_color(rgb(pill_border))
-                .bg(rgb(pill_bg))
-                .text_color(rgb(palette.ink))
-                .font_weight(FontWeight::MEDIUM)
-                .shadow_sm()
-                .child(label_str)
-                .when_some(count, |tab, count| tab.child(count_badge(count)))
-                .into_any_element()
-        }
-    } else {
-        div()
-            .h_full()
+) -> Segment {
+    let id = id.into();
+    Segment {
+        key: format!("segment-box:{id}"),
+        active,
+        tab: segment_slot(id, label.into(), count, active)
             .px_3()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .rounded(px(theme::SEGMENT_RADIUS))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .text_color(rgb(palette.muted))
-            .hover(|tab| tab.text_color(rgb(palette.ink)))
-            .child(label_str)
-            .when_some(count, |tab, count| tab.child(count_badge(count)))
-            .into_any_element()
-    };
-
-    keep_pointer_focus(div().id(elem_id))
-        .h(px(theme::TAB_HEIGHT))
-        .flex()
-        .items_center()
-        .rounded(px(theme::SEGMENT_RADIUS))
-        .border_1()
-        .border_color(gpui::transparent_black())
-        .text_size(px(theme::LABEL_SIZE))
-        .cursor_pointer()
-        .tab_index(0)
-        .focus(theme::focus_ring)
-        .active(|tab| tab.opacity(0.84))
-        .child(body)
+            .text_size(px(theme::LABEL_SIZE)),
+    }
 }
 
 /// Grouped hairline-separated card shared across Settings and workspace pages.
 pub(crate) fn card(rows: Vec<AnyElement>) -> Div {
+    theme::surface(card_rows(rows)).overflow_hidden()
+}
+
+/// The hairline-separated rows of a [`card`] without its surface, for a group
+/// that is revealed inside another card.
+pub(crate) fn card_rows(rows: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
-    let system = theme::design_system();
-    let shadows = theme::surface_shadows(palette);
     div()
         .w_full()
         .flex()
         .flex_col()
-        .rounded(px(theme::card_radius()))
-        .when(system == DesignSystem::Brutalist, |c| c.border_2())
-        .when(system != DesignSystem::Brutalist, |c| c.border_1())
-        .border_color(theme::surface_border(palette))
-        .bg(if system == DesignSystem::Glass {
-            theme::glass_fill(palette.raised, if theme::is_dark() { 0xb4 } else { 0xd8 })
-        } else {
-            rgb(palette.raised).into()
-        })
-        .when(!shadows.is_empty(), |c| c.shadow(shadows))
-        .overflow_hidden()
         // Flex column wrappers avoid Taffy 0.9 block `ComputeSize` probes
         // calling `perform_child_layout` and clobbering flex row widths.
         .children(rows.into_iter().enumerate().map(|(index, row)| {
@@ -1136,25 +809,8 @@ pub(crate) fn empty_state_with_actions(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(match theme::design_system() {
-                            DesignSystem::Brutalist => 0.,
-                            DesignSystem::Skeuomorphic => 14.,
-                            DesignSystem::Glass => 16.,
-                            DesignSystem::Soft => 18.,
-                            DesignSystem::Minimal => 14.,
-                        }))
-                        .when(theme::design_system() == DesignSystem::Brutalist, |b| b.border_2())
-                        .when(theme::design_system() != DesignSystem::Brutalist, |b| b.border_1())
-                        .border_color(theme::surface_border(palette))
-                        .bg(if theme::design_system() == DesignSystem::Glass {
-                            theme::glass_fill(
-                                palette.raised,
-                                if theme::is_dark() { 0xb0 } else { 0xd8 },
-                            )
-                        } else {
-                            rgb(palette.raised).into()
-                        })
-                        .shadow(theme::surface_shadows(palette))
+                        .map(theme::surface)
+                        .rounded(px(theme::dialog_radius()))
                         .child(
                             theme::icon(icon)
                                 .size(px(24.))
@@ -1191,251 +847,76 @@ pub(crate) fn empty_state_with_actions(
         )
 }
 
-/// Smoothly fades a Mac window-control glyph on group hover when global
-/// animations are enabled, or snaps immediately when animations are off.
+/// Fades a Mac window-control glyph in while the pointer is over the group.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn traffic_light_glyph(
-    id: &'static str,
-    icon: &'static str,
-    ink: u32,
-    hovered: bool,
-) -> AnyElement {
-    let glyph = theme::icon(icon).size(px(8.)).text_color(rgb(ink));
-    let key = format!("traffic-glyph:{id}");
-    if let Some(generation) = toggle_transition(&key, hovered) {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        return div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(glyph)
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(TRAFFIC_GLYPH_ANIMATION_MS))
-                    .with_easing(ease_out_cubic),
-                move |el, delta| {
-                    let opacity = if hovered { delta } else { 1.0 - delta };
-                    el.opacity(opacity)
-                },
-            )
-            .into_any_element();
-    }
+pub(crate) fn traffic_light_glyph(id: &'static str, icon: &'static str, ink: u32, hovered: bool) -> Div {
     div()
         .flex()
         .items_center()
         .justify_center()
-        .opacity(if hovered { 1.0 } else { 0.0 })
-        .child(glyph)
-        .into_any_element()
+        .opacity(motion::toggle(&format!("traffic-glyph:{id}"), hovered))
+        .child(theme::icon(icon).size(px(8.)).text_color(rgb(ink)))
 }
 
-/// Smoothly fades and glides a newly revealed window-control group when global
-/// animations are enabled, or renders immediately when animations are off.
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn animated_window_controls(
-    id: impl Into<ElementId>,
-    child: impl IntoElement,
-) -> AnyElement {
-    let base = div().flex_none().flex().items_center().child(child);
-    if !theme::animations_enabled() {
-        return base.into_any_element();
-    }
-    base.with_animation(
-        id,
-        Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
-            .with_easing(ease_out_cubic),
-        |el, delta| el.opacity(delta).ml(px(-4. * (1. - delta))),
-    )
-    .into_any_element()
-}
-
-/// Smoothly fades and glides a newly revealed dropdown menu or disclosure body.
-pub(crate) fn animated_reveal(
-    id: impl Into<ElementId>,
-    child: impl IntoElement,
-) -> AnyElement {
-    let base = div().w_full().flex().flex_col().child(child);
-    if !theme::animations_enabled() {
-        return base.into_any_element();
-    }
-    base.with_animation(
-        id,
-        Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
-            .with_easing(ease_out_quint()),
-        |el, delta| el.opacity(delta).mt(px(-8. * (1. - delta))),
-    )
-    .into_any_element()
-}
-
-/// Smoothly slides and fades the navigation sidebar open and closed,
-/// unmounting its controls once the close animation completes so hidden
-/// sidebar buttons never remain in keyboard tab order.
+/// Slides the navigation sidebar open and shut. Its controls unmount once it
+/// has closed, so hidden buttons never stay in the keyboard tab order.
 pub(crate) fn animated_sidebar<R: IntoElement>(
     open: bool,
-    closing: bool,
     width: f32,
     rail: impl FnOnce() -> R,
 ) -> AnyElement {
-    let generation = toggle_transition("sidebar-rail", open);
-    if !open && !closing {
-        return div()
-            .w(px(0.))
-            .flex_none()
-            .h_full()
-            .overflow_hidden()
-            .into_any_element();
-    }
-    if let Some(generation) = generation {
-        let anim_id = ElementId::Name(format!("sidebar-rail:anim:{generation}").into());
-        div()
-            .flex_none()
-            .h_full()
-            .overflow_hidden()
-            .child(rail())
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(SIDEBAR_ANIMATION_MS))
-                    .with_easing(ease_out_quint()),
-                move |el, delta| {
-                    let t = if open { delta } else { 1. - delta };
-                    el.w(px(width * t)).opacity(t)
-                },
-            )
-            .into_any_element()
-    } else if open {
-        div()
-            .w(px(width))
-            .flex_none()
-            .h_full()
-            .overflow_hidden()
-            .child(rail())
-            .into_any_element()
-    } else {
-        div()
-            .w(px(0.))
-            .flex_none()
-            .h_full()
-            .overflow_hidden()
-            .into_any_element()
-    }
+    let Some(t) = motion::panel("sidebar-rail", open) else {
+        return div().w(px(0.)).flex_none().h_full().into_any_element();
+    };
+    div()
+        .relative()
+        .w(px(width * motion::grow(t)))
+        .flex_none()
+        .h_full()
+        .overflow_hidden()
+        .opacity(t)
+        .child(rail())
+        .inert(!open)
+        .into_any_element()
 }
 
-/// Smoothly reveals a collapsible section body when toggled open while staying still on initial mount.
+/// Folds a sidebar section open and shut.
 pub(crate) fn animated_section(
     id: impl Into<ElementId>,
     open: bool,
-    body: impl IntoElement,
+    body: impl FnOnce() -> Div,
 ) -> AnyElement {
-    let elem_id = id.into();
-    let key = format!("section:{elem_id}");
-    let generation = toggle_transition(&key, open);
-    if !open {
-        return div().into_any_element();
-    }
-    if let Some(generation) = generation {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(body)
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(REVEAL_ANIMATION_MS))
-                    .with_easing(ease_out_quint()),
-                |el, delta| el.opacity(delta).mt(px(-6. * (1. - delta))),
-            )
-            .into_any_element()
-    } else {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(body)
-            .into_any_element()
-    }
+    motion::collapse(&format!("section:{}", id.into()), open, body)
 }
 
-/// Chevron icon for expandable disclosures: smoothly rotates 90 degrees open and closed.
+/// Chevron for expandable disclosures: turns 90 degrees between closed and open.
 pub(crate) fn disclosure_chevron(
     id: impl Into<ElementId>,
     open: bool,
     color: u32,
 ) -> AnyElement {
-    let elem_id = id.into();
-    let key = format!("disclosure:{elem_id}");
-    if let Some(generation) = toggle_transition(&key, open) {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        theme::icon("chevron-right")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(DISCLOSURE_ANIMATION_MS))
-                    .with_easing(ease_out_quint()),
-                move |icon, delta| {
-                    let angle = if open {
-                        FRAC_PI_2 * delta
-                    } else {
-                        FRAC_PI_2 * (1. - delta)
-                    };
-                    icon.with_transformation(Transformation::rotate(radians(angle)))
-                },
-            )
-            .into_any_element()
-    } else if open {
-        theme::icon("chevron-right")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .with_transformation(Transformation::rotate(radians(FRAC_PI_2)))
-            .into_any_element()
-    } else {
-        theme::icon("chevron-right")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .into_any_element()
-    }
+    turning_icon("chevron-right", format!("disclosure:{}", id.into()), open, FRAC_PI_2, color)
 }
 
-/// Chevron icon for dropdown triggers: smoothly rotates 180 degrees open and closed.
+/// Chevron for dropdown triggers: turns 180 degrees between closed and open.
 pub(crate) fn dropdown_chevron(
     id: impl Into<ElementId>,
     open: bool,
     color: u32,
 ) -> AnyElement {
-    let elem_id = id.into();
-    let key = format!("dropdown:{elem_id}");
-    if let Some(generation) = toggle_transition(&key, open) {
-        let anim_id = ElementId::Name(format!("{key}:anim:{generation}").into());
-        theme::icon("chevron")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .with_animation(
-                anim_id,
-                Animation::new(Duration::from_millis(DROPDOWN_ANIMATION_MS))
-                    .with_easing(ease_out_quint()),
-                move |icon, delta| {
-                    let angle = if open { PI * delta } else { PI * (1. - delta) };
-                    icon.with_transformation(Transformation::rotate(radians(angle)))
-                },
-            )
-            .into_any_element()
-    } else if open {
-        theme::icon("chevron")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .with_transformation(Transformation::rotate(radians(PI)))
-            .into_any_element()
-    } else {
-        theme::icon("chevron")
-            .size(px(12.))
-            .text_color(rgb(color))
-            .into_any_element()
-    }
+    turning_icon("chevron", format!("dropdown:{}", id.into()), open, PI, color)
 }
 
-/// Select/dropdown trigger button with clear resting border, surface fill,
-/// hover elevation, and trailing animated chevron affordance.
+fn turning_icon(icon: &'static str, key: String, open: bool, turn: f32, color: u32) -> AnyElement {
+    let t = motion::slide(&key, f32::from(u8::from(open)), motion::MOVE);
+    theme::icon(icon)
+        .size(px(12.))
+        .text_color(rgb(color))
+        .with_transformation(Transformation::rotate(radians(turn * t)))
+        .into_any_element()
+}
+
+/// Select trigger with a tonal fill and a chevron that turns while it is open.
 pub(crate) fn dropdown_trigger(
     id: impl Into<ElementId>,
     chevron_id: impl Into<ElementId>,
@@ -1455,15 +936,16 @@ pub(crate) fn dropdown_trigger(
         .items_center()
         .justify_between()
         .gap_2()
-        .rounded(px(theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(rgb(if open {
-            palette.accent
-        } else {
-            palette.rule
-        }))
-        .bg(rgb(if open {
-            palette.selected
+        .rounded(px(theme::control_radius()))
+        .map(|trigger| {
+            if theme::design_system() == DesignSystem::Minimal {
+                trigger.border_1().border_color(gpui::transparent_black())
+            } else {
+                theme::outline(trigger)
+            }
+        })
+        .bg(theme::fill(if open {
+            theme::hover_fill(palette.soft)
         } else {
             palette.soft
         }))
@@ -1483,48 +965,31 @@ pub(crate) fn dropdown_trigger(
         )
         .map(|button| {
             if enabled {
-                keep_pointer_focus(button).cursor_pointer().hover(move |button| {
-                    button
-                        .bg(rgb(if open {
-                            palette.selected
-                        } else {
-                            palette.control_hover
-                        }))
-                        .border_color(rgb(if open {
-                            palette.accent
-                        } else {
-                            palette.control_border
-                        }))
-                })
+                keep_pointer_focus(button)
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(theme::fill(theme::hover_fill(palette.soft))))
+                    .active(move |button| button.bg(theme::fill(theme::pressed_fill(palette.soft))))
             } else {
-                button.opacity(0.55).cursor_default()
+                button.opacity(0.5).cursor_default()
             }
         })
 }
 
-/// Elevated dropdown menu container with shadow and smooth reveal animation.
-pub(crate) fn dropdown_menu(
-    id: impl Into<ElementId>,
-    items: Vec<AnyElement>,
-) -> AnyElement {
-    let palette = theme::palette();
-    animated_reveal(
-        id,
-        theme::menu_shadow(div())
-            .w_full()
-            .p_1()
-            .rounded(px(theme::CARD_RADIUS))
-            .border_1()
-            .border_color(rgb(palette.quiet_border))
-            .bg(rgb(palette.raised))
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .children(items),
-    )
+/// Options under a [`dropdown_trigger`]. Mount it with [`motion::Reveal`] so it
+/// grows out of the trigger and folds back into it.
+pub(crate) fn menu_surface(items: Vec<AnyElement>) -> Div {
+    theme::outline(div())
+        .w_full()
+        .p_1()
+        .rounded(px(theme::card_radius()))
+        .bg(rgb(theme::palette().raised))
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .children(items)
 }
 
-/// Selectable option row inside `dropdown_menu` with hover highlight and active check.
+/// Selectable option row inside `menu_surface` with hover highlight and active check.
 pub(crate) fn dropdown_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -1540,7 +1005,7 @@ pub(crate) fn dropdown_item(
         .items_center()
         .justify_between()
         .gap_3()
-        .rounded(px(theme::SEGMENT_RADIUS))
+        .rounded(px(theme::segment_radius()))
         .border_1()
         .border_color(gpui::transparent_black())
         .tab_index(0)
@@ -1595,114 +1060,19 @@ pub(crate) fn dropdown_item(
         })
 }
 
-/// Interactive expandable disclosure row header with clear hover affordance,
-/// optional trailing action hint, and an animated chevron badge.
-#[allow(dead_code)]
-pub(crate) fn disclosure_header(
-    id: impl Into<ElementId>,
-    chevron_id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    detail: Option<SharedString>,
-    trailing_label: Option<SharedString>,
-    open: bool,
-) -> Stateful<Div> {
+/// Body of a disclosure inside a Settings card.
+pub(crate) fn disclosure_body(content: impl IntoElement) -> Div {
     let palette = theme::palette();
-    keep_pointer_focus(div().id(id.into()))
+    div()
         .w_full()
-        .min_h(px(52.))
-        .px_4()
-        .py_2()
         .flex()
-        .items_center()
-        .gap_3()
-        .cursor_pointer()
-        .tab_index(0)
-        .focus(theme::focus_ring)
-        .bg(if open {
-            rgb(palette.soft).into()
-        } else {
-            gpui::transparent_black()
-        })
-        .hover(move |row| row.bg(rgb(palette.control_hover)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_size(px(theme::LABEL_SIZE))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(palette.ink))
-                        .child(label.into()),
-                )
-                .when_some(detail, |text, detail| {
-                    text.child(
-                        div()
-                            .text_size(px(theme::PREVIEW_SIZE))
-                            .text_color(rgb(palette.muted))
-                            .child(detail),
-                    )
-                }),
-        )
-        .when_some(trailing_label, |row, hint| {
-            row.child(
-                div()
-                    .flex_none()
-                    .text_size(px(theme::PREVIEW_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(if open { palette.accent } else { palette.muted }))
-                    .child(hint),
-            )
-        })
-        .child(
-            div()
-                .size(px(22.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(theme::CONTROL_RADIUS))
-                .border_1()
-                .border_color(rgb(if open {
-                    palette.accent
-                } else {
-                    palette.rule
-                }))
-                .bg(rgb(if open {
-                    palette.selected
-                } else {
-                    palette.soft
-                }))
-                .child(disclosure_chevron(
-                    chevron_id,
-                    open,
-                    if open { palette.accent } else { palette.muted },
-                )),
-        )
-}
-
-/// Animated expandable disclosure body panel inside a Settings card.
-pub(crate) fn disclosure_body(
-    id: impl Into<ElementId>,
-    content: impl IntoElement,
-) -> AnyElement {
-    let palette = theme::palette();
-    animated_reveal(
-        id,
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .px_4()
-            .py_3()
-            .border_t_1()
-            .border_color(rgb(palette.rule))
-            .bg(rgb(palette.soft))
-            .child(content),
-    )
+        .flex_col()
+        .px_4()
+        .py_3()
+        .border_t_1()
+        .border_color(rgb(palette.rule))
+        .bg(rgb(palette.soft))
+        .child(content)
 }
 
 #[cfg(test)]
@@ -1710,80 +1080,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toggle_transition_skips_initial_mount_and_increments_on_flips() {
-        let key = "test:switch-transition";
-        assert_eq!(toggle_transition_with(key, false, true), None);
-        assert_eq!(toggle_transition_with(key, false, true), None);
-        assert_eq!(toggle_transition_with(key, true, true), Some(1));
-        assert_eq!(toggle_transition_with(key, true, true), Some(1));
-        assert_eq!(toggle_transition_with(key, false, true), Some(2));
-    }
-
-    #[test]
-    fn toggle_transition_respects_global_animations_setting() {
-        let key = "test:switch-animations-toggle";
-        assert_eq!(toggle_transition_with(key, false, true), None);
-        assert_eq!(toggle_transition_with(key, true, true), Some(1));
-
-        assert_eq!(toggle_transition_with(key, false, false), None);
-        assert_eq!(toggle_transition_with(key, true, false), None);
-
-        // Re-enabling keeps the latest state without replaying a stale flip,
-        // then animates again on the next user toggle.
-        assert_eq!(toggle_transition_with(key, true, true), None);
-        assert_eq!(toggle_transition_with(key, false, true), Some(1));
-    }
-
-    #[test]
-    fn traffic_glyph_hover_transition_respects_global_animations() {
-        let key = "test:traffic-glyph:traffic-close";
-        // Initial mount stays still.
-        assert_eq!(toggle_transition_with(key, false, true), None);
-        // Hovering with animations enabled starts a transition.
-        assert_eq!(toggle_transition_with(key, true, true), Some(1));
-        assert_eq!(toggle_transition_with(key, false, true), Some(2));
-        // Turning global animations off suppresses all glyph hover transitions.
-        assert_eq!(toggle_transition_with(key, true, false), None);
-        assert_eq!(toggle_transition_with(key, false, false), None);
-    }
-
-    #[test]
-    fn ease_out_cubic_hits_endpoints_and_stays_visible_mid_flight() {
-        assert_eq!(ease_out_cubic(0.0), 0.0);
-        assert_eq!(ease_out_cubic(1.0), 1.0);
-        let mid = ease_out_cubic(0.25);
-        assert!(mid > 0.5 && mid < 0.65, "expected visible mid-flight progress, got {mid}");
-    }
-
-    #[test]
     fn lerp_rgb_interpolates_endpoints_and_midpoint() {
         assert_eq!(lerp_rgb(0x000000, 0xffffff, 0.0), rgb(0x000000));
         assert_eq!(lerp_rgb(0x000000, 0xffffff, 1.0), rgb(0xffffff));
         assert_eq!(lerp_rgb(0x000000, 0xfe8040, 0.5), rgb(0x7f4020));
-    }
-
-    #[test]
-    fn animation_pump_window_covers_all_one_shot_animations() {
-        assert!(ANIMATION_PUMP_MS >= SWITCH_ANIMATION_MS);
-        assert!(ANIMATION_PUMP_MS >= SEGMENT_ANIMATION_MS);
-        assert!(ANIMATION_PUMP_MS >= SIDEBAR_ANIMATION_MS);
-        assert!(ANIMATION_PUMP_MS >= REVEAL_ANIMATION_MS);
-    }
-
-    #[test]
-    fn sliding_index_transition_animates_today_tab_switches_and_respects_reduced_motion() {
-        let key = "test:today-tabs:switch";
-        // Initial mount stays still.
-        assert_eq!(index_transition_with(key, 0, true), None);
-        // Switching Open (0) -> Waiting (1) -> Completed (2) records previous index and increments generation.
-        assert_eq!(index_transition_with(key, 1, true), Some((0, 1)));
-        // Re-rendering the same active index keeps the active generation.
-        assert_eq!(index_transition_with(key, 1, true), Some((0, 1)));
-        assert_eq!(index_transition_with(key, 2, true), Some((1, 2)));
-        assert_eq!(index_transition_with(key, 0, true), Some((2, 3)));
-        // Disabling animations globally suppresses sliding transitions and resets generation.
-        assert_eq!(index_transition_with(key, 1, false), None);
-        assert_eq!(index_transition_with(key, 1, true), None);
-        assert_eq!(index_transition_with(key, 2, true), Some((1, 1)));
     }
 }

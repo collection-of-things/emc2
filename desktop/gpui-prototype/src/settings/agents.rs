@@ -5,11 +5,12 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb,
 };
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::{self, Reveal}, theme};
 
 use super::{
     ActionKind, GrantEditDraft, SettingsField, compact_button, keep_pointer_focus, section_heading,
-    segment_tab, segmented_group, setting_row, settings_card, switch, toggle_chip,
+    disclosure_chevron, segment_tab, segmented_group, setting_row, settings_card, switch,
+    toggle_chip,
 };
 
 pub(crate) const AGENT_TOOLS: [(&str, &str); 15] = [
@@ -222,8 +223,9 @@ fn disclosure_row(
     open: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    let indicator = if open { "▾" } else { "▸" };
-    keep_pointer_focus(div().id(id.into()))
+    let id = id.into();
+    let chevron = disclosure_chevron(id.clone(), open, palette.muted);
+    keep_pointer_focus(div().id(id))
         .w_full()
         .px_4()
         .py_2p5()
@@ -241,8 +243,7 @@ fn disclosure_row(
             div()
                 .w(px(12.))
                 .flex_none()
-                .text_color(rgb(palette.muted))
-                .child(indicator),
+                .child(chevron),
         )
         .child(label.into())
 }
@@ -1162,7 +1163,7 @@ impl Inbox {
                         cx.notify();
                     })),
                 )
-                .when(perms_open, |box_| {
+                .reveal(&format!("grant-perms-{index}"), perms_open, 0., |box_| {
                     box_.child(
                         div()
                             .px_4()
@@ -1334,7 +1335,7 @@ impl Inbox {
                             cx.notify();
                         })),
                     )
-                    .when(opts_open, |box_| {
+                    .reveal(&format!("grant-auto-opts-{index}"), opts_open, 0., |box_| {
                         box_.child(
                             div()
                                 .px_4()
@@ -1502,7 +1503,7 @@ impl Inbox {
                     cx.notify();
                 })),
             )
-            .when(byok_open, |box_| {
+            .reveal(&format!("grant-byok-{index}"), byok_open, 0., |box_| {
                 let save_id = grant_id.clone();
                 let remove_id = grant_id.clone();
                 let model_toggle_id = grant_id.clone();
@@ -1632,15 +1633,15 @@ impl Inbox {
                                 .focus(theme::focus_ring)
                                 .text_size(px(theme::PREVIEW_SIZE))
                                 .text_color(rgb(palette.muted))
-                                .child(format!(
-                                    "{} Advanced: model ({})",
-                                    if provider_draft.model_open {
-                                        "▾"
-                                    } else {
-                                        "▸"
-                                    },
-                                    provider_draft.model
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(disclosure_chevron(
+                                    ("grant-model-chevron", index),
+                                    provider_draft.model_open,
+                                    palette.muted,
                                 ))
+                                .child(format!("Advanced: model ({})", provider_draft.model))
                                 .on_click(cx.listener(move |inbox, _, _, cx| {
                                     let entry = inbox
                                         .settings_pages
@@ -1651,7 +1652,7 @@ impl Inbox {
                                     cx.notify();
                                 })),
                             )
-                            .when(provider_draft.model_open, |col| {
+                            .reveal(&format!("grant-model-{index}"), provider_draft.model_open, 8., |col| {
                                 col.child(self.settings_text_box(
                                     SharedString::from(format!("grant-provider-model-{index}")),
                                     SettingsField::AgentProviderModel(grant_id.clone()),
@@ -1758,7 +1759,7 @@ impl Inbox {
                     cx.notify();
                 })),
             )
-            .when(opencode_open, |box_| {
+            .reveal(&format!("grant-opencode-{index}"), opencode_open, 0., |box_| {
                 let preview_text = opencode_config_preview(&endpoint_owned);
                 let copy_cfg_token = grant_token.clone();
                 let copy_cfg_endpoint = endpoint_owned.clone();
@@ -1787,10 +1788,15 @@ impl Inbox {
                             .text_size(px(theme::PREVIEW_SIZE))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.ink))
-                            .child(format!(
-                                "{} Advanced: manual setup",
-                                if opencode_manual_open { "▾" } else { "▸" }
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(disclosure_chevron(
+                                ("grant-manual-chevron", index),
+                                opencode_manual_open,
+                                palette.muted,
                             ))
+                            .child("Advanced: manual setup")
                             .on_click(cx.listener(move |inbox, _, _, cx| {
                                 if !inbox
                                     .settings_pages
@@ -1805,7 +1811,7 @@ impl Inbox {
                                 cx.notify();
                             })),
                         )
-                        .when(opencode_manual_open, |col| {
+                        .reveal(&format!("grant-manual-{index}"), opencode_manual_open, 8., |col| {
                             col.child(
                                 div()
                                     .text_size(px(theme::PREVIEW_SIZE))
@@ -1816,10 +1822,7 @@ impl Inbox {
                                 div()
                                     .w_full()
                                     .p_2p5()
-                                    .rounded(px(theme::CONTROL_RADIUS))
-                                    .border_1()
-                                    .border_color(rgb(palette.rule))
-                                    .bg(rgb(palette.pane))
+                                    .map(theme::surface)
                                     .text_size(px(theme::PREVIEW_SIZE))
                                     .text_color(rgb(palette.ink))
                                     .child(preview_text),
@@ -1918,10 +1921,7 @@ impl Inbox {
                                             .w_full()
                                             .px_3()
                                             .py_1p5()
-                                            .rounded(px(theme::CONTROL_RADIUS))
-                                            .border_1()
-                                            .border_color(rgb(palette.rule))
-                                            .bg(rgb(palette.pane))
+                                            .map(theme::surface)
                                             .text_size(px(theme::PREVIEW_SIZE))
                                             .text_color(rgb(palette.muted))
                                             .child(shown),
@@ -1967,7 +1967,7 @@ impl Inbox {
         let assistant_cards: Vec<AnyElement> = match &self.settings_pages.grants {
             None if self.settings_pages.grants_loading => {
                 vec![
-                    settings_card(vec![setting_row("Loading assistants…", None, div())])
+                    settings_card(vec![crate::ui::skeleton_row("assistants")])
                         .into_any_element(),
                 ]
             }
@@ -2010,9 +2010,8 @@ impl Inbox {
                 }))
                 .into_any_element(),
         ];
-        if add_open {
-            add_rows.push(
-                div()
+        if motion::popover("add-agent", add_open).is_some() {
+            let form = div()
                     .w_full()
                     .px_4()
                     .py_3()
@@ -2114,9 +2113,16 @@ impl Inbox {
                             .text_size(px(theme::PREVIEW_SIZE))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.ink))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(disclosure_chevron(
+                                "add-agent-tools-chevron",
+                                add_tools_open,
+                                palette.muted,
+                            ))
                             .child(format!(
-                                "{} Advanced: allowed tools ({})",
-                                if add_tools_open { "▾" } else { "▸" },
+                                "Advanced: allowed tools ({})",
                                 self.settings_pages.new_agent_tools.len()
                             ))
                             .on_click(cx.listener(|inbox, _, _, cx| {
@@ -2125,7 +2131,7 @@ impl Inbox {
                                 cx.notify();
                             })),
                     )
-                    .when(add_tools_open, |box_| {
+                    .reveal("add-agent-tools", add_tools_open, 10., |box_| {
                         box_.child(
                             div()
                                 .text_size(px(theme::PREVIEW_SIZE))
@@ -2165,9 +2171,8 @@ impl Inbox {
                                 }
                             })),
                         ),
-                    )
-                    .into_any_element(),
-            );
+                    );
+            add_rows.push(motion::collapse("add-agent", add_open, || form));
         }
 
         // 3. Collapsible Connection controls (MCP)
@@ -2180,8 +2185,9 @@ impl Inbox {
                 }))
                 .into_any_element(),
         ];
-        if mcp_open {
-            mcp_rows.push(
+        if motion::popover("mcp-controls", mcp_open).is_some() {
+            let mut controls: Vec<AnyElement> = Vec::new();
+            controls.push(
                 div()
                     .w_full()
                     .px_4()
@@ -2191,7 +2197,7 @@ impl Inbox {
                     .child("Enable the local connection for external agents. Choose each assistant's accounts and permissions above. Mail changes need your review. Agents never send; approved replies open in Drafts.")
                     .into_any_element(),
             );
-            mcp_rows.push(setting_row(
+            controls.push(setting_row(
                 "Enable MCP",
                 Some("Allow local AI tools to read and organize mail over loopback HTTP.".into()),
                 switch("settings-mcp-enabled", mcp_enabled).on_click(cx.listener(
@@ -2202,7 +2208,7 @@ impl Inbox {
                     },
                 )),
             ));
-            mcp_rows.push(setting_row(
+            controls.push(setting_row(
                 "Allow sending via MCP",
                 Some("Keep off so assistants can only prepare drafts for your review.".into()),
                 switch("settings-mcp-send", mcp_send).on_click(cx.listener(
@@ -2213,7 +2219,7 @@ impl Inbox {
                     },
                 )),
             ));
-            mcp_rows.push(setting_row(
+            controls.push(setting_row(
                 "MCP endpoint",
                 Some(SharedString::from(endpoint.clone())),
                 compact_button(
@@ -2242,7 +2248,7 @@ impl Inbox {
                 }
                 _ => "Not generated yet".to_owned(),
             };
-            mcp_rows.push(setting_row(
+            controls.push(setting_row(
                 "Legacy token (no account access)",
                 Some(SharedString::from(token_detail)),
                 div()
@@ -2274,6 +2280,9 @@ impl Inbox {
                         })),
                     ),
             ));
+            mcp_rows.push(motion::collapse("mcp-controls", mcp_open, || {
+                crate::ui::card_rows(controls)
+            }));
         }
 
         div()

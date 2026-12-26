@@ -364,7 +364,7 @@ impl Inbox {
                     .id(("command", index))
                     .px_2()
                     .py_1()
-                    .rounded(px(theme::CONTROL_RADIUS))
+                    .rounded(px(theme::control_radius()))
                     .when(index == self.commands.active, |row| {
                         row.bg(rgb(theme::palette().selected))
                     })
@@ -412,11 +412,7 @@ impl Inbox {
                     .flex_col()
                     .gap_2()
                     .p_4()
-                    .rounded(px(theme::DIALOG_RADIUS))
-                    .border_1()
-                    .border_color(rgb(theme::palette().rule))
-                    .bg(rgb(theme::palette().pane))
-                    .map(theme::menu_shadow)
+                    .map(theme::floating_surface)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Commands"))
                     .child(self.commands.input.clone())
                     .child(list),

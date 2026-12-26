@@ -528,10 +528,7 @@ impl Inbox {
                             div()
                                 .px_3()
                                 .py_2()
-                                .rounded(px(theme::CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(rgb(palette.rule))
-                                .bg(rgb(palette.soft))
+                                .map(theme::inset)
                                 .text_size(px(theme::PREVIEW_SIZE))
                                 .text_color(rgb(palette.ink))
                                 .child(format!(
@@ -545,9 +542,8 @@ impl Inbox {
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(rgb(palette.rule))
+                            .rounded(px(theme::control_radius()))
+                            .map(theme::outline)
                             .flex()
                             .flex_col()
                             .child(

@@ -24,7 +24,7 @@ impl Inbox {
             .unwrap_or_default()
     }
 
-    pub(super) fn submit_privacy_hidden(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_privacy_hidden(&mut self, cx: &mut Context<Self>) {
         if self.settings_pages.busy {
             return;
         }
@@ -45,7 +45,7 @@ impl Inbox {
         }
     }
 
-    pub(super) fn submit_privacy_visible(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn submit_privacy_visible(&mut self, cx: &mut Context<Self>) {
         if self.settings_pages.busy {
             return;
         }
