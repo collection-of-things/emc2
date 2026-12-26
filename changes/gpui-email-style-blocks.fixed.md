@@ -1,0 +1,1 @@
+Emails that style themselves with style blocks, background images, side-by-side columns or cells spanning several rows now show their desktop layout, and wide data tables scroll instead of breaking words.
