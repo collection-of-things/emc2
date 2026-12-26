@@ -1609,7 +1609,33 @@ pub struct Track {
     pub grow: f32,
     pub shrink: f32,
     pub min: f32,
+    pub max: Option<f32>,
 }
+
+impl Track {
+    /// One track for a cell that covers several columns. It narrows as much as
+    /// those columns do together, so the cell keeps lining up with them.
+    pub fn join(tracks: &[Track]) -> Track {
+        let sum = |pick: fn(&Track) -> f32| tracks.iter().map(pick).sum::<f32>();
+        let basis = sum(|track| track.basis);
+        let give = sum(|track| track.basis * track.shrink);
+        Track {
+            width: sum(|track| track.width),
+            narrow: sum(|track| track.narrow),
+            basis,
+            grow: sum(|track| track.grow),
+            // Flexbox leaves an overflow when a row's factors add up to less
+            // than one. Only their ratio counts, so scale them all up.
+            shrink: 100. * give / basis.max(1.),
+            min: sum(|track| track.min),
+            max: tracks.iter().map(|track| track.max).sum(),
+        }
+    }
+}
+
+/// How small a wrapping column gets, compared to the sender's width, before it
+/// moves to the next line.
+const SQUEEZE: f32 = 0.8;
 
 /// Turns solved widths into flex tracks for a row that is `available` wide at
 /// the full measure and `narrow` in the smallest pane. The second value says the row wraps,
@@ -1635,12 +1661,16 @@ pub fn arrange(
         .map(|(column, width)| if column.icon() { width } else { column.min })
         .sum::<f32>()
         > narrow;
-    let scale = if wrap && fill {
-        sized()
+    let scale = if wrap {
+        let scale = sized()
             .filter(|(_, width)| *width > 0.)
             .map(|(column, width)| readable((column, width)) / width)
-            .fold(0., f32::max)
-            .min(0.98)
+            .fold(0., f32::max);
+        if fill {
+            scale.min(0.98)
+        } else {
+            scale.clamp(SQUEEZE, 1.)
+        }
     } else {
         1.
     };
@@ -1650,7 +1680,11 @@ pub fn arrange(
             width,
             narrow: if wrap { narrow.min(width) } else { shrunk },
             basis: width * scale,
-            grow: if fill && !column.icon() { width } else { 0. },
+            grow: if (fill || wrap) && !column.icon() {
+                width
+            } else {
+                0.
+            },
             shrink: if column.icon() && !wrap && !crowded {
                 0.
             } else {
@@ -1661,6 +1695,7 @@ pub fn arrange(
             } else {
                 column.min.min(width)
             },
+            max: (wrap && !fill).then_some(width),
         })
         .collect();
     (tracks, wrap)
@@ -2039,6 +2074,31 @@ mod tests {
             solve_columns(&[unsized_icon, columns[1]], 620., true),
             [24., 596.]
         );
+    }
+
+    #[test]
+    fn a_spanning_cell_narrows_like_the_columns_under_it() {
+        let track = |basis, shrink| Track {
+            width: basis,
+            basis,
+            shrink,
+            ..Default::default()
+        };
+        let columns = [track(150., 1.), track(300., 1.), track(50., 0.)];
+        let narrowed = |tracks: &[Track], missing: f32| -> Vec<f32> {
+            let give: f32 = tracks.iter().map(|track| track.basis * track.shrink).sum();
+            tracks
+                .iter()
+                .map(|track| track.basis - missing * track.basis * track.shrink / give)
+                .collect()
+        };
+        let apart = narrowed(&columns, 90.);
+        let first = Track::join(&columns[..1]);
+        let joined = Track::join(&columns[1..]);
+        assert!(first.shrink >= 1. && joined.shrink >= 1.);
+        let beside = narrowed(&[first, joined], 90.);
+        assert!((beside[0] - apart[0]).abs() < 0.01, "{apart:?} {beside:?}");
+        assert_eq!(Track::join(&columns[2..]).shrink, 0.);
     }
 
     #[test]
@@ -2622,7 +2682,13 @@ mod tests {
             },
         ];
         let (tracks, wrap) = arrange(&shared, 620., 300., false, true);
-        assert!(wrap && tracks.iter().all(|track| track.basis == 290.));
+        assert!(wrap);
+        for track in tracks {
+            // Both still share a line in a slightly narrower pane, and stack
+            // at the sender's width below that.
+            assert_eq!((track.basis, track.max), (290. * SQUEEZE, Some(290.)));
+            assert!(track.grow > 0.);
+        }
     }
 
     #[test]

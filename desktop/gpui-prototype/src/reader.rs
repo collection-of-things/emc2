@@ -10,8 +10,8 @@ use emc2_gpui_prototype::reader_model::{
 use gpui::{
     AlignSelf, AnyElement, AvailableSpace, Bounds, Canvas, ContentMask, Corners, Div, FontStyle,
     FontWeight, HighlightStyle, ObjectFit, Pixels, RenderImage, SharedString, Stateful,
-    StrikethroughStyle, StyledText, TextAlign, TextLayout, UnderlineStyle, canvas, div, img, point,
-    prelude::*, px, relative, rgb, size,
+    StrikethroughStyle, StyledText, TextAlign, TextLayout, UnderlineStyle, canvas, div, fill, img,
+    point, prelude::*, px, relative, rgb, size,
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
@@ -345,6 +345,54 @@ fn text_boxes(layout: &TextLayout, range: &Range<usize>, align: Align) -> Vec<Bo
     boxes
 }
 
+/// Paints the lines and backgrounds of `styles` in centered or right-aligned
+/// text that wraps. GPUI starts them at the left edge on every line after the
+/// first, so remove them from the text and add this before it, in the same
+/// relative parent.
+fn decorations(
+    layout: TextLayout,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+    align: Align,
+) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            for (range, style) in &styles {
+                let Some(line) = layout.line_layout_for_index(range.start) else {
+                    continue;
+                };
+                let (ascent, descent) =
+                    (line.unwrapped_layout.ascent, line.unwrapped_layout.descent);
+                let baseline = (layout.line_height() - ascent - descent) / 2. + ascent;
+                for area in text_boxes(&layout, range, align) {
+                    let at = |y| point(area.left(), area.top() + y);
+                    if let Some(color) = style.background_color {
+                        window.paint_quad(fill(area, color));
+                    }
+                    if let Some(mut line) = style.underline {
+                        line.color = line.color.or(style.color);
+                        window.paint_underline(
+                            at(baseline + descent * 0.618),
+                            area.size.width,
+                            &line,
+                        );
+                    }
+                    if let Some(mut line) = style.strikethrough {
+                        line.color = line.color.or(style.color);
+                        window.paint_strikethrough(
+                            at((ascent * 0.5 + baseline) * 0.5),
+                            area.size.width,
+                            &line,
+                        );
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 /// Invisible click targets over the links in `layout`. Add it after the text in
 /// the same relative parent, so the text is laid out first.
 fn link_targets(
@@ -576,7 +624,21 @@ impl ReaderView<'_> {
         }
         let single = context.fits(&line.text, size);
         let text = SharedString::from(line.text);
+        let mut decorated = Vec::new();
+        if !single && context.align != Align::Left {
+            for (range, style) in &mut styles {
+                let marks = HighlightStyle {
+                    color: style.color,
+                    background_color: style.background_color.take(),
+                    underline: style.underline.take(),
+                    strikethrough: style.strikethrough.take(),
+                    ..Default::default()
+                };
+                decorated.push((range.clone(), marks));
+            }
+        }
         let styled = StyledText::new(text.clone()).with_highlights(styles);
+        let layout = styled.layout().clone();
         let block = div()
             .debug_selector(|| format!("reader-text:{text}"))
             .when(single, |block| block.whitespace_nowrap())
@@ -587,17 +649,21 @@ impl ReaderView<'_> {
                 Align::Center => TextAlign::Center,
                 Align::Right => TextAlign::Right,
             });
-        out.push(if links.is_empty() {
-            block.child(styled)
-        } else {
-            let id = self.next_link;
-            self.next_link += links.len();
-            let targets = link_targets(id, styled.layout().clone(), links, context.align);
+        let id = self.next_link;
+        self.next_link += links.len();
+        out.push(
             block
                 .relative()
+                .when(!decorated.is_empty(), |block| {
+                    let marks = decorations(layout.clone(), decorated, context.align);
+                    block.child(marks.top_0().left_0())
+                })
                 .child(styled)
-                .child(targets.top_0().left_0())
-        });
+                .when(!links.is_empty(), |block| {
+                    let targets = link_targets(id, layout, links, context.align);
+                    block.child(targets.top_0().left_0())
+                }),
+        );
     }
 
     /// Lays a line out as wrapping pieces, which can mix text sizes, images,
@@ -1341,22 +1407,24 @@ impl ReaderView<'_> {
         if background.is_some() {
             context.picture = false;
         }
+        // Cells of one color meet at fractions of a pixel, so the row paints it
+        // under them too. Otherwise a pale seam shows between the cells.
+        let shade = row.cells.first().and_then(|cell| cell.style.background);
+        let seamless = |cell: &Cell| {
+            cell.style.background == shade
+                && cell.style.background_image.is_none()
+                && cell.style.radius.is_none()
+        };
+        let under = shade
+            .filter(|_| !wrap && row.cells.iter().all(seamless))
+            .and_then(|color| self.tones.background(color));
         context.background = background.unwrap_or(context.background);
         let (mut lead, mut trail) = (0_f32, 0_f32);
         let mut cells = Vec::new();
         for cell in &row.cells {
             let range = cell.column..cell.column + cell.span();
             let empty = columns[range.clone()].iter().all(|column| column.empty);
-            let track = tracks[range.clone()]
-                .iter()
-                .fold(Track::default(), |sum, track| Track {
-                    width: sum.width + track.width,
-                    narrow: sum.narrow + track.narrow,
-                    basis: sum.basis + track.basis,
-                    grow: sum.grow + track.grow,
-                    shrink: sum.shrink.max(track.shrink),
-                    min: sum.min + track.min,
-                });
+            let track = Track::join(&tracks[range.clone()]);
             if cell.blank && empty && (wrap || track.width < 1.) {
                 continue;
             }
@@ -1373,6 +1441,7 @@ impl ReaderView<'_> {
                 .map(|width| width * track.width / context.available.max(1.));
             let tag = if cell.tag == "th" { "td" } else { cell.tag };
             let wrapped = unwrap(tag, &style, cell.children);
+            let mut inset = 0.;
             let mut element = if !cell.rows.is_empty() {
                 cell_context.available = track.width;
                 cell_context.narrow = track.narrow;
@@ -1400,6 +1469,7 @@ impl ReaderView<'_> {
             ) {
                 lead = lead.max(cell_lead);
                 trail = trail.max(cell_trail);
+                inset = wrapped.style.inset();
                 element
             } else {
                 div()
@@ -1410,10 +1480,13 @@ impl ReaderView<'_> {
                 VerticalAlign::Bottom => element.justify_end(),
             }
             .min_w(px(track.min))
+            .when_some(track.max, |element, most| element.max_w(px(most)))
             .flex_basis(px(track.basis));
             let flex = element.style();
             flex.flex_grow = Some(track.grow);
-            flex.flex_shrink = Some(track.shrink);
+            // Flexbox weighs this by the width without padding, and columns have
+            // to narrow alike whether or not their cell has any.
+            flex.flex_shrink = Some(track.shrink * track.basis / (track.basis - inset).max(1.));
             cells.push(element);
         }
         out.space(lead);
@@ -1425,7 +1498,7 @@ impl ReaderView<'_> {
             element
                 .gap_x(px(gap))
                 .when(wrap, |row| row.flex_wrap().gap_y(px(12.)))
-                .when_some(background, |row, color| row.bg(rgb(color)))
+                .when_some(under.or(background), |row, color| row.bg(rgb(color)))
                 .children(cells),
         );
         out.space(trail);
@@ -1667,6 +1740,11 @@ mod tests {
             second[0] >= first[0] + 289. && second[2] <= 620.5,
             "{second:?}"
         );
+        // A little too narrow for the sender's widths, so both give way.
+        let snug = open(cx, nodes(), ImageCache::new(), 540.);
+        let (first, second) = (line(snug, "First"), line(snug, "Second"));
+        assert_eq!(first[1], second[1]);
+        assert!(second[2] <= 540.5, "{second:?}");
         let narrow = open(cx, nodes(), ImageCache::new(), 300.);
         let (first, second) = (line(narrow, "First"), line(narrow, "Second"));
         assert_eq!(first[0], second[0]);
@@ -1676,36 +1754,41 @@ mod tests {
     #[gpui::test]
     fn spanned_cells_stand_beside_their_rows(cx: &mut TestAppContext) {
         let plain = || json!({});
-        let table = element(
-            "table",
-            json!({"widthPercent":100,"grid":true}),
-            vec![
-                row(&[
-                    ("Region", plain()),
-                    ("Quarter", plain()),
-                    ("Sales", plain()),
-                ]),
-                row(&[
-                    ("North", json!({"rowspan":2})),
-                    ("Q1", plain()),
-                    ("ten", plain()),
-                ]),
-                row(&[("Q2", plain()), ("twenty", plain())]),
-            ],
-        );
-        let cx = open(cx, json!([table]), ImageCache::new(), 620.);
-        let [region, quarter, sales] = ["Region", "Quarter", "Sales"].map(|label| line(cx, label));
-        let [north, q1, ten] = ["North", "Q1", "ten"].map(|label| line(cx, label));
-        let [q2, twenty] = ["Q2", "twenty"].map(|label| line(cx, label));
-        assert!((region[0] - north[0]).abs() < 1.);
-        for (head, cells) in [(quarter, [q1, q2]), (sales, [ten, twenty])] {
-            for cell in cells {
-                assert!((head[0] - cell[0]).abs() < 1., "{head:?} {cell:?}");
+        let table = || {
+            element(
+                "table",
+                json!({"widthPercent":100,"grid":true}),
+                vec![
+                    row(&[
+                        ("Region", plain()),
+                        ("Quarter", plain()),
+                        ("Sales", plain()),
+                    ]),
+                    row(&[
+                        ("North", json!({"rowspan":2})),
+                        ("Q1", plain()),
+                        ("ten", plain()),
+                    ]),
+                    row(&[("Q2", plain()), ("twenty", plain())]),
+                ],
+            )
+        };
+        for pane in [620., 440.] {
+            let cx = open(cx, json!([table()]), ImageCache::new(), pane);
+            let [region, quarter, sales] =
+                ["Region", "Quarter", "Sales"].map(|label| line(cx, label));
+            let [north, q1, ten] = ["North", "Q1", "ten"].map(|label| line(cx, label));
+            let [q2, twenty] = ["Q2", "twenty"].map(|label| line(cx, label));
+            assert!((region[0] - north[0]).abs() < 1.);
+            for (head, cells) in [(quarter, [q1, q2]), (sales, [ten, twenty])] {
+                for cell in cells {
+                    assert!((head[0] - cell[0]).abs() < 1., "{pane}: {head:?} {cell:?}");
+                }
             }
+            assert_eq!(q1[1], ten[1]);
+            assert!(q2[1] >= q1[3] && q2[1] == twenty[1]);
+            assert!(north[1] >= q1[1] && north[3] <= q2[3]);
         }
-        assert_eq!(q1[1], ten[1]);
-        assert!(q2[1] >= q1[3] && q2[1] == twenty[1]);
-        assert!(north[1] >= q1[1] && north[3] <= q2[3]);
     }
 
     #[gpui::test]
