@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use emc2_gpui_prototype::{
-    notice_sound::{AUDIO_TYPES, audio_path, custom_audio},
+    notice_sound::{self, AUDIO_TYPES, audio_path, custom_audio},
     notices::{NoticeMail, notice_lines},
     notification_policy::{
         EXCEPTION_LIMIT, NotificationMode, NotificationPolicy, PolicyPatch, QuietHours,
@@ -352,6 +352,7 @@ impl Inbox {
                 inbox.settings_pages.notifications.audio_busy = false;
                 match result {
                     Ok(true) => {
+                        notice_sound::stop();
                         inbox.settings_pages.notifications.custom_audio = true;
                         inbox.update_notifications(cx, |prefs| {
                             prefs.sound = NotificationSound::Custom
@@ -370,6 +371,7 @@ impl Inbox {
 
     /// Deletes the custom audio file; with `reset` also restores every delivery default.
     fn remove_notification_audio(&mut self, reset: bool, cx: &mut Context<Self>) {
+        notice_sound::stop();
         if let Some(preference) = self.preference.as_deref()
             && let Err(error) = remove_audio(preference)
         {

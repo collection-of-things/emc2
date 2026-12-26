@@ -523,6 +523,11 @@ impl Inbox {
         .detach();
         let (initial_view, initial_work_page, pending_startup_saved_view) =
             initial_startup_route(preview, &sidebar.inbox.startup);
+        // The Windows tray names the email whose notification was clicked. It
+        // wins over a saved view, which would close it again.
+        let clicked_mail = env::var("EMC2_OPEN_MAIL").ok();
+        let pending_startup_saved_view =
+            pending_startup_saved_view.filter(|_| clicked_mail.is_none());
         updates::signal_update_ready();
         let mut inbox = Self {
             api,
@@ -610,10 +615,7 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
-            // The Windows tray names the email whose notification was clicked.
-            pending_source_mail: env::var("EMC2_OPEN_MAIL")
-                .ok()
-                .map(|id| (initial_work_page, id)),
+            pending_source_mail: clicked_mail.map(|id| (initial_work_page, id)),
             startup_saved_views_requested: false,
             interaction,
             pending_sequence: None,

@@ -26,6 +26,10 @@ passed it as arrivals.
   the existing AppUserModelID, `org.freedesktop.Notifications` on Linux and
   `UNUserNotificationCenter` on macOS. A worker thread owns the connection. If
   the service is missing, the app goes on without it.
+- On Linux the default sound comes from the desktop's sound theme. Without that
+  player, the app writes its own short tone to `XDG_RUNTIME_DIR` and plays it
+  with PipeWire, PulseAudio or ALSA. Removing or replacing a custom sound stops
+  it if it is playing.
 - On Windows the tray announces mail while no window is open. The mail service
   writes `NEW_MAIL` and the plain, length-limited arrival fields to the private
   pipe the tray already reads. No port, token or key is involved. The tray

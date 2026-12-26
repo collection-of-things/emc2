@@ -167,7 +167,10 @@ pub fn notification(mail: &Value) -> Value {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        Value::String(wire_json::from_units(plain.encode_utf16().take(limit)))
+        let mut kept: Vec<u16> = plain.encode_utf16().take(limit).collect();
+        // Half an emoji would make the whole batch unreadable for the tray.
+        kept.pop_if(|last| (0xd800..0xdc00).contains(last));
+        Value::String(wire_json::from_units(kept.into_iter()))
     };
     json!({"id":mail["id"],"sender":field("sender",120),"subject":field("subject",160),"preview":field("preview",200)})
 }
@@ -206,6 +209,17 @@ mod tests {
         assert_eq!(text.lines().count(), 1);
         let mail: Value = serde_json::from_str(text.strip_prefix("NEW_MAIL ").unwrap()).unwrap();
         assert_eq!(mail, json!([{"id":"a","subject":"Two\nlines"},{"id":"b"}]));
+    }
+
+    #[test]
+    fn a_limit_never_cuts_an_emoji_in_half() {
+        let cut = notification(&json!({"id":"a","subject":format!("{}👋", "x".repeat(159))}));
+        let line = wire_json::encode(&json!([cut, {"id":"b"}]));
+        let batch: Vec<Value> = serde_json::from_str(&line).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0]["subject"], "x".repeat(159));
+        let whole = notification(&json!({"id":"a","subject":format!("{}👋", "x".repeat(158))}));
+        assert!(whole["subject"].as_str().unwrap().ends_with('👋'));
     }
 
     #[test]

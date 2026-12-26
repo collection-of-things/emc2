@@ -205,17 +205,29 @@ mod system {
             let connection = blocking::Connection::session().ok()?;
             let proxy = blocking::Proxy::new(&connection, SERVICE, PATH, SERVICE).ok()?;
             let shown = Arc::new(Mutex::new(HashMap::<u32, Option<String>>::new()));
-            let clicked = shown.clone();
-            let actions = proxy.receive_signal("ActionInvoked").ok()?;
+            let gone = shown.clone();
+            // One stream keeps a click ahead of the close that follows it.
+            let signals = proxy.receive_all_signals().ok()?;
             thread::Builder::new()
-                .name("desktop-notice-clicks".into())
+                .name("desktop-notice-signals".into())
                 .spawn(move || {
-                    for message in actions {
-                        let Ok((id, _)) = message.body().deserialize::<(u32, String)>() else {
-                            continue;
+                    for message in signals {
+                        let header = message.header();
+                        let member = header.member().map(|member| member.as_str());
+                        let body = message.body();
+                        let (id, clicked) = match member {
+                            Some("ActionInvoked") => match body.deserialize::<(u32, String)>() {
+                                Ok((id, _)) => (id, true),
+                                Err(_) => continue,
+                            },
+                            Some("NotificationClosed") => match body.deserialize::<(u32, u32)>() {
+                                Ok((id, _)) => (id, false),
+                                Err(_) => continue,
+                            },
+                            _ => continue,
                         };
-                        let mail = clicked.lock().ok().and_then(|mut shown| shown.remove(&id));
-                        if let Some(mail) = mail {
+                        let mail = gone.lock().ok().and_then(|mut shown| shown.remove(&id));
+                        if let Some(mail) = mail.filter(|_| clicked) {
                             opened(mail);
                         }
                     }
@@ -287,6 +299,8 @@ mod system {
 
     const SOUND: usize = 1 << 1;
     const ALERT: usize = 1 << 2;
+    const LIST: usize = 1 << 3;
+    const BANNER: usize = 1 << 4;
     const MAIL: &str = "mail:";
     static OPENED: OnceLock<Opened> = OnceLock::new();
 
@@ -379,13 +393,15 @@ mod system {
         }
     }
 
+    /// The delegate receives the completion blocks as plain objects, because
+    /// `objc` cannot describe a block in a method signature.
     fn delegate_class() -> Option<&'static Class> {
         extern "C" fn received(
             _: &Object,
             _: Sel,
             _: *mut Object,
             response: *mut Object,
-            done: *mut Block<(), ()>,
+            done: *mut Object,
         ) {
             unsafe {
                 let notification: *mut Object = msg_send![response, notification];
@@ -398,7 +414,24 @@ mod system {
                     let text = CStr::from_ptr(text).to_string_lossy();
                     opened(text.strip_prefix(MAIL).map(str::to_owned));
                 }
-                (*done).call(());
+                (*done.cast::<Block<(), ()>>()).call(());
+            }
+        }
+        /// macOS hides notifications of the app in front unless it asks for
+        /// them. The app only sends one then when it should be seen.
+        extern "C" fn presented(
+            _: &Object,
+            _: Sel,
+            _: *mut Object,
+            notification: *mut Object,
+            done: *mut Object,
+        ) {
+            unsafe {
+                let request: *mut Object = msg_send![notification, request];
+                let content: *mut Object = msg_send![request, content];
+                let sound: *mut Object = msg_send![content, sound];
+                let sound = if sound.is_null() { 0 } else { SOUND };
+                (*done.cast::<Block<(usize,), ()>>()).call((BANNER | LIST | sound,));
             }
         }
         const NAME: &str = "Emc2NoticeDelegate";
@@ -407,10 +440,14 @@ mod system {
         }
         let mut class = ClassDecl::new(NAME, class!(NSObject))?;
         unsafe {
+            type Handler = extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Object);
             class.add_method(
                 sel!(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:),
-                received
-                    as extern "C" fn(&Object, Sel, *mut Object, *mut Object, *mut Block<(), ()>),
+                received as Handler,
+            );
+            class.add_method(
+                sel!(userNotificationCenter:willPresentNotification:withCompletionHandler:),
+                presented as Handler,
             );
         }
         Some(class.register())
