@@ -672,47 +672,6 @@ fn media_feature(feature: &str) -> bool {
             _ => false,
         };
     }
-    let tokens: Vec<_> = feature.split_ascii_whitespace().collect();
-    if tokens.len() == 3 && tokens[0] == "width" {
-        let Some(length) = media_length(tokens[2]) else {
-            return false;
-        };
-        return match tokens[1] {
-            ">=" => DESKTOP_WIDTH >= length,
-            ">" => DESKTOP_WIDTH > length,
-            "<=" => DESKTOP_WIDTH <= length,
-            "<" => DESKTOP_WIDTH < length,
-            _ => false,
-        };
-    }
-    if tokens.len() == 3 && tokens[2] == "width" {
-        let Some(length) = media_length(tokens[0]) else {
-            return false;
-        };
-        return match tokens[1] {
-            "<=" => length <= DESKTOP_WIDTH,
-            "<" => length < DESKTOP_WIDTH,
-            ">=" => length >= DESKTOP_WIDTH,
-            ">" => length > DESKTOP_WIDTH,
-            _ => false,
-        };
-    }
-    if tokens.len() == 5 && tokens[2] == "width" {
-        let (Some(min), Some(max)) = (media_length(tokens[0]), media_length(tokens[4])) else {
-            return false;
-        };
-        let lower = match tokens[1] {
-            "<=" => min <= DESKTOP_WIDTH,
-            "<" => min < DESKTOP_WIDTH,
-            _ => return false,
-        };
-        let upper = match tokens[3] {
-            "<=" => DESKTOP_WIDTH <= max,
-            "<" => DESKTOP_WIDTH < max,
-            _ => return false,
-        };
-        return lower && upper;
-    }
     false
 }
 
@@ -782,8 +741,7 @@ fn media_one(query: &str) -> bool {
     let Some(features) = media_features(rest) else {
         return false;
     };
-    let matched = features.iter().all(|feature| media_feature(feature));
-    matched
+    features.iter().all(|feature| media_feature(feature))
 }
 
 /// Evaluates a CSS media query for the desktop reading pane. Unsupported or malformed queries are treated as not matching.
