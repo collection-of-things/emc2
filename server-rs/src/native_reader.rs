@@ -2327,22 +2327,33 @@ fn merge_text(nodes: &mut Vec<Node>, node: Node) {
     }
 }
 
+fn strip_hidden_paint(element: &mut Element) {
+    for attribute in ["bgcolor", "background", "border"] {
+        element.attrs.remove(attribute);
+    }
+    element.css.declarations.retain(|declaration| {
+        !(declaration.key.starts_with("background") || declaration.key.starts_with("border"))
+    });
+}
+
 /// Drops what the sender hides. Run it before `parts`, so the redacted leaves
 /// keep matching the nodes `Render::node` visits. Images in dropped content go
 /// to `hidden_images`, which keeps hidden trackers out of the fallback images.
-fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> Vec<Node> {
+fn prune(
+    nodes: Vec<Node>,
+    zero: bool,
+    visible: bool,
+    hidden_images: &mut HashSet<String>,
+) -> Vec<Node> {
     let mut result = Vec::new();
     for node in nodes {
         let node = match node {
-            Node::Text(text) => (!zero).then_some(Node::Text(text)),
+            Node::Text(text) => (!zero && visible).then_some(Node::Text(text)),
             Node::Element(mut element) => {
                 let css = &element.css;
                 let display = css
                     .valid_get("display")
                     .is_some_and(|value| value == "none");
-                let visibility = css
-                    .valid_get("visibility")
-                    .is_some_and(|value| matches!(value, "hidden" | "collapse"));
                 let opacity = css.valid_get("opacity").is_some_and(opacity_zero);
                 let clipped = (css.valid_get("max-height").is_some_and(zero_length)
                     || css.valid_get("height").is_some_and(zero_length))
@@ -2356,7 +2367,7 @@ fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> V
                     .valid_get("mso-hide")
                     .is_some_and(|value| value == "all")
                     && !has_link(&element);
-                if display || visibility || opacity || clipped || mso {
+                if display || opacity || clipped || mso {
                     if element.tag == "img"
                         && let Some(source) =
                             element.attrs.get("src").and_then(|src| safe_url(src, true))
@@ -2366,9 +2377,33 @@ fn prune(nodes: Vec<Node>, zero: bool, hidden_images: &mut HashSet<String>) -> V
                     collect_hidden_images(&element.children, hidden_images);
                     None
                 } else {
-                    let child_zero = font_zero(&element.attrs, &element.css, &element.tag, zero);
-                    element.children = prune(element.children, child_zero, hidden_images);
-                    Some(Node::Element(element))
+                    let element_visible = match css.valid_get("visibility") {
+                        Some("hidden" | "collapse") => false,
+                        Some("visible") => true,
+                        _ => visible,
+                    };
+                    if !element_visible {
+                        if element.tag == "img"
+                            && let Some(source) =
+                                element.attrs.get("src").and_then(|src| safe_url(src, true))
+                        {
+                            hidden_images.insert(source.as_str().to_owned());
+                        }
+                        strip_hidden_paint(&mut element);
+                    }
+                    if matches!(element.tag.as_str(), "img" | "hr") && !element_visible {
+                        None
+                    } else {
+                        let child_zero =
+                            font_zero(&element.attrs, &element.css, &element.tag, zero);
+                        element.children =
+                            prune(element.children, child_zero, element_visible, hidden_images);
+                        if !element_visible && element.children.is_empty() {
+                            None
+                        } else {
+                            Some(Node::Element(element))
+                        }
+                    }
                 }
             }
         };
@@ -2560,7 +2595,7 @@ pub fn render(mail: &Value, names: Option<&[String]>, images: bool) -> Value {
     let (mut nodes, sources) = parse(text(mail, "html")).unwrap_or_default();
     let sheet = sheet::Sheet::parse(&sources);
     cascade(&mut nodes, &sheet);
-    let nodes = prune(nodes, false, &mut hidden_images);
+    let nodes = prune(nodes, false, true, &mut hidden_images);
     let mut leaves = Vec::new();
     parts(&nodes, &mut leaves);
     let visible = leaves
@@ -3264,6 +3299,68 @@ mod tests {
             ("One", "Three", "Four")
         );
         assert!(leaves[1].starts_with("Two ") && leaves[1].contains(MASK));
+    }
+
+    #[test]
+    fn visibility_hidden_can_be_reopened_by_visible_children() {
+        let rendered = render_html(
+            r#"<div style="visibility:hidden;height:20px;background:#ff0000;background-image:url(https://cdn.example.com/parent.png);border:2px solid #00ff00"><span style="visibility:visible">visible child</span>hidden copy</div>"#,
+        );
+        let text = output_text(&rendered);
+        assert!(text.contains("visible child"), "{text}");
+        assert!(!text.contains("hidden copy"), "{text}");
+        let parent = first_tag(&rendered, "div");
+        assert!(parent["style"].get("background").is_none());
+        assert!(parent["style"].get("backgroundImage").is_none());
+        assert!(parent["style"].get("border").is_none());
+        assert!(!rendered.to_string().contains("parent.png"));
+
+        let rendered = render_html(
+            r#"<style>.hidden{visibility:hidden;background-color:#ff0000;background-image:url(https://cdn.example.com/sheet.png)}.visible{visibility:visible}</style><div class="hidden"><span class="visible">sheet child</span>sheet hidden</div>"#,
+        );
+        let text = output_text(&rendered);
+        assert!(text.contains("sheet child"), "{text}");
+        assert!(!text.contains("sheet hidden"), "{text}");
+        assert!(!rendered.to_string().contains("sheet.png"));
+
+        let rendered = render_html(
+            r#"<div style="visibility:hidden">outer hidden<span style="visibility:visible">visible start<span style="visibility:hidden">nested hidden</span>visible end</span></div>"#,
+        );
+        let text = output_text(&rendered);
+        assert!(text.contains("visible startvisible end"), "{text}");
+        assert!(!text.contains("outer hidden"), "{text}");
+        assert!(!text.contains("nested hidden"), "{text}");
+
+        let rendered = render_html(
+            r#"<div style="display:none"><span style="visibility:visible">still hidden</span></div>"#,
+        );
+        assert!(!output_text(&rendered).contains("still hidden"));
+    }
+
+    #[test]
+    fn visibility_hidden_images_and_names_stay_aligned() {
+        let mut item = mail(
+            r#"<div style="visibility:hidden"><img src="https://cdn.example.com/hidden.png"></div>"#,
+        );
+        item["images"] = json!([{"src":"https://cdn.example.com/hidden.png","alt":""}]);
+        let rendered = render(&item, None, true);
+        assert_eq!(rendered["images"], json!([]));
+        let mut found = Vec::new();
+        images(&rendered["nodes"], &mut found);
+        assert!(found.is_empty());
+
+        let names = vec!["Ada Lovelace".to_owned()];
+        let rendered = render(
+            &mail(
+                r#"<div style="visibility:hidden">Ada <span style="visibility:visible">Ada Lovelace</span></div>"#,
+            ),
+            Some(&names),
+            true,
+        );
+        let text = output_text(&rendered);
+        assert!(text.contains(MASK), "{text}");
+        assert!(!text.contains("Ada"), "{text}");
+        assert!(!text.contains("Lovelace"), "{text}");
     }
 
     #[test]
