@@ -1418,19 +1418,30 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
         };
         count
     ];
+    let mut seen = vec![false; count];
+    let mut spanning = Vec::new();
     for cell in rows.iter().flat_map(|row| &row.cells) {
+        let range = cell.column..cell.column + cell.span();
         if !cell.rows.is_empty() {
             let inner = self::columns(&cell.rows.iter().collect::<Vec<_>>(), size, natural, data);
             for (column, inner) in columns[cell.column..].iter_mut().zip(inner) {
                 column.include(inner);
             }
-        } else if cell.span() == 1 {
-            let extent = if cell.blank {
-                Extent::default()
-            } else {
-                let longest = if data { DATA_WORD } else { READABLE };
-                cell_extent(cell, size, natural, longest)
-            };
+            seen[range].fill(true);
+            continue;
+        }
+        let extent = if cell.blank {
+            Extent::default()
+        } else {
+            let longest = if data { DATA_WORD } else { READABLE };
+            cell_extent(cell, size, natural, longest)
+        };
+        if cell.span() > 1 {
+            if !cell.blank {
+                spanning.push((range, cell, extent));
+            }
+        } else {
+            seen[cell.column] = true;
             columns[cell.column].include(Column {
                 px: cell.style.width.map(|width| width + cell.style.inset()),
                 percent: cell.style.width_percent,
@@ -1440,11 +1451,64 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
             });
         }
     }
+    spanning.sort_by_key(|(range, ..)| range.len());
+    for (range, cell, extent) in spanning {
+        spread_span(&mut columns[range.clone()], &seen[range], cell, extent);
+    }
     for column in columns.iter_mut().filter(|column| column.empty) {
         column.px = Some(gutter(column.px, column.percent));
         column.percent = None;
     }
     columns
+}
+
+/// Gives the columns under a spanning cell what the cell still needs. Columns
+/// that no single cell uses take it all, so they do not vanish. Otherwise the
+/// flexible columns grow, and gutters and icons stay as they are.
+fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Extent) {
+    let missing = |pick: &dyn Fn(&Column) -> f32, columns: &[Column], whole: f32| {
+        (whole - columns.iter().map(pick).sum::<f32>()).max(0.)
+    };
+    let min = missing(&|column| column.min, columns, extent.min);
+    let max = missing(
+        &|column| column.px.unwrap_or(column.max),
+        columns,
+        extent.max,
+    );
+    let unused = seen.iter().filter(|seen| !**seen).count();
+    if unused == 0 {
+        let open = |column: &Column| !column.empty && column.open();
+        // Short labels look like icons, so they only grow when nothing else can.
+        let roomy = columns.iter().any(|column| open(column) && !column.icon());
+        let takes = |column: &Column| open(column) && !(roomy && column.icon());
+        let total: f32 = columns.iter().filter(|c| takes(c)).map(|c| c.max).sum();
+        for column in columns.iter_mut().filter(|column| takes(column)) {
+            let share = column.max / total.max(1.);
+            column.min += min * share;
+            column.max += max * share;
+        }
+        return;
+    }
+    let share = 1. / unused as f32;
+    let width = cell.style.width.map(|width| width + cell.style.inset());
+    let px = width.map(|px| missing(&|column| column.px.unwrap_or(column.max), columns, px));
+    let percent = cell
+        .style
+        .width_percent
+        .map(|percent| missing(&|column| column.percent.unwrap_or(0.), columns, percent));
+    for (column, _) in columns.iter_mut().zip(seen).filter(|(_, seen)| !**seen) {
+        *column = Column {
+            px: px
+                .map(|px| column.px.unwrap_or(column.max) + px * share)
+                .or(column.px),
+            percent: percent
+                .map(|percent| column.percent.unwrap_or(0.) + percent * share)
+                .or(column.percent),
+            min: column.min + min * share,
+            max: column.max + max * share,
+            empty: false,
+        };
+    }
 }
 
 /// The narrowest a table can be before words in it break.
@@ -2694,5 +2758,65 @@ mod tests {
             tones.ink
         );
         assert_eq!(tones.text_on_picture(None, tones.ink, 0x101010), 0xffffff);
+    }
+
+    #[test]
+    fn columns_only_merged_cells_use_keep_their_width() {
+        let wide = || serde_json::json!({"colspan":2});
+        let plain = || serde_json::json!({});
+        let solved = |tree: serde_json::Value, fill| {
+            let tree = nodes(tree);
+            let rows = rows("table", &tree);
+            let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, false);
+            (solve_columns(&columns, 620., fill), columns)
+        };
+        // "Description" always spans two columns, and only "Amount" is single.
+        let (widths, columns) = solved(
+            serde_json::json!([
+                cells(&[("Description", wide()), ("Amount", plain())]),
+                cells(&[
+                    ("A longer description of the item", wide()),
+                    ("$5", plain())
+                ]),
+            ]),
+            false,
+        );
+        assert!(columns.iter().all(|column| !column.empty));
+        let text = text_width("A longer description of the item", 15., false);
+        assert!(
+            (widths[0] + widths[1] - text).abs() < text * 0.06,
+            "{widths:?}"
+        );
+        assert!(widths[2] >= text_width("Amount", 15., false) - 1.);
+        // A sender width on the merged cell is shared by its columns.
+        let sized = serde_json::json!({"colspan":2,"width":400});
+        let (widths, _) = solved(
+            serde_json::json!([cells(&[("Item", sized), ("Amount", plain())])]),
+            false,
+        );
+        assert_eq!(widths[..2], [200., 200.]);
+        // A heading over an icon and its text widens the text, not the icon.
+        let (widths, _) = solved(
+            serde_json::json!([
+                cells(&[("A heading above both of them", wide())]),
+                cells(&[("i", serde_json::json!({"width":24})), ("Text", plain())]),
+            ]),
+            false,
+        );
+        assert_eq!(widths[0], 24.);
+        assert!(widths[0] + widths[1] >= text_width("A heading above both", 15., false));
+        // A gutter under a heading stays a gutter.
+        let (_, columns) = solved(
+            serde_json::json!([
+                cells(&[("Heading", serde_json::json!({"colspan":3}))]),
+                cells(&[
+                    ("a", plain()),
+                    ("\u{a0}", serde_json::json!({"width":20})),
+                    ("b", plain())
+                ]),
+            ]),
+            true,
+        );
+        assert_eq!((columns[1].px, columns[1].empty), (Some(20.), true));
     }
 }

@@ -383,6 +383,21 @@ fn link_targets(
     .size_full()
 }
 
+/// Limits a box to the sender's width, resolved to `width` at the full measure.
+/// A percentage stays relative, so the box narrows with the pane.
+fn sized<T: Styled>(element: T, style: &Style, width: f32) -> T {
+    match (style.width, style.width_percent) {
+        (None, Some(percent)) => {
+            let element = element.w(relative(percent / 100.));
+            match style.max_width {
+                Some(most) => element.max_w(px(most)),
+                None => element,
+            }
+        }
+        _ => element.max_w(px(width)),
+    }
+}
+
 struct ReaderView<'a> {
     images: &'a ImageCache,
     palette: Palette,
@@ -884,6 +899,7 @@ impl ReaderView<'_> {
         self.next_button += 1;
         div()
             .id(("reader-button", id))
+            .debug_selector(|| format!("reader-button:{label}"))
             .flex()
             .justify_center()
             .min_w_0()
@@ -1013,7 +1029,7 @@ impl ReaderView<'_> {
             out.push(if wrapped.fit {
                 element
             } else {
-                element.max_w(px(width))
+                sized(element, style, width)
             });
         } else if !style.painted()
             && !style.padded()
@@ -1029,7 +1045,7 @@ impl ReaderView<'_> {
             } else if full {
                 element
             } else {
-                placed(element.w_full(), place).max_w(px(width))
+                sized(placed(element.w_full(), place), style, width)
             });
             out.space(trail);
         }
@@ -1424,7 +1440,8 @@ impl ReaderView<'_> {
         out: &mut Flow,
     ) {
         context.list = true;
-        let mut number = style.start.unwrap_or(1);
+        // An empty item counts too, or the steps after it would be renumbered.
+        let mut numbers = style.start.unwrap_or(1)..;
         for node in children {
             match node {
                 Node::Element {
@@ -1435,9 +1452,6 @@ impl ReaderView<'_> {
                     style: item,
                     ..
                 } if tag == "li" => {
-                    if blank(children) {
-                        continue;
-                    }
                     let mut item_context = self.enter(context, tag, *bold, *italic, item);
                     let marked = !style.plain && !item.plain;
                     if marked {
@@ -1456,14 +1470,22 @@ impl ReaderView<'_> {
                         realigns: false,
                     };
                     let widths = (item_context.available, item_context.narrow);
-                    let Some((content, ..)) = self.frame(&wrapped, item_context, widths, true)
-                    else {
+                    let number = numbers.next().unwrap_or_default();
+                    let content = self.frame(&wrapped, item_context, widths, true);
+                    if content.is_none() && !marked {
                         continue;
-                    };
+                    }
+                    let content = content.map_or_else(div, |(content, ..)| content);
                     out.space(item.margin_top.unwrap_or(0.));
                     let marker = marked.then(|| {
                         let run = self.run(&item_context);
+                        let marker = if ordered {
+                            format!("{number}.")
+                        } else {
+                            "•".into()
+                        };
                         div()
+                            .debug_selector(|| format!("reader-marker:{marker}"))
                             .flex_none()
                             .min_w(px(14.))
                             .text_size(px(item_context.size))
@@ -1471,13 +1493,8 @@ impl ReaderView<'_> {
                             .when_some(run.highlight.color, |marker, color| {
                                 marker.text_color(color)
                             })
-                            .child(if ordered {
-                                format!("{number}.")
-                            } else {
-                                "•".into()
-                            })
+                            .child(marker)
                     });
-                    number += 1;
                     out.push(
                         div()
                             .flex()
@@ -1772,5 +1789,59 @@ mod tests {
         let missing = open(cx, hero(), ImageCache::new(), 620.);
         assert!(missing.debug_bounds("reader-picture").is_none());
         line(missing, "Welcome");
+    }
+
+    #[gpui::test]
+    fn percentage_boxes_narrow_with_the_pane(cx: &mut TestAppContext) {
+        let half = |label: &str, most: Value| {
+            let style = json!({"widthPercent":50,"maxWidth":most,"background":0xfff3c4});
+            element("div", style, vec![text(label)])
+        };
+        let button = json!({
+            "kind":"element","tag":"a","href":"https://example.com/go",
+            "style":{"background":0x1a73e8,"color":0xffffff},"children":[text("Go")]
+        });
+        let button = element(
+            "table",
+            json!({"widthPercent":50,"background":0x1a73e8}),
+            vec![element(
+                "tr",
+                json!({}),
+                vec![element("td", json!({}), vec![button])],
+            )],
+        );
+        let page = || {
+            json!([
+                half("Half", Value::Null),
+                half("Capped", json!(200)),
+                button.clone()
+            ])
+        };
+        for (pane, half, capped) in [(620., 310., 200.), (300., 150., 150.)] {
+            let cx = open(cx, page(), ImageCache::new(), pane);
+            let width = |[left, _, right, _]: [f32; 4]| right - left;
+            assert_eq!(width(line(cx, "Half")), half, "{pane}");
+            assert_eq!(width(line(cx, "Capped")), capped, "{pane}");
+            assert_eq!(width(edges(cx, "reader-button:Go")), half, "{pane}");
+        }
+    }
+
+    #[gpui::test]
+    fn empty_list_items_keep_their_number(cx: &mut TestAppContext) {
+        let item = |children| element("li", json!({}), children);
+        let list = element(
+            "ol",
+            json!({"start":4}),
+            vec![
+                item(vec![text("First")]),
+                item(vec![]),
+                item(vec![text("Third")]),
+            ],
+        );
+        let cx = open(cx, json!([list]), ImageCache::new(), 620.);
+        let [first, empty, third] =
+            ["4.", "5.", "6."].map(|label| edges(cx, &format!("reader-marker:{label}")));
+        assert!(first[1] < empty[1] && empty[1] < third[1]);
+        assert_eq!(line(cx, "Third")[1], third[1]);
     }
 }
