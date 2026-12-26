@@ -854,14 +854,27 @@ pub fn refresh_reduced_motion() {
         };
         REDUCED_MOTION.store(reduce != NO, Ordering::Relaxed);
     }
-    // GNOME's switch, which other desktops mirror for GTK apps. Asking for it
-    // starts a program, so it must not hold up the window.
+    // Asking a desktop for its setting starts a program, so it must not hold
+    // up the window.
     #[cfg(target_os = "linux")]
     std::thread::spawn(|| {
-        let answer = std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
-            .output();
-        let reduce = answer.is_ok_and(|answer| answer.stdout.trim_ascii() == b"false");
+        let ask = |program: &str, args: &[&str]| {
+            let answer = std::process::Command::new(program).args(args).output();
+            let answer = answer.map(|answer| answer.stdout).unwrap_or_default();
+            String::from_utf8_lossy(&answer).trim().to_owned()
+        };
+        let plasma = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|name| name.contains("KDE"));
+        let reduce = if plasma {
+            // Animation speed "Instant" is a duration factor of zero.
+            ["kreadconfig6", "kreadconfig5"].iter().any(|program| {
+                ask(program, &["--group", "KDE", "--key", "AnimationDurationFactor"])
+                    .parse::<f32>()
+                    .is_ok_and(|factor| factor == 0.)
+            })
+        } else {
+            ask("gsettings", &["get", "org.gnome.desktop.interface", "enable-animations"])
+                == "false"
+        };
         REDUCED_MOTION.store(reduce, Ordering::Relaxed);
     });
 }
