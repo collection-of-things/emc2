@@ -3,7 +3,7 @@ use emc2_gpui_prototype::mail::{
 };
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::Reveal, theme};
 
 use super::{
     AUTO_LABEL_TABS, ActionKind, AutoLabelEditor, RULE_OTHER_TABS, RuleDraft, SettingsField,
@@ -586,7 +586,7 @@ impl Inbox {
                             })),
                         ),
                 )
-                .when(details_open, |panel| {
+                .reveal("sorting-details", details_open, 8., |panel| {
                     panel.child(
                         div()
                             .flex()
@@ -680,10 +680,7 @@ impl Inbox {
                 );
                 div()
                     .p_3()
-                    .rounded(px(theme::CONTROL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(palette.rule))
-                    .bg(rgb(palette.soft))
+                    .map(theme::inset)
                     .flex()
                     .flex_col()
                     .gap_2()

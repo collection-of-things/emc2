@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::{self, Inert, Reveal};
 use emc2_gpui_prototype::compose::{
     Attachment, Content, Draft, Outbox, draft_outbox_status,
 };
@@ -14,6 +15,10 @@ pub struct Composer {
     status: String,
     validation_failed: bool,
     last_field: usize,
+    /// The latest read of the Outbox and preferences. A newer read replaces and
+    /// cancels it, so an old Outbox never lands after a send. Unlike `busy` it
+    /// never locks the fields, so the first characters typed are kept.
+    _refresh: Option<gpui::Task<()>>,
     from_open: bool,
     minimized: bool,
     show_cc: bool,
@@ -33,7 +38,9 @@ pub struct Composer {
 }
 
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    compose_button_base(id, label).hover(|button| button.bg(rgb(theme::palette().control_hover)))
+    compose_button_base(id, label)
+        .hover(|button| button.bg(rgb(theme::hover_fill(theme::palette().raised))))
+        .active(|button| button.bg(rgb(theme::pressed_fill(theme::palette().raised))))
 }
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -248,6 +255,8 @@ impl Inbox {
                 } else {
                     form.status = "Undo delay could not be saved.".into();
                 }
+                // Replaces a read from before the change.
+                inbox.refresh_composer(cx);
                 cx.notify();
             })
             .ok();
@@ -267,7 +276,7 @@ impl Inbox {
             return;
         }
         let Some(draft) = form.draft.clone() else {
-            self.composer = None;
+            self.dismiss_composer();
             self.focus.focus(window);
             cx.notify();
             return;
@@ -286,7 +295,7 @@ impl Inbox {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 if result.is_ok() {
-                    inbox.composer = None;
+                    inbox.dismiss_composer();
                     let focus = inbox.focus.clone();
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, _| focus.focus(window));
@@ -756,7 +765,7 @@ impl Inbox {
             return;
         }
         if !form.busy && !form.dirty(&self.compose_inputs, cx) {
-            self.composer = None;
+            self.dismiss_composer();
         } else {
             // Detach the deleted draft identity so saving creates a new draft instead of failing.
             form.set_draft(None);
@@ -804,17 +813,15 @@ impl Inbox {
             return;
         }
         let api = self.api.clone();
-        form.busy = true;
         let work = cx
             .background_executor()
             .spawn(async move { (api.outbox(), api.preferences()) });
-        cx.spawn(async move |this, cx| {
+        form._refresh = Some(cx.spawn(async move |this, cx| {
             let (outbox, preferences) = work.await;
             this.update(cx, |inbox, cx| {
                 let Some(form) = inbox.composer.as_mut() else {
                     return;
                 };
-                form.busy = false;
                 form.undo_delay = preferences
                     .ok()
                     .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
@@ -829,8 +836,7 @@ impl Inbox {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -979,6 +985,74 @@ impl Inbox {
             })
     }
 
+    /// Closes the composer. Its last state is kept only to draw the exit.
+    fn dismiss_composer(&mut self) {
+        self.closing_composer = self.composer.take();
+    }
+
+    /// The composer card over the workspace, also while it arrives and leaves.
+    /// Expanding and minimizing resize it from its bottom right corner.
+    pub(super) fn floating_composer(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let open = self.composer.is_some();
+        let Some(t) = motion::panel("composer", open) else {
+            self.closing_composer = None;
+            return None;
+        };
+        if open {
+            self.closing_composer = None;
+        } else {
+            self.closing_composer.as_ref()?;
+            // The pane reads the live composer, so lend it the closed one.
+            std::mem::swap(&mut self.composer, &mut self.closing_composer);
+        }
+        let resize = |key, on| motion::slide(key, f32::from(u8::from(on)), motion::PRESS);
+        let expanded = resize("composer-expanded", self.compose_expanded());
+        let minimized = resize("composer-minimized", self.compose_minimized());
+        let view = window.viewport_size();
+        let sidebar = if self.sidebar.open {
+            theme::SIDEBAR_WIDTH
+        } else {
+            0.
+        };
+        let (width, height) = (f32::from(view.width) - sidebar, f32::from(view.height));
+        let between = |from: f32, to: f32, t: f32| from + (to - from) * t;
+        let card_width = between(
+            (width * theme::COMPOSE_WIDTH_FRACTION).min(theme::COMPOSE_WIDTH),
+            width * 0.9,
+            expanded,
+        );
+        let card_height = between(
+            between(
+                (height * theme::COMPOSE_HEIGHT_FRACTION).min(theme::COMPOSE_HEIGHT),
+                height * 0.9,
+                expanded,
+            ),
+            65.,
+            minimized,
+        );
+        let pane = self.compose_pane(window, cx);
+        if !open {
+            std::mem::swap(&mut self.composer, &mut self.closing_composer);
+        }
+        Some(
+            div()
+                .id("floating-composer")
+                .occlude()
+                .absolute()
+                .right(px(theme::COMPOSE_MARGIN))
+                .bottom(px(theme::COMPOSE_MARGIN - motion::travel(20., t)))
+                .w(px(card_width))
+                .h(px(card_height))
+                .opacity(t)
+                .child(pane)
+                .inert(!open),
+        )
+    }
+
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.composer.as_mut().unwrap();
         if form.busy {
@@ -987,7 +1061,7 @@ impl Inbox {
         if form.dirty(&self.compose_inputs, cx) && !form.blocked {
             form.status = "Save your draft before closing.".into();
         } else {
-            self.composer = None;
+            self.dismiss_composer();
             self.focus.focus(window);
         }
         cx.notify();
@@ -1105,7 +1179,7 @@ impl Inbox {
                     cx.notify();
                 })))
                 .when(!form.attachments.is_empty(), |row| row.child(format!("{} {} · {bytes} bytes selected", form.attachments.len(), if form.attachments.len() == 1 {"file"} else {"files"}))))
-            .when(form.file_limits, |column| column.child("Up to 20 files · 25 MiB each · 25 MiB total; provider message limits include encoding"))
+            .reveal("compose-file-limits", form.file_limits, 8., |column| column.child("Up to 20 files · 25 MiB each · 25 MiB total; provider message limits include encoding"))
             .child(formatting)
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child("Undo delay")
@@ -1121,9 +1195,8 @@ impl Inbox {
                     form.about_undo = !form.about_undo;
                     cx.notify();
                 }))))
-            .when(form.undo_menu && !form.busy, |column| column.child(
-                crate::ui::dropdown_menu(
-                    "undo-delay-menu",
+            .reveal("undo-delay-menu", form.undo_menu && !form.busy, 8., |column| column.child(
+                crate::ui::menu_surface(
                     [
                         ("undo-off", "Off", 0u64),
                         ("undo-five", "5 seconds", 5),
@@ -1141,7 +1214,7 @@ impl Inbox {
                     .collect(),
                 ),
             ))
-            .when(form.about_undo, |column| column.child("Cancel before submission. No recall after acceptance."))
+            .reveal("compose-about-undo", form.about_undo, 8., |column| column.child("Cancel before submission. No recall after acceptance."))
     }
 
     fn schedule_controls(&self, cx: &mut Context<Self>) -> Div {
@@ -1206,16 +1279,7 @@ impl Inbox {
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .when(!form.expanded, |panel| {
-                panel
-                    .max_w(px(theme::COMPOSE_WIDTH))
-                    .max_h(px(theme::COMPOSE_HEIGHT))
-            })
-            .rounded(px(theme::DIALOG_RADIUS))
-            .bg(rgb(theme::palette().raised))
-            .border_1()
-            .border_color(rgb(theme::palette().rule))
-            .map(theme::menu_shadow)
+            .map(theme::floating_surface)
             .p_4()
             .child(
                 div()
@@ -1315,7 +1379,11 @@ impl Inbox {
                                                 .text_ellipsis()
                                                 .child(sender.to_owned()),
                                         )
-                                        .child(theme::icon("chevron"))
+                                        .child(crate::ui::dropdown_chevron(
+                                            "compose-from",
+                                            form.from_open,
+                                            theme::palette().muted,
+                                        ))
                                         .on_click(
                                             cx.listener(|inbox, _, window, cx| {
                                                 inbox.compose_from_focus.focus(window);
@@ -1326,8 +1394,8 @@ impl Inbox {
                                         ),
                                     ),
                             )
-                            .when(form.from_open, |selector| {
-                                selector.children(
+                            .reveal("compose-from", form.from_open, theme::COMPOSE_FIELD_GAP, |selector| {
+                                selector.child(crate::ui::menu_surface(
                                     self.snapshot
                                         .iter()
                                         .flat_map(|state| state.accounts.iter())
@@ -1338,24 +1406,14 @@ impl Inbox {
                                             } else {
                                                 account.email.clone()
                                             };
-                                            div()
-                                                .id(gpui::SharedString::from(format!(
+                                            crate::ui::dropdown_item(
+                                                gpui::SharedString::from(format!(
                                                     "sender-account-{id}"
-                                                )))
-                                                .ml(px(theme::COMPOSE_LABEL_WIDTH
-                                                    + theme::COMPOSE_FIELD_GAP))
-                                                .px_2()
-                                                .py_1()
-                                                .border_1()
-                                                .border_color(rgb(if id == form.account {
-                                                    theme::palette().accent
-                                                } else {
-                                                    theme::palette().rule
-                                                }))
-                                                .tab_index(0)
-                                                .border_1()
-                                                .focus(theme::focus_ring)
-                                                .child(label)
+                                                )),
+                                                label,
+                                                None,
+                                                id == form.account,
+                                            )
                                                 .on_click(cx.listener(
                                                     move |inbox, _, window, cx| {
                                                         inbox.compose_from_focus.focus(window);
@@ -1379,8 +1437,10 @@ impl Inbox {
                                                         cx.notify();
                                                     },
                                                 ))
-                                        }),
-                                )
+                                                .into_any_element()
+                                        })
+                                        .collect(),
+                                ))
                             }),
                     )
                     .child(
@@ -1430,10 +1490,10 @@ impl Inbox {
                         }),
                     )
                     .child(self.compose_tools(form, composing, cx))
-                    .when(form.schedule, |panel| {
+                    .reveal("compose-schedule", form.schedule, 0., |panel| {
                         panel.child(self.schedule_controls(cx))
                     })
-                    .when(form.discard, |panel| {
+                    .reveal("compose-discard", form.discard, 0., |panel| {
                         panel.child(
                             div()
                                 .flex()
@@ -1495,6 +1555,7 @@ impl Inbox {
                             .mt_3()
                             .flex()
                             .flex_wrap()
+                            .items_center()
                             .gap_2()
                             .when(composing, |row| {
                                 row.children(["Save draft", "Send"].map(|label| {
@@ -1503,7 +1564,7 @@ impl Inbox {
                                         .h(px(theme::CONTROL_HEIGHT))
                                         .flex()
                                         .items_center()
-                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .rounded(px(theme::control_radius()))
                                         .bg(rgb(theme::palette().soft))
                                         .text_size(px(theme::LABEL_SIZE))
                                         .text_color(rgb(theme::palette().control_disabled))
@@ -1527,11 +1588,13 @@ impl Inbox {
                                             "Send"
                                         },
                                     ))
-                                    .h(px(36.))
+                                    .h(px(theme::FIELD_HEIGHT))
+                                    .px_4()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .bg(rgb(theme::palette().primary))
                                     .text_color(rgb(theme::palette().primary_ink))
                                     .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
-                                    .border_1()
+                                    .map(theme::button_frame)
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(
                                         |inbox, _, window, cx| {

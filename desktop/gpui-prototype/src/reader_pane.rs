@@ -12,7 +12,9 @@ use gpui::{
 };
 
 use crate::{
-    AttachmentState, ControlTooltip, Inbox, PRIVATE_SAVE_TYPES, download_dir, now_millis, reader,
+    AttachmentState, ControlTooltip, Inbox, PRIVATE_SAVE_TYPES, download_dir,
+    motion::{self, Inert, Reveal},
+    now_millis, reader,
     shell::{icon_control, toolbar_icon, toolbar_toggle},
     theme, ui, write_download,
 };
@@ -220,9 +222,8 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .rounded(px(theme::CONTROL_RADIUS))
-                        .border_1()
-                        .border_color(rgb(palette.quiet_border))
+                        .rounded(px(theme::control_radius()))
+                        .map(theme::outline)
                         .bg(rgb(palette.raised))
                         .cursor_pointer()
                         .hover(|chip| chip.bg(rgb(palette.control_hover)))
@@ -476,7 +477,7 @@ impl Inbox {
         }
         div()
             .id("sender-context-rail")
-            .w(px(228.))
+            .w(px(theme::SENDER_RAIL_WIDTH))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
@@ -503,7 +504,7 @@ impl Inbox {
                         div()
                             .id("close-sender-rail")
                             .size(px(22.))
-                            .rounded(px(theme::SEGMENT_RADIUS))
+                            .rounded(px(theme::segment_radius()))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -527,10 +528,7 @@ impl Inbox {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .rounded(px(theme::CARD_RADIUS))
-                    .bg(rgb(palette.raised))
-                    .border_1()
-                    .border_color(rgb(palette.rule))
+                    .map(theme::surface)
                     .child(
                         div()
                             .flex()
@@ -635,7 +633,7 @@ impl Inbox {
                                 .pl(px(10.))
                                 .pr_2()
                                 .py_1p5()
-                                .rounded(px(theme::CONTROL_RADIUS))
+                                .rounded(px(theme::control_radius()))
                                 .flex()
                                 .flex_col()
                                 .gap_0p5()
@@ -708,6 +706,7 @@ impl Inbox {
 
     fn sticky_quick_reply_bar(&self, reply_target: &str, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette();
+        let progress = motion::popover("quick-reply", self.quick_reply_open);
         let reply_ok = self.reply_available(false);
         let forward_ok = self.reply_available(true);
         let recipient_label = if self.settings.privacy {
@@ -736,24 +735,28 @@ impl Inbox {
                 div()
                     .w_full()
                     .max_w(px(theme::READER_MEASURE))
-                    .when(!self.quick_reply_open, |container| {
+                    .relative()
+                    .when(progress.is_none_or(|t| t < 1.), |container| {
                         container.child(
                             div()
                                 .id("quick-reply-collapsed")
+                                // Crossfades with the editor growing over it.
+                                .when_some(progress, |bar, t| {
+                                    bar.absolute().top_0().left_0().opacity(1. - t)
+                                })
                                 .w_full()
                                 .h(px(38.))
                                 .px_3()
-                                .rounded(px(theme::CARD_RADIUS))
-                                .bg(rgb(palette.raised))
-                                .border_1()
-                                .border_color(rgb(palette.rule))
+                                .map(theme::surface)
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
                                 .when(reply_ok, |bar| {
                                     bar.cursor_pointer()
-                                        .hover(|b| b.border_color(rgb(palette.quiet_border)))
+                                        .tab_index(0)
+                                        .focus(theme::focus_ring)
+                                        .hover(|b| b.bg(rgb(theme::hover_fill(palette.raised))))
                                         .on_click(cx.listener(|inbox, _, window, cx| {
                                             inbox.quick_reply_open = true;
                                             inbox
@@ -789,9 +792,13 @@ impl Inbox {
                                     bar.child(
                                         div()
                                             .id("quick-reply-forward")
+                                            .tab_index(0)
+                                            .border_1()
+                                            .border_color(gpui::transparent_black())
+                                            .focus(theme::focus_ring)
                                             .px_2()
                                             .h(px(24.))
-                                            .rounded(px(theme::SEGMENT_RADIUS))
+                                            .rounded(px(theme::segment_radius()))
                                             .flex()
                                             .items_center()
                                             .gap_1()
@@ -816,15 +823,17 @@ impl Inbox {
                                 }),
                         )
                     })
-                    .when(self.quick_reply_open, |container| {
-                        container.child(
-                            div()
+                    .when(progress.is_some(), |container| {
+                        container.child(motion::collapse_from(
+                            "quick-reply",
+                            self.quick_reply_open,
+                            38.,
+                            || div()
                                 .id("quick-reply-expanded")
                                 .w_full()
-                                .rounded(px(theme::CARD_RADIUS))
+                                .rounded(px(theme::card_radius()))
                                 .bg(rgb(palette.raised))
-                                .border_1()
-                                .border_color(rgb(palette.quiet_border))
+                                .map(theme::outline)
                                 .p_3()
                                 .flex()
                                 .flex_col()
@@ -861,9 +870,13 @@ impl Inbox {
                                                 .child(
                                                     div()
                                                         .id("quick-reply-popout")
+                                                        .tab_index(0)
+                                                        .border_1()
+                                                        .border_color(gpui::transparent_black())
+                                                        .focus(theme::focus_ring)
                                                         .px_2()
                                                         .h(px(22.))
-                                                        .rounded(px(theme::SEGMENT_RADIUS))
+                                                        .rounded(px(theme::segment_radius()))
                                                         .flex()
                                                         .items_center()
                                                         .cursor_pointer()
@@ -885,8 +898,12 @@ impl Inbox {
                                                 .child(
                                                     div()
                                                         .id("quick-reply-close")
+                                                        .tab_index(0)
+                                                        .border_1()
+                                                        .border_color(gpui::transparent_black())
+                                                        .focus(theme::focus_ring)
                                                         .size(px(22.))
-                                                        .rounded(px(theme::SEGMENT_RADIUS))
+                                                        .rounded(px(theme::segment_radius()))
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
@@ -983,7 +1000,7 @@ impl Inbox {
                                                                 .id("quick-reply-quote-preview-toggle")
                                                                 .px_2()
                                                                 .h(px(22.))
-                                                                .rounded(px(theme::SEGMENT_RADIUS))
+                                                                .rounded(px(theme::segment_radius()))
                                                                 .border_1()
                                                                 .border_color(gpui::transparent_black())
                                                                 .flex()
@@ -1018,7 +1035,7 @@ impl Inbox {
                                                         )
                                                     }),
                                             )
-                                            .when(preview_open, |col| {
+                                            .reveal("quick-reply-quote", preview_open, 6., |col| {
                                                 let lines = preview_body
                                                     .lines()
                                                     .map(|line| {
@@ -1037,7 +1054,7 @@ impl Inbox {
                                                 col.child(
                                                     div()
                                                         .w_full()
-                                                        .rounded(px(theme::CONTROL_RADIUS))
+                                                        .rounded(px(theme::control_radius()))
                                                         .bg(rgb(palette.soft))
                                                         .border_l_2()
                                                         .border_color(rgb(palette.quiet_border))
@@ -1070,9 +1087,13 @@ impl Inbox {
                                         .child(
                                             div()
                                                 .id("quick-reply-discard")
+                                                .tab_index(0)
+                                                .border_1()
+                                                .border_color(gpui::transparent_black())
+                                                .focus(theme::focus_ring)
                                                 .px_2p5()
                                                 .h(px(28.))
-                                                .rounded(px(theme::CONTROL_RADIUS))
+                                                .rounded(px(theme::control_radius()))
                                                 .flex()
                                                 .items_center()
                                                 .cursor_pointer()
@@ -1090,9 +1111,13 @@ impl Inbox {
                                         .child(
                                             div()
                                                 .id("quick-reply-send")
+                                                .tab_index(0)
+                                                .border_1()
+                                                .border_color(gpui::transparent_black())
+                                                .focus(theme::focus_ring)
                                                 .px_3()
                                                 .h(px(28.))
-                                                .rounded(px(theme::CONTROL_RADIUS))
+                                                .rounded(px(theme::control_radius()))
                                                 .flex()
                                                 .items_center()
                                                 .text_size(px(theme::PREVIEW_SIZE))
@@ -1117,22 +1142,23 @@ impl Inbox {
                                                 .child("Send"),
                                         ),
                                 ),
-                        )
+                        ))
                     }),
             )
     }
 
+    /// Width left for the reader beside the message list, or on its own.
+    pub(crate) fn reader_width(&self, list_width: Option<Pixels>, window: &Window) -> Pixels {
+        let list = list_width.map_or(px(0.), |list| list + px(theme::SPLITTER_WIDTH));
+        self.working_width(window) - list
+    }
+
     pub(crate) fn reader(
         &mut self,
-        list_width: Option<Pixels>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let reader_width = match list_width {
-            Some(list_width) => self.working_width(window) - list_width - px(theme::SPLITTER_WIDTH),
-            None => self.working_width(window),
-        };
-        let show_rail = self.sender_rail_open && self.open.is_some() && reader_width >= px(580.);
+        let show_rail = self.sender_rail_open && self.sender_rail_fits;
+        let rail = motion::panel("sender-rail", show_rail);
         let palette = theme::palette();
         let mut quick_reply_sender: Option<String> = None;
         let mut rail_element: Option<gpui::Stateful<Div>> = None;
@@ -1144,7 +1170,7 @@ impl Inbox {
                     .iter()
                     .position(|account| account.id == message.account_id)
                     .unwrap_or(0);
-                if show_rail {
+                if rail.is_some() {
                     rail_element = Some(self.sender_context_rail(message, account_index, cx));
                 }
                 let older_indices = Self::older_thread_indices(snapshot, message);
@@ -1230,7 +1256,7 @@ impl Inbox {
                                         div()
                                             .px_2()
                                             .py_0p5()
-                                            .rounded(px(theme::SEGMENT_RADIUS))
+                                            .rounded(px(theme::segment_radius()))
                                             .bg(rgb(palette.soft))
                                             .font_family(theme::META_FONT)
                                             .text_size(px(theme::META_SIZE))
@@ -1255,6 +1281,7 @@ impl Inbox {
                         let older = &snapshot.messages[msg_idx];
                         let older_id = older.id.clone();
                         let expanded = self.expanded_thread_messages.contains(&older_id);
+                        let reveal_key = format!("thread:{older_id}");
                         let older_sender = if self.settings.privacy {
                             "••••••••".to_owned()
                         } else {
@@ -1273,15 +1300,14 @@ impl Inbox {
                         div()
                             .id(("older-thread-card", idx))
                             .w_full()
-                            .rounded(px(theme::CARD_RADIUS))
-                            .bg(rgb(palette.raised))
-                            .border_1()
-                            .border_color(rgb(palette.rule))
+                            .map(theme::surface)
                             .px_4()
                             .py_2p5()
                             .flex()
                             .flex_col()
                             .gap_2()
+                            .tab_index(0)
+                            .focus(theme::focus_ring)
                             .cursor_pointer()
                             .hover(|card| card.border_color(rgb(palette.quiet_border)))
                             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -1333,7 +1359,7 @@ impl Inbox {
                                         )
                                     }),
                             )
-                            .when(expanded, |card| {
+                            .reveal(&reveal_key, expanded, 8., |card| {
                                 card.child(
                                     div()
                                         .pt_2()
@@ -1349,10 +1375,7 @@ impl Inbox {
                     .child(
                         div()
                             .w_full()
-                            .rounded(px(theme::CARD_RADIUS))
-                            .bg(rgb(palette.raised))
-                            .border_1()
-                            .border_color(rgb(palette.rule))
+                            .map(theme::surface)
                             .p_5()
                             .flex()
                             .flex_col()
@@ -1493,7 +1516,7 @@ impl Inbox {
                                 this.child(div().min_w_0().child(if paper {
                                     div()
                                         .p(px(theme::PAPER_INSET))
-                                        .rounded(px(theme::PRIMARY_RADIUS))
+                                        .rounded(px(theme::primary_radius()))
                                         .bg(rgb(theme::LIGHT.raised))
                                         .border_1()
                                         .border_color(rgb(theme::DARK.quiet_border))
@@ -1506,15 +1529,12 @@ impl Inbox {
                                 this.child(self.attachment_list(message, cx))
                             })
                             .when(self.body.is_none(), |this| {
-                                this.child(
-                                    div()
+                                this.child(match &self.body_error {
+                                    Some(error) => div()
                                         .text_color(rgb(palette.muted))
-                                        .child(
-                                            self.body_error
-                                                .clone()
-                                                .unwrap_or_else(|| "Loading message…".into()),
-                                        ),
-                                )
+                                        .child(error.clone()),
+                                    None => ui::skeleton_text(&message.id),
+                                })
                             }),
                     )
             }
@@ -1564,6 +1584,26 @@ impl Inbox {
             .min_h_0()
             .flex()
             .child(main_column)
-            .when_some(rail_element, |pane, rail| pane.child(rail))
+            .when_some(rail_element.zip(rail), |pane, (element, t)| {
+                // The message reflows once. Only the rail itself moves, and
+                // while it leaves it no longer takes part in the layout.
+                pane.relative().child(
+                    div()
+                        .h_full()
+                        .flex_none()
+                        .w(px(theme::SENDER_RAIL_WIDTH))
+                        .opacity(t)
+                        .map(|slot| {
+                            let shift = motion::travel(16., t);
+                            if show_rail {
+                                slot.relative().left(px(shift))
+                            } else {
+                                slot.absolute().top_0().right(px(-shift))
+                            }
+                        })
+                        .child(element)
+                        .inert(!show_rail),
+                )
+            })
     }
 }

@@ -4,7 +4,7 @@ use emc2_gpui_prototype::settings_sections::{Group, Section};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb, rgba};
 
 use crate::{
-    Inbox,
+    Inbox, motion,
     settings::SettingsField,
     sidebar::rail_control,
     theme,
@@ -195,7 +195,10 @@ impl Inbox {
                                         .child(section.description()),
                                 ),
                         )
-                        .child(self.settings_content(section, cx)),
+                        .child(motion::page(
+                            &format!("settings:{}", section.label()),
+                            self.settings_content(section, cx),
+                        )),
                 ),
             );
         div().size_full().flex().child(rail).child(body)

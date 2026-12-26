@@ -54,12 +54,9 @@ fn rail_item(
         .when(active, |row| {
             row.bg(rgba(palette.nav_selected))
                 .font_weight(FontWeight::MEDIUM)
-                .when(system != DesignSystem::Minimal, |row| {
-                    row.when(system == DesignSystem::Brutalist, |r| r.border_2())
-                        .when(system != DesignSystem::Brutalist, |r| r.border_1())
-                        .border_color(theme::surface_border(palette))
-                        .shadow(theme::button_shadows(palette, false))
-                })
+                // A shadow would show through the translucent fill, so only
+                // the bold system marks the row beyond its color.
+                .when(system == DesignSystem::Brutalist, theme::outline)
         })
         .hover(move |row| row.bg(rgba(palette.nav_selected)))
 }
@@ -107,7 +104,7 @@ impl Inbox {
             .items_center()
             .justify_between()
             .gap_1()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::control_radius()))
             .text_size(px(theme::META_SIZE))
             .line_height(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -200,9 +197,12 @@ impl Inbox {
                     .h(px(32.))
                     .px_2p5()
                     .gap_2()
-                    .rounded(px(theme::CONTROL_RADIUS))
+                    .rounded(px(theme::control_radius()))
                     .font_weight(FontWeight::MEDIUM)
-                    .border_1()
+                    .map(theme::button_frame)
+                    .when(theme::design_system() == DesignSystem::Minimal, |button| {
+                        button.border_color(rgb(palette.rule))
+                    })
                     .child(
                         theme::icon("compose")
                             .size(px(15.))
@@ -214,7 +214,6 @@ impl Inbox {
                             .tab_index(0)
                             .bg(rgb(palette.raised))
                             .text_color(rgb(palette.ink))
-                            .border_color(rgb(palette.rule))
                             .hover(|button| button.bg(rgb(palette.control_hover)))
                             .focus(theme::focus_ring)
                             .on_click(
@@ -226,7 +225,6 @@ impl Inbox {
                             .cursor_default()
                             .bg(rgb(palette.soft))
                             .text_color(rgb(palette.control_disabled))
-                            .border_color(rgb(palette.rule))
                     })
                     .when(compose_shortcut, |button| {
                         button.child(
@@ -235,7 +233,7 @@ impl Inbox {
                                 .h(px(18.))
                                 .min_w(px(18.))
                                 .px_1()
-                                .rounded(px(theme::SEGMENT_RADIUS))
+                                .rounded(px(theme::segment_radius()))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -259,7 +257,7 @@ impl Inbox {
                 .child(crate::ui::animated_section(
                     "rail-section-workspace",
                     !self.sidebar.folded(Heading::Workspace),
-                    div()
+                    || div()
                         .w_full()
                         .flex()
                         .flex_col()
@@ -294,7 +292,7 @@ impl Inbox {
                 .child(crate::ui::animated_section(
                     "rail-section-mail",
                     !self.sidebar.folded(Heading::Mail),
-                    div()
+                    || div()
                         .w_full()
                         .flex()
                         .flex_col()
@@ -405,7 +403,7 @@ impl Inbox {
                                         .flex()
                                         .items_center()
                                         .gap_2p5()
-                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .rounded(px(theme::control_radius()))
                                         .border_1()
                                         .border_color(gpui::transparent_black())
                                         .text_size(px(theme::LABEL_SIZE))
@@ -451,7 +449,7 @@ impl Inbox {
                 .child(crate::ui::animated_section(
                     "rail-section-accounts",
                     !self.sidebar.folded(Heading::Accounts),
-                    div()
+                    || div()
                         .w_full()
                         .flex()
                         .flex_col()
@@ -500,7 +498,7 @@ impl Inbox {
                                 .flex()
                                 .items_center()
                                 .gap_2p5()
-                                .rounded(px(theme::CONTROL_RADIUS))
+                                .rounded(px(theme::control_radius()))
                                 .border_1()
                                 .border_color(gpui::transparent_black())
                                 .text_size(px(theme::LABEL_SIZE))
@@ -567,7 +565,7 @@ impl Inbox {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(theme::CONTROL_RADIUS))
+                                    .rounded(px(theme::control_radius()))
                                     .border_1()
                                     .border_color(gpui::transparent_black())
                                     .cursor_pointer()
@@ -636,7 +634,6 @@ impl Inbox {
                         {
                             header.child(
                                 div()
-                                    .pl_1()
                                     .flex_none()
                                     .flex()
                                     .items_center()

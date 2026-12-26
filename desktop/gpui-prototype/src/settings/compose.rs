@@ -1,7 +1,10 @@
 use emc2_gpui_prototype::mail::{ComposePreferences, MessageTemplate};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
-use crate::{Inbox, now_millis, theme};
+use crate::{Inbox, motion, now_millis, theme};
+
+/// What the mail service waits when no undo delay has been saved.
+const UNDO_SEND_DEFAULT_SECONDS: u64 = 10;
 
 use super::{
     ActionKind, ComposeSaveKind, SettingsField, TemplateDraft, compact_button, section_heading,
@@ -86,7 +89,7 @@ impl Inbox {
             .as_ref()
             .map(|s| s.compose_preferences.clone())
             .unwrap_or_default();
-        let undo_secs = prefs.undo_send_seconds.unwrap_or(0);
+        let undo_secs = prefs.undo_send_seconds.unwrap_or(UNDO_SEND_DEFAULT_SECONDS);
         let accounts = self.rail_accounts();
         let busy = self.settings_pages.busy;
 
@@ -235,9 +238,13 @@ impl Inbox {
             ),
         )];
 
-        if let Some(draft) = &self.settings_pages.editing_template {
-            template_rows.push(crate::ui::disclosure_body(
-                "template-editor-reveal",
+        if let Some((draft, _)) = motion::held(
+            "template-editor",
+            self.settings_pages.editing_template.as_ref(),
+            motion::popover,
+        ) {
+            let open = self.settings_pages.editing_template.is_some();
+            template_rows.push(motion::collapse("template-editor", open, || crate::ui::disclosure_body(
                 div()
                     .w_full()
                     .flex()
@@ -332,7 +339,7 @@ impl Inbox {
                                 ),
                             ),
                     ),
-            ));
+            )));
         }
 
         if prefs.templates.is_empty() && self.settings_pages.editing_template.is_none() {

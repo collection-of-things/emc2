@@ -85,6 +85,11 @@ impl Controls {
         !self.query.is_empty()
     }
 
+    /// Whether search results are still on their way.
+    pub fn search_pending(&self) -> bool {
+        self.is_searching() && self.matches.is_none() && self.error.is_none()
+    }
+
     pub fn has_active_filters(&self) -> bool {
         !self.query.is_empty()
             || self.unread
@@ -255,18 +260,26 @@ impl Inbox {
                         toolbar_toggle(
                             "reader-sender-rail",
                             "contacts",
-                            if self.sender_rail_open {
+                            if !self.sender_rail_fits {
+                                "Widen the reader to show sender info"
+                            } else if self.sender_rail_open {
                                 "Hide sender info"
                             } else {
                                 "Show sender info"
                             },
                             &self.sender_rail_focus,
-                            self.sender_rail_open,
+                            self.sender_rail_open && self.sender_rail_fits,
                         )
-                        .on_click(cx.listener(|inbox, _, _, cx| {
-                            inbox.sender_rail_open = !inbox.sender_rail_open;
-                            cx.notify();
-                        })),
+                        .map(|button| {
+                            if self.sender_rail_fits {
+                                button.on_click(cx.listener(|inbox, _, _, cx| {
+                                    inbox.sender_rail_open = !inbox.sender_rail_open;
+                                    cx.notify();
+                                }))
+                            } else {
+                                button.opacity(0.5).cursor_default()
+                            }
+                        }),
                     ),
             )
     }
@@ -290,6 +303,7 @@ impl Inbox {
         let identity = (mail.id.clone(), mail.account_id.clone());
         let checked = self.controls.checked.contains(&identity);
         let palette = theme::palette();
+        let t = motion::toggle(&format!("check:{}:{}", identity.1, identity.0), checked);
         div()
             .id(("select-message", row))
             .tab_index(0)
@@ -298,7 +312,7 @@ impl Inbox {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::control_radius()))
             .cursor_pointer()
             .focus(theme::focus_ring)
             .child(
@@ -309,20 +323,15 @@ impl Inbox {
                     .justify_center()
                     .border_1()
                     .rounded(px(4.))
-                    .when(checked, |box_control| {
-                        box_control
-                            .bg(rgb(palette.accent))
-                            .border_color(rgb(palette.accent))
-                            .child(
-                                theme::icon("check")
-                                    .size(px(13.))
-                                    .text_color(rgb(palette.primary_ink)),
-                            )
-                    })
-                    .when(!checked, |box_control| {
-                        box_control
-                            .bg(rgb(palette.pane))
-                            .border_color(rgb(palette.control_border))
+                    .bg(ui::lerp_rgb(palette.pane, palette.accent, t))
+                    .border_color(ui::lerp_rgb(palette.control_border, palette.accent, t))
+                    .when(t > 0., |box_control| {
+                        box_control.child(
+                            theme::icon("check")
+                                .size(px(13.))
+                                .opacity(t)
+                                .text_color(rgb(palette.primary_ink)),
+                        )
                     }),
             )
             .on_click(cx.listener(move |inbox, _, _, cx| {
@@ -449,7 +458,7 @@ impl Inbox {
                 control_base(id, label)
                     .h(px(24.))
                     .px_2()
-                    .rounded(px(theme::CONTROL_RADIUS))
+                    .rounded(px(theme::control_radius()))
                     .text_size(px(theme::PREVIEW_SIZE))
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -714,7 +723,6 @@ impl Inbox {
                 self.controls.visit(MailView::Cached);
                 self.view = MailView::Cached;
             }
-            self.pump_animations(ui::ANIMATION_PUMP_MS, cx);
             self.apply_controls(cx);
         }
     }
@@ -943,9 +951,18 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) -> (gpui::AnyElement, gpui::AnyElement, Vec<gpui::AnyElement>) {
         let controls = &self.controls;
-        let back = self.open.is_some() || controls.location > 0;
-        let forward = (self.open.is_none() && controls.history_reader.is_some())
-            || controls.location + 1 < controls.history.len();
+        let in_settings = self.settings_page.is_some();
+        let back = if in_settings {
+            self.settings_pages.can_go_back()
+        } else {
+            self.open.is_some() || controls.location > 0
+        };
+        let forward = if in_settings {
+            self.settings_pages.can_go_forward()
+        } else {
+            (self.open.is_none() && controls.history_reader.is_some())
+                || controls.location + 1 < controls.history.len()
+        };
         let filter = controls.filter_open
             || controls.unread
             || controls.pinned
@@ -1004,7 +1021,13 @@ impl Inbox {
                         back,
                     )
                     .on_click(
-                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(-1, window, cx)),
+                        cx.listener(|inbox, _, window, cx| {
+                            if inbox.settings_page.is_some() {
+                                inbox.settings_go_back(cx);
+                            } else {
+                                inbox.move_view_history(-1, window, cx);
+                            }
+                        }),
                     ),
                 )
                 .child(
@@ -1016,7 +1039,13 @@ impl Inbox {
                         forward,
                     )
                     .on_click(
-                        cx.listener(|inbox, _, window, cx| inbox.move_view_history(1, window, cx)),
+                        cx.listener(|inbox, _, window, cx| {
+                            if inbox.settings_page.is_some() {
+                                inbox.settings_go_forward(cx);
+                            } else {
+                                inbox.move_view_history(1, window, cx);
+                            }
+                        }),
                     ),
                 )
                 .into_any_element(),
@@ -1034,18 +1063,9 @@ impl Inbox {
                     .text_color(rgb(theme::palette().muted))
                     .child(error.clone()),
             );
-        } else if !self.controls.query.is_empty() && self.controls.matches.is_none() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_2()
-                    .text_color(rgb(theme::palette().muted))
-                    .child("Searching…"),
-            );
         }
-        if self.controls.filter_open {
-            rows.push(
-                div()
+        if motion::popover("mail-filters", self.controls.filter_open).is_some() {
+            let filters = div()
                     .px_3()
                     .py_2()
                     .flex()
@@ -1126,8 +1146,12 @@ impl Inbox {
                                 inbox.apply_controls(cx);
                             }),
                         ),
-                    ),
-            );
+                    );
+            rows.push(div().flex_none().child(motion::collapse(
+                "mail-filters",
+                self.controls.filter_open,
+                || filters,
+            )));
         }
         rows
     }

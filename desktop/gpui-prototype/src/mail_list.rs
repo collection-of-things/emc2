@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use crate::{ControlTooltip, Inbox, controls, now_millis, sender_visual, theme, ui};
+use crate::{ControlTooltip, Inbox, controls, motion, now_millis, sender_visual, theme, ui};
 
 fn subject_line(
     subject: &str,
@@ -61,6 +61,8 @@ impl Inbox {
             .gap_1()
             .border_b_1()
             .border_color(rgb(theme::palette().rule))
+            .relative()
+            .child(motion::measure("inbox-tabs".to_owned()))
             .children(
                 MailView::INBOX
                     .into_iter()
@@ -68,12 +70,28 @@ impl Inbox {
                     .filter(|(_, view)| self.preview || *view == MailView::Primary)
                     .map(|(index, view)| {
                         let active = self.view == view;
+                        let key = format!("inbox-tab:{}", view.label());
+                        // The underline belongs to the active tab and starts
+                        // where the previous one was, so it also works when
+                        // the tabs wrap onto a second line.
+                        let underline = active.then(|| {
+                            motion::measured(&key).zip(motion::measured("inbox-tabs")).map(
+                                |((x, width), (row, _))| {
+                                // Within the row, so a sliding sidebar that
+                                // moves the whole row leaves it in place.
+                                let x = x - row;
+                                let from = motion::slide("inbox-tab-x", x, motion::MOVE);
+                                let width = motion::slide("inbox-tab-w", width, motion::MOVE);
+                                (from - x, width - 16.)
+                            },
+                            )
+                        });
                         div()
                             .id(view.label())
                             .relative()
                             .h(px(theme::TAB_HEIGHT + 2.))
                             .px(px(10.))
-                            .rounded(px(theme::VIEWPORT_TAB_RADIUS))
+                            .rounded(px(theme::viewport_tab_radius()))
                             .flex()
                             .items_center()
                             .gap_1p5()
@@ -96,12 +114,18 @@ impl Inbox {
                                         .child(counts[index].to_string()),
                                 )
                             })
-                            .when(active, |tab| {
+                            .child(motion::measure(key))
+                            .when_some(underline, |tab, place| {
                                 tab.child(
                                     div()
                                         .absolute()
-                                        .left(px(8.))
-                                        .right(px(8.))
+                                        .map(|line| match place {
+                                            // Inside the tab's 1px border.
+                                            Some((x, width)) => {
+                                                line.left(px(x + 7.)).w(px(width))
+                                            }
+                                            None => line.left(px(7.)).right(px(7.)),
+                                        })
                                         .bottom_0()
                                         .h(px(2.))
                                         .rounded_full()
@@ -226,7 +250,7 @@ impl Inbox {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(theme::SEGMENT_RADIUS))
+                            .rounded(px(theme::segment_radius()))
                             .cursor_pointer()
                             .hover(|button| button.bg(rgb(theme::palette().control_hover)))
                             .tooltip(move |_, cx| cx.new(|_| ControlTooltip(label)).into())
@@ -346,7 +370,7 @@ impl Inbox {
             .w_full()
             .h(px(theme::row_height(split)))
             .px(px(theme::row_inset()))
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::control_radius()))
             .flex()
             .items_center()
             .gap_2()
@@ -852,7 +876,7 @@ impl Inbox {
             .h(px(row_height))
             .px(px(theme::row_inset()))
             .py(px(8.))
-            .rounded(px(theme::CONTROL_RADIUS))
+            .rounded(px(theme::control_radius()))
             .flex()
             .flex_col()
             .justify_center()
