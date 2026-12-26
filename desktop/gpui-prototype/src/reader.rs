@@ -1,9 +1,15 @@
 use std::{collections::HashMap, io::Cursor, ops::Range, sync::Arc};
 
-use emc2_gpui_prototype::reader_model::{Node, Reader, browser_url};
+use emc2_gpui_prototype::reader_model::{
+    Align, Button, Cell, Column, Filler, MEASURE, NARROWEST, Node, PARAGRAPH_GAP, Reader, Row,
+    Style, Tones, Track, VerticalAlign, Wrapped, arrange, blank, blank_text, boxed_button,
+    browser_url, button, columns, contains_block, contains_paint, data_table, filler, gutter,
+    heading_size, image_size, is_block, is_table_part, rows, text_width, unwrap,
+};
 use gpui::{
-    AnyElement, FontStyle, FontWeight, HighlightStyle, InteractiveText, ObjectFit, RenderImage,
-    StyledText, UnderlineStyle, div, img, prelude::*, px, relative, rgb,
+    AlignSelf, AnyElement, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, ObjectFit,
+    RenderImage, Stateful, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img,
+    prelude::*, px, relative, rgb,
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
@@ -46,60 +52,159 @@ pub fn decode_image(mime: &str, bytes: &[u8]) -> Option<Arc<RenderImage>> {
 
 /// Renders the sanitized reader nodes in `palette`, which is the light palette
 /// when the reader shows the email on light paper in dark mode.
-pub fn content(
-    body: &Reader,
-    images: &ImageCache,
-    palette: Palette,
-) -> (AnyElement, bool) {
+pub fn content(body: &Reader, images: &ImageCache, palette: Palette) -> (AnyElement, bool) {
     let mut renderer = ReaderView {
         images,
         palette,
+        tones: Tones {
+            paper: palette.pane,
+            ink: palette.body_ink,
+        },
         next_link: 0,
         next_button: 0,
     };
-    let mut blocks = if body.nodes.is_empty() {
-        vec![div().child(body.text.clone()).into_any_element()]
-    } else {
-        renderer.flow(&body.nodes, InlineStyle::default(), false)
+    let context = Context {
+        ink: palette.body_ink,
+        background: palette.pane,
+        size: MAIL_BODY_SIZE,
+        available: MEASURE,
+        narrow: NARROWEST,
+        ..Default::default()
     };
-    blocks.extend(renderer.flow(&body.images, InlineStyle::default(), false));
+    let mut flow = Flow::default();
+    if body.nodes.is_empty() {
+        flow.push(div().child(body.text.clone()));
+    } else {
+        renderer.visit(&body.nodes, context, &mut flow);
+        renderer.finish_line(&mut flow, &context);
+    }
+    for image in &body.images {
+        flow.space(PARAGRAPH_GAP);
+        renderer.visit(std::slice::from_ref(image), context, &mut flow);
+        renderer.finish_line(&mut flow, &context);
+    }
     (
         div()
             .flex()
             .flex_col()
             .text_size(px(MAIL_BODY_SIZE))
-            .line_height(relative(1.65))
+            .line_height(relative(line_height(MAIL_BODY_SIZE)))
             .text_color(rgb(palette.body_ink))
-            .gap(px(13.))
-            .children(blocks)
+            .children(flow.blocks)
             .into_any_element(),
         !body.nodes.is_empty(),
     )
 }
 
-#[derive(Clone, Copy, Default)]
-struct InlineStyle<'a> {
-    bold: bool,
-    italic: bool,
-    href: Option<&'a str>,
+fn line_height(size: f32) -> f32 {
+    match size {
+        size if size > 24. => 1.25,
+        size if size > 16. => 1.35,
+        _ => 1.65,
+    }
 }
 
+/// Inherited presentation while walking the email. `sender` is the sender's
+/// text color, `ink` the palette color used without one, and `background` the
+/// surface the text really sits on.
+#[derive(Clone, Copy, Default)]
+struct Context<'a> {
+    weight: Option<FontWeight>,
+    italic: bool,
+    underline: Option<bool>,
+    strike: bool,
+    href: Option<&'a str>,
+    sender: Option<u32>,
+    ink: u32,
+    background: u32,
+    highlight: Option<u32>,
+    size: f32,
+    line_height: Option<f32>,
+    align: Align,
+    align_boxes: bool,
+    available: f32,
+    /// What `available` becomes in the smallest reader pane.
+    narrow: f32,
+    pre: bool,
+    list: bool,
+}
+
+impl Context<'_> {
+    fn with(mut self, style: &Style) -> Self {
+        if let Some(align) = style.align {
+            self.align = align;
+            self.align_boxes = style.align_boxes;
+        }
+        self.sender = style.color.or(self.sender);
+        self.size = style.font_size.unwrap_or(self.size);
+        self.line_height = style.line_height.or(self.line_height);
+        self.underline = style.underline.or(self.underline);
+        self.strike |= style.strike;
+        if style.regular {
+            self.weight = Some(FontWeight::NORMAL);
+        }
+        self
+    }
+
+    /// Applies merged wrappers, where a table ends an outer `align` attribute.
+    fn within(mut self, wrapped: &Wrapped) -> Self {
+        if wrapped.realigns && self.align_boxes {
+            self.align = Align::Left;
+            self.align_boxes = false;
+        }
+        self.with(&wrapped.style)
+    }
+
+    /// Where a box narrower than its parent sits by default.
+    fn place(&self) -> Align {
+        if self.align_boxes {
+            self.align
+        } else {
+            Align::Left
+        }
+    }
+
+    fn bold(&self) -> bool {
+        self.weight >= Some(FontWeight::SEMIBOLD)
+    }
+
+    /// Text that fits the smallest pane never needs to wrap. Saying so keeps
+    /// GPUI from reusing a narrower measurement as the text's natural width.
+    fn fits(&self, text: &str, size: f32) -> bool {
+        !self.pre && text_width(text, size, self.bold()) <= self.narrow
+    }
+
+    fn line_height(&self, size: f32) -> f32 {
+        self.line_height
+            .map_or_else(|| line_height(size), |ratio| ratio.max(1.15))
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Run {
+    highlight: HighlightStyle,
+    size: f32,
+    href: Option<String>,
+}
+
+/// Text waiting for its line to end, with the images and buttons inside it.
 #[derive(Default)]
 struct Line {
     text: String,
-    styles: Vec<(Range<usize>, HighlightStyle)>,
-    links: Vec<(Range<usize>, String)>,
+    runs: Vec<(Range<usize>, Run)>,
+    atoms: Vec<(usize, AnyElement)>,
 }
 
 impl Line {
-    fn append(&mut self, text: &str, style: InlineStyle<'_>, pre: bool, link: u32) {
+    fn append(&mut self, text: &str, run: Run, pre: bool) {
         let start = self.text.len();
         if pre {
             self.text.push_str(text);
         } else {
             for c in text.chars() {
                 if matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}') {
-                    if !self.text.is_empty() && !self.text.ends_with(' ') {
+                    let started = !self.text.is_empty() || !self.atoms.is_empty();
+                    if started && !self.text.ends_with(' ') {
                         self.text.push(' ');
                     }
                 } else {
@@ -111,38 +216,87 @@ impl Line {
         if end == start {
             return;
         }
-        let href = style.href.and_then(browser_url);
-        if let Some(url) = &href {
-            if let Some((range, existing)) = self.links.last_mut()
-                && range.end == start
-                && existing == url.as_str()
-            {
-                range.end = end;
-            } else {
-                self.links.push((start..end, url.to_string()));
-            }
-        }
-        if style.bold || style.italic || href.is_some() {
-            self.styles.push((
-                start..end,
-                HighlightStyle {
-                    font_weight: style.bold.then_some(FontWeight::BOLD),
-                    font_style: style.italic.then_some(FontStyle::Italic),
-                    color: href.as_ref().map(|_| rgb(link).into()),
-                    underline: href.map(|_| UnderlineStyle {
-                        thickness: px(1.),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            ));
+        let after_atom = self.atoms.last().is_some_and(|(at, _)| *at == start);
+        match self.runs.last_mut() {
+            Some((range, last)) if *last == run && !after_atom => range.end = end,
+            _ => self.runs.push((start..end, run)),
         }
     }
+
+    fn blank(&self) -> bool {
+        self.atoms.is_empty() && blank_text(&self.text)
+    }
+
+    fn trim(&mut self) {
+        let atoms = self.atoms.last().map_or(0, |(at, _)| *at);
+        let end = self.text.trim_end_matches([' ', '\n']).len().max(atoms);
+        self.text.truncate(end);
+        self.runs.retain_mut(|(range, _)| {
+            range.end = range.end.min(end);
+            range.start < range.end
+        });
+    }
+}
+
+/// Blocks stacked top to bottom. Gaps collapse: only the largest one asked for
+/// between two blocks is drawn, and none before the first or after the last.
+#[derive(Default)]
+struct Flow {
+    blocks: Vec<AnyElement>,
+    lead: f32,
+    gap: f32,
+    line: Line,
+}
+
+impl Flow {
+    fn space(&mut self, gap: f32) {
+        self.gap = self.gap.max(gap);
+    }
+
+    fn push(&mut self, mut block: impl IntoElement + Styled) {
+        let gap = std::mem::take(&mut self.gap);
+        if self.blocks.is_empty() {
+            self.lead = gap;
+        } else if gap > 0. {
+            self.blocks
+                .push(div().flex_none().h(px(gap)).into_any_element());
+        }
+        // A definite width and minimum height save Taffy two extra measurements
+        // of the block, which would multiply with every nested table.
+        let style = block.style();
+        if style.size.width.is_none() && style.align_self.is_none() {
+            block = block.w_full();
+        }
+        self.blocks
+            .push(block.flex_none().min_h_0().into_any_element());
+    }
+}
+
+fn justify(row: Div, align: Align) -> Div {
+    match align {
+        Align::Left => row,
+        Align::Center => row.justify_center(),
+        Align::Right => row.justify_end(),
+    }
+}
+
+/// Positions a block narrower than its column. This sets `align-self` rather
+/// than adding a row, whose sizing passes would squeeze and re-wrap the text.
+/// Give it a width with `w_full` and `max_w`, because Taffy measures the height
+/// at a fixed width before a percentage maximum narrows it.
+fn placed<T: Styled>(mut block: T, align: Align) -> T {
+    block.style().align_self = Some(match align {
+        Align::Left => AlignSelf::FlexStart,
+        Align::Center => AlignSelf::Center,
+        Align::Right => AlignSelf::FlexEnd,
+    });
+    block.max_w_full()
 }
 
 struct ReaderView<'a> {
     images: &'a ImageCache,
     palette: Palette,
+    tones: Tones,
     next_link: usize,
     next_button: usize,
 }
@@ -169,6 +323,7 @@ fn call_to_action(children: &[Node]) -> Option<(String, String)> {
             children,
             href: Some(href),
             bold,
+            style,
             ..
         }),
         None,
@@ -184,249 +339,985 @@ fn call_to_action(children: &[Node]) -> Option<(String, String)> {
     let mut label = String::new();
     plain_text(children, &mut label);
     let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-    (tag == "a" && strong && !label.is_empty() && label.chars().count() <= 40)
+    (tag == "a"
+        && strong
+        && !style.painted()
+        && !contains_block(children)
+        && !label.is_empty()
+        && label.chars().count() <= 40)
         .then(|| (label, url.to_string()))
 }
 
+/// Links in centered text are laid out word by word up to this many words,
+/// because GPUI maps clicks in wrapped text as if it were left aligned.
+const INLINE_WORDS: usize = 80;
+
+// Every box below is a flex container. Taffy 0.9 lays out the children of a
+// block container while probing its size, which leaves flex rows inside it with
+// the wrong width or height.
+
+/// Natural image sizes for estimating columns.
+fn natural(images: &ImageCache) -> impl Fn(&str) -> Option<(f32, f32)> {
+    move |source| {
+        let size = images.get(source)?.size(0);
+        Some((u32::from(size.width) as f32, u32::from(size.height) as f32))
+    }
+}
+
 impl ReaderView<'_> {
-    fn finish_line(&mut self, output: &mut Vec<AnyElement>, line: &mut Line) {
-        let Line {
-            text,
-            styles,
-            links,
-        } = std::mem::take(line);
-        if text.is_empty() {
+    fn run(&self, context: &Context) -> Run {
+        let href = context.href.and_then(browser_url).map(String::from);
+        let background = context.highlight.unwrap_or(context.background);
+        let default = if href.is_some() {
+            self.palette.link
+        } else {
+            context.ink
+        };
+        let color = self.tones.text(context.sender, default, background);
+        Run {
+            highlight: HighlightStyle {
+                color: Some(rgb(color).into()),
+                background_color: context.highlight.map(|color| rgb(color).into()),
+                font_weight: context.weight,
+                font_style: context.italic.then_some(FontStyle::Italic),
+                underline: context
+                    .underline
+                    .unwrap_or(href.is_some())
+                    .then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
+                strikethrough: context.strike.then(|| StrikethroughStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            size: context.size,
+            href,
+        }
+    }
+
+    /// Applies what an element's tag and style mean for everything inside it.
+    fn enter<'c>(
+        &self,
+        mut context: Context<'c>,
+        tag: &str,
+        bold: bool,
+        italic: bool,
+        style: &Style,
+    ) -> Context<'c> {
+        if let Some(size) = heading_size(tag) {
+            context.size = size;
+            context.weight = Some(FontWeight::SEMIBOLD);
+            context.ink = self.palette.ink;
+            context.line_height = None;
+        }
+        match tag {
+            "b" | "strong" => context.weight = Some(FontWeight::BOLD),
+            "i" | "em" => context.italic = true,
+            "u" => context.underline = Some(true),
+            "s" | "del" => context.strike = true,
+            "center" => {
+                context.align = Align::Center;
+                context.align_boxes = true;
+            }
+            _ => {}
+        }
+        if bold {
+            context.weight = Some(FontWeight::BOLD);
+        }
+        context.italic |= italic;
+        context.with(style)
+    }
+
+    fn finish_line(&mut self, out: &mut Flow, context: &Context) {
+        let mut line = std::mem::take(&mut out.line);
+        if line.blank() {
+            if line.text.contains('\u{a0}') {
+                out.space(PARAGRAPH_GAP);
+            }
             return;
         }
-        let styled = StyledText::new(text).with_highlights(styles);
-        if links.is_empty() {
-            output.push(div().child(styled).into_any_element());
+        line.trim();
+        let size = line
+            .runs
+            .iter()
+            .max_by_key(|(range, _)| range.len())
+            .map_or(context.size, |(_, run)| run.size);
+        let mixed = line.runs.iter().any(|(_, run)| run.size != size);
+        let linked = line.runs.iter().any(|(_, run)| run.href.is_some());
+        let inline = !line.atoms.is_empty()
+            || !context.pre
+                && (mixed || linked && context.align != Align::Left)
+                && line.text.split_whitespace().count() <= INLINE_WORDS;
+        if inline {
+            let row = self.inline(line, context);
+            out.push(row);
+            return;
+        }
+        let (mut styles, mut links) = (Vec::new(), Vec::<(Range<usize>, String)>::new());
+        for (range, run) in line.runs {
+            styles.push((range.clone(), run.highlight));
+            let Some(url) = run.href else { continue };
+            match links.last_mut() {
+                Some((last, existing)) if last.end == range.start && *existing == url => {
+                    last.end = range.end;
+                }
+                _ => links.push((range, url)),
+            }
+        }
+        let single = context.fits(&line.text, size);
+        let styled = StyledText::new(line.text).with_highlights(styles);
+        let block = div()
+            .when(single, |block| block.whitespace_nowrap())
+            .text_size(px(size))
+            .line_height(relative(context.line_height(size)))
+            .text_align(match context.align {
+                Align::Left => TextAlign::Left,
+                Align::Center => TextAlign::Center,
+                Align::Right => TextAlign::Right,
+            });
+        out.push(if links.is_empty() {
+            block.child(styled)
         } else {
             let (ranges, destinations): (Vec<_>, Vec<_>) = links.into_iter().unzip();
             let id = self.next_link;
             self.next_link += 1;
-            output.push(
-                div()
-                    .child(
-                        InteractiveText::new(("reader-link", id), styled)
-                            .on_click(ranges, move |index, _, cx| {
-                                cx.open_url(&destinations[index])
-                            }),
-                    )
-                    .into_any_element(),
-            );
+            block.child(
+                InteractiveText::new(("reader-link", id), styled)
+                    .on_click(ranges, move |index, _, cx| {
+                        cx.open_url(&destinations[index])
+                    }),
+            )
+        });
+    }
+
+    /// Lays a line out as wrapping pieces, which can mix text sizes, images,
+    /// buttons and centered links.
+    fn inline(&mut self, line: Line, context: &Context) -> Div {
+        let gap = context.size * 0.27;
+        let row = justify(div().flex().flex_wrap(), context.align);
+        let row = if line.atoms.is_empty() {
+            row.items_end()
+        } else {
+            row.items_center().gap_y(px(4.))
+        };
+        let mut words = Vec::new();
+        let mut word: Vec<AnyElement> = Vec::new();
+        let mut atoms = line.atoms.into_iter().peekable();
+        let finish_word = |words: &mut Vec<Div>, word: &mut Vec<AnyElement>, gap: f32| {
+            if !word.is_empty() {
+                let word = div().flex().min_w_0().pr(px(gap)).children(word.drain(..));
+                words.push(word);
+            }
+        };
+        for (range, run) in line.runs {
+            while let Some((_, atom)) = atoms.next_if(|(at, _)| *at <= range.start) {
+                finish_word(&mut words, &mut word, 0.);
+                word.push(atom);
+                let spaced = line.text[range.start..].starts_with(' ');
+                finish_word(&mut words, &mut word, if spaced { 8. } else { 0. });
+            }
+            let text = &line.text[range];
+            let whole =
+                run.href.is_some() && text_width(text, run.size, true) <= context.narrow * 0.6;
+            let pieces: Vec<&str> = if whole {
+                let start = text.len() - text.trim_start_matches(' ').len();
+                let end = text.trim_end_matches(' ').len().max(start);
+                vec![&text[..start], &text[start..end], &text[end..]]
+            } else {
+                text.split_inclusive(' ').collect()
+            };
+            for piece in pieces {
+                let content = piece.trim_matches(' ');
+                // A long address breaks between short parts instead of overflowing.
+                let letters: Vec<char> = content.chars().collect();
+                let parts: Vec<String> = if letters.len() > 24 && !whole {
+                    letters
+                        .chunks(8)
+                        .map(|part| part.iter().collect())
+                        .collect()
+                } else if content.is_empty() {
+                    vec![]
+                } else {
+                    vec![content.to_owned()]
+                };
+                let broken = parts.len() > 1;
+                for part in parts {
+                    if broken {
+                        finish_word(&mut words, &mut word, 0.);
+                    }
+                    let length = part.len();
+                    let element = div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_size(px(run.size))
+                        .line_height(relative(context.line_height(run.size)))
+                        .child(StyledText::new(part).with_highlights([(0..length, run.highlight)]));
+                    word.push(match &run.href {
+                        Some(url) => self.link(element, url.clone()),
+                        None => element.into_any_element(),
+                    });
+                }
+                if piece.ends_with(' ') {
+                    finish_word(&mut words, &mut word, gap);
+                }
+            }
         }
+        finish_word(&mut words, &mut word, 0.);
+        row.children(words).children(atoms.map(|(_, atom)| atom))
     }
 
-    fn flow(&mut self, nodes: &[Node], style: InlineStyle<'_>, pre: bool) -> Vec<AnyElement> {
-        let mut output = Vec::new();
-        let mut line = Line::default();
-        self.visit(nodes, style, pre, &mut output, &mut line);
-        self.finish_line(&mut output, &mut line);
-        output
+    fn link(&mut self, element: Div, url: String) -> AnyElement {
+        let id = self.next_link;
+        self.next_link += 1;
+        element
+            .id(("reader-link", id))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .into_any_element()
     }
 
-    fn visit(
-        &mut self,
-        nodes: &[Node],
-        style: InlineStyle<'_>,
-        pre: bool,
-        output: &mut Vec<AnyElement>,
-        line: &mut Line,
-    ) {
+    fn visit<'c>(&mut self, nodes: &'c [Node], context: Context<'c>, out: &mut Flow) {
         for node in nodes {
             match node {
-                Node::Text { text } => line.append(text, style, pre, self.palette.link),
+                Node::Text { text } => {
+                    out.line.append(text, self.run(&context), context.pre);
+                }
                 Node::Image { tiny: true, .. } => {}
                 Node::Image {
                     source,
                     alt,
                     width,
                     height,
+                    style,
                     ..
-                } => {
-                    self.finish_line(output, line);
-                    if let Some(image) = source.as_ref().and_then(|url| self.images.get(url)) {
-                        let natural = image.size(0);
-                        let natural_width = u32::from(natural.width) as f32;
-                        let ratio = natural_width / u32::from(natural.height) as f32;
-                        let width = width
-                            .or_else(|| height.map(|height| height * ratio))
-                            .unwrap_or(natural_width)
-                            .min(620.);
-                        let height = (width / ratio).min(500.);
-                        output.push(
-                            img(image.clone())
-                                .w(px(width))
-                                .max_w_full()
-                                .h(px(height))
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element(),
-                        );
-                    } else if source.is_none() && !alt.is_empty() {
-                        output.push(
-                            div()
-                                .text_color(rgb(self.palette.muted))
-                                .child(alt.clone())
-                                .into_any_element(),
-                        );
-                    }
-                }
+                } => self.image(
+                    source.as_deref(),
+                    alt,
+                    (*width, *height),
+                    style,
+                    context,
+                    out,
+                ),
                 Node::Element {
                     tag,
                     children,
                     href,
                     bold,
                     italic,
+                    style,
                 } => {
-                    let style = InlineStyle {
-                        bold: style.bold || *bold || matches!(tag.as_str(), "b" | "strong"),
-                        italic: style.italic || *italic || matches!(tag.as_str(), "i" | "em"),
-                        href: if tag == "a" {
-                            href.as_deref()
-                        } else {
-                            style.href
-                        },
-                    };
-                    let block =
-                        match tag.as_str() {
-                            "br" => {
-                                if line.text.is_empty() {
-                                    output.push(div().h(px(13.)).into_any_element());
-                                }
-                                self.finish_line(output, line);
-                                continue;
+                    let mut next = self.enter(context, tag, *bold, *italic, style);
+                    if tag == "a" {
+                        next.href = href.as_deref();
+                        if href.is_some() {
+                            next.sender = style.color;
+                        }
+                    }
+                    match tag.as_str() {
+                        "br" => {
+                            if out.line.blank() {
+                                out.space(PARAGRAPH_GAP);
                             }
-                            "hr" => div().h(px(1.)).bg(rgb(self.palette.rule)),
-                            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => div()
-                                .text_size(px(match tag.as_str() {
-                                    "h1" => 22.,
-                                    "h2" => 19.,
-                                    "h3" => 17.,
-                                    _ => MAIL_BODY_SIZE,
-                                }))
-                                .line_height(relative(1.3))
-                                .text_color(rgb(self.palette.ink))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .children(self.flow(children, style, pre)),
-                            "p" | "div" | "center" | "caption"
-                                if let Some((label, url)) = call_to_action(children) =>
-                            {
-                                let id = self.next_button;
-                                self.next_button += 1;
-                                div()
-                                    .flex()
-                                    .when(tag == "center", |row| row.justify_center())
-                                    .child(
-                                        div()
-                                            .id(("reader-button", id))
-                                            .px_4()
-                                            .py_2()
-                                            .rounded(px(theme::CONTROL_RADIUS))
-                                            .bg(rgb(self.palette.accent))
-                                            .text_color(rgb(self.palette.primary_ink))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .line_height(relative(1.3))
-                                            .cursor_pointer()
-                                            .hover(|button| button.opacity(0.9))
-                                            .child(label)
-                                            .on_click(move |_, _, cx| cx.open_url(&url)),
-                                    )
+                            self.finish_line(out, &context);
+                        }
+                        "hr" => {
+                            self.finish_line(out, &context);
+                            out.space(style.margin_top.unwrap_or(PARAGRAPH_GAP));
+                            self.rule(None, 1., out);
+                            out.space(style.margin_bottom.unwrap_or(PARAGRAPH_GAP));
+                        }
+                        "ul" | "ol" | "blockquote" | "pre" => {
+                            self.finish_line(out, &context);
+                            let gap = if context.list { 4. } else { PARAGRAPH_GAP };
+                            out.space(style.margin_top.unwrap_or(gap));
+                            match tag.as_str() {
+                                "blockquote" => self.quote(children, next, out),
+                                "pre" => self.preformatted(children, next, out),
+                                _ => self.list(tag == "ol", style, children, next, out),
                             }
-                            "p" | "div" | "center" | "li" | "caption" => {
-                                div().children(self.flow(children, style, pre))
+                            out.space(style.margin_bottom.unwrap_or(gap));
+                        }
+                        tag if is_block(tag) => {
+                            self.block(tag, style, children, next, &context, out);
+                        }
+                        _ => {
+                            let boxed = style.painted() || style.padded();
+                            if boxed && contains_block(children) {
+                                self.block("div", style, children, next, &context, out);
+                            } else if boxed && let Some(button) = button(&Style::default(), node) {
+                                let element = self.sender_button(button, &context, false);
+                                let at = out.line.text.len();
+                                out.line.atoms.push((at, element.into_any_element()));
+                            } else {
+                                next.highlight = style
+                                    .background
+                                    .and_then(|color| self.tones.background(color))
+                                    .filter(|color| *color != context.background)
+                                    .or(context.highlight);
+                                self.visit(children, next, out);
                             }
-                            "blockquote" => div()
-                                .border_l_2()
-                                .border_color(rgb(theme::mix(
-                                    self.palette.accent,
-                                    self.palette.rule,
-                                    0.45,
-                                )))
-                                .pl(px(14.))
-                                .text_color(rgb(self.palette.muted))
-                                .children(self.flow(children, style, pre)),
-                            "pre" => div()
-                                .bg(rgb(self.palette.soft))
-                                .rounded(px(theme::CARD_RADIUS))
-                                .px_3()
-                                .py_2()
-                                .text_size(px(13.))
-                                .font_family(theme::META_FONT)
-                                .children(self.flow(children, style, true)),
-                            "ul" | "ol" => {
-                                let mut index = 0;
-                                div().flex().flex_col().gap_2().children(
-                                    children.iter().filter_map(|node| match node {
-                                        Node::Element {
-                                            tag: item,
-                                            children,
-                                            ..
-                                        } if item == "li" => {
-                                            index += 1;
-                                            Some(
-                                                div()
-                                                    .flex()
-                                                    .gap_2()
-                                                    .child(if tag == "ol" {
-                                                        format!("{index}.")
-                                                    } else {
-                                                        "•".into()
-                                                    })
-                                                    .child(
-                                                        div().min_w_0().children(
-                                                            self.flow(children, style, pre),
-                                                        ),
-                                                    ),
-                                            )
-                                        }
-                                        _ => None,
-                                    }),
-                                )
-                            }
-                            "table" => div()
-                                .border_1()
-                                .border_color(rgb(self.palette.rule))
-                                .rounded(px(theme::CARD_RADIUS))
-                                .overflow_hidden()
-                                .children(self.flow(children, style, pre)),
-                            "thead" | "tbody" | "tfoot" => {
-                                div().children(self.flow(children, style, pre))
-                            }
-                            "tr" => div()
-                                .flex()
-                                .border_b_1()
-                                .border_color(rgb(self.palette.rule))
-                                .children(children.iter().filter_map(|node| {
-                                    match node {
-                                        Node::Element { tag, children, .. }
-                                            if matches!(tag.as_str(), "td" | "th") =>
-                                        {
-                                            Some(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .px_3()
-                                                    .py_2()
-                                                    .when(tag == "th", |cell| {
-                                                        cell.bg(rgb(self.palette.soft))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                    })
-                                                    .children(self.flow(children, style, pre)),
-                                            )
-                                        }
-                                        _ => None,
-                                    }
-                                })),
-                            _ => {
-                                self.visit(children, style, pre, output, line);
-                                continue;
-                            }
-                        };
-                    self.finish_line(output, line);
-                    output.push(block.into_any_element());
+                        }
+                    }
                 }
             }
         }
+    }
+
+    fn rule(&self, color: Option<u32>, height: f32, out: &mut Flow) {
+        out.push(
+            div()
+                .flex_none()
+                .h(px(height.max(1.)))
+                .bg(rgb(self.tones.line(color, self.palette.rule))),
+        );
+    }
+
+    fn filler(&self, filler: Filler, out: &mut Flow) {
+        out.space(filler.gap);
+        if let Some((color, height)) = filler.rule {
+            self.rule(Some(color), height, out);
+            out.space(filler.gap);
+        }
+    }
+
+    fn image<'c>(
+        &mut self,
+        source: Option<&str>,
+        alt: &str,
+        (width, height): (Option<f32>, Option<f32>),
+        style: &Style,
+        mut context: Context<'c>,
+        out: &mut Flow,
+    ) {
+        let Some(image) = source.and_then(|url| self.images.get(url)) else {
+            if source.is_none() && !blank_text(alt) {
+                context.ink = self.palette.muted;
+                context.sender = None;
+                let run = self.run(&context);
+                out.line.append(&format!("{alt} "), run, false);
+            }
+            return;
+        };
+        let natural = source.and_then(natural(self.images));
+        let (width, height) = image_size(natural, width, height, style, context.available);
+        if width < 1. || height < 1. {
+            return;
+        }
+        // The frame keeps the ratio when the pane is narrower than the image.
+        let mut frame = match style.width_percent {
+            Some(percent) => div()
+                .w(relative(percent / 100.))
+                .when_some(style.max_width, |frame, most| frame.max_w(px(most))),
+            None => div().w(px(width)).max_w_full(),
+        }
+        .min_w_0();
+        frame.style().aspect_ratio = Some(width / height);
+        let frame = frame.child(
+            img(image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .when_some(style.radius, |image, radius| image.rounded(px(radius))),
+        );
+        let url = context.href.and_then(browser_url).map(String::from);
+        let link = |view: &mut Self, frame: Div| match url {
+            Some(url) => view.link(frame, url),
+            None => frame.into_any_element(),
+        };
+        let (above, below) = (
+            style.margin_top.unwrap_or(0.),
+            style.margin_bottom.unwrap_or(0.),
+        );
+        if width <= 200. && height <= 48. {
+            let element = link(self, frame);
+            let element = div().flex().pt(px(above)).pb(px(below)).child(element);
+            let at = out.line.text.len();
+            out.line.atoms.push((at, element.into_any_element()));
+        } else {
+            self.finish_line(out, &context);
+            out.space(above);
+            let place = style.place.unwrap_or(context.align);
+            let element = link(self, frame);
+            // A row resolves the frame's width before its height, which the
+            // aspect ratio needs.
+            out.push(justify(div().flex().items_start(), place).child(element));
+            out.space(below);
+        }
+    }
+
+    /// A link in the sender's button colors, as wide as its label or its parent.
+    fn sender_button(&mut self, button: Button, context: &Context, stretch: bool) -> Stateful<Div> {
+        let Button {
+            label,
+            url,
+            style,
+            bold,
+        } = button;
+        let fill = style
+            .background
+            .map(|color| self.tones.background(color).unwrap_or(self.palette.soft));
+        let (fill, color) = match fill {
+            Some(fill) => {
+                let (fill, color) = self.tones.button(fill, style.color, context.ink);
+                (Some(fill), color)
+            }
+            None => {
+                let link = self.palette.link;
+                (None, self.tones.text(style.color, link, context.background))
+            }
+        };
+        let size = style.font_size.unwrap_or(context.size);
+        let single = text_width(&label, size, true) + style.inset().max(28.) <= context.narrow;
+        let [top, right, bottom, left] = style.padding;
+        let [border_top, border_right, border_bottom, border_left] = style.border;
+        let id = self.next_button;
+        self.next_button += 1;
+        div()
+            .id(("reader-button", id))
+            .flex()
+            .justify_center()
+            .min_w_0()
+            .max_w_full()
+            .when(single, |button| button.whitespace_nowrap())
+            .when(stretch, |button| button.w_full())
+            .pt(px(top.max(7.)))
+            .pb(px(bottom.max(7.)))
+            .pl(px(left.max(14.)))
+            .pr(px(right.max(14.)))
+            .rounded(px(style.radius.unwrap_or(theme::control_radius())))
+            .when_some(fill, |button, fill| button.bg(rgb(fill)))
+            .border_t(px(border_top))
+            .border_r(px(border_right))
+            .border_b(px(border_bottom))
+            .border_l(px(border_left))
+            .border_color(rgb(self.tones.line(style.border_color, self.palette.rule)))
+            .text_size(px(size))
+            .line_height(relative(1.3))
+            .text_color(rgb(color))
+            .font_weight(if bold {
+                FontWeight::BOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .cursor_pointer()
+            .hover(|button| button.opacity(0.9))
+            .child(div().min_w_0().text_center().child(label))
+            .on_click(move |_, _, cx| cx.open_url(url.as_str()))
+    }
+
+    fn accent_button(&mut self, label: String, url: String) -> Stateful<Div> {
+        let id = self.next_button;
+        self.next_button += 1;
+        div()
+            .id(("reader-button", id))
+            .px_4()
+            .py_2()
+            .rounded(px(theme::control_radius()))
+            .bg(rgb(self.palette.accent))
+            .text_color(rgb(self.palette.primary_ink))
+            .font_weight(FontWeight::SEMIBOLD)
+            .line_height(relative(1.3))
+            .cursor_pointer()
+            .hover(|button| button.opacity(0.9))
+            .child(label)
+            .on_click(move |_, _, cx| cx.open_url(&url))
+    }
+
+    /// Draws a block element. `context` already includes its own style and
+    /// `outer` is the context around it.
+    fn block<'c>(
+        &mut self,
+        tag: &'c str,
+        style: &Style,
+        children: &'c [Node],
+        context: Context<'c>,
+        outer: &Context<'c>,
+        out: &mut Flow,
+    ) {
+        self.finish_line(out, outer);
+        if blank(children) {
+            self.filler(filler(style, children), out);
+            return;
+        }
+        let gap = if tag == "p" || heading_size(tag).is_some() {
+            PARAGRAPH_GAP
+        } else {
+            0.
+        };
+        out.space(style.margin_top.unwrap_or(gap));
+        if matches!(tag, "p" | "div" | "center" | "caption")
+            && !style.painted()
+            && context.size <= 18.
+            && let Some((label, url)) = call_to_action(children)
+        {
+            let button = self.accent_button(label, url);
+            out.push(placed(button, context.align));
+        } else {
+            let wrapped = unwrap(tag, style, children);
+            self.container(&wrapped, context.within(&wrapped), outer, out);
+        }
+        out.space(style.margin_bottom.unwrap_or(gap));
+    }
+
+    /// Draws merged wrappers: straight into `out` when they add nothing, else
+    /// as one box with the sender's width, padding, fill and outline.
+    fn container<'c>(
+        &mut self,
+        wrapped: &Wrapped<'c>,
+        context: Context<'c>,
+        outer: &Context<'c>,
+        out: &mut Flow,
+    ) {
+        let style = &wrapped.style;
+        let available = outer.available;
+        let resolve = |available: f32| {
+            style
+                .width
+                .or_else(|| {
+                    style
+                        .width_percent
+                        .map(|percent| available * percent / 100.)
+                })
+                .unwrap_or(available)
+                .min(style.max_width.unwrap_or(available))
+                .min(available)
+        };
+        let width = resolve(available);
+        let widths = (width, resolve(outer.narrow));
+        let full = width >= available - 1.;
+        let hug = wrapped.fit
+            && wrapped
+                .extent(context.size, context.bold(), &natural(self.images))
+                .max
+                < available * 0.95;
+        let place = style.place.unwrap_or(outer.place());
+        out.space(style.margin_top.unwrap_or(0.));
+        if style.painted()
+            && let Some(button) = boxed_button(style, wrapped.children)
+        {
+            let element = self.sender_button(button, outer, !wrapped.fit);
+            let element = placed(element, place);
+            out.push(if wrapped.fit {
+                element
+            } else {
+                element.max_w(px(width))
+            });
+        } else if !style.painted()
+            && !style.padded()
+            && full
+            && !(hug && (place != Align::Left || contains_paint(wrapped.children)))
+        {
+            self.body(wrapped, context, !hug, out);
+            self.finish_line(out, &context);
+        } else if let Some((element, lead, trail)) = self.frame(wrapped, context, widths, !hug) {
+            out.space(lead);
+            out.push(if hug {
+                placed(element, place)
+            } else if full {
+                element
+            } else {
+                placed(element.w_full(), place).max_w(px(width))
+            });
+            out.space(trail);
+        }
+        out.space(style.margin_bottom.unwrap_or(0.));
+    }
+
+    fn body<'c>(
+        &mut self,
+        wrapped: &Wrapped<'c>,
+        context: Context<'c>,
+        fill: bool,
+        out: &mut Flow,
+    ) {
+        if is_table_part(wrapped.tag) {
+            self.table(wrapped, context, fill, out);
+        } else {
+            self.visit(wrapped.children, context, out);
+        }
+    }
+
+    /// Builds the box for `wrapped` at its full and smallest widths, and returns the gaps its first
+    /// and last block want outside it. `None` means nothing was visible.
+    fn frame<'c>(
+        &mut self,
+        wrapped: &Wrapped<'c>,
+        mut context: Context<'c>,
+        (width, narrow): (f32, f32),
+        fill: bool,
+    ) -> Option<(Div, f32, f32)> {
+        let style = &wrapped.style;
+        let background = style
+            .background
+            .and_then(|color| self.tones.background(color))
+            .filter(|color| *color != context.background);
+        context.background = background.unwrap_or(context.background);
+        context.available = (width - style.inset()).max(40.);
+        context.narrow = (narrow - style.inset()).max(20.);
+        let mut flow = Flow::default();
+        self.body(wrapped, context, fill, &mut flow);
+        self.finish_line(&mut flow, &context);
+        if flow.blocks.is_empty() {
+            return None;
+        }
+        let [mut top, right, mut bottom, left] = style.padding;
+        let (mut lead, mut trail) = (flow.lead, flow.gap);
+        if background.is_some() || style.bordered() {
+            top = top.max(std::mem::take(&mut lead));
+            bottom = bottom.max(std::mem::take(&mut trail));
+        }
+        let [border_top, border_right, border_bottom, border_left] = style.border;
+        let element = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .pt(px(top))
+            .pr(px(right))
+            .pb(px(bottom))
+            .pl(px(left))
+            .when_some(background, |element, color| element.bg(rgb(color)))
+            .when_some(style.radius, |element, radius| element.rounded(px(radius)))
+            .when(style.bordered(), |element| {
+                element
+                    .border_t(px(border_top))
+                    .border_r(px(border_right))
+                    .border_b(px(border_bottom))
+                    .border_l(px(border_left))
+                    .border_color(rgb(self.tones.line(style.border_color, self.palette.rule)))
+            })
+            .children(flow.blocks);
+        Some((element, lead, trail))
+    }
+
+    fn table<'c>(
+        &mut self,
+        wrapped: &Wrapped<'c>,
+        context: Context<'c>,
+        fill: bool,
+        out: &mut Flow,
+    ) {
+        let mut rows = rows(wrapped.tag, wrapped.children);
+        let data = data_table(wrapped.style.grid, &rows);
+        if data {
+            // Hairlines between rows replace the sender's cell borders.
+            let side = if rows.iter().any(|row| row.span() > 4) {
+                3.
+            } else {
+                8.
+            };
+            for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
+                cell.style.border = [0.; 4];
+                for (side, least) in [6., side, 6., side].into_iter().enumerate() {
+                    cell.style.padding[side] = cell.style.padding[side].max(least);
+                }
+            }
+        }
+        let fill = fill || data;
+        let several = || rows.iter().filter(|row| row.visible() > 1);
+        let span = several().map(Row::span).max().unwrap_or(0);
+        let shared: Vec<&Row> = several().filter(|row| row.span() == span).collect();
+        let shared_columns = columns(&shared, context.size, &natural(self.images));
+        let mut first = true;
+        for row in &rows {
+            let visible = row.visible();
+            if visible == 0 {
+                self.filler(row.filler(), out);
+                continue;
+            }
+            let own_columns;
+            let columns = if row.span() == span {
+                &shared_columns
+            } else {
+                own_columns = columns(&[row], context.size, &natural(self.images));
+                &own_columns
+            };
+            // An empty cell under a filled column still holds its place.
+            let mut index = 0;
+            let holds_place = row.cells.iter().any(|cell| {
+                let column = &columns[index];
+                index += cell.span();
+                cell.blank && cell.span() == 1 && !column.empty
+            });
+            let row_context = context.with(&row.style);
+            if data && !std::mem::take(&mut first) {
+                self.rule(None, 1., out);
+            }
+            if visible > 1 || data || holds_place {
+                self.row(row, columns, (data, fill), row_context, out);
+            } else {
+                self.single_cell(row, row_context, out);
+            }
+        }
+    }
+
+    fn cell_context<'c>(&self, cell: &Cell, context: Context<'c>, data: bool) -> Context<'c> {
+        let mut context = self.enter(context, "td", cell.bold, cell.italic, &cell.style);
+        if cell.tag == "th" && !data && cell.style.align.is_none() {
+            context.align = Align::Center;
+            context.align_boxes = true;
+        }
+        context
+    }
+
+    /// Draws the one visible cell of a row as a block, turning the empty cells
+    /// beside it into padding.
+    fn single_cell<'c>(&mut self, row: &Row<'c>, context: Context<'c>, out: &mut Flow) {
+        let mut padding = [0.; 2];
+        let mut found = None;
+        for cell in &row.cells {
+            if cell.blank {
+                padding[usize::from(found.is_some())] +=
+                    gutter(cell.style.width, cell.style.width_percent);
+            } else {
+                found = Some(cell);
+            }
+        }
+        let Some(cell) = found else { return };
+        let mut style = Style {
+            width: None,
+            width_percent: None,
+            background: cell.style.background.or(row.style.background),
+            ..cell.style.clone()
+        };
+        style.padding[3] += padding[0];
+        style.padding[1] += padding[1];
+        let context = self.cell_context(cell, context, false);
+        let wrapped = unwrap("td", &style, cell.children);
+        self.container(&wrapped, context.within(&wrapped), &context, out);
+    }
+
+    /// Draws cells side by side, for a data table or a layout row, which either
+    /// fills its box or is as wide as its content.
+    fn row<'c>(
+        &mut self,
+        row: &Row<'c>,
+        columns: &[Column],
+        (data, fill): (bool, bool),
+        mut context: Context<'c>,
+        out: &mut Flow,
+    ) {
+        let spaced = !data
+            && !columns.iter().any(|column| column.empty)
+            && !row
+                .cells
+                .iter()
+                .any(|cell| cell.style.painted() || cell.style.inset() > 0.);
+        let gap = if spaced { 8. } else { 0. };
+        let gaps = gap * (row.cells.len() - 1) as f32;
+        let (tracks, wrap) = arrange(
+            columns,
+            context.available - gaps,
+            context.narrow - gaps,
+            fill,
+            !data,
+        );
+        let background = row
+            .style
+            .background
+            .and_then(|color| self.tones.background(color))
+            .filter(|color| *color != context.background);
+        context.background = background.unwrap_or(context.background);
+        let (mut lead, mut trail) = (0_f32, 0_f32);
+        let mut cells = Vec::new();
+        let mut index = 0;
+        for cell in &row.cells {
+            let range = index..index + cell.span();
+            index = range.end;
+            let empty = columns[range.clone()].iter().all(|column| column.empty);
+            let track = tracks[range]
+                .iter()
+                .fold(Track::default(), |sum, track| Track {
+                    width: sum.width + track.width,
+                    narrow: sum.narrow + track.narrow,
+                    basis: sum.basis + track.basis,
+                    grow: sum.grow + track.grow,
+                    shrink: sum.shrink.max(track.shrink),
+                    min: sum.min + track.min,
+                });
+            if cell.blank && empty && (wrap || track.width < 1.) {
+                continue;
+            }
+            let style = Style {
+                width: None,
+                width_percent: None,
+                max_width: None,
+                ..cell.style.clone()
+            };
+            let valign = style.valign.or(row.style.valign).unwrap_or_default();
+            let cell_context = self.cell_context(cell, context, data);
+            let wrapped = unwrap("td", &style, cell.children);
+            let mut element = if cell.blank {
+                div()
+            } else if wrapped.style.painted()
+                && let Some(button) = boxed_button(&wrapped.style, wrapped.children)
+            {
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(self.sender_button(button, &cell_context, true))
+            } else if let Some((element, cell_lead, cell_trail)) = self.frame(
+                &wrapped,
+                cell_context.within(&wrapped),
+                (track.width, track.narrow),
+                true,
+            ) {
+                lead = lead.max(cell_lead);
+                trail = trail.max(cell_trail);
+                element
+            } else {
+                div()
+            };
+            element = match valign {
+                VerticalAlign::Top => element,
+                VerticalAlign::Middle => element.justify_center(),
+                VerticalAlign::Bottom => element.justify_end(),
+            }
+            .min_w(px(track.min))
+            .flex_basis(px(track.basis));
+            let flex = element.style();
+            flex.flex_grow = Some(track.grow);
+            flex.flex_shrink = Some(track.shrink);
+            cells.push(element);
+        }
+        out.space(lead);
+        out.push(
+            justify(div().flex(), context.place())
+                .gap_x(px(gap))
+                .when(wrap, |row| row.flex_wrap().gap_y(px(12.)))
+                .when_some(background, |row, color| row.bg(rgb(color)))
+                .children(cells),
+        );
+        out.space(trail);
+    }
+
+    fn list<'c>(
+        &mut self,
+        ordered: bool,
+        style: &Style,
+        children: &'c [Node],
+        mut context: Context<'c>,
+        out: &mut Flow,
+    ) {
+        context.list = true;
+        let mut number = style.start.unwrap_or(1);
+        for node in children {
+            match node {
+                Node::Element {
+                    tag,
+                    children,
+                    bold,
+                    italic,
+                    style: item,
+                    ..
+                } if tag == "li" => {
+                    if blank(children) {
+                        continue;
+                    }
+                    let mut item_context = self.enter(context, tag, *bold, *italic, item);
+                    let marked = !style.plain && !item.plain;
+                    if marked {
+                        item_context.available -= 24.;
+                        item_context.narrow -= 24.;
+                    }
+                    let wrapped = Wrapped {
+                        tag: "div",
+                        style: Style {
+                            width: None,
+                            width_percent: None,
+                            ..item.clone()
+                        },
+                        children,
+                        fit: false,
+                        realigns: false,
+                    };
+                    let widths = (item_context.available, item_context.narrow);
+                    let Some((content, ..)) = self.frame(&wrapped, item_context, widths, true)
+                    else {
+                        continue;
+                    };
+                    out.space(item.margin_top.unwrap_or(0.));
+                    let marker = marked.then(|| {
+                        let run = self.run(&item_context);
+                        div()
+                            .flex_none()
+                            .min_w(px(14.))
+                            .text_size(px(item_context.size))
+                            .line_height(relative(item_context.line_height(item_context.size)))
+                            .when_some(run.highlight.color, |marker, color| {
+                                marker.text_color(color)
+                            })
+                            .child(if ordered {
+                                format!("{number}.")
+                            } else {
+                                "•".into()
+                            })
+                    });
+                    number += 1;
+                    out.push(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .children(marker)
+                            .child(content.flex_1()),
+                    );
+                    out.space(item.margin_bottom.unwrap_or(4.).max(4.));
+                }
+                node => self.visit(std::slice::from_ref(node), context, out),
+            }
+        }
+        self.finish_line(out, &context);
+    }
+
+    fn quote<'c>(&mut self, children: &'c [Node], mut context: Context<'c>, out: &mut Flow) {
+        context.ink = self.palette.muted;
+        context.available -= 16.;
+        context.narrow -= 16.;
+        context.list = false;
+        let mut flow = Flow::default();
+        self.visit(children, context, &mut flow);
+        self.finish_line(&mut flow, &context);
+        if flow.blocks.is_empty() {
+            return;
+        }
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .border_l_2()
+                .border_color(rgb(theme::mix(
+                    self.palette.accent,
+                    self.palette.rule,
+                    0.45,
+                )))
+                .pl(px(14.))
+                .children(flow.blocks),
+        );
+    }
+
+    fn preformatted<'c>(&mut self, children: &'c [Node], mut context: Context<'c>, out: &mut Flow) {
+        context.pre = true;
+        context.size = 13.;
+        context.background = self.palette.soft;
+        context.available -= 24.;
+        context.narrow -= 24.;
+        let mut flow = Flow::default();
+        self.visit(children, context, &mut flow);
+        self.finish_line(&mut flow, &context);
+        if flow.blocks.is_empty() {
+            return;
+        }
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .bg(rgb(self.palette.soft))
+                .rounded(px(theme::card_radius()))
+                .px_3()
+                .py_2()
+                .font_family(theme::META_FONT)
+                .children(flow.blocks),
+        );
     }
 }
