@@ -126,7 +126,7 @@ See [ADR 0235](docs/adr/0235-canonical-gpui-design-system.md). Historical CSS sp
 | `FOOTER_HEIGHT` | `42px` | Sidebar footer (sync status + Settings) |
 | `LIST_TOOLBAR_HEIGHT` | `38px` | Mail list action/selection bar |
 | `COMPACT_ROW_HEIGHT` | `38px` | Full-width single-line mail row |
-| `ROW_HEIGHT` | `54px` | Split-pane two-line mail row |
+| `ROW_HEIGHT` | `54px` | Split-pane two-line mail row (`46px` in compact density) |
 | `READER_MEASURE` | `620px` | Centered maximum reading measure |
 | `SETTINGS_RAIL_WIDTH` | `232px` | Settings section navigation rail |
 | `SETTINGS_MEASURE` | `640px` | Settings content column max width |
@@ -145,7 +145,9 @@ rather than duplicating styles inline:
 
 - `ui::action_button` (`Primary`, `Secondary`, `Ghost`) for form and dialog actions
 - `ui::text_button` and `ui::icon_button` for inline and toolbar actions
-- `ui::segmented_group` and `ui::segment_tab` for theme/view switches
+- `ui::segmented_group` for mutually exclusive options; its pill slides to the active one
+- `Inbox::settings_text_box` (`form_input.rs`) for every settings, account and project field
+- `ui::skeleton_list`, `ui::skeleton_text` and `ui::skeleton_row` while content loads
 - `ui::switch` for boolean toggles
 - `ui::card` and `ui::setting_row` for grouped settings and workspace sections
 - `ui::empty_state` and `ui::empty_state_with_actions` for full-pane centered empty states
@@ -168,6 +170,38 @@ palette contrast and layout geometry:
 
 All five design systems work with System, Light, and Dark modes, preset themes,
 accent colors, and custom JSON themes.
+
+Views never read the radius constants or draw their own card borders. They use
+the `theme.rs` helpers, which follow the chosen design system: `surface` for
+cards, `inset` for panels inside cards, `floating_surface` for dialogs and the
+composer, `field_frame` for text fields, `button_frame` for filled buttons, and
+`control_radius()` / `card_radius()` for everything else.
+
+Hover and press states come from `hover_fill` and `pressed_fill`, which move a
+fill toward the ink by the same share in light and dark mode.
+
+## Motion
+
+`desktop/gpui-prototype/src/motion.rs` owns all interface motion. Do not use
+GPUI's `with_animation` for interface state: it restarts from zero when it is
+interrupted and cannot animate a surface out.
+
+| Spec | Duration | Used for |
+| --- | --- | --- |
+| `PRESS` | `150ms` | Switches, checks and chips |
+| `MOVE` | `200ms` | Segmented pill, tab underline, chevrons |
+| `OPEN` / `CLOSE` | `190ms` / `130ms` | Menus, disclosures and inline panels |
+| `PANEL_IN` / `PANEL_OUT` | `240ms` / `170ms` | Dialogs, composer, sidebar and toasts |
+| `PAGE` | `170ms` | A page or message settling after navigation |
+
+- **Every surface that opens also closes.** Exits are quicker than entrances.
+- **Interruptible.** A reversed transition continues from where it is.
+- **Keyboard actions are instant.** Shortcuts repeat all day, so only pointer
+  actions animate.
+- **From the trigger.** Menus drop from the control that opened them and
+  sections grow at their measured height. Nothing scales up from zero.
+- **Reduced motion** keeps the fades and drops all movement. The Animations
+  setting turns motion off entirely.
 
 ## Semantics preserved across views
 
