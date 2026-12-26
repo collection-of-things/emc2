@@ -21,6 +21,7 @@ mod window_close;
 mod form_input;
 mod mail_list;
 mod motion;
+mod notice_stack;
 mod reader_pane;
 mod settings_view;
 mod shell;
@@ -55,6 +56,7 @@ use emc2_gpui_prototype::{
     sidebar_layout::{
         AccentColor, AppearanceMode, Density, DesignSystem, Heading, ReaderToolbarMode,
         ReadingPane, SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
+        sidebar_file,
     },
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
@@ -174,6 +176,8 @@ struct Inbox {
     startup_saved_views_requested: bool,
     interaction: InteractionPreferences,
     pending_sequence: Option<(String, u64)>,
+    notices: notice_stack::NoticeStack,
+    window_active: bool,
     update_channel: UpdateChannel,
     update_status: UpdateStatus,
     update_request: u64,
@@ -326,10 +330,6 @@ fn write_download(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-fn sidebar_file(preference: &Path) -> PathBuf {
-    preference.with_file_name("gpui-sidebar")
-}
-
 fn custom_themes_file(preference: &Path) -> PathBuf {
     preference.with_file_name("gpui-custom-themes.json")
 }
@@ -472,7 +472,8 @@ impl Inbox {
             })
             .detach();
         }
-        compose_subscriptions.push(cx.observe_window_activation(window, |_, _, _| {
+        compose_subscriptions.push(cx.observe_window_activation(window, |inbox, window, _| {
+            inbox.window_active = window.is_window_active();
             // The system setting can change while the app is in the background.
             theme::refresh_reduced_motion();
         }));
@@ -522,6 +523,11 @@ impl Inbox {
         .detach();
         let (initial_view, initial_work_page, pending_startup_saved_view) =
             initial_startup_route(preview, &sidebar.inbox.startup);
+        // The Windows tray names the email whose notification was clicked. It
+        // wins over a saved view, which would close it again.
+        let clicked_mail = env::var("EMC2_OPEN_MAIL").ok();
+        let pending_startup_saved_view =
+            pending_startup_saved_view.filter(|_| clicked_mail.is_none());
         updates::signal_update_ready();
         let mut inbox = Self {
             api,
@@ -609,10 +615,12 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
-            pending_source_mail: None,
+            pending_source_mail: clicked_mail.map(|id| (initial_work_page, id)),
             startup_saved_views_requested: false,
             interaction,
             pending_sequence: None,
+            notices: notice_stack::NoticeStack::new(),
+            window_active: window.is_window_active(),
             update_channel,
             update_status: UpdateStatus::Idle,
             update_request: 0,
@@ -622,10 +630,13 @@ impl Inbox {
         if preview && let Some(page) = inbox.work_page {
             inbox.load_work_if_needed(page, cx);
         }
+        inbox.watch_notice_clicks(window, cx);
         inbox
     }
 
-    fn apply_snapshot(&mut self, next: Snapshot, cx: &mut Context<Self>) {
+    fn apply_snapshot(&mut self, mut next: Snapshot, cx: &mut Context<Self>) {
+        let arrived = std::mem::take(&mut next.mail_arrivals);
+        let arrived = self.notices.arrivals.fresh(next.unread_arrivals, arrived);
         let (selected, opened) = self.row_identities();
         let prev_open_key = self.open_message_key();
         let mail_changed = self
@@ -655,6 +666,7 @@ impl Inbox {
         {
             self.open_source_mail_by_id(&id, cx);
         }
+        self.announce_mail(arrived, cx);
         if mail_changed {
             self.refresh_search(cx);
         }
@@ -1399,6 +1411,7 @@ impl Inbox {
         }
         let id = mail.id.clone();
         let account_id = mail.account_id.clone();
+        let subject = mail.subject.clone();
         if matches!(action, MailAction::Trash) && !self.trash_armed(mail) {
             return;
         }
@@ -1413,15 +1426,18 @@ impl Inbox {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 inbox.action_pending = false;
-                inbox.status = Some(match result {
+                match result {
                     Ok(receipt) => {
-                        if receipt.undo.is_some() {
+                        let undo = receipt.undo.is_some();
+                        if undo {
                             inbox.undo = receipt.undo;
                         }
-                        "Mail action saved.".into()
+                        inbox.confirm_action(action, Some(subject), undo, cx);
                     }
-                    Err(error) => format!("Mail action not confirmed: {error}"),
-                });
+                    Err(error) => {
+                        inbox.failure_notice("Mail action not confirmed", error.to_string(), cx);
+                    }
+                }
                 inbox.refresh(cx);
                 cx.notify();
             })
@@ -1442,6 +1458,7 @@ impl Inbox {
             return;
         };
         let csrf = snapshot.csrf.clone();
+        self.drop_confirmation();
         let api = self.api.clone();
         self.action_pending = true;
         let work = cx
@@ -1451,10 +1468,12 @@ impl Inbox {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 inbox.action_pending = false;
-                inbox.status = Some(match result {
-                    Ok(()) => "Mail action undone.".into(),
-                    Err(error) => format!("Undo not confirmed: {error}"),
-                });
+                match result {
+                    Ok(()) => inbox.status = Some("Mail action undone.".into()),
+                    Err(error) => {
+                        inbox.failure_notice("Undo not confirmed", error.to_string(), cx);
+                    }
+                }
                 inbox.refresh(cx);
                 cx.notify();
             })
@@ -1776,6 +1795,9 @@ impl Inbox {
     fn update_reader_settings(&mut self, toggle_privacy: bool, cx: &mut Context<Self>) {
         if toggle_privacy {
             self.settings.toggle_privacy();
+            if self.settings.privacy {
+                self.notices.desktop.clear();
+            }
             self.rebuild_list_rows();
             self.reveal_mail_row(self.open.unwrap_or(self.selected), ScrollStrategy::Center);
         } else if let Some(saved) = self.settings.toggle_images()
@@ -2846,6 +2868,7 @@ impl Render for Inbox {
                     )
                     .children(self.floating_composer(window, cx)),
             )
+            .children(self.notice_layer(window, cx))
             .when_some(motion::held("trash-dialog", trash.as_ref(), motion::panel), |root, (batch, t)| {
                 root.child(self.trash_modal(batch, t, cx))
             })

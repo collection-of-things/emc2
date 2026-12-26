@@ -1,5 +1,9 @@
 use emc2_gpui_prototype::{
+    desktop_notice::DesktopNotices,
+    notice_sound,
+    notices::{NoticeMail, desktop_notices},
     profile_access::ProfileLock,
+    sidebar_layout::{SidebarLayout, sidebar_file},
     tray_lifecycle::{
         Action, Event, IconRegistration, TRAY_CLOSE_OWNER, TRAY_CLOSE_REJECTED, Tray,
         should_quit_on_window_close,
@@ -15,6 +19,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     ptr::{null, null_mut},
     sync::{
+        Arc, Mutex,
         atomic::{AtomicU32, Ordering},
         mpsc::{self, Receiver},
     },
@@ -178,9 +183,21 @@ fn default_desktop_profile() -> Result<PathBuf> {
     Ok(PathBuf::from(app_data).join("Emc²"))
 }
 
+#[derive(Debug, PartialEq)]
 enum Reply {
     Ready(u16),
     Authorized,
+    NewMail(Vec<NoticeMail>),
+}
+
+/// Reads one line of the mail service's private pipe.
+fn reply(line: &str) -> Option<Reply> {
+    let line = line.trim();
+    if line == "PROFILE_SESSION" {
+        return Some(Reply::Authorized);
+    }
+    let mail = line.strip_prefix("NEW_MAIL ")?;
+    serde_json::from_str(mail).ok().map(Reply::NewMail)
 }
 
 struct Service {
@@ -241,7 +258,7 @@ impl Service {
                 .lines()
                 .map_while(std::result::Result::ok)
             {
-                if line.trim() == "PROFILE_SESSION" && sender.send(Reply::Authorized).is_err() {
+                if reply(&line).is_some_and(|reply| sender.send(reply).is_err()) {
                     break;
                 }
             }
@@ -288,6 +305,9 @@ struct Host {
     pending_token: Option<Zeroizing<String>>,
     deadline: Option<Instant>,
     ready_forwarded: bool,
+    notices: DesktopNotices,
+    /// The email of a clicked notification, for the window about to open.
+    clicked: Arc<Mutex<Option<String>>>,
 }
 
 impl Host {
@@ -305,6 +325,8 @@ impl Host {
                     .take()
                     .ok_or("No window session was prepared.")?;
                 self.deadline = None;
+                // The window shows the new mail itself from here on.
+                self.notices.clear();
                 let mut command = Command::new(&self.config.frontend);
                 command
                     .current_dir(&self.config.work_dir)
@@ -322,6 +344,10 @@ impl Host {
                 } else {
                     command.env_remove("EMC2_TRAY_PROFILE");
                 }
+                match self.take_clicked() {
+                    Some(mail) => command.env("EMC2_OPEN_MAIL", mail),
+                    None => command.env_remove("EMC2_OPEN_MAIL"),
+                };
                 if self.ready_forwarded {
                     command.env_remove("EMC2_UPDATE_READY_FILE");
                 } else {
@@ -333,6 +359,7 @@ impl Host {
                 self.close_posted = false;
             }
             Some(Action::Focus) => {
+                self.take_clicked();
                 if let Some(child) = &self.window {
                     let window = find_frontend(child.id());
                     if !window.is_null() {
@@ -355,6 +382,29 @@ impl Host {
             None => {}
         }
         Ok(())
+    }
+
+    fn take_clicked(&self) -> Option<String> {
+        self.clicked.lock().ok()?.take()
+    }
+
+    /// Announces mail that arrived while no window is open. An open window
+    /// reads the same arrivals from the service and announces them itself.
+    fn announce(&self, mail: &[NoticeMail]) {
+        if self.window.is_some() {
+            return;
+        }
+        let prefs = fs::read_to_string(sidebar_file(&self.config.preferences))
+            .map(|text| SidebarLayout::parse(&text).notifications)
+            .unwrap_or_default();
+        if !prefs.desktop {
+            return;
+        }
+        // Privacy mode belongs to an open window, so it cannot be on here.
+        for notice in desktop_notices(&prefs, false, mail) {
+            self.notices.show(notice);
+        }
+        notice_sound::play(&prefs, Some(&self.config.preferences), true);
     }
 
     fn request_close(&mut self) {
@@ -399,6 +449,8 @@ impl Host {
         if let Some(window) = &mut self.window {
             if window.try_wait()?.is_some() {
                 self.window.take();
+                // Clicks on what the window announced can no longer reach it.
+                self.notices.clear();
                 let tray_before_close = self.tray;
                 let has_tray_icon = shell.icon.is_added() || shell.add_icon();
                 self.event(Event::WindowClosed)?;
@@ -434,6 +486,7 @@ impl Host {
                     let _ = writeln!(io::stdout(), "PROFILE_READY {port}");
                 }
                 Reply::Authorized => self.event(Event::Authorized)?,
+                Reply::NewMail(mail) => self.announce(&mail),
             }
         }
         if self
@@ -450,6 +503,7 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.service.drain();
         self.stop_frontend();
+        self.notices.finish();
     }
 }
 
@@ -698,6 +752,15 @@ pub fn run() -> Result<()> {
     let title = "Emc²";
     let mut shell = Shell::new(&config.icon, title)?;
     let service = Service::start(&config)?;
+    let clicked = Arc::new(Mutex::new(None));
+    let click = clicked.clone();
+    let tray = shell.data.hWnd as isize;
+    let notices = DesktopNotices::new(Arc::new(move |mail| {
+        if let Ok(mut clicked) = click.lock() {
+            *clicked = mail;
+        }
+        unsafe { PostMessageW(tray as HWND, OPEN, 0, 0) };
+    }));
     let mut host = Host {
         hwnd: shell.data.hWnd,
         config,
@@ -709,6 +772,8 @@ pub fn run() -> Result<()> {
         pending_token: None,
         deadline: Some(Instant::now() + Duration::from_secs(30)),
         ready_forwarded: false,
+        notices,
+        clicked,
     };
     loop {
         let mut message = MSG::default();
@@ -774,6 +839,21 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let shell = Shell::new(&directory.path().join("missing.ico"), "Emc²").unwrap();
         assert!(!shell.data.hIcon.is_null());
+    }
+
+    #[test]
+    fn the_service_pipe_carries_sessions_and_new_mail() {
+        assert_eq!(reply("PROFILE_SESSION\r"), Some(Reply::Authorized));
+        let line = r#"NEW_MAIL [{"id":"m1","sender":"Ada","subject":"Lunch","preview":""}]"#;
+        let mail = NoticeMail {
+            id: "m1".into(),
+            sender: "Ada".into(),
+            subject: "Lunch".into(),
+            preview: String::new(),
+        };
+        assert_eq!(reply(line), Some(Reply::NewMail(vec![mail])));
+        assert_eq!(reply("NEW_MAIL nonsense"), None);
+        assert_eq!(reply("anything else"), None);
     }
 
     #[test]

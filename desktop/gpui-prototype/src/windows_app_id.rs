@@ -18,7 +18,7 @@ use windows::{
     core::{Interface, PCWSTR, w},
 };
 
-const APP_ID: PCWSTR = w!("dev.screen.aggregate-mail");
+pub(crate) const APP_ID: PCWSTR = w!("dev.screen.aggregate-mail");
 
 pub fn set_process() -> windows::core::Result<()> {
     unsafe { SetCurrentProcessExplicitAppUserModelID(APP_ID) }
