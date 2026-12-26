@@ -1640,8 +1640,9 @@ pub fn gutter(px: Option<f32>, percent: Option<f32>) -> f32 {
 
 /// Splits `available` between columns the way a browser lays out a table:
 /// sender widths first, then unsized columns by content. Icon columns keep
-/// their size, everything else shrinks in proportion, and the result never
-/// exceeds `available`. `fill` spreads what is left over.
+/// their size. Everything else shrinks in proportion, but not below its longest
+/// word while all of those fit. The result never exceeds `available`. `fill`
+/// spreads what is left over.
 pub fn solve_columns(columns: &[Column], available: f32, fill: bool) -> Vec<f32> {
     let available = available.max(0.);
     let claim = |column: &Column| {
@@ -1657,21 +1658,39 @@ pub fn solve_columns(columns: &[Column], available: f32, fill: bool) -> Vec<f32>
             .map(pick)
             .sum::<f32>()
     };
-    let floor = sum(&|column| column.min, &Column::open);
+    let least = |column: &Column| column.min;
+    let firm = |column: &Column| !column.open() && !column.icon();
+    let floor = sum(&least, &Column::open);
     let wanted = sum(&|column| column.max, &Column::open);
     let icons = sum(&claim, &|column| !column.open() && column.icon());
-    let sized = sum(&claim, &|column| !column.open() && !column.icon());
-    let scale = ((available - floor - icons).max(0.) / sized.max(1.)).min(1.);
-    let rest = (available - icons - sized * scale).max(0.);
+    let room = (available - icons).max(0.);
+    let tight = (room / (floor + sum(&least, &firm)).max(1.)).min(1.);
+    // Each round stops the columns that reached their longest word, which
+    // leaves less for the others.
+    let mut scale = 1_f32;
+    for _ in columns {
+        let stops = |column: &Column| claim(column) * scale < column.min;
+        let held = sum(&least, &|column| firm(column) && stops(column));
+        let loose = sum(&claim, &|column| firm(column) && !stops(column));
+        let next = (room - floor - held).max(0.) / loose.max(1.);
+        if next >= scale {
+            break;
+        }
+        scale = next;
+    }
+    let shrunk = |column: &Column| (claim(column) * scale).max(column.min) * tight;
+    let rest = (room - sum(&shrunk, &firm)).max(0.);
     let mut widths: Vec<f32> = columns
         .iter()
         .map(|column| {
-            if !column.open() {
-                claim(column) * if column.icon() { 1. } else { scale }
+            if firm(column) {
+                shrunk(column)
+            } else if !column.open() {
+                claim(column)
             } else if wanted <= rest {
                 column.max
             } else if floor >= rest {
-                column.min * rest / floor
+                column.min * tight
             } else {
                 column.min + (rest - floor) * (column.max - column.min) / (wanted - floor)
             }
@@ -3049,6 +3068,65 @@ mod tests {
             true,
         );
         assert_eq!((columns[1].px, columns[1].empty), (Some(20.), true));
+    }
+
+    #[test]
+    fn no_column_shrinks_below_its_longest_word_while_there_is_room() {
+        let column = |px: Option<f32>, percent: Option<f32>, min: f32, max: f32| Column {
+            px,
+            percent,
+            min,
+            max,
+            empty: false,
+        };
+        let kinds = [
+            column(None, None, 80., 400.),
+            column(None, None, 120., 120.),
+            column(Some(900.), None, 60., 200.),
+            column(Some(300.), None, 200., 260.),
+            column(None, Some(90.), 150., 300.),
+            column(Some(24.), None, 24., 24.),
+        ];
+        for picked in 1..1_usize << kinds.len() {
+            let columns: Vec<Column> = (0..kinds.len())
+                .filter(|index| picked >> index & 1 == 1)
+                .map(|index| kinds[index])
+                .collect();
+            let floor = floor(&columns);
+            for available in [floor * 0.5, floor, floor + 1., floor * 1.3, 620., 2000.] {
+                for fill in [false, true] {
+                    let widths = solve_columns(&columns, available, fill);
+                    let context = format!("{available} {fill} {columns:?} {widths:?}");
+                    assert!(widths.iter().sum::<f32>() <= available + 0.1, "{context}");
+                    if available >= floor {
+                        for (column, width) in columns.iter().zip(&widths) {
+                            assert!(*width >= column.min - 0.1, "{context}");
+                        }
+                    }
+                }
+            }
+        }
+        // The word over the first two columns fits, so the third gives way.
+        let plain = || serde_json::json!({});
+        let word = "W".repeat(17);
+        let tree = nodes(serde_json::json!([
+            cells(&[
+                ("A", serde_json::json!({"width":300})),
+                ("a long phrase made of short words that wraps well", plain()),
+                ("C", serde_json::json!({"width":900}))
+            ]),
+            cells(&[
+                (word.as_str(), serde_json::json!({"colspan":2})),
+                ("C", plain())
+            ]),
+        ]));
+        let rows = rows("table", &tree);
+        let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, true);
+        let widths = solve_columns(&columns, 620., true);
+        assert!(
+            widths[0] + widths[1] >= text_width(&word, 15., false) - 1.,
+            "{widths:?}"
+        );
     }
 
     #[test]
