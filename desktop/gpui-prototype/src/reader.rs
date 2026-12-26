@@ -2,14 +2,16 @@ use std::{collections::HashMap, io::Cursor, ops::Range, sync::Arc};
 
 use emc2_gpui_prototype::reader_model::{
     Align, Button, Cell, Column, Filler, MEASURE, NARROWEST, Node, PARAGRAPH_GAP, Reader, Row,
-    Style, Tones, Track, VerticalAlign, Wrapped, arrange, blank, blank_text, boxed_button,
-    browser_url, button, columns, contains_block, contains_paint, data_table, filler, gutter,
-    heading_size, image_size, is_block, is_table_part, rows, text_width, unwrap,
+    Spread, Style, Tones, Track, VerticalAlign, Wrapped, abreast, arrange, average_color, blank,
+    blank_text, boxed_button, browser_url, button, columns, contains_block, contains_paint,
+    data_table, filler, floor, gutter, heading_size, image_size, is_block, is_table_part, rows,
+    stack, text_width, unwrap,
 };
 use gpui::{
-    AlignSelf, AnyElement, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, ObjectFit,
-    RenderImage, Stateful, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, div, img,
-    prelude::*, px, relative, rgb,
+    AlignSelf, AnyElement, AvailableSpace, Bounds, Canvas, ContentMask, Corners, Div, FontStyle,
+    FontWeight, HighlightStyle, ObjectFit, Pixels, RenderImage, SharedString, Stateful,
+    StrikethroughStyle, StyledText, TextAlign, TextLayout, UnderlineStyle, canvas, div, img, point,
+    prelude::*, px, relative, rgb, size,
 };
 use image::{Frame, ImageFormat, ImageReader, Limits};
 
@@ -62,6 +64,7 @@ pub fn content(body: &Reader, images: &ImageCache, palette: Palette) -> (AnyElem
         },
         next_link: 0,
         next_button: 0,
+        next_table: 0,
     };
     let context = Context {
         ink: palette.body_ink,
@@ -117,6 +120,8 @@ struct Context<'a> {
     sender: Option<u32>,
     ink: u32,
     background: u32,
+    /// `background` is the average color of a picture behind the text.
+    picture: bool,
     highlight: Option<u32>,
     size: f32,
     line_height: Option<f32>,
@@ -125,6 +130,9 @@ struct Context<'a> {
     available: f32,
     /// What `available` becomes in the smallest reader pane.
     narrow: f32,
+    /// The width the sender laid the content out in, when it is known. It can
+    /// be wider than the measure, which then shrinks the columns in it.
+    design: Option<f32>,
     pre: bool,
     list: bool,
 }
@@ -265,10 +273,12 @@ impl Flow {
         // of the block, which would multiply with every nested table.
         let style = block.style();
         if style.size.width.is_none() && style.align_self.is_none() {
-            block = block.w_full();
+            style.size.width = Some(relative(1.).into());
         }
-        self.blocks
-            .push(block.flex_none().min_h_0().into_any_element());
+        if style.min_size.height.is_none() {
+            style.min_size.height = Some(px(0.).into());
+        }
+        self.blocks.push(block.flex_none().into_any_element());
     }
 }
 
@@ -293,12 +303,93 @@ fn placed<T: Styled>(mut block: T, align: Align) -> T {
     block.max_w_full()
 }
 
+/// The boxes `range` covers in laid out text, one for each line it runs over.
+/// GPUI looks up positions as if wrapped text were always left aligned, so this
+/// moves every line by the same amount GPUI moves it when it paints.
+fn text_boxes(layout: &TextLayout, range: &Range<usize>, align: Align) -> Vec<Bounds<Pixels>> {
+    let bounds = layout.bounds();
+    let height = layout.line_height();
+    let mut boxes = Vec::new();
+    let (mut start, mut top) = (0, bounds.top());
+    while start < range.end
+        && let Some(line) = layout.line_layout_for_index(start)
+    {
+        let shaped = &line.unwrapped_layout;
+        let mut row = (0, px(0.));
+        let ends = line.wrap_boundaries.iter().map(|wrap| {
+            let glyph = &shaped.runs[wrap.run_ix].glyphs[wrap.glyph_ix];
+            (glyph.index, glyph.position.x)
+        });
+        for end in ends.chain([(shaped.len, shaped.width)]) {
+            let from = range.start.max(start + row.0);
+            let to = range.end.min(start + end.0);
+            if from < to {
+                let slack = bounds.size.width - (end.1 - row.1);
+                let shift = match align {
+                    Align::Left => px(0.),
+                    Align::Center => slack / 2.,
+                    Align::Right => slack,
+                };
+                let left = shaped.x_for_index(from - start) - row.1;
+                let right = shaped.x_for_index(to - start) - row.1;
+                boxes.push(Bounds::new(
+                    point(bounds.left() + shift + left, top),
+                    size(right - left, height),
+                ));
+            }
+            row = end;
+            top += height;
+        }
+        start += shaped.len + 1;
+    }
+    boxes
+}
+
+/// Invisible click targets over the links in `layout`. Add it after the text in
+/// the same relative parent, so the text is laid out first.
+fn link_targets(
+    first_id: usize,
+    layout: TextLayout,
+    links: Vec<(Range<usize>, String)>,
+    align: Align,
+) -> Canvas<Vec<AnyElement>> {
+    canvas(
+        move |_, window, cx| {
+            let mut targets = Vec::new();
+            for (link, (range, url)) in links.into_iter().enumerate() {
+                for (piece, area) in text_boxes(&layout, &range, align).into_iter().enumerate() {
+                    let url = url.clone();
+                    let name = SharedString::from(format!("reader-link-{}", first_id + link));
+                    let mut target = div()
+                        .id((name, piece))
+                        .size_full()
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .into_any_element();
+                    let space = area.size.map(AvailableSpace::Definite);
+                    target.prepaint_as_root(area.origin, space, window, cx);
+                    targets.push(target);
+                }
+            }
+            targets
+        },
+        |_, targets, window, cx| {
+            for mut target in targets {
+                target.paint(window, cx);
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 struct ReaderView<'a> {
     images: &'a ImageCache,
     palette: Palette,
     tones: Tones,
     next_link: usize,
     next_button: usize,
+    next_table: usize,
 }
 
 fn plain_text(nodes: &[Node], out: &mut String) {
@@ -348,8 +439,7 @@ fn call_to_action(children: &[Node]) -> Option<(String, String)> {
         .then(|| (label, url.to_string()))
 }
 
-/// Links in centered text are laid out word by word up to this many words,
-/// because GPUI maps clicks in wrapped text as if it were left aligned.
+/// Text of mixed sizes is laid out word by word up to this many words.
 const INLINE_WORDS: usize = 80;
 
 // Every box below is a flex container. Taffy 0.9 lays out the children of a
@@ -373,7 +463,12 @@ impl ReaderView<'_> {
         } else {
             context.ink
         };
-        let color = self.tones.text(context.sender, default, background);
+        let color = if context.picture && context.highlight.is_none() {
+            self.tones
+                .text_on_picture(context.sender, default, background)
+        } else {
+            self.tones.text(context.sender, default, background)
+        };
         Run {
             highlight: HighlightStyle {
                 color: Some(rgb(color).into()),
@@ -446,11 +541,8 @@ impl ReaderView<'_> {
             .max_by_key(|(range, _)| range.len())
             .map_or(context.size, |(_, run)| run.size);
         let mixed = line.runs.iter().any(|(_, run)| run.size != size);
-        let linked = line.runs.iter().any(|(_, run)| run.href.is_some());
         let inline = !line.atoms.is_empty()
-            || !context.pre
-                && (mixed || linked && context.align != Align::Left)
-                && line.text.split_whitespace().count() <= INLINE_WORDS;
+            || !context.pre && mixed && line.text.split_whitespace().count() <= INLINE_WORDS;
         if inline {
             let row = self.inline(line, context);
             out.push(row);
@@ -468,8 +560,10 @@ impl ReaderView<'_> {
             }
         }
         let single = context.fits(&line.text, size);
-        let styled = StyledText::new(line.text).with_highlights(styles);
+        let text = SharedString::from(line.text);
+        let styled = StyledText::new(text.clone()).with_highlights(styles);
         let block = div()
+            .debug_selector(|| format!("reader-text:{text}"))
             .when(single, |block| block.whitespace_nowrap())
             .text_size(px(size))
             .line_height(relative(context.line_height(size)))
@@ -481,20 +575,18 @@ impl ReaderView<'_> {
         out.push(if links.is_empty() {
             block.child(styled)
         } else {
-            let (ranges, destinations): (Vec<_>, Vec<_>) = links.into_iter().unzip();
             let id = self.next_link;
-            self.next_link += 1;
-            block.child(
-                InteractiveText::new(("reader-link", id), styled)
-                    .on_click(ranges, move |index, _, cx| {
-                        cx.open_url(&destinations[index])
-                    }),
-            )
+            self.next_link += links.len();
+            let targets = link_targets(id, styled.layout().clone(), links, context.align);
+            block
+                .relative()
+                .child(styled)
+                .child(targets.top_0().left_0())
         });
     }
 
     /// Lays a line out as wrapping pieces, which can mix text sizes, images,
-    /// buttons and centered links.
+    /// and buttons.
     fn inline(&mut self, line: Line, context: &Context) -> Div {
         let gap = context.size * 0.27;
         let row = justify(div().flex().flex_wrap(), context.align);
@@ -580,7 +672,23 @@ impl ReaderView<'_> {
     }
 
     fn visit<'c>(&mut self, nodes: &'c [Node], context: Context<'c>, out: &mut Flow) {
-        for node in nodes {
+        let mut index = 0;
+        while let Some(node) = nodes.get(index) {
+            let design = context.design.unwrap_or(0.).max(context.available);
+            let natural = natural(self.images);
+            if let Some((lines, taken)) = abreast(&nodes[index..], design, context.size, &natural) {
+                self.finish_line(out, &context);
+                for line in lines {
+                    let columns = columns(&[&line.row], context.size, &natural, false);
+                    let spread = line.spread.unwrap_or(Spread::Place(context.align));
+                    out.space(line.row.style.margin_top.unwrap_or(0.));
+                    self.row(&line.row, &columns, (false, false), spread, context, out);
+                    out.space(line.row.style.margin_bottom.unwrap_or(0.));
+                }
+                index += taken;
+                continue;
+            }
+            index += 1;
             match node {
                 Node::Text { text } => {
                     out.line.append(text, self.run(&context), context.pre);
@@ -837,7 +945,7 @@ impl ReaderView<'_> {
         out: &mut Flow,
     ) {
         self.finish_line(out, outer);
-        if blank(children) {
+        if blank(children) && !style.scenic() {
             self.filler(filler(style, children), out);
             return;
         }
@@ -866,20 +974,22 @@ impl ReaderView<'_> {
     fn container<'c>(
         &mut self,
         wrapped: &Wrapped<'c>,
-        context: Context<'c>,
+        mut context: Context<'c>,
         outer: &Context<'c>,
         out: &mut Flow,
     ) {
         let style = &wrapped.style;
+        let percent = |whole: f32| style.width_percent.map(|percent| whole * percent / 100.);
+        let sent = style.width.or_else(|| outer.design.and_then(percent));
+        context.design = match (sent.or(outer.design), style.max_width) {
+            (Some(width), Some(most)) => Some(width.min(most)),
+            (width, most) => width.or(most),
+        };
         let available = outer.available;
         let resolve = |available: f32| {
             style
                 .width
-                .or_else(|| {
-                    style
-                        .width_percent
-                        .map(|percent| available * percent / 100.)
-                })
+                .or_else(|| percent(available))
                 .unwrap_or(available)
                 .min(style.max_width.unwrap_or(available))
                 .min(available)
@@ -895,6 +1005,7 @@ impl ReaderView<'_> {
         let place = style.place.unwrap_or(outer.place());
         out.space(style.margin_top.unwrap_or(0.));
         if style.painted()
+            && !style.stage()
             && let Some(button) = boxed_button(style, wrapped.children)
         {
             let element = self.sender_button(button, outer, !wrapped.fit);
@@ -953,18 +1064,27 @@ impl ReaderView<'_> {
             .background
             .and_then(|color| self.tones.background(color))
             .filter(|color| *color != context.background);
+        if background.is_some() {
+            context.picture = false;
+        }
         context.background = background.unwrap_or(context.background);
+        let picture = self.picture(style, context.background);
+        if let Some((_, average)) = &picture {
+            context.background = *average;
+            context.picture = true;
+        }
+        context.design = context.design.map(|width| (width - style.inset()).max(40.));
         context.available = (width - style.inset()).max(40.);
         context.narrow = (narrow - style.inset()).max(20.);
         let mut flow = Flow::default();
         self.body(wrapped, context, fill, &mut flow);
         self.finish_line(&mut flow, &context);
-        if flow.blocks.is_empty() {
+        if flow.blocks.is_empty() && (picture.is_none() || !style.scenic()) {
             return None;
         }
         let [mut top, right, mut bottom, left] = style.padding;
         let (mut lead, mut trail) = (flow.lead, flow.gap);
-        if background.is_some() || style.bordered() {
+        if background.is_some() || picture.is_some() || style.bordered() {
             top = top.max(std::mem::take(&mut lead));
             bottom = bottom.max(std::mem::take(&mut trail));
         }
@@ -987,8 +1107,49 @@ impl ReaderView<'_> {
                     .border_l(px(border_left))
                     .border_color(rgb(self.tones.line(style.border_color, self.palette.rule)))
             })
+            .when_some(picture, |element, (picture, _)| {
+                let element = element
+                    .debug_selector(|| "reader-picture".into())
+                    .relative()
+                    .child(picture.absolute().top_0().left_0().size_full())
+                    .when_some(style.height, |element, height| element.min_h(px(height)));
+                match style.valign {
+                    Some(VerticalAlign::Top) => element,
+                    Some(VerticalAlign::Bottom) => element.justify_end(),
+                    None if !is_table_part(wrapped.tag) && wrapped.tag != "td" => element,
+                    _ => element.justify_center(),
+                }
+            })
             .children(flow.blocks);
         Some((element, lead, trail))
+    }
+
+    /// The background image of `style` once it is loaded, with its average
+    /// color over `behind`. Without it the box keeps only its color.
+    fn picture(&self, style: &Style, behind: u32) -> Option<(Canvas<()>, u32)> {
+        let backdrop = style.background_image.clone()?;
+        let image = self.images.get(&backdrop.source)?.clone();
+        let average = average_color(image.as_bytes(0)?, behind);
+        let natural = natural(self.images)(&backdrop.source)?;
+        let radius = style.radius.unwrap_or(0.);
+        let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut gpui::Window, _: &mut _| {
+            let frame = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for [left, top, width, height] in backdrop.tiles(natural, frame) {
+                    let area = Bounds::new(
+                        bounds.origin + point(px(left), px(top)),
+                        size(px(width), px(height)),
+                    );
+                    // Only a tile that fills the box can follow its corners.
+                    let fills = (width - frame.0).abs() < 1. && (height - frame.1).abs() < 1.;
+                    let corners = Corners::all(px(if fills { radius } else { 0. }));
+                    window
+                        .paint_image(area, corners, image.clone(), 0, false)
+                        .ok();
+                }
+            });
+        };
+        Some((canvas(|_, _, _| (), paint), average))
     }
 
     fn table<'c>(
@@ -1002,7 +1163,7 @@ impl ReaderView<'_> {
         let data = data_table(wrapped.style.grid, &rows);
         if data {
             // Hairlines between rows replace the sender's cell borders.
-            let side = if rows.iter().any(|row| row.span() > 4) {
+            let side = if rows.iter().any(|row| row.span > 4) {
                 3.
             } else {
                 8.
@@ -1014,38 +1175,80 @@ impl ReaderView<'_> {
                 }
             }
         }
+        let rows = stack(rows);
         let fill = fill || data;
-        let several = || rows.iter().filter(|row| row.visible() > 1);
-        let span = several().map(Row::span).max().unwrap_or(0);
-        let shared: Vec<&Row> = several().filter(|row| row.span() == span).collect();
-        let shared_columns = columns(&shared, context.size, &natural(self.images));
+        let parted = || rows.iter().filter(|row| row.parted());
+        let span = parted().map(|row| row.span).max().unwrap_or(0);
+        let shared: Vec<&Row> = parted().filter(|row| row.span == span).collect();
+        let shared = columns(&shared, context.size, &natural(self.images), data);
+        let floor = floor(&shared);
+        if !data || floor <= context.narrow {
+            self.rows(&rows, &shared, (data, fill), context, out);
+            return;
+        }
+        // Rather than break words, a wide table scrolls sideways in its column.
+        let inner = Context {
+            available: context.available.max(floor),
+            narrow: floor,
+            ..context
+        };
+        let mut flow = Flow::default();
+        self.rows(&rows, &shared, (data, fill), inner, &mut flow);
+        let id = self.next_table;
+        self.next_table += 1;
+        let mut scroller = div()
+            .id(("reader-table", id))
+            .debug_selector(|| format!("reader-table:{id}"))
+            .flex()
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .w_full()
+                    .min_w(px(floor))
+                    .children(flow.blocks),
+            );
+        // The wheel keeps scrolling the email when the pointer is on the table.
+        scroller.style().restrict_scroll_to_axis = Some(true);
+        out.push(scroller);
+    }
+
+    /// Draws rows whose cells line up in the `shared` columns.
+    fn rows<'c>(
+        &mut self,
+        rows: &[Row<'c>],
+        shared: &[Column],
+        (data, fill): (bool, bool),
+        context: Context<'c>,
+        out: &mut Flow,
+    ) {
         let mut first = true;
-        for row in &rows {
-            let visible = row.visible();
-            if visible == 0 {
+        for row in rows {
+            if row.visible() == 0 {
                 self.filler(row.filler(), out);
                 continue;
             }
-            let own_columns;
-            let columns = if row.span() == span {
-                &shared_columns
+            let own;
+            let columns = if row.span == shared.len() {
+                shared
             } else {
-                own_columns = columns(&[row], context.size, &natural(self.images));
-                &own_columns
+                own = columns(&[row], context.size, &natural(self.images), data);
+                &own
             };
             // An empty cell under a filled column still holds its place.
-            let mut index = 0;
-            let holds_place = row.cells.iter().any(|cell| {
-                let column = &columns[index];
-                index += cell.span();
-                cell.blank && cell.span() == 1 && !column.empty
-            });
+            let holds_place = row
+                .cells
+                .iter()
+                .any(|cell| cell.blank && cell.span() == 1 && !columns[cell.column].empty);
             let row_context = context.with(&row.style);
             if data && !std::mem::take(&mut first) {
                 self.rule(None, 1., out);
             }
-            if visible > 1 || data || holds_place {
-                self.row(row, columns, (data, fill), row_context, out);
+            if row.parted() || data || holds_place {
+                let spread = Spread::Place(row_context.place());
+                self.row(row, columns, (data, fill), spread, row_context, out);
             } else {
                 self.single_cell(row, row_context, out);
             }
@@ -1053,7 +1256,7 @@ impl ReaderView<'_> {
     }
 
     fn cell_context<'c>(&self, cell: &Cell, context: Context<'c>, data: bool) -> Context<'c> {
-        let mut context = self.enter(context, "td", cell.bold, cell.italic, &cell.style);
+        let mut context = self.enter(context, cell.tag, cell.bold, cell.italic, &cell.style);
         if cell.tag == "th" && !data && cell.style.align.is_none() {
             context.align = Align::Center;
             context.align_boxes = true;
@@ -1095,6 +1298,7 @@ impl ReaderView<'_> {
         row: &Row<'c>,
         columns: &[Column],
         (data, fill): (bool, bool),
+        spread: Spread,
         mut context: Context<'c>,
         out: &mut Flow,
     ) {
@@ -1118,15 +1322,16 @@ impl ReaderView<'_> {
             .background
             .and_then(|color| self.tones.background(color))
             .filter(|color| *color != context.background);
+        if background.is_some() {
+            context.picture = false;
+        }
         context.background = background.unwrap_or(context.background);
         let (mut lead, mut trail) = (0_f32, 0_f32);
         let mut cells = Vec::new();
-        let mut index = 0;
         for cell in &row.cells {
-            let range = index..index + cell.span();
-            index = range.end;
+            let range = cell.column..cell.column + cell.span();
             let empty = columns[range.clone()].iter().all(|column| column.empty);
-            let track = tracks[range]
+            let track = tracks[range.clone()]
                 .iter()
                 .fold(Track::default(), |sum, track| Track {
                     width: sum.width + track.width,
@@ -1146,11 +1351,25 @@ impl ReaderView<'_> {
                 ..cell.style.clone()
             };
             let valign = style.valign.or(row.style.valign).unwrap_or_default();
-            let cell_context = self.cell_context(cell, context, data);
-            let wrapped = unwrap("td", &style, cell.children);
-            let mut element = if cell.blank {
+            let mut cell_context = self.cell_context(cell, context, data);
+            cell_context.design = context
+                .design
+                .map(|width| width * track.width / context.available.max(1.));
+            let tag = if cell.tag == "th" { "td" } else { cell.tag };
+            let wrapped = unwrap(tag, &style, cell.children);
+            let mut element = if !cell.rows.is_empty() {
+                cell_context.available = track.width;
+                cell_context.narrow = track.narrow;
+                let mut flow = Flow::default();
+                let columns = &columns[range];
+                self.rows(&cell.rows, columns, (data, fill), cell_context, &mut flow);
+                lead = lead.max(flow.lead);
+                trail = trail.max(flow.gap);
+                div().flex().flex_col().min_w_0().children(flow.blocks)
+            } else if cell.blank {
                 div()
             } else if wrapped.style.painted()
+                && !wrapped.style.stage()
                 && let Some(button) = boxed_button(&wrapped.style, wrapped.children)
             {
                 div()
@@ -1182,8 +1401,12 @@ impl ReaderView<'_> {
             cells.push(element);
         }
         out.space(lead);
+        let element = match spread {
+            Spread::Place(align) => justify(div().flex(), align),
+            Spread::Between => div().flex().justify_between(),
+        };
         out.push(
-            justify(div().flex(), context.place())
+            element
                 .gap_x(px(gap))
                 .when(wrap, |row| row.flex_wrap().gap_y(px(12.)))
                 .when_some(background, |row, color| row.bg(rgb(color)))
@@ -1319,5 +1542,235 @@ impl ReaderView<'_> {
                 .font_family(theme::META_FONT)
                 .children(flow.blocks),
         );
+    }
+}
+
+/// Lays real emails out, because Taffy can size nested boxes wrongly in ways
+/// that no test of the layout decisions would show.
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext, Window};
+    use serde_json::{Value, json};
+
+    struct Page {
+        body: Reader,
+        images: ImageCache,
+        width: f32,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(self.width))
+                .flex()
+                .flex_col()
+                .child(content(&self.body, &self.images, theme::LIGHT).0)
+        }
+    }
+
+    fn text(value: &str) -> Value {
+        json!({"kind":"text","text":value})
+    }
+
+    fn element(tag: &str, style: Value, children: Vec<Value>) -> Value {
+        json!({"kind":"element","tag":tag,"style":style,"children":children})
+    }
+
+    fn link(label: &str, url: &str) -> Value {
+        json!({"kind":"element","tag":"a","href":url,"children":[text(label)]})
+    }
+
+    fn row(cells: &[(&str, Value)]) -> Value {
+        let cells = cells
+            .iter()
+            .map(|(label, style)| element("td", style.clone(), vec![text(label)]))
+            .collect();
+        element("tr", json!({}), cells)
+    }
+
+    fn open<'a>(
+        cx: &'a mut TestAppContext,
+        nodes: Value,
+        images: ImageCache,
+        width: f32,
+    ) -> &'a mut VisualTestContext {
+        let body = serde_json::from_value(json!({
+            "subject":"","sender":"","address":"","text":"","images":[],"nodes":nodes
+        }))
+        .unwrap();
+        let (_, cx) = cx.add_window_view(|_, _| Page {
+            body,
+            images,
+            width,
+        });
+        cx.simulate_resize(size(px(800.), px(1200.)));
+        cx.run_until_parked();
+        cx
+    }
+
+    /// Left, top, right and bottom of the painted element named `selector`.
+    fn edges(cx: &mut VisualTestContext, selector: &str) -> [f32; 4] {
+        let bounds = cx
+            .debug_bounds(selector.to_owned().leak())
+            .unwrap_or_else(|| panic!("{selector} was not painted"));
+        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
+    }
+
+    fn line(cx: &mut VisualTestContext, label: &str) -> [f32; 4] {
+        edges(cx, &format!("reader-text:{label}"))
+    }
+
+    fn picture(width: u32, height: u32) -> Arc<RenderImage> {
+        let pixels = image::RgbaImage::from_pixel(width, height, image::Rgba([40, 30, 20, 255]));
+        Arc::new(RenderImage::new([Frame::new(pixels)]))
+    }
+
+    #[gpui::test]
+    fn inline_columns_share_a_line_until_the_pane_is_narrow(cx: &mut TestAppContext) {
+        let column = |label: &str| {
+            let style = json!({"side":"inline","width":290});
+            element(
+                "div",
+                style,
+                vec![element("p", json!({}), vec![text(label)])],
+            )
+        };
+        let nodes = || {
+            json!([element(
+                "td",
+                json!({}),
+                vec![column("First"), column("Second")]
+            )])
+        };
+        let wide = open(cx, nodes(), ImageCache::new(), 620.);
+        let (first, second) = (line(wide, "First"), line(wide, "Second"));
+        assert_eq!(first[1], second[1]);
+        assert!(
+            second[0] >= first[0] + 289. && second[2] <= 620.5,
+            "{second:?}"
+        );
+        let narrow = open(cx, nodes(), ImageCache::new(), 300.);
+        let (first, second) = (line(narrow, "First"), line(narrow, "Second"));
+        assert_eq!(first[0], second[0]);
+        assert!(second[1] >= first[3] && second[2] <= 300.5, "{second:?}");
+    }
+
+    #[gpui::test]
+    fn spanned_cells_stand_beside_their_rows(cx: &mut TestAppContext) {
+        let plain = || json!({});
+        let table = element(
+            "table",
+            json!({"widthPercent":100,"grid":true}),
+            vec![
+                row(&[
+                    ("Region", plain()),
+                    ("Quarter", plain()),
+                    ("Sales", plain()),
+                ]),
+                row(&[
+                    ("North", json!({"rowspan":2})),
+                    ("Q1", plain()),
+                    ("ten", plain()),
+                ]),
+                row(&[("Q2", plain()), ("twenty", plain())]),
+            ],
+        );
+        let cx = open(cx, json!([table]), ImageCache::new(), 620.);
+        let [region, quarter, sales] = ["Region", "Quarter", "Sales"].map(|label| line(cx, label));
+        let [north, q1, ten] = ["North", "Q1", "ten"].map(|label| line(cx, label));
+        let [q2, twenty] = ["Q2", "twenty"].map(|label| line(cx, label));
+        assert!((region[0] - north[0]).abs() < 1.);
+        for (head, cells) in [(quarter, [q1, q2]), (sales, [ten, twenty])] {
+            for cell in cells {
+                assert!((head[0] - cell[0]).abs() < 1., "{head:?} {cell:?}");
+            }
+        }
+        assert_eq!(q1[1], ten[1]);
+        assert!(q2[1] >= q1[3] && q2[1] == twenty[1]);
+        assert!(north[1] >= q1[1] && north[3] <= q2[3]);
+    }
+
+    #[gpui::test]
+    fn wide_tables_scroll_instead_of_breaking_words(cx: &mut TestAppContext) {
+        let labels = [
+            "Order-2024-01",
+            "Quantity",
+            "Delivered",
+            "Discounted",
+            "Amount",
+        ];
+        let cells: Vec<_> = labels.iter().map(|label| (*label, json!({}))).collect();
+        let table = element(
+            "table",
+            json!({"grid":true}),
+            vec![row(&cells), row(&cells)],
+        );
+        let cx = open(cx, json!([table]), ImageCache::new(), 300.);
+        let frame = edges(cx, "reader-table:0");
+        assert!(frame[2] <= 300.5, "{frame:?}");
+        let mut end = 0.;
+        for label in labels {
+            let cell = line(cx, label);
+            assert!(cell[3] - cell[1] < 30., "{label} wrapped: {cell:?}");
+            assert!(cell[0] >= end, "{label} overlaps: {cell:?}");
+            end = cell[2];
+        }
+        assert!(end > 300.);
+    }
+
+    #[gpui::test]
+    fn centered_links_open_where_they_are_drawn(cx: &mut TestAppContext) {
+        // Clicks along the short last line of a long link, until one opens it.
+        let mut first_hit = |url: &str, steps: &mut dyn Iterator<Item = usize>| {
+            let label = "word ".repeat(97) + "end";
+            let paragraph = element("p", json!({"align":"center"}), vec![link(&label, url)]);
+            let cx = open(cx, json!([paragraph]), ImageCache::new(), 620.);
+            let [left, _, right, bottom] = line(cx, &label);
+            assert_eq!((left, right), (0., 620.));
+            steps
+                .map(|x| x as f32 + 0.5)
+                .find(|x| {
+                    let position = point(px(*x), px(bottom - 8.));
+                    cx.simulate_click(position, Modifiers::default());
+                    cx.run_until_parked();
+                    cx.cx.opened_url().as_deref() == Some(url)
+                })
+                .expect("the last line opens its link")
+        };
+        let left = first_hit("https://example.com/left", &mut (0..620));
+        let right = first_hit("https://example.com/right", &mut (0..620).rev());
+        assert!(left > 40. && right - left > 20., "{left} to {right}");
+        assert!((left + right - 620.).abs() <= 2., "{left} to {right}");
+    }
+
+    #[gpui::test]
+    fn background_images_give_their_box_its_height(cx: &mut TestAppContext) {
+        let source = "https://images.example.org/hero";
+        let hero = || {
+            let cell = json!({
+                "background":0x112233,"color":0xffffff,"height":240,"padding":[20,20,20,20],
+                "backgroundImage":{"source":source,"fit":"cover","position":[50,50],"repeat":"none"}
+            });
+            json!([element(
+                "table",
+                json!({"widthPercent":100}),
+                vec![row(&[("Welcome", cell)])]
+            )])
+        };
+        let loaded = ImageCache::from([(source.to_owned(), picture(400, 200))]);
+        let shown = open(cx, hero(), loaded, 620.);
+        let frame = edges(shown, "reader-picture");
+        assert_eq!((frame[2] - frame[0], frame[3] - frame[1]), (620., 240.));
+        let title = line(shown, "Welcome");
+        let middle = (title[1] + title[3]) / 2.;
+        assert!(
+            (middle - (frame[1] + frame[3]) / 2.).abs() < 2.,
+            "{title:?}"
+        );
+        // Until it loads, or if it never does, the text and color remain.
+        let missing = open(cx, hero(), ImageCache::new(), 620.);
+        assert!(missing.debug_bounds("reader-picture").is_none());
+        line(missing, "Welcome");
     }
 }
