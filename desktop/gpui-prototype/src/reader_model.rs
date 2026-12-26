@@ -59,6 +59,143 @@ pub enum VerticalAlign {
     Bottom,
 }
 
+/// Why a block stands beside its neighbors instead of on its own line.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Inline,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    Cover,
+    Contain,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    None,
+    X,
+    Y,
+}
+
+/// A background image. `source` is absent from the payload, and so is the
+/// whole value, when images are hidden or the service suppressed it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Backdrop {
+    pub source: String,
+    pub fit: Option<Fit>,
+    pub width: Option<f32>,
+    pub width_percent: Option<f32>,
+    pub height: Option<f32>,
+    pub height_percent: Option<f32>,
+    /// Horizontal and vertical position in percent, then in pixels.
+    pub position: [f32; 2],
+    pub offset: [f32; 2],
+    /// `None` repeats both ways.
+    pub repeat: Option<Repeat>,
+}
+
+/// More tiles than this are a texture too fine to draw one by one.
+const TILES_MAX: usize = 1024;
+
+impl Backdrop {
+    /// Where to draw an image of size `image` inside a box of size `frame`, as
+    /// x, y, width and height relative to the box.
+    pub fn tiles(&self, image: (f32, f32), frame: (f32, f32)) -> Vec<[f32; 4]> {
+        if !(image.0 > 0. && image.1 > 0. && frame.0 > 0. && frame.1 > 0.) {
+            return vec![];
+        }
+        let ratio = image.0 / image.1;
+        let (width, height) = match self.fit {
+            Some(fit) if (frame.0 / frame.1 > ratio) == (fit == Fit::Cover) => {
+                (frame.0, frame.0 / ratio)
+            }
+            Some(_) => (frame.1 * ratio, frame.1),
+            None => {
+                let side = |px: Option<f32>, percent: Option<f32>, frame: f32| {
+                    px.or_else(|| percent.map(|percent| frame * percent / 100.))
+                };
+                match (
+                    side(self.width, self.width_percent, frame.0),
+                    side(self.height, self.height_percent, frame.1),
+                ) {
+                    (Some(width), Some(height)) => (width, height),
+                    (Some(width), None) => (width, width / ratio),
+                    (None, Some(height)) => (height * ratio, height),
+                    (None, None) => image,
+                }
+            }
+        };
+        if !(width >= 1. && height >= 1.) {
+            return vec![];
+        }
+        let axis = |index: usize, size: f32, frame: f32, repeats: bool| {
+            let start = self.offset[index] + (frame - size) * self.position[index] / 100.;
+            if repeats {
+                let first = start - (start / size).ceil() * size;
+                (first, ((frame - first) / size).ceil().max(1.) as usize)
+            } else {
+                (start, 1)
+            }
+        };
+        let (left, columns) = axis(
+            0,
+            width,
+            frame.0,
+            matches!(self.repeat, None | Some(Repeat::X)),
+        );
+        let (top, rows) = axis(
+            1,
+            height,
+            frame.1,
+            matches!(self.repeat, None | Some(Repeat::Y)),
+        );
+        if columns.saturating_mul(rows) > TILES_MAX {
+            return vec![];
+        }
+        (0..rows)
+            .flat_map(|row| {
+                (0..columns).map(move |column| {
+                    [
+                        left + column as f32 * width,
+                        top + row as f32 * height,
+                        width,
+                        height,
+                    ]
+                })
+            })
+            .collect()
+    }
+}
+
+/// The average color of BGRA `pixels` on top of `behind`, from an even sample.
+/// Text on a background image is checked against it.
+pub fn average_color(pixels: &[u8], behind: u32) -> u32 {
+    let count = pixels.len() / 4;
+    let step = (count / 1024).max(1);
+    let mut sums = [0_u64; 3];
+    let mut samples = 0;
+    for pixel in pixels.chunks_exact(4).step_by(step) {
+        let alpha = u64::from(pixel[3]);
+        for (sum, (channel, shift)) in sums.iter_mut().zip([(2, 16), (1, 8), (0, 0)]) {
+            let under = u64::from(behind >> shift & 0xff);
+            *sum += (u64::from(pixel[channel]) * alpha + under * (255 - alpha)) / 255;
+        }
+        samples += 1;
+    }
+    if samples == 0 {
+        return behind;
+    }
+    sums.iter()
+        .fold(0, |color, sum| color << 8 | (sum / samples) as u32)
+}
+
 /// Presentation the mail service read from a sender element. Every value is
 /// typed and clamped there; sides are top, right, bottom, left in pixels and
 /// colors are `0xRRGGBB`.
@@ -95,6 +232,11 @@ pub struct Style {
     /// A list the sender shows without markers.
     pub plain: bool,
     pub colspan: Option<usize>,
+    pub rowspan: Option<usize>,
+    pub side: Option<Side>,
+    /// Starts below floated blocks.
+    pub clear: bool,
+    pub background_image: Option<Backdrop>,
     /// A table with a non-zero `border` attribute.
     pub grid: bool,
 }
@@ -104,8 +246,22 @@ impl Style {
         self.border.iter().any(|width| *width > 0.)
     }
 
+    pub fn filled(&self) -> bool {
+        self.background.is_some() || self.background_image.is_some()
+    }
+
     pub fn painted(&self) -> bool {
-        self.background.is_some() || self.bordered()
+        self.filled() || self.bordered()
+    }
+
+    /// The box shows its background image even without content.
+    pub fn scenic(&self) -> bool {
+        self.background_image.is_some() && self.height.is_some_and(|height| height > 2.)
+    }
+
+    /// The box is a picture with content on it, not a button with a texture.
+    pub fn stage(&self) -> bool {
+        self.background_image.is_some() && self.height.is_none_or(|height| height > 80.)
     }
 
     pub fn padded(&self) -> bool {
@@ -172,17 +328,27 @@ impl Reader {
     }
 
     pub fn image_sources(&self) -> Vec<String> {
+        fn add(source: &str, sources: &mut Vec<String>) {
+            if sources.len() < 32 && !sources.iter().any(|known| known == source) {
+                sources.push(source.to_owned());
+            }
+        }
         fn collect(nodes: &[Node], sources: &mut Vec<String>) {
             for node in nodes {
                 match node {
-                    Node::Element { children, .. } => collect(children, sources),
+                    Node::Element {
+                        style, children, ..
+                    } => {
+                        if let Some(backdrop) = &style.background_image {
+                            add(&backdrop.source, sources);
+                        }
+                        collect(children, sources);
+                    }
                     Node::Image {
                         source: Some(source),
                         tiny: false,
                         ..
-                    } if sources.len() < 32 && !sources.contains(source) => {
-                        sources.push(source.clone())
-                    }
+                    } => add(source, sources),
                     _ => {}
                 }
             }
@@ -232,7 +398,12 @@ pub fn blank(nodes: &[Node]) -> bool {
             source: None, alt, ..
         } => blank_text(alt),
         Node::Image { .. } => false,
-        Node::Element { tag, children, .. } => tag != "hr" && blank(children),
+        Node::Element {
+            tag,
+            style,
+            children,
+            ..
+        } => tag != "hr" && !style.scenic() && blank(children),
     })
 }
 
@@ -358,7 +529,7 @@ pub fn unwrap<'a>(tag: &'a str, style: &Style, children: &'a [Node]) -> Wrapped<
 impl Wrapped<'_> {
     pub fn extent(&self, size: f32, bold: bool, natural: NaturalSize) -> Extent {
         if is_table_part(self.tag) {
-            table_extent(&rows(self.tag, self.children), size, natural)
+            table_extent(self.tag, self.children, size, natural)
         } else {
             extent(self.children, size, bold, natural)
         }
@@ -372,7 +543,7 @@ impl Wrapped<'_> {
         let part = !matches!(tag, "table" | "div" | "center");
         let narrow = !part && (inner.narrow() || tag == "table" && !inner.has_width());
         let open = !outer.painted() && !outer.padded();
-        let framed = outer.background.is_none() && !outer.padded() && !inner.bordered();
+        let framed = !outer.filled() && !outer.padded() && !inner.bordered();
         if inner.painted() && !open && !framed || narrow && (!open || outer.has_width() || self.fit)
         {
             return false;
@@ -419,6 +590,13 @@ impl Wrapped<'_> {
             merged.align_boxes = inner.align_boxes;
         }
         merged.background = inner.background.or(outer.background);
+        if inner.background_image.is_some() {
+            merged.background_image = inner.background_image.clone();
+        }
+        if merged.background_image.is_some() {
+            merged.height = larger(outer.height, inner.height);
+            merged.valign = inner.valign.or(outer.valign);
+        }
         merged.color = inner.color.or(outer.color);
         merged.font_size = inner.font_size.or(outer.font_size);
         merged.line_height = inner.line_height.or(outer.line_height);
@@ -439,9 +617,31 @@ pub struct Cell<'a> {
     pub bold: bool,
     pub italic: bool,
     pub blank: bool,
+    /// First grid column, counting taller cells that reach down to this row.
+    pub column: usize,
+    /// Rows beside a taller cell, from `stack`. `children` is empty then.
+    pub rows: Vec<Row<'a>>,
 }
 
 impl Cell<'_> {
+    /// A cell that only keeps its place in the grid.
+    fn empty(column: usize, span: usize, background: Option<u32>) -> Self {
+        Cell {
+            tag: "td",
+            style: Style {
+                colspan: (span > 1).then_some(span),
+                background,
+                ..Default::default()
+            },
+            children: &[],
+            bold: false,
+            italic: false,
+            blank: true,
+            column,
+            rows: vec![],
+        }
+    }
+
     pub fn span(&self) -> usize {
         self.style.colspan.unwrap_or(1)
     }
@@ -450,11 +650,14 @@ impl Cell<'_> {
 pub struct Row<'a> {
     pub style: Style,
     pub cells: Vec<Cell<'a>>,
+    /// Grid columns the row covers.
+    pub span: usize,
 }
 
 impl Row<'_> {
-    pub fn span(&self) -> usize {
-        self.cells.iter().map(Cell::span).sum()
+    /// True when the row shows several cells beside each other.
+    pub fn parted(&self) -> bool {
+        self.visible() > 1 || self.cells.iter().any(|cell| !cell.rows.is_empty())
     }
 
     pub fn visible(&self) -> usize {
@@ -482,6 +685,8 @@ pub fn rows<'a>(tag: &str, nodes: &'a [Node]) -> Vec<Row<'a>> {
             bold,
             italic,
             blank: false,
+            column: 0,
+            rows: vec![],
         })
     }
     fn cell(node: &Node, row_bold: bool, row_italic: bool) -> Option<Cell<'_>> {
@@ -499,7 +704,9 @@ pub fn rows<'a>(tag: &str, nodes: &'a [Node]) -> Vec<Row<'a>> {
                 children,
                 bold: !style.regular && (row_bold || *bold || tag == "th"),
                 italic: row_italic || *italic,
-                blank: blank(children),
+                blank: !style.scenic() && blank(children),
+                column: 0,
+                rows: vec![],
             }),
             node => stray(node, row_bold, row_italic),
         }
@@ -507,14 +714,17 @@ pub fn rows<'a>(tag: &str, nodes: &'a [Node]) -> Vec<Row<'a>> {
     let loose = |cells| Row {
         style: Style::default(),
         cells,
+        span: 0,
     };
     if tag == "tr" {
-        return vec![loose(
+        let mut row = vec![loose(
             nodes
                 .iter()
                 .filter_map(|node| cell(node, false, false))
                 .collect(),
         )];
+        settle(&mut row);
+        return row;
     }
     let mut result: Vec<Row> = Vec::new();
     for node in nodes {
@@ -532,6 +742,7 @@ pub fn rows<'a>(tag: &str, nodes: &'a [Node]) -> Vec<Row<'a>> {
                     .iter()
                     .filter_map(|node| cell(node, *bold, *italic))
                     .collect(),
+                span: 0,
             }),
             Node::Element { tag, children, .. }
                 if matches!(tag.as_str(), "thead" | "tbody" | "tfoot") =>
@@ -548,7 +759,383 @@ pub fn rows<'a>(tag: &str, nodes: &'a [Node]) -> Vec<Row<'a>> {
             node => result.extend(stray(node, false, false).map(|cell| loose(vec![cell]))),
         }
     }
+    settle(&mut result);
     result
+}
+
+/// Gives every cell its grid column, skipping the places that taller cells
+/// above still fill, and cuts row spans at the last row.
+fn settle(rows: &mut [Row]) {
+    let count = rows.len();
+    // How many rows, from the current one on, each column is taken for.
+    let mut taken: Vec<usize> = Vec::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        let above = taken.clone();
+        let mut column = 0;
+        for cell in &mut row.cells {
+            while above.get(column).is_some_and(|rows| *rows > 0) {
+                column += 1;
+            }
+            let tall = cell.style.rowspan.unwrap_or(1).min(count - index);
+            cell.style.rowspan = (tall > 1).then_some(tall);
+            cell.column = column;
+            column += cell.span();
+            taken.resize(taken.len().max(column), 0);
+            for place in &mut taken[cell.column..column] {
+                *place = tall.max(*place);
+            }
+        }
+        row.span = taken
+            .iter()
+            .rposition(|rows| *rows > 0)
+            .map_or(0, |i| i + 1);
+        for rows in &mut taken {
+            *rows = rows.saturating_sub(1);
+        }
+    }
+}
+
+/// Folds rows that a `rowspan` ties together into one row, where the shorter
+/// cells stand in stacks beside the taller ones. Stacks do not share row
+/// heights, so `data` rows that need several stay apart instead. Every row that
+/// comes out can be drawn as one line of boxes.
+pub fn stack(rows: Vec<Row>, data: bool) -> Vec<Row> {
+    let mut result = Vec::new();
+    let mut band: Vec<Row> = Vec::new();
+    let mut open = 0;
+    for row in rows {
+        let tall = row.cells.iter().filter_map(|cell| cell.style.rowspan).max();
+        open = open.max(tall.unwrap_or(1));
+        band.push(row);
+        open -= 1;
+        if open == 0 {
+            if band.len() == 1 {
+                result.append(&mut band);
+            } else {
+                result.extend(fold(std::mem::take(&mut band), data));
+            }
+        }
+    }
+    result.extend(band);
+    result
+}
+
+/// Cuts rows that hang together into columns: around the cells that are as tall
+/// as all of them, or else wherever no cell is in the way.
+fn fold(rows: Vec<Row>, data: bool) -> Vec<Row> {
+    let count = rows.len();
+    let span = rows.iter().map(|row| row.span).max().unwrap_or(0);
+    let tall = |cell: &Cell| cell.style.rowspan == Some(count);
+    let cells = || rows.iter().flat_map(|row| &row.cells);
+    let mut cuts: Vec<usize> = if cells().any(tall) {
+        cells()
+            .filter(|cell| tall(cell))
+            .flat_map(|cell| [cell.column, cell.column + cell.span()])
+            .collect()
+    } else {
+        cells().map(|cell| cell.column).collect()
+    };
+    let mut crossed = vec![false; span + 1];
+    for cell in cells() {
+        crossed[cell.column + 1..cell.column + cell.span()].fill(true);
+    }
+    cuts.retain(|cut| !crossed[*cut]);
+    cuts.extend([0, span]);
+    cuts.sort_unstable();
+    cuts.dedup();
+    let stacked = |cut: &&[usize]| {
+        let held = |row: &&Row| {
+            let mut cells = row.cells.iter();
+            cells.any(|cell| (cut[0]..cut[1]).contains(&cell.column))
+        };
+        rows.iter().filter(held).count() > 1
+    };
+    if cuts.len() < 3 || data && cuts.windows(2).filter(stacked).count() > 1 {
+        return hold(rows, span);
+    }
+    let mut parts: Vec<Vec<Row>> = cuts.windows(2).map(|_| Vec::new()).collect();
+    for (index, row) in rows.into_iter().enumerate() {
+        let mut shares: Vec<Vec<Cell>> = cuts.windows(2).map(|_| Vec::new()).collect();
+        for mut cell in row.cells {
+            let part = cuts.partition_point(|cut| *cut <= cell.column) - 1;
+            cell.column -= cuts[part];
+            let style = &mut cell.style;
+            if !style.filled() {
+                style.background = row.style.background;
+            }
+            style.valign = style.valign.or(row.style.valign);
+            style.color = style.color.or(row.style.color);
+            style.font_size = style.font_size.or(row.style.font_size);
+            shares[part].push(cell);
+        }
+        for ((part, cells), cut) in parts.iter_mut().zip(shares).zip(cuts.windows(2)) {
+            part.push(Row {
+                style: Style {
+                    // Remembers the row while empty ones are dropped below.
+                    start: Some(index),
+                    ..Default::default()
+                },
+                cells,
+                span: cut[1] - cut[0],
+            });
+        }
+    }
+    let mut cells = Vec::new();
+    for (part, cut) in parts.into_iter().zip(cuts.windows(2)) {
+        let kept: Vec<usize> = part
+            .iter()
+            .filter(|row| !row.cells.is_empty())
+            .filter_map(|row| row.style.start)
+            .collect();
+        let mut part: Vec<Row> = part
+            .into_iter()
+            .filter(|row| !row.cells.is_empty())
+            .collect();
+        for row in &mut part {
+            let index = row.style.start.take().unwrap_or(0);
+            for cell in &mut row.cells {
+                let end = index + cell.style.rowspan.unwrap_or(1);
+                let tall = kept
+                    .iter()
+                    .filter(|row| (index..end).contains(*row))
+                    .count();
+                cell.style.rowspan = (tall > 1).then_some(tall);
+            }
+        }
+        let mut part = stack(part, data);
+        if part.len() == 1 {
+            cells.extend(part.remove(0).cells.into_iter().map(|mut cell| {
+                cell.column += cut[0];
+                cell
+            }));
+        } else if !part.is_empty() {
+            cells.push(Cell {
+                tag: "td",
+                style: Style {
+                    colspan: Some(cut[1] - cut[0]),
+                    ..Default::default()
+                },
+                children: &[],
+                bold: false,
+                italic: false,
+                blank: part.iter().all(|row| row.visible() == 0),
+                column: cut[0],
+                rows: part,
+            });
+        }
+    }
+    vec![Row {
+        style: Style::default(),
+        cells,
+        span,
+    }]
+}
+
+/// Keeps rows apart by giving a tall cell to the first of them and an empty
+/// cell in its place to the others.
+fn hold(rows: Vec<Row>, span: usize) -> Vec<Row> {
+    let mut held: Vec<(usize, Option<u32>)> = vec![(0, None); span];
+    let mut result = Vec::new();
+    for mut row in rows {
+        let mut taken = vec![false; span];
+        let tall: Vec<_> = row
+            .cells
+            .iter_mut()
+            .map(|cell| {
+                let range = cell.column..cell.column + cell.span();
+                taken[range.clone()].fill(true);
+                let below = cell.style.rowspan.take().unwrap_or(1) - 1;
+                (range, (below, cell.style.background))
+            })
+            .collect();
+        for (column, (left, background)) in held.iter_mut().enumerate() {
+            if *left > 0 && !taken[column] {
+                row.cells.push(Cell::empty(column, 1, *background));
+            }
+            *left = left.saturating_sub(1);
+        }
+        for (range, below) in tall {
+            held[range].fill(below);
+        }
+        row.cells.sort_by_key(|cell| cell.column);
+        result.push(row);
+    }
+    result
+}
+
+/// Ends every row of a data table at the last of its `span` columns, so a row
+/// that leaves out its last cells still lines up with the others. A lone cell
+/// keeps the whole width.
+pub fn complete(rows: &mut [Row]) {
+    let span = rows.iter().map(|row| row.span).max().unwrap_or(0);
+    for row in rows {
+        if row.span > 1 && row.span < span {
+            row.cells.push(Cell::empty(row.span, span - row.span, None));
+            row.span = span;
+        }
+    }
+}
+
+/// How the cells of a row share leftover space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spread {
+    Place(Align),
+    Between,
+}
+
+/// One line of blocks the sender floated or set inline.
+pub struct Line<'a> {
+    pub row: Row<'a>,
+    /// `None` follows the text alignment.
+    pub spread: Option<Spread>,
+}
+
+/// How a block stands beside its neighbors, if it does.
+fn beside(node: &Node) -> Option<Side> {
+    match node {
+        Node::Element {
+            tag,
+            href: None,
+            style,
+            children,
+            ..
+        } if matches!(tag.as_str(), "table" | "div" | "center" | "p")
+            || heading_size(tag).is_some()
+            || tag == "span" && (style.has_width() || contains_block(children)) =>
+        {
+            style.side
+        }
+        _ => None,
+    }
+}
+
+/// Siblings one line search looks at, which bounds the work on hostile mail.
+const ABREAST_MAX: usize = 64;
+
+/// Reads the blocks at the start of `nodes` that stand side by side, breaking
+/// lines where the next block no longer fits `design`, the width the sender laid
+/// them out in. Returns the lines and how many nodes they took, or `None` when
+/// every block ends up on its own line.
+pub fn abreast<'a>(
+    nodes: &'a [Node],
+    design: f32,
+    size: f32,
+    natural: NaturalSize,
+) -> Option<(Vec<Line<'a>>, usize)> {
+    beside(nodes.first()?)?;
+    let mut lines: Vec<(Vec<(Side, Cell)>, f32)> = Vec::new();
+    let mut taken = 0;
+    for (index, node) in nodes.iter().take(ABREAST_MAX).enumerate() {
+        let Node::Element {
+            tag,
+            children,
+            bold,
+            italic,
+            style,
+            ..
+        } = node
+        else {
+            if blank(std::slice::from_ref(node)) {
+                continue;
+            }
+            break;
+        };
+        let Some(side) = beside(node) else { break };
+        taken = index + 1;
+        let empty = !style.scenic() && blank(children);
+        if empty && !style.has_width() {
+            continue;
+        }
+        let (clear, limit) = (style.clear, style.max_width.unwrap_or(f32::MAX));
+        let mut style = style.clone();
+        let sent = match (style.width, style.width_percent) {
+            (Some(width), _) => Some(width.min(limit)),
+            (None, Some(percent)) if design * percent / 100. <= limit => None,
+            (None, None) if style.max_width.is_none() => None,
+            _ => Some(limit.min(design)),
+        };
+        let width = sent
+            .or(style.width_percent.map(|percent| design * percent / 100.))
+            .unwrap_or_else(|| {
+                extent(children, size, *bold, natural)
+                    .boxed(&style)
+                    .max
+                    .min(design)
+            });
+        if sent.is_some() {
+            style.width = sent.map(|width| (width - style.inset()).max(1.));
+            style.width_percent = None;
+        }
+        style.max_width = None;
+        style.colspan = None;
+        style.valign = style.valign.or(Some(VerticalAlign::Top));
+        let cell = Cell {
+            tag,
+            style,
+            children,
+            bold: *bold,
+            italic: *italic,
+            blank: empty,
+            column: 0,
+            rows: vec![],
+        };
+        // A pixel or two of slack covers borders and rounded percentages.
+        match lines.last_mut() {
+            Some((line, used)) if !clear && *used + width <= design + 2. => {
+                line.push((side, cell));
+                *used += width;
+            }
+            _ => lines.push((vec![(side, cell)], width)),
+        }
+    }
+    lines
+        .iter()
+        .any(|(line, _)| line.iter().filter(|(_, cell)| !cell.blank).count() > 1)
+        .then(|| {
+            (
+                lines.into_iter().map(|(line, _)| set(line)).collect(),
+                taken,
+            )
+        })
+}
+
+/// Puts floated blocks where they end up: left ones first, right ones reversed.
+fn set(line: Vec<(Side, Cell)>) -> Line {
+    let (mut right, mut left) = (Vec::new(), Vec::new());
+    let inline = line.iter().any(|(side, _)| *side == Side::Inline);
+    for (side, cell) in line {
+        if side == Side::Right && !inline {
+            right.push(cell);
+        } else {
+            left.push(cell);
+        }
+    }
+    let spread = match (inline, left.is_empty(), right.is_empty()) {
+        (true, ..) => None,
+        (_, true, _) => Some(Spread::Place(Align::Right)),
+        (_, _, true) => Some(Spread::Place(Align::Left)),
+        _ => Some(Spread::Between),
+    };
+    left.extend(right.into_iter().rev());
+    for (column, cell) in left.iter_mut().enumerate() {
+        cell.column = column;
+    }
+    let margin = |pick: &dyn Fn(&Style) -> Option<f32>| {
+        left.iter()
+            .fold(None, |most, cell| larger(most, pick(&cell.style)))
+    };
+    Line {
+        row: Row {
+            style: Style {
+                margin_top: margin(&|style| style.margin_top),
+                margin_bottom: margin(&|style| style.margin_bottom),
+                ..Default::default()
+            },
+            span: left.len(),
+            cells: left,
+        },
+        spread,
+    }
 }
 
 fn any(nodes: &[Node], test: &dyn Fn(&Node) -> bool) -> bool {
@@ -679,8 +1266,13 @@ pub fn text_width(text: &str, size: f32, bold: bool) -> f32 {
     text.chars().map(glyph_width).sum::<f32>() * size * SLACK * if bold { 1.08 } else { 1. }
 }
 
+/// Longer words may break in layout text, while a data table keeps words whole
+/// up to a long address or order number.
+const DATA_WORD: f32 = 260.;
+
 struct Pen<'a> {
     natural: NaturalSize<'a>,
+    longest: f32,
     line: f32,
     word: f32,
     extent: Extent,
@@ -690,7 +1282,7 @@ impl Pen<'_> {
     fn advance(&mut self, width: f32) {
         self.word += width;
         self.line += width;
-        self.extent.min = self.extent.min.max(self.word.min(READABLE));
+        self.extent.min = self.extent.min.max(self.word.min(self.longest));
     }
 
     fn finish_line(&mut self) {
@@ -743,16 +1335,23 @@ impl Pen<'_> {
                             || *own_bold
                             || heading.is_some()
                             || matches!(tag.as_str(), "b" | "strong"));
+                    let aside = beside(node).is_some();
                     if tag == "br" {
                         self.finish_line();
-                    } else if is_block(tag) {
-                        self.finish_line();
+                    } else if aside || is_block(tag) {
                         let inner = if is_table_part(tag) {
-                            table_extent(&rows(tag, children), size, self.natural)
+                            table_extent(tag, children, size, self.natural)
                         } else {
                             extent(children, size, bold, self.natural)
-                        };
-                        self.extent = self.extent.wider(inner.boxed(style));
+                        }
+                        .boxed(style);
+                        if aside {
+                            self.line += inner.max;
+                            self.extent.min = self.extent.min.max(inner.min);
+                        } else {
+                            self.finish_line();
+                            self.extent = self.extent.wider(inner);
+                        }
                     } else {
                         self.advance(style.inset());
                         self.visit(children, size, bold);
@@ -765,8 +1364,13 @@ impl Pen<'_> {
 
 /// Estimates how wide `nodes` would like to be before any font is measured.
 pub fn extent(nodes: &[Node], size: f32, bold: bool, natural: NaturalSize) -> Extent {
+    measure(nodes, size, bold, natural, READABLE)
+}
+
+fn measure(nodes: &[Node], size: f32, bold: bool, natural: NaturalSize, longest: f32) -> Extent {
     let mut pen = Pen {
         natural,
+        longest,
         line: 0.,
         word: 0.,
         extent: Extent::default(),
@@ -776,11 +1380,19 @@ pub fn extent(nodes: &[Node], size: f32, bold: bool, natural: NaturalSize) -> Ex
     pen.extent
 }
 
-fn table_extent(rows: &[Row], size: f32, natural: NaturalSize) -> Extent {
+fn table_extent(tag: &str, nodes: &[Node], size: f32, natural: NaturalSize) -> Extent {
+    rows_extent(&stack(rows(tag, nodes), false), size, natural)
+}
+
+fn rows_extent(rows: &[Row], size: f32, natural: NaturalSize) -> Extent {
     rows.iter()
         .map(|row| {
             row.cells.iter().fold(Extent::default(), |sum, cell| {
-                let cell = cell_extent(cell, size, natural);
+                let cell = if cell.rows.is_empty() {
+                    cell_extent(cell, size, natural, READABLE)
+                } else {
+                    rows_extent(&cell.rows, size, natural)
+                };
                 Extent {
                     min: sum.min + cell.min,
                     max: sum.max + cell.max,
@@ -790,9 +1402,13 @@ fn table_extent(rows: &[Row], size: f32, natural: NaturalSize) -> Extent {
         .fold(Extent::default(), Extent::wider)
 }
 
-fn cell_extent(cell: &Cell, size: f32, natural: NaturalSize) -> Extent {
+fn cell_extent(cell: &Cell, size: f32, natural: NaturalSize, longest: f32) -> Extent {
     let size = cell.style.font_size.unwrap_or(size);
-    let inner = extent(cell.children, size, cell.bold, natural);
+    let inner = if is_table_part(cell.tag) {
+        table_extent(cell.tag, cell.children, size, natural)
+    } else {
+        measure(cell.children, size, cell.bold, natural, longest)
+    };
     let inset = cell.style.inset();
     let min = inner.min + inset;
     Extent {
@@ -839,6 +1455,22 @@ impl Column {
         self.px.is_none() && self.percent.is_none()
     }
 
+    /// The sender's width in pixels at the full measure.
+    fn sized(&self) -> f32 {
+        let share = |percent| MEASURE * percent / 100.;
+        self.px.or(self.percent.map(share)).unwrap_or(0.)
+    }
+
+    fn include(&mut self, other: Self) {
+        *self = Self {
+            px: larger(self.px, other.px),
+            percent: larger(self.percent, other.percent),
+            min: self.min.max(other.min),
+            max: self.max.max(other.max),
+            empty: self.empty && other.empty,
+        };
+    }
+
     fn icon(&self) -> bool {
         self.px.is_some_and(|px| px.max(self.min) <= ICON)
             || self.open() && self.max <= ICON && self.max - self.min < 1.
@@ -846,9 +1478,9 @@ impl Column {
 }
 
 /// Collects the columns `rows` share. An empty column becomes a gutter when it
-/// has a width and disappears otherwise.
-pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize) -> Vec<Column> {
-    let count = rows.iter().map(|row| row.span()).max().unwrap_or(0);
+/// has a width and disappears otherwise. `data` keeps longer words whole.
+pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Vec<Column> {
+    let count = rows.iter().map(|row| row.span).max().unwrap_or(0);
     let mut columns = vec![
         Column {
             empty: true,
@@ -856,30 +1488,147 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize) -> Vec<Column> {
         };
         count
     ];
-    for row in rows {
-        let mut index = 0;
-        for cell in &row.cells {
-            let column = &mut columns[index];
-            index += cell.span();
-            if cell.span() > 1 {
-                continue;
+    let mut seen = vec![false; count];
+    let mut spanning = Vec::new();
+    for cell in rows.iter().flat_map(|row| &row.cells) {
+        let range = cell.column..cell.column + cell.span();
+        if !cell.rows.is_empty() {
+            let inner = self::columns(&cell.rows.iter().collect::<Vec<_>>(), size, natural, data);
+            for (column, inner) in columns[cell.column..].iter_mut().zip(inner) {
+                column.include(inner);
             }
-            column.empty &= cell.blank;
-            let inset = cell.style.inset();
-            column.px = larger(column.px, cell.style.width.map(|width| width + inset));
-            column.percent = larger(column.percent, cell.style.width_percent);
+            seen[range].fill(true);
+            continue;
+        }
+        let extent = if cell.blank {
+            Extent::default()
+        } else {
+            let longest = if data { DATA_WORD } else { READABLE };
+            cell_extent(cell, size, natural, longest)
+        };
+        if cell.span() > 1 {
             if !cell.blank {
-                let extent = cell_extent(cell, size, natural);
-                column.min = column.min.max(extent.min);
-                column.max = column.max.max(extent.max);
+                spanning.push((range, cell, extent));
+            }
+        } else {
+            seen[cell.column] = true;
+            columns[cell.column].include(Column {
+                px: cell.style.width.map(|width| width + cell.style.inset()),
+                percent: cell.style.width_percent,
+                min: extent.min,
+                max: extent.max,
+                empty: cell.blank,
+            });
+        }
+    }
+    spanning.sort_by_key(|(range, ..)| range.len());
+    // Blank columns that only carry the width of a cell above them are not
+    // gutters, so they keep it.
+    let blank: Vec<bool> = columns.iter().map(|column| column.empty).collect();
+    for (range, ..) in &spanning {
+        if !blank[range.clone()].contains(&false) {
+            for column in &mut columns[range.clone()] {
+                column.empty = column.open();
             }
         }
     }
-    for column in columns.iter_mut().filter(|column| column.empty) {
+    for column in columns.iter_mut().filter(|c| c.empty && !c.open()) {
         column.px = Some(gutter(column.px, column.percent));
         column.percent = None;
     }
+    for (range, cell, extent) in spanning {
+        spread_span(&mut columns[range.clone()], &seen[range], cell, extent);
+    }
+    for column in columns.iter_mut().filter(|c| c.empty && c.open()) {
+        column.px = Some(0.);
+    }
     columns
+}
+
+/// Gives the columns under a spanning cell what the cell still needs. Columns
+/// that no single cell uses take it all, so they do not vanish. Otherwise the
+/// flexible columns grow, and gutters and icons stay as they are. When nothing
+/// can grow, the empty columns without a width take it. Room to spare in sized
+/// columns holds the longest word first.
+fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Extent) {
+    let missing = |pick: &dyn Fn(&Column) -> f32, columns: &[Column], whole: f32| {
+        (whole - columns.iter().map(pick).sum::<f32>()).max(0.)
+    };
+    let mut min = missing(&|column| column.min, columns, extent.min);
+    let unused = seen.contains(&false);
+    let spare = |column: &Column| {
+        let width = if column.empty { 0. } else { column.sized() };
+        (width - column.min).max(0.)
+    };
+    let room: f32 = columns.iter().map(spare).sum();
+    if room > 0. {
+        let grows = unused || columns.iter().any(Column::open);
+        let held = if grows { min.min(room) } else { min };
+        for column in columns.iter_mut() {
+            column.min += held * spare(column) / room;
+        }
+        min -= held;
+    }
+    let max = missing(
+        &|column| column.px.unwrap_or(column.max),
+        columns,
+        extent.max,
+    );
+    let open = |column: &Column| !column.empty && column.open();
+    if !unused && columns.iter().any(open) {
+        // Short labels look like icons, so they only grow when nothing else can.
+        let roomy = columns.iter().any(|column| open(column) && !column.icon());
+        let takes = |column: &Column| open(column) && !(roomy && column.icon());
+        // A column that is still zero wide can grow too.
+        let weight = |column: &Column| column.max.max(1.);
+        let total: f32 = columns.iter().filter(|c| takes(c)).map(weight).sum();
+        for column in columns.iter_mut().filter(|column| takes(column)) {
+            let share = weight(column) / total;
+            column.min += min * share;
+            column.max += max * share;
+        }
+        return;
+    }
+    let takes: Vec<bool> = columns
+        .iter()
+        .zip(seen)
+        .map(|(column, seen)| if unused { !seen } else { column.open() })
+        .collect();
+    let share = 1. / takes.iter().filter(|takes| **takes).count().max(1) as f32;
+    let width = cell.style.width.map(|width| width + cell.style.inset());
+    let px = width.map(|px| missing(&|column| column.px.unwrap_or(column.max), columns, px));
+    let claimed = |column: &Column| column.sized() / MEASURE * 100.;
+    let percent = cell
+        .style
+        .width_percent
+        .map(|percent| missing(&claimed, columns, percent));
+    for (column, _) in columns.iter_mut().zip(takes).filter(|(_, takes)| *takes) {
+        *column = Column {
+            px: px
+                .map(|px| column.px.unwrap_or(column.max) + px * share)
+                .or(column.px),
+            percent: percent
+                .map(|percent| column.percent.unwrap_or(0.) + percent * share)
+                .or(column.percent),
+            min: column.min + min * share,
+            max: column.max + max * share,
+            empty: false,
+        };
+    }
+}
+
+/// The narrowest a table can be before words in it break.
+pub fn floor(columns: &[Column]) -> f32 {
+    columns
+        .iter()
+        .map(|column| {
+            if column.empty {
+                column.px.unwrap_or(0.)
+            } else {
+                column.min
+            }
+        })
+        .sum()
 }
 
 /// Width kept for an empty cell that only spaces its neighbors.
@@ -891,8 +1640,9 @@ pub fn gutter(px: Option<f32>, percent: Option<f32>) -> f32 {
 
 /// Splits `available` between columns the way a browser lays out a table:
 /// sender widths first, then unsized columns by content. Icon columns keep
-/// their size, everything else shrinks in proportion, and the result never
-/// exceeds `available`. `fill` spreads what is left over.
+/// their size. Everything else shrinks in proportion, but not below its longest
+/// word while all of those fit. The result never exceeds `available`. `fill`
+/// spreads what is left over.
 pub fn solve_columns(columns: &[Column], available: f32, fill: bool) -> Vec<f32> {
     let available = available.max(0.);
     let claim = |column: &Column| {
@@ -908,21 +1658,39 @@ pub fn solve_columns(columns: &[Column], available: f32, fill: bool) -> Vec<f32>
             .map(pick)
             .sum::<f32>()
     };
-    let floor = sum(&|column| column.min, &Column::open);
+    let least = |column: &Column| column.min;
+    let firm = |column: &Column| !column.open() && !column.icon();
+    let floor = sum(&least, &Column::open);
     let wanted = sum(&|column| column.max, &Column::open);
     let icons = sum(&claim, &|column| !column.open() && column.icon());
-    let sized = sum(&claim, &|column| !column.open() && !column.icon());
-    let scale = ((available - floor - icons).max(0.) / sized.max(1.)).min(1.);
-    let rest = (available - icons - sized * scale).max(0.);
+    let room = (available - icons).max(0.);
+    let tight = (room / (floor + sum(&least, &firm)).max(1.)).min(1.);
+    // Each round stops the columns that reached their longest word, which
+    // leaves less for the others.
+    let mut scale = 1_f32;
+    for _ in columns {
+        let stops = |column: &Column| claim(column) * scale < column.min;
+        let held = sum(&least, &|column| firm(column) && stops(column));
+        let loose = sum(&claim, &|column| firm(column) && !stops(column));
+        let next = (room - floor - held).max(0.) / loose.max(1.);
+        if next >= scale {
+            break;
+        }
+        scale = next;
+    }
+    let shrunk = |column: &Column| (claim(column) * scale).max(column.min) * tight;
+    let rest = (room - sum(&shrunk, &firm)).max(0.);
     let mut widths: Vec<f32> = columns
         .iter()
         .map(|column| {
-            if !column.open() {
-                claim(column) * if column.icon() { 1. } else { scale }
+            if firm(column) {
+                shrunk(column)
+            } else if !column.open() {
+                claim(column)
             } else if wanted <= rest {
                 column.max
             } else if floor >= rest {
-                column.min * rest / floor
+                column.min * tight
             } else {
                 column.min + (rest - floor) * (column.max - column.min) / (wanted - floor)
             }
@@ -966,7 +1734,33 @@ pub struct Track {
     pub grow: f32,
     pub shrink: f32,
     pub min: f32,
+    pub max: Option<f32>,
 }
+
+impl Track {
+    /// One track for a cell that covers several columns. It narrows as much as
+    /// those columns do together, so the cell keeps lining up with them.
+    pub fn join(tracks: &[Track]) -> Track {
+        let sum = |pick: fn(&Track) -> f32| tracks.iter().map(pick).sum::<f32>();
+        let basis = sum(|track| track.basis);
+        let give = sum(|track| track.basis * track.shrink);
+        Track {
+            width: sum(|track| track.width),
+            narrow: sum(|track| track.narrow),
+            basis,
+            grow: sum(|track| track.grow),
+            // Flexbox leaves an overflow when a row's factors add up to less
+            // than one. Only their ratio counts, so scale them all up.
+            shrink: 100. * give / basis.max(1.),
+            min: sum(|track| track.min),
+            max: tracks.iter().map(|track| track.max).sum(),
+        }
+    }
+}
+
+/// How small a wrapping column gets, compared to the sender's width, before it
+/// moves to the next line.
+const SQUEEZE: f32 = 0.8;
 
 /// Turns solved widths into flex tracks for a row that is `available` wide at
 /// the full measure and `narrow` in the smallest pane. The second value says the row wraps,
@@ -992,12 +1786,16 @@ pub fn arrange(
         .map(|(column, width)| if column.icon() { width } else { column.min })
         .sum::<f32>()
         > narrow;
-    let scale = if wrap && fill {
-        sized()
+    let scale = if wrap {
+        let scale = sized()
             .filter(|(_, width)| *width > 0.)
             .map(|(column, width)| readable((column, width)) / width)
-            .fold(0., f32::max)
-            .min(0.98)
+            .fold(0., f32::max);
+        if fill {
+            scale.min(0.98)
+        } else {
+            scale.clamp(SQUEEZE, 1.)
+        }
     } else {
         1.
     };
@@ -1007,7 +1805,11 @@ pub fn arrange(
             width,
             narrow: if wrap { narrow.min(width) } else { shrunk },
             basis: width * scale,
-            grow: if fill && !column.icon() { width } else { 0. },
+            grow: if (fill || wrap) && !column.icon() {
+                width
+            } else {
+                0.
+            },
             shrink: if column.icon() && !wrap && !crowded {
                 0.
             } else {
@@ -1018,6 +1820,7 @@ pub fn arrange(
             } else {
                 column.min.min(width)
             },
+            max: (wrap && !fill).then_some(width),
         })
         .collect();
     (tracks, wrap)
@@ -1032,6 +1835,8 @@ pub struct Tones {
 
 /// The WCAG contrast ratio body text must reach.
 const READABLE_CONTRAST: f64 = 4.5;
+/// The WCAG ratio for large text, for text on a picture of mixed colors.
+const PICTURE_CONTRAST: f64 = 3.;
 
 impl Tones {
     pub fn dark(&self) -> bool {
@@ -1066,6 +1871,14 @@ impl Tones {
             .chain([default, self.ink, 0xffffff])
             .find(|color| contrast_ratio_u32(*color, background) >= READABLE_CONTRAST)
             .unwrap_or(0x000000)
+    }
+
+    /// Like `text`, on a picture whose average color is `average`. Senders pick
+    /// a color for the picture, so theirs only gives way when it would vanish.
+    pub fn text_on_picture(&self, sender: Option<u32>, default: u32, average: u32) -> u32 {
+        sender
+            .filter(|color| contrast_ratio_u32(*color, average) >= PICTURE_CONTRAST)
+            .unwrap_or_else(|| self.text(sender, default, average))
     }
 
     /// Fill and label for a button. A light label the sender put on a mid-tone
@@ -1389,6 +2202,31 @@ mod tests {
     }
 
     #[test]
+    fn a_spanning_cell_narrows_like_the_columns_under_it() {
+        let track = |basis, shrink| Track {
+            width: basis,
+            basis,
+            shrink,
+            ..Default::default()
+        };
+        let columns = [track(150., 1.), track(300., 1.), track(50., 0.)];
+        let narrowed = |tracks: &[Track], missing: f32| -> Vec<f32> {
+            let give: f32 = tracks.iter().map(|track| track.basis * track.shrink).sum();
+            tracks
+                .iter()
+                .map(|track| track.basis - missing * track.basis * track.shrink / give)
+                .collect()
+        };
+        let apart = narrowed(&columns, 90.);
+        let first = Track::join(&columns[..1]);
+        let joined = Track::join(&columns[1..]);
+        assert!(first.shrink >= 1. && joined.shrink >= 1.);
+        let beside = narrowed(&[first, joined], 90.);
+        assert!((beside[0] - apart[0]).abs() < 0.01, "{apart:?} {beside:?}");
+        assert_eq!(Track::join(&columns[2..]).shrink, 0.);
+    }
+
+    #[test]
     fn columns_never_exceed_the_measure() {
         let wide = |px| Column {
             px: Some(px),
@@ -1494,7 +2332,7 @@ mod tests {
             ]
         )]));
         let rows = rows("table", &nodes);
-        let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES);
+        let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, false);
         assert_eq!(columns[0].px, Some(40.));
         assert_eq!((columns[1].px, columns[1].empty), (Some(32.), true));
         assert_eq!((columns[2].px, columns[2].empty), (Some(0.), true));
@@ -1761,5 +2599,666 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(size((800., 400.), None, None, &half, 300.), (150., 75.));
+    }
+
+    fn cells(row: &[(&str, serde_json::Value)]) -> serde_json::Value {
+        let cells = row
+            .iter()
+            .map(|(label, style)| element("td", style.clone(), vec![text(label)]))
+            .collect();
+        element("tr", serde_json::json!({}), cells)
+    }
+
+    /// Writes rows as `label@column`, with stacks in brackets.
+    fn outline(rows: &[Row]) -> String {
+        rows.iter()
+            .map(|row| {
+                row.cells
+                    .iter()
+                    .map(|cell| match cell.children {
+                        [Node::Text { text }] => format!("{text}@{}", cell.column),
+                        _ => format!("[{}]@{}", outline(&cell.rows), cell.column),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join(" / ")
+    }
+
+    #[test]
+    fn row_spans_place_later_cells_and_fold_into_stacks() {
+        let plain = || serde_json::json!({});
+        let tall = |rows: usize| serde_json::json!({"rowspan":rows});
+        let drawn = |tree: serde_json::Value, data| {
+            let tree = nodes(tree);
+            outline(&stack(rows("table", &tree), data))
+        };
+        let folded = |tree| drawn(tree, false);
+        assert_eq!(
+            folded(serde_json::json!([
+                cells(&[
+                    ("Region", plain()),
+                    ("Quarter", plain()),
+                    ("Sales", plain())
+                ]),
+                cells(&[("North", tall(2)), ("Q1", plain()), ("10", plain())]),
+                cells(&[("Q2", plain()), ("20", plain())]),
+                cells(&[("South", plain()), ("Q1", plain()), ("30", plain())]),
+            ])),
+            "Region@0 Quarter@1 Sales@2 / North@0 [Q1@0 10@1 / Q2@0 20@1]@1 / South@0 Q1@1 30@2"
+        );
+        // A picture between two texts, and a span past the last row.
+        let between = serde_json::json!([
+            cells(&[("a", plain()), ("photo", tall(9)), ("b", plain())]),
+            cells(&[("c", plain()), ("d", plain())]),
+        ]);
+        assert_eq!(
+            folded(between.clone()),
+            "[a@0 / c@0]@0 photo@1 [b@0 / d@0]@2"
+        );
+        // Values of one record stay on one line in a data table.
+        assert_eq!(drawn(between, true), "a@0 photo@1 b@2 / c@0 []@1 d@2");
+        // Rows with nothing of their own do not leave a stack behind.
+        assert_eq!(
+            folded(serde_json::json!([
+                cells(&[("photo", tall(2)), ("text", plain())]),
+                cells(&[]),
+            ])),
+            "photo@0 text@1"
+        );
+        // Staggered spans split into columns; interlocked ones fall back to rows.
+        assert_eq!(
+            folded(serde_json::json!([
+                cells(&[("a", tall(2)), ("b", plain())]),
+                cells(&[("c", tall(2))]),
+                cells(&[("d", plain())]),
+            ])),
+            "[a@0 / d@0]@0 [b@0 / c@0]@1"
+        );
+        let wide = || serde_json::json!({"colspan":2});
+        let ring = folded(serde_json::json!([
+            cells(&[("a", wide()), ("b", tall(2))]),
+            cells(&[("c", tall(2)), ("d", plain())]),
+            cells(&[("e", wide())]),
+        ]));
+        assert_eq!(ring, "a@0 b@2 / c@0 d@1 []@2 / []@0 e@1");
+        for label in ["a", "b", "c", "d", "e"] {
+            assert_eq!(ring.matches(&format!("{label}@")).count(), 1);
+        }
+    }
+
+    #[test]
+    fn any_mix_of_spans_keeps_every_cell_inside_the_table() {
+        let mut seed = 7_u32;
+        let mut pick = |most: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % most
+        };
+        for _ in 0..3000 {
+            let mut count = 0;
+            let table: Vec<_> = (0..1 + pick(5))
+                .map(|_| {
+                    let row: Vec<_> = (0..pick(5))
+                        .map(|_| {
+                            count += 1;
+                            let (wide, tall) = (1 + pick(3), 1 + pick(4));
+                            let style = serde_json::json!({"colspan":wide,"rowspan":tall});
+                            element("td", style, vec![text(&format!("<{count}>"))])
+                        })
+                        .collect();
+                    element("tr", serde_json::json!({}), row)
+                })
+                .collect();
+            let tree = nodes(serde_json::json!(table));
+            for data in [false, true] {
+                let mut rows = rows("table", &tree);
+                if data {
+                    complete(&mut rows);
+                }
+                let rows = stack(rows, data);
+                for row in &rows {
+                    columns(&[row], 15., NO_IMAGES, data);
+                }
+                let outline = outline(&rows);
+                for label in 1..=count {
+                    let label = format!("<{label}>@");
+                    assert_eq!(outline.matches(&label).count(), 1, "{label} {outline}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn data_rows_that_leave_out_cells_stay_in_the_grid() {
+        let plain = || serde_json::json!({});
+        let tree = nodes(serde_json::json!([
+            cells(&[("a", plain()), ("b", plain()), ("c", plain())]),
+            cells(&[("d", plain()), ("e", plain())]),
+            cells(&[("title", plain())]),
+        ]));
+        let mut rows = rows("table", &tree);
+        complete(&mut rows);
+        assert_eq!(outline(&rows), "a@0 b@1 c@2 / d@0 e@1 []@2 / title@0");
+        assert_eq!([rows[0].span, rows[1].span, rows[2].span], [3, 3, 1]);
+    }
+
+    #[test]
+    fn stacked_rows_share_the_table_columns() {
+        let sized = |width: usize| serde_json::json!({"width":width});
+        let tree = nodes(serde_json::json!([
+            cells(&[
+                ("North", serde_json::json!({"rowspan":2,"width":100})),
+                ("Q1", sized(80)),
+                ("10", sized(60)),
+            ]),
+            cells(&[("Q2", sized(90)), ("20", sized(60))]),
+        ]));
+        let rows = stack(rows("table", &tree), false);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].parted());
+        let columns = columns(&[&rows[0]], 15., NO_IMAGES, false);
+        let widths: Vec<_> = columns.iter().map(|column| column.px).collect();
+        assert_eq!(widths, [Some(100.), Some(90.), Some(60.)]);
+    }
+
+    #[test]
+    fn floated_and_inline_blocks_form_lines_while_they_fit() {
+        let block =
+            |label: &str, style: serde_json::Value| element("div", style, vec![text(label)]);
+        let lines = |tree: &[Node], design| {
+            abreast(tree, design, 15., NO_IMAGES).map(|(lines, taken)| {
+                let lines: Vec<_> = lines
+                    .iter()
+                    .map(|line| (outline(std::slice::from_ref(&line.row)), line.spread))
+                    .collect();
+                (lines, taken)
+            })
+        };
+        let inline = |width: usize| serde_json::json!({"side":"inline","width":width});
+        let four = nodes(serde_json::json!([
+            block("a", inline(300)),
+            text("\n  "),
+            block("b", inline(300)),
+            block("c", inline(300)),
+            block("d", inline(300)),
+            block("after", serde_json::json!({})),
+        ]));
+        assert_eq!(
+            lines(&four, 620.),
+            Some((vec![("a@0 b@1".into(), None), ("c@0 d@1".into(), None)], 5))
+        );
+        // One per line is ordinary stacking.
+        assert!(lines(&four, 400.).is_none());
+        assert!(lines(&four[5..], 620.).is_none());
+        // Fluid columns: full width up to a maximum, wider than the measure.
+        let fluid = serde_json::json!({"side":"inline","widthPercent":100,"maxWidth":320});
+        let pair = nodes(serde_json::json!([
+            block("a", fluid.clone()),
+            block("b", fluid)
+        ]));
+        assert!(lines(&pair, 620.).is_none());
+        assert!(lines(&pair, 640.).is_some());
+        let (found, _) = abreast(&pair, 640., 15., NO_IMAGES).unwrap();
+        let shared = columns(&[&found[0].row], 15., NO_IMAGES, false);
+        let widths = solve_columns(&shared, 620., false);
+        assert!((widths[0] - 310.).abs() < 0.1 && (widths[1] - 310.).abs() < 0.1);
+
+        let float = |side: &str| serde_json::json!({"side":side,"widthPercent":30});
+        let mixed = nodes(serde_json::json!([
+            block("end", float("right")),
+            block("a", float("left")),
+            block("before", float("right")),
+        ]));
+        assert_eq!(
+            lines(&mixed, 620.),
+            Some((
+                vec![("a@0 before@1 end@2".into(), Some(Spread::Between))],
+                3
+            ))
+        );
+        let tables = nodes(serde_json::json!([
+            element(
+                "table",
+                serde_json::json!({"side":"left","width":290}),
+                vec![cells(&[("a", serde_json::json!({}))])]
+            ),
+            element(
+                "table",
+                serde_json::json!({"side":"left","width":290}),
+                vec![cells(&[("b", serde_json::json!({}))])]
+            ),
+        ]));
+        let (found, taken) = abreast(&tables, 600., 15., NO_IMAGES).unwrap();
+        assert_eq!((found.len(), taken), (1, 2));
+        assert_eq!(found[0].row.cells[0].tag, "table");
+        assert_eq!(found[0].spread, Some(Spread::Place(Align::Left)));
+        let cleared = serde_json::json!({"side":"left","widthPercent":30,"clear":true});
+        let steps = nodes(serde_json::json!([
+            block("a", float("left")),
+            block("b", float("left")),
+            block("c", cleared),
+        ]));
+        let left = Some(Spread::Place(Align::Left));
+        assert_eq!(
+            lines(&steps, 620.),
+            Some((vec![("a@0 b@1".into(), left), ("c@0".into(), left)], 3))
+        );
+        // An inline link is text, not a column.
+        let links = nodes(serde_json::json!([
+            {"kind":"element","tag":"a","href":"https://example.com","style":{"side":"inline"},"children":[text("One")]},
+            {"kind":"element","tag":"a","href":"https://example.com","style":{"side":"inline"},"children":[text("Two")]},
+        ]));
+        assert!(lines(&links, 620.).is_none());
+        // Two columns stay side by side at 620px and stack at 300px.
+        let shared = [
+            Column {
+                px: Some(290.),
+                min: 60.,
+                max: 400.,
+                ..Default::default()
+            },
+            Column {
+                px: Some(290.),
+                min: 60.,
+                max: 400.,
+                ..Default::default()
+            },
+        ];
+        let (tracks, wrap) = arrange(&shared, 620., 300., false, true);
+        assert!(wrap);
+        for track in tracks {
+            // Both still share a line in a slightly narrower pane, and stack
+            // at the sender's width below that.
+            assert_eq!((track.basis, track.max), (290. * SQUEEZE, Some(290.)));
+            assert!(track.grow > 0.);
+        }
+    }
+
+    #[test]
+    fn wide_data_tables_keep_words_whole() {
+        let word = "Reference-number-2024";
+        let labels = ["Order", word, "Quantity", "Delivery", "Amount"];
+        let cell = |label: &&str| {
+            let style = serde_json::json!({"padding":[6,3,6,3]});
+            element("td", style, vec![text(label)])
+        };
+        let row = || {
+            element(
+                "tr",
+                serde_json::json!({}),
+                labels.iter().map(cell).collect(),
+            )
+        };
+        let grid = nodes(serde_json::json!([row(), row()]));
+        let rows = rows("table", &grid);
+        let rows: Vec<&Row> = rows.iter().collect();
+        let columns = columns(&rows, 14., NO_IMAGES, true);
+        for (column, label) in columns.iter().zip(labels) {
+            assert!(column.min >= text_width(label, 14., false) + 5.9, "{label}");
+        }
+        let floor = floor(&columns);
+        assert!(floor > NARROWEST && floor < MEASURE);
+        // At its floor every column keeps the width of its longest word.
+        let (tracks, wrap) = arrange(&columns, MEASURE, floor, true, false);
+        assert!(!wrap);
+        for (track, column) in tracks.iter().zip(&columns) {
+            assert!(track.narrow >= column.min - 0.1 && track.min >= column.min - 0.1);
+        }
+    }
+
+    #[test]
+    fn background_images_load_like_images_and_fall_back_to_color() {
+        let tree = nodes(serde_json::json!([
+            element("div", serde_json::json!({
+                "background":0x112233,
+                "height":240,
+                "backgroundImage":{"source":"https://images.example.org/hero","fit":"cover"}
+            }), vec![]),
+            {"kind":"image","source":"https://images.example.org/hero","alt":"","tiny":false},
+        ]));
+        assert!(!blank(&tree[..1]));
+        let Node::Element { style, .. } = &tree[0] else {
+            panic!()
+        };
+        assert!(style.painted() && style.scenic() && style.stage());
+        let reader = Reader {
+            subject: String::new(),
+            sender: String::new(),
+            address: String::new(),
+            text: String::new(),
+            nodes: tree,
+            images: vec![],
+        };
+        assert_eq!(reader.image_sources(), ["https://images.example.org/hero"]);
+        // Hidden images leave no backdrop, so only the color and gap remain.
+        let hidden = nodes(serde_json::json!([element(
+            "div",
+            serde_json::json!({"background":0x112233,"height":240}),
+            vec![]
+        )]));
+        assert!(blank(&hidden));
+    }
+
+    #[test]
+    fn background_tiles_follow_size_position_and_repeat() {
+        let drop = |json| serde_json::from_value::<Backdrop>(json).unwrap();
+        let once = |json| {
+            let tiles = drop(json).tiles((200., 100.), (400., 400.));
+            assert_eq!(tiles.len(), 1);
+            tiles[0]
+        };
+        assert_eq!(
+            once(serde_json::json!({"fit":"cover","position":[50,50],"repeat":"none"})),
+            [-200., 0., 800., 400.]
+        );
+        assert_eq!(
+            once(serde_json::json!({"fit":"contain","position":[50,100],"repeat":"none"})),
+            [0., 200., 400., 200.]
+        );
+        assert_eq!(
+            once(
+                serde_json::json!({"widthPercent":50,"position":[100,0],"offset":[0,10],"repeat":"none"})
+            ),
+            [200., 10., 200., 100.]
+        );
+        assert_eq!(
+            drop(serde_json::json!({}))
+                .tiles((200., 100.), (400., 400.))
+                .len(),
+            8
+        );
+        let row = drop(serde_json::json!({"repeat":"x","offset":[10,0]}))
+            .tiles((200., 100.), (400., 400.));
+        assert_eq!(
+            row.iter().map(|tile| tile[0]).collect::<Vec<_>>(),
+            [-190., 10., 210.]
+        );
+        assert!(row.iter().all(|tile| tile[1] == 0.));
+        // Nothing to draw, or far too much of it.
+        assert!(
+            drop(serde_json::json!({}))
+                .tiles((3., 3.), (600., 600.))
+                .is_empty()
+        );
+        assert!(
+            drop(serde_json::json!({"fit":"cover"}))
+                .tiles((200., 100.), (0., 400.))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn text_on_a_picture_is_checked_against_its_average() {
+        let photo: Vec<u8> = [[200, 80, 20, 255], [160, 60, 10, 255]].concat();
+        assert_eq!(average_color(&photo, 0xffffff), 0x0f46b4);
+        assert_eq!(average_color(&[0, 0, 0, 0], 0xf0e0d0), 0xf0e0d0);
+        assert_eq!(average_color(&[], 0x123456), 0x123456);
+        let tones = Tones {
+            paper: 0xffffff,
+            ink: 0x2c2c2a,
+        };
+        // White on a mid-tone picture stays; white on a pale one does not.
+        assert_eq!(
+            tones.text_on_picture(Some(0xffffff), tones.ink, 0x4a86e8),
+            0xffffff
+        );
+        assert_eq!(
+            tones.text_on_picture(Some(0xffffff), tones.ink, 0xf0e0d0),
+            tones.ink
+        );
+        assert_eq!(tones.text_on_picture(None, tones.ink, 0x101010), 0xffffff);
+    }
+
+    #[test]
+    fn columns_only_merged_cells_use_keep_their_width() {
+        let wide = || serde_json::json!({"colspan":2});
+        let plain = || serde_json::json!({});
+        let solved = |tree: serde_json::Value, fill| {
+            let tree = nodes(tree);
+            let rows = rows("table", &tree);
+            let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, false);
+            (solve_columns(&columns, 620., fill), columns)
+        };
+        // "Description" always spans two columns, and only "Amount" is single.
+        let (widths, columns) = solved(
+            serde_json::json!([
+                cells(&[("Description", wide()), ("Amount", plain())]),
+                cells(&[
+                    ("A longer description of the item", wide()),
+                    ("$5", plain())
+                ]),
+            ]),
+            false,
+        );
+        assert!(columns.iter().all(|column| !column.empty));
+        let text = text_width("A longer description of the item", 15., false);
+        assert!(
+            (widths[0] + widths[1] - text).abs() < text * 0.06,
+            "{widths:?}"
+        );
+        assert!(widths[2] >= text_width("Amount", 15., false) - 1.);
+        // A sender width on the merged cell is shared by its columns.
+        let sized = serde_json::json!({"colspan":2,"width":400});
+        let (widths, _) = solved(
+            serde_json::json!([cells(&[("Item", sized), ("Amount", plain())])]),
+            false,
+        );
+        assert_eq!(widths[..2], [200., 200.]);
+        // A heading over an icon and its text widens the text, not the icon.
+        let (widths, _) = solved(
+            serde_json::json!([
+                cells(&[("A heading above both of them", wide())]),
+                cells(&[("i", serde_json::json!({"width":24})), ("Text", plain())]),
+            ]),
+            false,
+        );
+        assert_eq!(widths[0], 24.);
+        assert!(widths[0] + widths[1] >= text_width("A heading above both", 15., false));
+        // A gutter under a heading stays a gutter.
+        let (_, columns) = solved(
+            serde_json::json!([
+                cells(&[("Heading", serde_json::json!({"colspan":3}))]),
+                cells(&[
+                    ("a", plain()),
+                    ("\u{a0}", serde_json::json!({"width":20})),
+                    ("b", plain())
+                ]),
+            ]),
+            true,
+        );
+        assert_eq!((columns[1].px, columns[1].empty), (Some(20.), true));
+    }
+
+    #[test]
+    fn no_column_shrinks_below_its_longest_word_while_there_is_room() {
+        let column = |px: Option<f32>, percent: Option<f32>, min: f32, max: f32| Column {
+            px,
+            percent,
+            min,
+            max,
+            empty: false,
+        };
+        let kinds = [
+            column(None, None, 80., 400.),
+            column(None, None, 120., 120.),
+            column(Some(900.), None, 60., 200.),
+            column(Some(300.), None, 200., 260.),
+            column(None, Some(90.), 150., 300.),
+            column(Some(24.), None, 24., 24.),
+        ];
+        for picked in 1..1_usize << kinds.len() {
+            let columns: Vec<Column> = (0..kinds.len())
+                .filter(|index| picked >> index & 1 == 1)
+                .map(|index| kinds[index])
+                .collect();
+            let floor = floor(&columns);
+            for available in [floor * 0.5, floor, floor + 1., floor * 1.3, 620., 2000.] {
+                for fill in [false, true] {
+                    let widths = solve_columns(&columns, available, fill);
+                    let context = format!("{available} {fill} {columns:?} {widths:?}");
+                    assert!(widths.iter().sum::<f32>() <= available + 0.1, "{context}");
+                    if available >= floor {
+                        for (column, width) in columns.iter().zip(&widths) {
+                            assert!(*width >= column.min - 0.1, "{context}");
+                        }
+                    }
+                }
+            }
+        }
+        // The word over the first two columns fits, so the third gives way.
+        let plain = || serde_json::json!({});
+        let word = "W".repeat(17);
+        let tree = nodes(serde_json::json!([
+            cells(&[
+                ("A", serde_json::json!({"width":300})),
+                ("a long phrase made of short words that wraps well", plain()),
+                ("C", serde_json::json!({"width":900}))
+            ]),
+            cells(&[
+                (word.as_str(), serde_json::json!({"colspan":2})),
+                ("C", plain())
+            ]),
+        ]));
+        let rows = rows("table", &tree);
+        let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, true);
+        let widths = solve_columns(&columns, 620., true);
+        assert!(
+            widths[0] + widths[1] >= text_width(&word, 15., false) - 1.,
+            "{widths:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_keeps_the_longest_merged_word_in_any_row_order() {
+        let word = |length: usize| "w".repeat(length);
+        // The columns below are blank, hold short text, or stretch.
+        for (first, second) in [("", ""), ("a", "b"), ("", "b")] {
+            for sized in [true, false] {
+                let floor_of = |order: [usize; 3]| {
+                    let merged = |length| {
+                        let wide = serde_json::json!({"colspan":2});
+                        cells(&[(word(length).as_str(), wide), ("$5", serde_json::json!({}))])
+                    };
+                    let last = if sized {
+                        serde_json::json!({"width":60})
+                    } else {
+                        serde_json::json!({})
+                    };
+                    let tree = [
+                        merged(4),
+                        merged(18),
+                        cells(&[
+                            (first, serde_json::json!({"width":90})),
+                            (second, last),
+                            ("$5", serde_json::json!({})),
+                        ]),
+                    ];
+                    let tree = nodes(order.map(|index| tree[index].clone()).to_vec().into());
+                    let rows = rows("table", &tree);
+                    floor(&columns(
+                        &rows.iter().collect::<Vec<_>>(),
+                        15.,
+                        NO_IMAGES,
+                        true,
+                    ))
+                };
+                let least = text_width(&word(18), 15., false) + text_width("$5", 15., false);
+                let floors = [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1]].map(floor_of);
+                for floor in floors {
+                    let context = format!("{first:?} {second:?} {sized} {floors:?} {least}");
+                    assert!((floor - floors[0]).abs() < 0.1, "{context}");
+                    assert!(floor >= least - 1. && floor < least + 40., "{context}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_merged_cell_keeps_its_width_over_empty_columns() {
+        let plain = || serde_json::json!({});
+        let widths = |tree: serde_json::Value| {
+            let tree = nodes(tree);
+            let mut rows = rows("table", &tree);
+            complete(&mut rows);
+            let rows = stack(rows, true);
+            let columns = columns(&rows.iter().collect::<Vec<_>>(), 15., NO_IMAGES, true);
+            solve_columns(&columns, 620., false)
+        };
+        let sum = |widths: &[f32]| widths.iter().sum::<f32>();
+        // Labels on both sides of a cell that is two columns wide and two rows tall.
+        let sized = serde_json::json!({"colspan":2,"rowspan":2,"width":180});
+        let beside = widths(serde_json::json!([
+            cells(&[("Plan", plain()), ("Shared", sized), ("$5", plain())]),
+            cells(&[("Seats", plain()), ("$9", plain())]),
+        ]));
+        assert_eq!(sum(&beside[1..3]), 180., "{beside:?}");
+        // The sender can leave the cells below it empty instead.
+        let text = "Included with every plan";
+        let above = widths(serde_json::json!([
+            cells(&[
+                ("Plan", plain()),
+                (text, serde_json::json!({"colspan":2})),
+                ("$5", plain())
+            ]),
+            cells(&[
+                ("Seats", plain()),
+                ("", plain()),
+                ("", plain()),
+                ("$9", plain())
+            ]),
+        ]));
+        assert!(
+            sum(&above[1..3]) >= text_width(text, 15., false) - 1.,
+            "{above:?}"
+        );
+        // A share of the table counts the fixed column the cell already covers.
+        let half = serde_json::json!({"colspan":2,"widthPercent":50});
+        let note = "A note that needs the rest of the table for its words";
+        let shared = widths(serde_json::json!([
+            cells(&[("Plan", half), (note, plain())]),
+            cells(&[
+                ("Team", serde_json::json!({"width":310})),
+                ("", plain()),
+                (note, plain())
+            ]),
+        ]));
+        assert_eq!(shared[..2], [310., 0.], "{shared:?}");
+        // Blank columns under a heading keep their width, however wide.
+        let heading = |style| cells(&[("Plan details by region", style), ("Total", plain())]);
+        let wide = || serde_json::json!({"width":310});
+        let blank = |second| cells(&[("", wide()), ("", second), ("$5", plain())]);
+        let half = serde_json::json!({"colspan":2,"widthPercent":50});
+        let over = widths(serde_json::json!([heading(half), blank(plain())]));
+        assert_eq!(sum(&over[..2]), 310., "{over:?}");
+        let over = serde_json::json!({"colspan":2});
+        let over = widths(serde_json::json!([
+            heading(over),
+            blank(serde_json::json!({"width":60}))
+        ]));
+        assert_eq!(over[..2], [310., 60.], "{over:?}");
+        // Beside text they are gutters, and only their narrow width counts.
+        let half = serde_json::json!({"colspan":3,"widthPercent":50});
+        let beside = widths(serde_json::json!([
+            cells(&[("Plan details by region", half), ("Total", plain())]),
+            cells(&[
+                ("", wide()),
+                ("Team", serde_json::json!({"width":60})),
+                ("", plain()),
+                ("$5", plain())
+            ]),
+        ]));
+        assert!((sum(&beside[..3]) - 310.).abs() < 0.1, "{beside:?}");
+        // A row that ends one column early does not take that column away.
+        let fixed = serde_json::json!({"width":60});
+        let short = widths(serde_json::json!([
+            cells(&[("Plan", plain()), (text, serde_json::json!({"colspan":2}))]),
+            cells(&[("Seats", plain()), ("9", fixed)]),
+        ]));
+        assert_eq!(short[1], 60.);
+        assert!(
+            sum(&short[1..3]) >= text_width(text, 15., false) - 1.,
+            "{short:?}"
+        );
     }
 }

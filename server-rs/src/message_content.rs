@@ -330,13 +330,13 @@ pub async fn remote_image(
     let Some(source) = image_url(&source) else {
         return absent();
     };
-    let referenced = mail["images"].as_array().is_some_and(|images| {
-        images
-            .iter()
-            .any(|image| image["src"].as_str().and_then(image_url).as_ref() == Some(&source))
-    }) || mail["html"]
-        .as_str()
-        .is_some_and(|html| html_references(html, &source));
+    let referenced = {
+        let source = source.clone();
+        match tokio::task::spawn_blocking(move || references(&mail, &source)).await {
+            Ok(referenced) => referenced,
+            _ => return unreadable_store(),
+        }
+    };
     if !referenced {
         return absent();
     }
@@ -364,6 +364,17 @@ pub async fn remote_image(
         }
         _ => error(StatusCode::BAD_GATEWAY, "The image could not be loaded."),
     }
+}
+
+fn references(mail: &Value, source: &Url) -> bool {
+    mail["images"].as_array().is_some_and(|images| {
+        images
+            .iter()
+            .any(|image| image["src"].as_str().and_then(image_url).as_ref() == Some(source))
+    }) || mail["html"]
+        .as_str()
+        .is_some_and(|html| html_references(html, source))
+        || crate::native_reader::draws_background(mail, source)
 }
 
 fn html_references(html: &str, source: &Url) -> bool {
@@ -456,5 +467,44 @@ mod tests {
             extract_images("<img src='https://images.example.com/a?a=1&amp;b=2' alt='A &amp; B'>"),
             vec![json!({"src":url.as_str(),"alt":"A & B"})]
         );
+    }
+
+    #[test]
+    fn references_include_drawn_backgrounds_only() {
+        let source = image_url("https://images.example.com/bg.png").unwrap();
+        let referenced = |html: &str| {
+            references(
+                &json!({"html":html,"images":[],"body":"","sender":"Example Sender","address":"sender@example.com","subject":""}),
+                &source,
+            )
+        };
+        assert!(referenced(
+            r#"<div style="height:20px;background-image:url(https://images.example.com/bg.png)">x</div>"#
+        ));
+        assert!(referenced(
+            r#"<div background="https://images.example.com/bg.png" height="20">x</div>"#
+        ));
+        assert!(referenced(
+            r#"<style>.bg{background-image:url(https://images.example.com/bg.png)}</style><div class="bg" style="height:20px">x</div>"#
+        ));
+
+        for html in [
+            r#"<div style="display:none;height:20px;background-image:url(https://images.example.com/bg.png)">x</div>"#,
+            r#"<style>@media (max-width:600px){.bg{background-image:url(https://images.example.com/bg.png)}}</style><div class="bg" style="height:20px">x</div>"#,
+            r#"<style>@font-face{background-image:url(https://images.example.com/bg.png)}</style><div style="height:20px">x</div>"#,
+            r#"<div style="height:20px;list-style-image:url(https://images.example.com/bg.png)">x</div>"#,
+            r#"<div style="height:20px;cursor:url(https://images.example.com/bg.png)">x</div>"#,
+            r#"<div style="width:1px;height:20px;background-image:url(https://images.example.com/bg.png)">x</div>"#,
+            r#"<div style="height:20px;background-image:url(http://images.example.com/bg.png)">x</div>"#,
+            r#"<div style="height:20px;background-image:url(data:image/png;base64,aaaa)">x</div>"#,
+            r#"<div style="height:20px;background-image:url(https://localhost/bg.png)">x</div>"#,
+            r#"<div style="height:20px;background-image:url(https://10.0.0.1/bg.png)">x</div>"#,
+            r#"<div style="height:20px;background-image:url(https://images.example.com/other.png)">x</div>"#,
+        ] {
+            assert!(!referenced(html), "{html}");
+        }
+        assert!(!referenced(
+            r#"<div style="height:20px">no image here</div>"#
+        ));
     }
 }
