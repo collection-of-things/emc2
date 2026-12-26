@@ -107,6 +107,11 @@ impl NotificationSound {
     }
 }
 
+/// Where the window keeps this layout, next to the profile's other preferences.
+pub fn sidebar_file(preference: &std::path::Path) -> std::path::PathBuf {
+    preference.with_file_name("gpui-sidebar")
+}
+
 /// Local delivery and appearance preferences, applied after each account's policy.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct NotificationPrefs {

@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, io::Write, sync::Mutex};
 
 use laravel::{
     container::Inject,
@@ -42,6 +42,25 @@ impl Events {
         self.changed();
         if !fresh.is_empty() {
             let _ = self.live.send(("new-mail", json!(fresh)));
+        }
+    }
+
+    /// Writes each batch of new mail to the tray's private pipe, one line per
+    /// batch, so the tray can announce mail while no window is open.
+    pub async fn announce(&self, mut output: impl Write) {
+        let mut receiver = self.live.subscribe();
+        loop {
+            match receiver.recv().await {
+                Ok(("new-mail", mail)) => {
+                    let line = format!("NEW_MAIL {}\n", wire_json::encode(&mail));
+                    let written = output.write_all(line.as_bytes());
+                    if written.and_then(|()| output.flush()).is_err() {
+                        break;
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
         }
     }
 
@@ -156,6 +175,38 @@ pub fn notification(mail: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_tray_pipe_gets_one_line_per_batch_and_no_other_event() {
+        #[derive(Clone, Default)]
+        struct Pipe(std::sync::Arc<Mutex<Vec<u8>>>);
+        impl Write for Pipe {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let events = Events::default();
+        let pipe = Pipe::default();
+        let send = async {
+            tokio::task::yield_now().await;
+            events.oauth(None);
+            events.mail(Vec::new());
+            events.mail(vec![json!({"id":"a","subject":"Two\nlines"}), json!({"id":"b"})]);
+            tokio::task::yield_now().await;
+        };
+        tokio::select! {
+            biased;
+            () = events.announce(pipe.clone()) => unreachable!(),
+            () = send => {}
+        }
+        let text = String::from_utf8(pipe.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        let mail: Value = serde_json::from_str(text.strip_prefix("NEW_MAIL ").unwrap()).unwrap();
+        assert_eq!(mail, json!([{"id":"a","subject":"Two\nlines"},{"id":"b"}]));
+    }
 
     #[test]
     fn arrivals_publish_bounded_plain_text_and_retain_the_latest_sequences() {

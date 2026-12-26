@@ -1072,6 +1072,18 @@ impl Inbox {
         self.closing_composer = self.composer.take();
     }
 
+    /// Width of the composer card, `expanded` being 0 to 1.
+    pub(crate) fn composer_width(&self, window: &Window, expanded: f32) -> f32 {
+        let width = f32::from(window.viewport_size().width)
+            - if self.sidebar.open {
+                theme::SIDEBAR_WIDTH
+            } else {
+                0.
+            };
+        let normal = (width * theme::COMPOSE_WIDTH_FRACTION).min(theme::COMPOSE_WIDTH);
+        normal + (width * 0.9 - normal) * expanded
+    }
+
     /// The composer card over the workspace, also while it arrives and leaves.
     /// Expanding and minimizing resize it from its bottom right corner.
     pub(super) fn floating_composer(
@@ -1093,27 +1105,17 @@ impl Inbox {
         }
         let resize = |key, on| motion::slide(key, f32::from(u8::from(on)), motion::PRESS);
         let expanded = resize("composer-expanded", self.compose_expanded());
+        let card_width = self.composer_width(window, expanded);
         let minimized = resize("composer-minimized", self.compose_minimized());
-        let view = window.viewport_size();
-        let sidebar = if self.sidebar.open {
-            theme::SIDEBAR_WIDTH
-        } else {
-            0.
-        };
-        let (width, height) = (f32::from(view.width) - sidebar, f32::from(view.height));
+        let height = f32::from(window.viewport_size().height);
         let between = |from: f32, to: f32, t: f32| from + (to - from) * t;
-        let card_width = between(
-            (width * theme::COMPOSE_WIDTH_FRACTION).min(theme::COMPOSE_WIDTH),
-            width * 0.9,
-            expanded,
-        );
         let card_height = between(
             between(
                 (height * theme::COMPOSE_HEIGHT_FRACTION).min(theme::COMPOSE_HEIGHT),
                 height * 0.9,
                 expanded,
             ),
-            65.,
+            theme::COMPOSE_MINIMIZED_HEIGHT,
             minimized,
         );
         let pane = self.compose_pane(window, cx);

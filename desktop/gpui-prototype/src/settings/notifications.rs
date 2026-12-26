@@ -1,9 +1,8 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use emc2_gpui_prototype::{
+    notice_sound::{AUDIO_TYPES, audio_path, custom_audio},
+    notices::{NoticeMail, notice_lines},
     notification_policy::{
         EXCEPTION_LIMIT, NotificationMode, NotificationPolicy, PolicyPatch, QuietHours,
         ThreadException, local_time_zone, normalize_sender, valid_time,
@@ -19,7 +18,6 @@ use super::{
     setting_row, settings_card, switch,
 };
 
-const AUDIO_TYPES: [&str; 3] = ["wav", "mp3", "ogg"];
 const AUDIO_LIMIT: u64 = 2 * 1024 * 1024;
 const CONVERSATION_MATCHES: usize = 6;
 
@@ -108,30 +106,15 @@ fn remove_audio_except(preference: &Path, keep: Option<&str>) -> Result<(), Stri
     Ok(())
 }
 
-fn audio_path(preference: &Path, extension: &str) -> PathBuf {
-    preference.with_file_name(format!("gpui-notification-sound.{extension}"))
-}
-
 fn has_audio(preference: &Path) -> bool {
-    AUDIO_TYPES
-        .iter()
-        .any(|extension| audio_path(preference, extension).is_file())
+    custom_audio(preference).is_some()
 }
 
 /// Plain-text body a new-mail notice would show for these preferences.
 fn notice_text(prefs: &NotificationPrefs, privacy: bool) -> String {
-    let parts: Vec<&str> = [
-        (prefs.sender, "Sample sender"),
-        (prefs.subject, "Sample subject"),
-        (prefs.preview, "A short sample email preview."),
-    ]
-    .into_iter()
-    .filter_map(|(on, text)| on.then_some(text))
-    .collect();
-    if privacy || parts.is_empty() {
-        "1 new unread email.".into()
-    } else {
-        parts.join("\n")
+    match notice_lines(prefs, privacy, &NoticeMail::sample()) {
+        (title, Some(detail)) => format!("{title}\n{detail}"),
+        (title, None) => title,
     }
 }
 
@@ -420,7 +403,7 @@ impl Inbox {
             .children(self.account_policy_cards(cx))
             .child(section_heading("Delivery and appearance"))
             .child(self.notification_note(
-                "In-app notices appear inside Emc². Desktop new mail uses your operating system’s notifications. Each switch controls its own channel after the account policy is applied. Preferences are saved on this computer.",
+                "In-app notices appear inside Emc². Desktop new mail uses your operating system’s notifications. Each switch controls its own channel after the account policy is applied. While Emc² is in front, in-app notices replace desktop ones. Preferences are saved on this computer.",
             ))
             .child(settings_card(self.delivery_rows(cx)))
             .child(settings_card(self.desktop_rows(cx)))
@@ -440,6 +423,7 @@ impl Inbox {
                         )
                         .on_click(cx.listener(|inbox, _, _, cx| {
                             inbox.settings_pages.notifications.preview_open = true;
+                            inbox.preview_notice(cx);
                             cx.notify();
                         })),
                     )
@@ -1073,7 +1057,7 @@ impl Inbox {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
+    fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("emc2-notif-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

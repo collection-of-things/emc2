@@ -288,6 +288,17 @@ pub(crate) fn arrive(key: &str, spec: Spec) -> f32 {
     })
 }
 
+/// [`panel`] for something the app brings up by itself, such as a notice. It
+/// keeps its timing after a key press.
+pub(crate) fn arriving(key: &str, open: bool) -> Option<f32> {
+    let spec = if open { PANEL_IN } else { PANEL_OUT };
+    let target = f32::from(u8::from(open));
+    let value = REGISTRY.with_borrow_mut(|registry| {
+        registry.tween(key, 0., target, spec, theme::animations_enabled(), false)
+    });
+    (open || value > 0.001).then_some(value)
+}
+
 /// 0 to 1 for a boolean, using [`PRESS`] in both directions.
 pub(crate) fn toggle(key: &str, on: bool) -> f32 {
     tween(key, f32::from(u8::from(on)), PRESS)

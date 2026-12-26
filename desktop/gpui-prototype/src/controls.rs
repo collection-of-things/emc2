@@ -667,15 +667,22 @@ impl Inbox {
             this.update(cx, |inbox, cx| {
                 inbox.action_pending = false;
                 inbox.controls.checked.clear();
-                inbox.status = Some(match result {
-                    Ok(done) if done == count => format!("{done} messages updated."),
-                    Ok(done) => format!(
-                        "{done} of {count} updates confirmed. Check refreshed mail before retrying."
-                    ),
-                    Err(_) => {
-                        "Batch update not confirmed. Check refreshed mail before retrying.".into()
+                match result {
+                    Ok(done) if done == count => {
+                        let emails = if done == 1 { "email" } else { "emails" };
+                        inbox.confirm_action(action, Some(format!("{done} {emails}")), false, cx);
                     }
-                });
+                    Ok(done) => inbox.failure_notice(
+                        "Some updates not confirmed",
+                        format!("{done} of {count} went through. Check your mail before retrying."),
+                        cx,
+                    ),
+                    Err(_) => inbox.failure_notice(
+                        "Batch update not confirmed",
+                        "Check your mail before retrying.".into(),
+                        cx,
+                    ),
+                }
                 inbox.refresh(cx);
                 cx.notify();
             })

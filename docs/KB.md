@@ -1356,6 +1356,10 @@ The V2 notification controls and exact-target flow are described in
 [ADR 0050](adr/0050-notification-details-and-local-audio.md). Native delivery,
 audible playback and hidden-window sound require separate OS acceptance.
 
+The GPUI app delivers these notices from `notice_stack.rs`, `desktop_notice.rs`
+and `notice_sound.rs`; on Windows the tray announces mail while the window is
+closed. See [ADR 0239](adr/0239-gpui-notices.md).
+
 Closing the desktop window hides it while the mail service and five-minute
 main-process sync keep running. macOS has no status-bar icon: Dock activation
 and a second launch restore the window, and the native application menu quits.
