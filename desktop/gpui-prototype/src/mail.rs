@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::reader_model::Reader;
+use crate::{notices::MailArrival, reader_model::Reader};
 
 /// The service's attachment download limit.
 pub const ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
@@ -66,6 +66,12 @@ pub struct Snapshot {
     pub auto_label_runs: Vec<AutoLabelRun>,
     #[serde(default)]
     pub attention_triage: AttentionTriageState,
+    /// How many emails the service announced since it started.
+    #[serde(default)]
+    pub unread_arrivals: u64,
+    /// The latest of those emails, oldest first.
+    #[serde(default)]
+    pub mail_arrivals: Vec<MailArrival>,
 }
 
 #[derive(Deserialize, Clone, Default, Debug, PartialEq, Eq)]

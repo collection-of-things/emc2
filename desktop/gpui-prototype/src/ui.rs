@@ -54,7 +54,7 @@ impl Render for ControlTooltip {
 
 /// Base geometry for quiet inline controls; reserves a transparent 1px border
 /// so keyboard focus swaps color without shifting layout.
-pub(crate) fn control_base(id: &'static str, label: &'static str) -> Stateful<Div> {
+pub(crate) fn control_base(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -91,7 +91,7 @@ pub(crate) fn focused_control(
 
 /// Quiet icon-only button without a resting border, with hover wash and tooltip.
 pub(crate) fn icon_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     icon: &'static str,
     label: &'static str,
 ) -> Stateful<Div> {

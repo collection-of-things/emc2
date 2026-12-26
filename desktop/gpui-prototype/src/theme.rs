@@ -1081,6 +1081,7 @@ pub const COMPOSE_WIDTH_FRACTION: f32 = 0.66;
 pub const COMPOSE_HEIGHT_FRACTION: f32 = 0.84;
 pub const COMPOSE_HEIGHT: f32 = 700.;
 pub const COMPOSE_MARGIN: f32 = 20.;
+pub const COMPOSE_MINIMIZED_HEIGHT: f32 = 65.;
 pub const DIALOG_RADIUS: f32 = 10.;
 pub const TRASH_DIALOG_WIDTH: f32 = 520.;
 pub const ICON_SIZE: f32 = 16.;

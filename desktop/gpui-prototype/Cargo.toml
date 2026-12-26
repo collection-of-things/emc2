@@ -42,6 +42,7 @@ gpui = { version = "=0.2.2", default-features = false, features = ["x11", "wayla
 libc = "=0.2.186"
 secret-service = { version = "5.1", features = ["rt-async-io-crypto-rust"] }
 x11rb = "0.13"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 zeroize = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -49,6 +50,7 @@ gpui = { version = "=0.2.2", default-features = false, features = ["test-support
 
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = "0.22"
+block = "0.1"
 getrandom = "0.4"
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit"], optional = true }
 objc = "0.2"
@@ -60,8 +62,8 @@ zeroize = "1"
 raw-window-handle = "0.6"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 base64 = "0.22"
-windows = { version = "0.61.3", features = ["Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61.3", features = ["Data_Xml_Dom", "Foundation", "Media_Core", "Media_Playback", "UI_Notifications", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 zeroize = "1"
 
 [target.'cfg(windows)'.dev-dependencies]

@@ -71,10 +71,12 @@ async fn main() -> Result<()> {
     if tray_mode {
         let (parent_closed, closed) = tokio::sync::oneshot::channel();
         let tray_dispatch = dispatch.clone();
+        let announcer = dispatch.clone();
+        tokio::spawn(async move { announcer.events.announce(std::io::stdout()).await });
         std::thread::spawn(move || {
             read_tray_commands(
                 std::io::stdin().lock(),
-                std::io::stdout().lock(),
+                std::io::stdout(),
                 &desktop_token,
                 Some(&token_generation),
                 Some(&tray_dispatch),
