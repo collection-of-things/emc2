@@ -122,7 +122,8 @@ static WINDOW_OPACITY: AtomicU8 = AtomicU8::new(DEFAULT_WINDOW_OPACITY);
 static FLUSH_VIEWPORT: AtomicBool = AtomicBool::new(false);
 static COMPACT_DENSITY: AtomicBool = AtomicBool::new(false);
 static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
-static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
+/// Linux answers a moment after launch, so nothing moves there until it has.
+static REDUCED_MOTION: AtomicBool = AtomicBool::new(cfg!(target_os = "linux"));
 // Like appearance, input modality belongs to the single native window. A
 // pointer click (including programmatic focus after it) must not draw a halo.
 static KEYBOARD_FOCUS: AtomicBool = AtomicBool::new(false);

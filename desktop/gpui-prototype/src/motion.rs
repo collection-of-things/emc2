@@ -448,7 +448,8 @@ pub(crate) fn collapse_from<E: IntoElement>(
     .left_0()
     .size_full();
     let content = content.relative().child(record);
-    if t >= 1. {
+    // The first closing frame is still at 1 but must already be inert.
+    if open && t >= 1. {
         return div()
             .w_full()
             .flex()
@@ -534,9 +535,9 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[gpui::test]
-    fn an_inert_surface_ignores_enter(cx: &mut gpui::TestAppContext) {
+    fn a_section_ignores_enter_from_its_first_closing_frame(cx: &mut gpui::TestAppContext) {
         struct Question {
-            inert: bool,
+            open: bool,
             clicks: usize,
             focus: gpui::FocusHandle,
         }
@@ -546,18 +547,18 @@ mod tests {
                 _: &mut gpui::Window,
                 cx: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
+                begin_frame();
                 let button = div()
                     .id("confirm")
                     .track_focus(&self.focus)
-                    .size_full()
                     .on_click(cx.listener(|question, _, _, _| question.clicks += 1));
-                div().size_full().child(button).inert(self.inert)
+                collapse("question", self.open, || button)
             }
         }
         let (question, cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             focus.focus(window);
-            Question { inert: false, clicks: 0, focus }
+            Question { open: true, clicks: 0, focus }
         });
         let release_enter = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
@@ -568,7 +569,7 @@ mod tests {
         release_enter(cx);
         assert_eq!(question.read_with(cx, |question, _| question.clicks), 1);
         question.update(cx, |question, cx| {
-            question.inert = true;
+            question.open = false;
             cx.notify();
         });
         release_enter(cx);
