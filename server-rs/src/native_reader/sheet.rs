@@ -711,7 +711,8 @@ fn media_features(input: &str) -> Option<Vec<String>> {
 }
 
 fn media_one(query: &str) -> bool {
-    let mut query = query.trim().to_ascii_lowercase();
+    let words: Vec<_> = query.split_ascii_whitespace().collect();
+    let mut query = words.join(" ").to_ascii_lowercase();
     if query.is_empty() {
         return true;
     }
@@ -802,6 +803,9 @@ mod tests {
             ("(unknown:1)", false),
             ("not screen", false),
             ("not print", false),
+            ("screen and\n(min-width:480px)", true),
+            ("only\tscreen\r\n and\t(min-width:480px)", true),
+            ("not\nscreen", false),
             ("screen and", false),
             ("(min-width:480px) and", false),
             ("screen (min-width:480px)", false),

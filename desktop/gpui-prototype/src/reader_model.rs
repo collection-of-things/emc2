@@ -624,6 +624,24 @@ pub struct Cell<'a> {
 }
 
 impl Cell<'_> {
+    /// A cell that only keeps its place in the grid.
+    fn empty(column: usize, span: usize, background: Option<u32>) -> Self {
+        Cell {
+            tag: "td",
+            style: Style {
+                colspan: (span > 1).then_some(span),
+                background,
+                ..Default::default()
+            },
+            children: &[],
+            bold: false,
+            italic: false,
+            blank: true,
+            column,
+            rows: vec![],
+        }
+    }
+
     pub fn span(&self) -> usize {
         self.style.colspan.unwrap_or(1)
     }
@@ -778,9 +796,10 @@ fn settle(rows: &mut [Row]) {
 }
 
 /// Folds rows that a `rowspan` ties together into one row, where the shorter
-/// cells stand in stacks beside the taller ones. Every row that comes out can
-/// be drawn as one line of boxes.
-pub fn stack(rows: Vec<Row>) -> Vec<Row> {
+/// cells stand in stacks beside the taller ones. Stacks do not share row
+/// heights, so `data` rows that need several stay apart instead. Every row that
+/// comes out can be drawn as one line of boxes.
+pub fn stack(rows: Vec<Row>, data: bool) -> Vec<Row> {
     let mut result = Vec::new();
     let mut band: Vec<Row> = Vec::new();
     let mut open = 0;
@@ -793,7 +812,7 @@ pub fn stack(rows: Vec<Row>) -> Vec<Row> {
             if band.len() == 1 {
                 result.append(&mut band);
             } else {
-                result.extend(fold(std::mem::take(&mut band)));
+                result.extend(fold(std::mem::take(&mut band), data));
             }
         }
     }
@@ -803,7 +822,7 @@ pub fn stack(rows: Vec<Row>) -> Vec<Row> {
 
 /// Cuts rows that hang together into columns: around the cells that are as tall
 /// as all of them, or else wherever no cell is in the way.
-fn fold(mut rows: Vec<Row>) -> Vec<Row> {
+fn fold(rows: Vec<Row>, data: bool) -> Vec<Row> {
     let count = rows.len();
     let span = rows.iter().map(|row| row.span).max().unwrap_or(0);
     let tall = |cell: &Cell| cell.style.rowspan == Some(count);
@@ -814,25 +833,25 @@ fn fold(mut rows: Vec<Row>) -> Vec<Row> {
             .flat_map(|cell| [cell.column, cell.column + cell.span()])
             .collect()
     } else {
-        let mut crossed = vec![false; span + 1];
-        for cell in cells() {
-            crossed[cell.column + 1..cell.column + cell.span()].fill(true);
-        }
-        cells()
-            .map(|cell| cell.column)
-            .filter(|cut| !crossed[*cut])
-            .collect()
+        cells().map(|cell| cell.column).collect()
     };
+    let mut crossed = vec![false; span + 1];
+    for cell in cells() {
+        crossed[cell.column + 1..cell.column + cell.span()].fill(true);
+    }
+    cuts.retain(|cut| !crossed[*cut]);
     cuts.extend([0, span]);
     cuts.sort_unstable();
     cuts.dedup();
-    if cuts.len() < 3 {
-        // The cells interlock, so no box can hold them. Plain rows keep them all.
-        for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
-            cell.style.rowspan = None;
-        }
-        settle(&mut rows);
-        return rows;
+    let stacked = |cut: &&[usize]| {
+        let held = |row: &&Row| {
+            let mut cells = row.cells.iter();
+            cells.any(|cell| (cut[0]..cut[1]).contains(&cell.column))
+        };
+        rows.iter().filter(held).count() > 1
+    };
+    if cuts.len() < 3 || data && cuts.windows(2).filter(stacked).count() > 1 {
+        return hold(rows, span);
     }
     let mut parts: Vec<Vec<Row>> = cuts.windows(2).map(|_| Vec::new()).collect();
     for (index, row) in rows.into_iter().enumerate() {
@@ -883,7 +902,7 @@ fn fold(mut rows: Vec<Row>) -> Vec<Row> {
                 cell.style.rowspan = (tall > 1).then_some(tall);
             }
         }
-        let mut part = stack(part);
+        let mut part = stack(part, data);
         if part.len() == 1 {
             cells.extend(part.remove(0).cells.into_iter().map(|mut cell| {
                 cell.column += cut[0];
@@ -910,6 +929,51 @@ fn fold(mut rows: Vec<Row>) -> Vec<Row> {
         cells,
         span,
     }]
+}
+
+/// Keeps rows apart by giving a tall cell to the first of them and an empty
+/// cell in its place to the others.
+fn hold(rows: Vec<Row>, span: usize) -> Vec<Row> {
+    let mut held: Vec<(usize, Option<u32>)> = vec![(0, None); span];
+    let mut result = Vec::new();
+    for mut row in rows {
+        let mut taken = vec![false; span];
+        let tall: Vec<_> = row
+            .cells
+            .iter_mut()
+            .map(|cell| {
+                let range = cell.column..cell.column + cell.span();
+                taken[range.clone()].fill(true);
+                let below = cell.style.rowspan.take().unwrap_or(1) - 1;
+                (range, (below, cell.style.background))
+            })
+            .collect();
+        for (column, (left, background)) in held.iter_mut().enumerate() {
+            if *left > 0 && !taken[column] {
+                row.cells.push(Cell::empty(column, 1, *background));
+            }
+            *left = left.saturating_sub(1);
+        }
+        for (range, below) in tall {
+            held[range].fill(below);
+        }
+        row.cells.sort_by_key(|cell| cell.column);
+        result.push(row);
+    }
+    result
+}
+
+/// Ends every row of a data table at the last of its `span` columns, so a row
+/// that leaves out its last cells still lines up with the others. A lone cell
+/// keeps the whole width.
+pub fn complete(rows: &mut [Row]) {
+    let span = rows.iter().map(|row| row.span).max().unwrap_or(0);
+    for row in rows {
+        if row.span > 1 && row.span < span {
+            row.cells.push(Cell::empty(row.span, span - row.span, None));
+            row.span = span;
+        }
+    }
 }
 
 /// How the cells of a row share leftover space.
@@ -1317,7 +1381,7 @@ fn measure(nodes: &[Node], size: f32, bold: bool, natural: NaturalSize, longest:
 }
 
 fn table_extent(tag: &str, nodes: &[Node], size: f32, natural: NaturalSize) -> Extent {
-    rows_extent(&stack(rows(tag, nodes)), size, natural)
+    rows_extent(&stack(rows(tag, nodes), false), size, natural)
 }
 
 fn rows_extent(rows: &[Row], size: f32, natural: NaturalSize) -> Extent {
@@ -2505,10 +2569,11 @@ mod tests {
     fn row_spans_place_later_cells_and_fold_into_stacks() {
         let plain = || serde_json::json!({});
         let tall = |rows: usize| serde_json::json!({"rowspan":rows});
-        let folded = |tree: serde_json::Value| {
+        let drawn = |tree: serde_json::Value, data| {
             let tree = nodes(tree);
-            outline(&stack(rows("table", &tree)))
+            outline(&stack(rows("table", &tree), data))
         };
+        let folded = |tree| drawn(tree, false);
         assert_eq!(
             folded(serde_json::json!([
                 cells(&[
@@ -2523,13 +2588,16 @@ mod tests {
             "Region@0 Quarter@1 Sales@2 / North@0 [Q1@0 10@1 / Q2@0 20@1]@1 / South@0 Q1@1 30@2"
         );
         // A picture between two texts, and a span past the last row.
+        let between = serde_json::json!([
+            cells(&[("a", plain()), ("photo", tall(9)), ("b", plain())]),
+            cells(&[("c", plain()), ("d", plain())]),
+        ]);
         assert_eq!(
-            folded(serde_json::json!([
-                cells(&[("a", plain()), ("photo", tall(9)), ("b", plain())]),
-                cells(&[("c", plain()), ("d", plain())]),
-            ])),
+            folded(between.clone()),
             "[a@0 / c@0]@0 photo@1 [b@0 / d@0]@2"
         );
+        // Values of one record stay on one line in a data table.
+        assert_eq!(drawn(between, true), "a@0 photo@1 b@2 / c@0 []@1 d@2");
         // Rows with nothing of their own do not leave a stack behind.
         assert_eq!(
             folded(serde_json::json!([
@@ -2553,10 +2621,65 @@ mod tests {
             cells(&[("c", tall(2)), ("d", plain())]),
             cells(&[("e", wide())]),
         ]));
-        assert_eq!(ring, "a@0 b@2 / c@0 d@1 / e@0");
+        assert_eq!(ring, "a@0 b@2 / c@0 d@1 []@2 / []@0 e@1");
         for label in ["a", "b", "c", "d", "e"] {
             assert_eq!(ring.matches(&format!("{label}@")).count(), 1);
         }
+    }
+
+    #[test]
+    fn any_mix_of_spans_keeps_every_cell_inside_the_table() {
+        let mut seed = 7_u32;
+        let mut pick = |most: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % most
+        };
+        for _ in 0..3000 {
+            let mut count = 0;
+            let table: Vec<_> = (0..1 + pick(5))
+                .map(|_| {
+                    let row: Vec<_> = (0..pick(5))
+                        .map(|_| {
+                            count += 1;
+                            let (wide, tall) = (1 + pick(3), 1 + pick(4));
+                            let style = serde_json::json!({"colspan":wide,"rowspan":tall});
+                            element("td", style, vec![text(&format!("<{count}>"))])
+                        })
+                        .collect();
+                    element("tr", serde_json::json!({}), row)
+                })
+                .collect();
+            let tree = nodes(serde_json::json!(table));
+            for data in [false, true] {
+                let mut rows = rows("table", &tree);
+                if data {
+                    complete(&mut rows);
+                }
+                let rows = stack(rows, data);
+                for row in &rows {
+                    columns(&[row], 15., NO_IMAGES, data);
+                }
+                let outline = outline(&rows);
+                for label in 1..=count {
+                    let label = format!("<{label}>@");
+                    assert_eq!(outline.matches(&label).count(), 1, "{label} {outline}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn data_rows_that_leave_out_cells_stay_in_the_grid() {
+        let plain = || serde_json::json!({});
+        let tree = nodes(serde_json::json!([
+            cells(&[("a", plain()), ("b", plain()), ("c", plain())]),
+            cells(&[("d", plain()), ("e", plain())]),
+            cells(&[("title", plain())]),
+        ]));
+        let mut rows = rows("table", &tree);
+        complete(&mut rows);
+        assert_eq!(outline(&rows), "a@0 b@1 c@2 / d@0 e@1 []@2 / title@0");
+        assert_eq!([rows[0].span, rows[1].span, rows[2].span], [3, 3, 1]);
     }
 
     #[test]
@@ -2570,7 +2693,7 @@ mod tests {
             ]),
             cells(&[("Q2", sized(90)), ("20", sized(60))]),
         ]));
-        let rows = stack(rows("table", &tree));
+        let rows = stack(rows("table", &tree), false);
         assert_eq!(rows.len(), 1);
         assert!(rows[0].parted());
         let columns = columns(&[&rows[0]], 15., NO_IMAGES, false);

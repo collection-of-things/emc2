@@ -3,9 +3,9 @@ use std::{collections::HashMap, io::Cursor, ops::Range, sync::Arc};
 use emc2_gpui_prototype::reader_model::{
     Align, Button, Cell, Column, Filler, MEASURE, NARROWEST, Node, PARAGRAPH_GAP, Reader, Row,
     Spread, Style, Tones, Track, VerticalAlign, Wrapped, abreast, arrange, average_color, blank,
-    blank_text, boxed_button, browser_url, button, columns, contains_block, contains_paint,
-    data_table, filler, floor, gutter, heading_size, image_size, is_block, is_table_part, rows,
-    stack, text_width, unwrap,
+    blank_text, boxed_button, browser_url, button, columns, complete, contains_block,
+    contains_paint, data_table, filler, floor, gutter, heading_size, image_size, is_block,
+    is_table_part, rows, stack, text_width, unwrap,
 };
 use gpui::{
     AlignSelf, AnyElement, AvailableSpace, Bounds, Canvas, ContentMask, Corners, Div, FontStyle,
@@ -1257,7 +1257,10 @@ impl ReaderView<'_> {
                 }
             }
         }
-        let rows = stack(rows);
+        if data {
+            complete(&mut rows);
+        }
+        let rows = stack(rows, data);
         let fill = fill || data;
         let parted = || rows.iter().filter(|row| row.parted());
         let span = parted().map(|row| row.span).max().unwrap_or(0);
@@ -1308,7 +1311,7 @@ impl ReaderView<'_> {
     ) {
         let mut first = true;
         for row in rows {
-            if row.visible() == 0 {
+            if row.visible() == 0 && !row.style.scenic() {
                 self.filler(row.filler(), out);
                 continue;
             }
@@ -1328,7 +1331,7 @@ impl ReaderView<'_> {
             if data && !std::mem::take(&mut first) {
                 self.rule(None, 1., out);
             }
-            if row.parted() || data || holds_place {
+            if row.parted() || data || holds_place || row.style.background_image.is_some() {
                 let spread = Spread::Place(row_context.place());
                 self.row(row, columns, (data, fill), spread, row_context, out);
             } else {
@@ -1391,7 +1394,7 @@ impl ReaderView<'_> {
                 .iter()
                 .any(|cell| cell.style.painted() || cell.style.inset() > 0.);
         let gap = if spaced { 8. } else { 0. };
-        let gaps = gap * (row.cells.len() - 1) as f32;
+        let gaps = gap * row.cells.len().saturating_sub(1) as f32;
         let (tracks, wrap) = arrange(
             columns,
             context.available - gaps,
@@ -1419,6 +1422,11 @@ impl ReaderView<'_> {
             .filter(|_| !wrap && row.cells.iter().all(seamless))
             .and_then(|color| self.tones.background(color));
         context.background = background.unwrap_or(context.background);
+        let picture = self.picture(&row.style, context.background);
+        if let Some((_, average)) = &picture {
+            context.background = *average;
+            context.picture = true;
+        }
         let (mut lead, mut trail) = (0_f32, 0_f32);
         let mut cells = Vec::new();
         for cell in &row.cells {
@@ -1499,6 +1507,15 @@ impl ReaderView<'_> {
                 .gap_x(px(gap))
                 .when(wrap, |row| row.flex_wrap().gap_y(px(12.)))
                 .when_some(under.or(background), |row, color| row.bg(rgb(color)))
+                .when_some(picture, |element, (picture, _)| {
+                    element
+                        .debug_selector(|| "reader-picture".into())
+                        .relative()
+                        .child(picture.absolute().top_0().left_0().size_full())
+                        .when_some(row.style.height, |element, height| {
+                            element.min_h(px(height))
+                        })
+                })
                 .children(cells),
         );
         out.space(trail);
@@ -1817,6 +1834,44 @@ mod tests {
             end = cell[2];
         }
         assert!(end > 300.);
+    }
+
+    #[gpui::test]
+    fn rows_without_their_last_cells_scroll_and_stay_aligned(cx: &mut TestAppContext) {
+        let plain = || json!({});
+        let long = ["Reference-2024-0001", "Tracking-0098-1277"];
+        let table = element(
+            "table",
+            json!({"grid":true}),
+            vec![
+                row(&[("One", plain()), ("Two", plain()), ("Three", plain())]),
+                row(&[(long[0], plain()), (long[1], plain())]),
+            ],
+        );
+        let cx = open(cx, json!([table]), ImageCache::new(), 300.);
+        edges(cx, "reader-table:0");
+        let [one, two] = ["One", "Two"].map(|label| line(cx, label));
+        let [first, second] = long.map(|label| line(cx, label));
+        assert!(first[3] - first[1] < 30. && second[3] - second[1] < 30.);
+        assert!((one[0] - first[0]).abs() < 1. && (two[0] - second[0]).abs() < 1.);
+    }
+
+    #[gpui::test]
+    fn a_row_shows_its_background_image(cx: &mut TestAppContext) {
+        let source = "https://images.example.org/row";
+        let mut banner = row(&[("Welcome", json!({})), ("Shop", json!({}))]);
+        banner["style"] = json!({"backgroundImage":{"source":source,"fit":"cover"}});
+        let table = element(
+            "table",
+            json!({"widthPercent":100}),
+            vec![banner, row(&[("Left", json!({})), ("Right", json!({}))])],
+        );
+        let loaded = ImageCache::from([(source.to_owned(), picture(400, 200))]);
+        let cx = open(cx, json!([table]), loaded, 620.);
+        let frame = edges(cx, "reader-picture");
+        let [shop, left] = ["Shop", "Left"].map(|label| line(cx, label));
+        assert!(frame[2] - frame[0] > 619. && frame[3] <= left[1] + 0.5);
+        assert!(shop[1] >= frame[1] && shop[3] <= frame[3]);
     }
 
     #[gpui::test]

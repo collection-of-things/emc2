@@ -561,6 +561,27 @@ impl Css {
     }
 }
 
+impl Css {
+    /// True when the box hides what does not fit it, on either axis. A later
+    /// `overflow` replaces what an earlier rule said about one axis.
+    fn clips(&self) -> bool {
+        let mut axes = [false; 2];
+        for declaration in &self.declarations {
+            let (key, value) = (declaration.key.as_ref(), declaration.value.as_ref());
+            if !key.starts_with("overflow") || !valid_css_value(key, value) {
+                continue;
+            }
+            let clips = matches!(value, "hidden" | "clip");
+            match key {
+                "overflow-x" => axes[0] = clips,
+                "overflow-y" => axes[1] = clips,
+                _ => axes = [clips; 2],
+            }
+        }
+        axes.contains(&true)
+    }
+}
+
 fn element_info(element: &Element) -> sheet::ElementInfo {
     sheet::ElementInfo {
         name: element.name.clone(),
@@ -1486,6 +1507,16 @@ struct BackgroundImage {
 }
 
 impl BackgroundImage {
+    /// Drawn at no visible size, so loading it could only report the open.
+    fn unseen(&self) -> bool {
+        [self.width, self.height]
+            .iter()
+            .any(|px| px.is_some_and(|px| px <= 2.0))
+            || [self.width_percent, self.height_percent]
+                .iter()
+                .any(|percent| percent.is_some_and(|percent| percent <= 0.0))
+    }
+
     fn object(&self, source: &str) -> Value {
         let mut object = serde_json::Map::new();
         object.insert("source".into(), source.into());
@@ -1609,6 +1640,7 @@ fn position_axis(token: &str, horizontal: bool) -> Option<(f64, f64)> {
     }
     let scale = match unit {
         "px" => 1.0,
+        "" if amount == 0.0 => 1.0,
         "pt" => 4.0 / 3.0,
         "em" | "rem" => 16.0,
         _ => return None,
@@ -1670,6 +1702,7 @@ fn background_size(style: &mut BackgroundImage, value: &str) {
         }
         let scale = match unit {
             "px" => 1.0,
+            "" if amount == 0.0 => 1.0,
             "pt" => 4.0 / 3.0,
             "em" | "rem" => 16.0,
             _ => return None,
@@ -2002,15 +2035,16 @@ fn style(attrs: &BTreeMap<String, String>, css: &Css, tag: &str, inherited: Inhe
                 }
             }
             "max-height" => {
-                if let Some(dimension) = dimension_value(value, false) {
-                    if let DimensionValue::Px(px) = dimension {
-                        style.max_height = Some(px);
-                    }
-                    if matches!(dimension, DimensionValue::Zero)
-                        || matches!(dimension, DimensionValue::Px(px) if px <= 2.0)
-                    {
-                        style.max_height_tiny = true;
-                    }
+                if value == "none" {
+                    style.max_height = None;
+                    style.max_height_tiny = false;
+                } else if let Some(dimension) = dimension_value(value, false) {
+                    style.max_height = match dimension {
+                        DimensionValue::Px(px) => Some(px),
+                        _ => None,
+                    };
+                    style.max_height_tiny = matches!(dimension, DimensionValue::Zero)
+                        || matches!(dimension, DimensionValue::Px(px) if px <= 2.0);
                 }
             }
             "text-align" => {
@@ -2357,10 +2391,7 @@ fn prune(
                 let opacity = css.valid_get("opacity").is_some_and(opacity_zero);
                 let clipped = (css.valid_get("max-height").is_some_and(zero_length)
                     || css.valid_get("height").is_some_and(zero_length))
-                    && ["overflow", "overflow-x", "overflow-y"].iter().any(|key| {
-                        css.valid_get(key)
-                            .is_some_and(|value| matches!(value, "hidden" | "clip"))
-                    });
+                    && css.clips();
                 // Outlook bulletproof buttons use mso-hide:all on the real button;
                 // keep it when it contains a usable link.
                 let mso = css
@@ -2468,6 +2499,7 @@ struct Render<'a> {
     rendered: std::vec::IntoIter<String>,
     tiny_sources: HashSet<String>,
     has_image: bool,
+    has_background: bool,
 }
 
 impl Render<'_> {
@@ -2569,7 +2601,7 @@ impl Render<'_> {
                 }
                 let mut typed = style.object(false);
                 if let Some(image) = &style.background_image {
-                    let tracking = style.tracking();
+                    let tracking = style.tracking() || image.unseen();
                     let contentless = !has_content && !style.height.is_some_and(|px| px > 2.0);
                     let (source, permitted) = self.image_access(&image.source);
                     if tracking || contentless {
@@ -2578,7 +2610,7 @@ impl Render<'_> {
                         }
                     } else if permitted && let Some(source) = source {
                         typed["backgroundImage"] = image.object(source.as_str());
-                        self.has_image = true;
+                        self.has_background = true;
                     }
                 }
                 if typed.as_object().is_some_and(|object| !object.is_empty()) {
@@ -2609,13 +2641,17 @@ pub fn render(mail: &Value, names: Option<&[String]>, images: bool) -> Value {
             .into_iter(),
         tiny_sources: hidden_images,
         has_image: false,
+        has_background: false,
     };
     let nodes: Vec<_> = nodes
         .into_iter()
         .map(|node| render.node(node, Inherited::default()))
         .collect();
-    let formatted = visible || render.has_image;
     let body = text(mail, "body");
+    // A background may never load and leaves no trace then, so on its own it
+    // does not replace the text the sender wrote.
+    let written = !body.trim_matches(js_whitespace).is_empty();
+    let formatted = visible || render.has_image || render.has_background && !written;
     let sender = text(mail, "sender");
     let address = text(mail, "address");
     let mask = |s: &str| {
@@ -3836,5 +3872,60 @@ mod tests {
             r#"<style>.x{{{declarations}}}</style><div class="x">x</div>"#
         ));
         assert_eq!(first_tag(&rendered, "div")["style"]["color"], 0xff0000);
+    }
+
+    #[test]
+    fn a_background_alone_does_not_replace_the_written_text() {
+        let html =
+            r#"<div style="height:200px;background:url(https://cdn.example.com/hero.png)"></div>"#;
+        let mut item = mail(html);
+        assert_eq!(render(&item, None, true)["nodes"], json!([]));
+        item["body"] = " \n".into();
+        assert!(
+            render(&item, None, true)["nodes"]
+                .to_string()
+                .contains("hero.png")
+        );
+        item["body"] = "plain body".into();
+        item["html"] = format!("<p>Hello</p>{html}").into();
+        assert!(
+            render(&item, None, true)["nodes"]
+                .to_string()
+                .contains("hero.png")
+        );
+    }
+
+    #[test]
+    fn later_rules_reopen_images_and_sections() {
+        let rendered = render_html(
+            r#"<style>.i{max-height:0}.i{max-height:none}.j{max-height:1px}.j{max-height:300px}</style><img class="i" src="https://cdn.example.com/i.png"><img class="j" src="https://cdn.example.com/j.png">"#,
+        );
+        let mut found = Vec::new();
+        images(&rendered["nodes"], &mut found);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|image| image["tiny"] == false));
+        for (rules, shown) in [
+            ("max-height:0;overflow-y:hidden;overflow:visible", true),
+            ("max-height:0;overflow:hidden;overflow-y:visible", false),
+            ("max-height:0;overflow:visible;overflow-y:hidden", false),
+            ("max-height:0;overflow:hidden;overflow:nonsense", false),
+        ] {
+            let rendered = render_html(&format!(r#"<div style="{rules}">section</div><p>x</p>"#));
+            assert_eq!(output_text(&rendered).contains("section"), shown, "{rules}");
+        }
+    }
+
+    #[test]
+    fn backgrounds_drawn_at_no_size_are_never_loaded() {
+        for size in ["0", "0 0", "auto 0", "1px 1px", "100% 0%", "2px"] {
+            let rendered = render_html(&format!(
+                r#"<div style="background-image:url(https://t.example.com/open.png);background-size:{size}">text</div>"#
+            ));
+            assert!(!rendered.to_string().contains("open.png"), "{size}");
+        }
+        let rendered = render_html(
+            r#"<div style="background-image:url(https://cdn.example.com/tile.png);background-size:24px">text</div>"#,
+        );
+        assert!(rendered.to_string().contains("tile.png"));
     }
 }

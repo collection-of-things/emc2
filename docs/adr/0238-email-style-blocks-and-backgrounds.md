@@ -50,4 +50,8 @@ images. Those messages lost their layout or showed content twice.
 - Text does not wrap around a single floated box. It continues below it.
 - GPUI cannot clip an image to rounded corners, so a cropped or repeated
   background keeps square corners.
-- Cells whose row and column spans interlock are drawn as plain rows.
+- Cells whose row and column spans interlock are drawn as plain rows, and so are
+  data rows on both sides of a tall cell, because stacks do not share heights.
+  A tall cell then stands in its first row with empty places below it.
+- An email with only a background image shows its plain text part, when it has
+  one, because the image may never load.
