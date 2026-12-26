@@ -1455,6 +1455,12 @@ impl Column {
         self.px.is_none() && self.percent.is_none()
     }
 
+    /// The sender's width in pixels at the full measure.
+    fn sized(&self) -> f32 {
+        let share = |percent| MEASURE * percent / 100.;
+        self.px.or(self.percent.map(share)).unwrap_or(0.)
+    }
+
     fn include(&mut self, other: Self) {
         *self = Self {
             px: larger(self.px, other.px),
@@ -1516,12 +1522,27 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
         }
     }
     spanning.sort_by_key(|(range, ..)| range.len());
+    // Blank columns that only carry the width of a cell above them are not
+    // gutters, so they keep it.
+    for (range, _, extent) in &spanning {
+        let under = &mut columns[range.clone()];
+        let total: f32 = under.iter().map(Column::sized).sum();
+        if total > 0. && under.iter().all(|column| column.empty) {
+            for column in under.iter_mut().filter(|column| !column.open()) {
+                column.min = extent.min * column.sized() / total;
+                column.empty = false;
+            }
+        }
+    }
+    for column in columns.iter_mut().filter(|c| c.empty && !c.open()) {
+        column.px = Some(gutter(column.px, column.percent));
+        column.percent = None;
+    }
     for (range, cell, extent) in spanning {
         spread_span(&mut columns[range.clone()], &seen[range], cell, extent);
     }
-    for column in columns.iter_mut().filter(|column| column.empty) {
-        column.px = Some(gutter(column.px, column.percent));
-        column.percent = None;
+    for column in columns.iter_mut().filter(|c| c.empty && c.open()) {
+        column.px = Some(0.);
     }
     columns
 }
@@ -1562,10 +1583,7 @@ fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Exten
     let share = 1. / takes.iter().filter(|takes| **takes).count().max(1) as f32;
     let width = cell.style.width.map(|width| width + cell.style.inset());
     let px = width.map(|px| missing(&|column| column.px.unwrap_or(column.max), columns, px));
-    let claimed = |column: &Column| {
-        let fixed = column.px.map(|px| px / MEASURE * 100.);
-        column.percent.or(fixed).unwrap_or(0.)
-    };
+    let claimed = |column: &Column| column.sized() / MEASURE * 100.;
     let percent = cell
         .style
         .width_percent
@@ -3069,6 +3087,31 @@ mod tests {
             ]),
         ]));
         assert_eq!(shared[..2], [310., 0.], "{shared:?}");
+        // Blank columns under a heading keep their width, however wide.
+        let heading = |style| cells(&[("Plan details by region", style), ("Total", plain())]);
+        let wide = || serde_json::json!({"width":310});
+        let blank = |second| cells(&[("", wide()), ("", second), ("$5", plain())]);
+        let half = serde_json::json!({"colspan":2,"widthPercent":50});
+        let over = widths(serde_json::json!([heading(half), blank(plain())]));
+        assert_eq!(sum(&over[..2]), 310., "{over:?}");
+        let over = serde_json::json!({"colspan":2});
+        let over = widths(serde_json::json!([
+            heading(over),
+            blank(serde_json::json!({"width":60}))
+        ]));
+        assert_eq!(over[..2], [310., 60.], "{over:?}");
+        // Beside text they are gutters, and only their narrow width counts.
+        let half = serde_json::json!({"colspan":3,"widthPercent":50});
+        let beside = widths(serde_json::json!([
+            cells(&[("Plan details by region", half), ("Total", plain())]),
+            cells(&[
+                ("", wide()),
+                ("Team", serde_json::json!({"width":60})),
+                ("", plain()),
+                ("$5", plain())
+            ]),
+        ]));
+        assert!((sum(&beside[..3]) - 310.).abs() < 0.1, "{beside:?}");
         // A row that ends one column early does not take that column away.
         let fixed = serde_json::json!({"width":60});
         let short = widths(serde_json::json!([

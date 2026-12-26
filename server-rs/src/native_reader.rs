@@ -1513,7 +1513,8 @@ impl BackgroundImage {
         type Side = (Option<f64>, Option<f64>, bool);
         let repeats = |axis| self.repeat.is_none_or(|repeat| repeat == axis);
         let hidden = |(px, percent, repeats): Side, across: Side| {
-            let broad = across.1.is_some_and(|percent| percent >= 100.0)
+            let whole = if across.2 { 100.0 } else { 10.0 };
+            let broad = across.1.is_some_and(|percent| percent >= whole)
                 || !across.2 && across.0.is_some_and(|px| px > 2.0);
             percent.is_some_and(|percent| percent <= 0.0)
                 || px.is_some_and(|px| px < 1.0 || px <= 2.0 && !(repeats && broad))
@@ -3951,6 +3952,8 @@ mod tests {
             ("100% 2px", "no-repeat", false),
             ("1px 100%", "repeat-x", true),
             ("1px 40px", "repeat-x", true),
+            ("99% 2px", "repeat-y", true),
+            ("99% 2px", "repeat", false),
             // Too fine to draw, or as small as the image itself turns out to be.
             ("1px 40px", "repeat", false),
             ("2px", "repeat", false),
