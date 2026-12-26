@@ -347,15 +347,26 @@ impl Inbox {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(220.)).child(self.settings_text_box(
-                            "account-rename-field",
-                            SettingsField::AccountName,
-                            &rename.name,
-                            "Account name",
-                            false,
-                            false,
-                            cx,
-                        )))
+                        .child(div().w(px(220.)).child(if renaming.is_some() {
+                            self.settings_text_box(
+                                "account-rename-field",
+                                SettingsField::AccountName,
+                                &rename.name,
+                                "Account name",
+                                false,
+                                false,
+                                cx,
+                            )
+                        } else {
+                            // Another account may be using the editor already.
+                            self.resting_text_box(
+                                "account-rename-left",
+                                &rename.name,
+                                "Account name",
+                                false,
+                                false,
+                            )
+                        }))
                         .child(
                             compact_button(
                                 "account-rename-cancel",

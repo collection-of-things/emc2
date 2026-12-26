@@ -255,6 +255,8 @@ impl Inbox {
                 } else {
                     form.status = "Undo delay could not be saved.".into();
                 }
+                // Replaces a read from before the change.
+                inbox.refresh_composer(cx);
                 cx.notify();
             })
             .ok();
@@ -1007,8 +1009,9 @@ impl Inbox {
             // The pane reads the live composer, so lend it the closed one.
             std::mem::swap(&mut self.composer, &mut self.closing_composer);
         }
-        let expanded = motion::toggle("composer-expanded", self.compose_expanded());
-        let minimized = motion::toggle("composer-minimized", self.compose_minimized());
+        let resize = |key, on| motion::slide(key, f32::from(u8::from(on)), motion::PRESS);
+        let expanded = resize("composer-expanded", self.compose_expanded());
+        let minimized = resize("composer-minimized", self.compose_minimized());
         let view = window.viewport_size();
         let sidebar = if self.sidebar.open {
             theme::SIDEBAR_WIDTH

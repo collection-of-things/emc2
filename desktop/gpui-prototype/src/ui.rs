@@ -466,7 +466,9 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     const KNOB: f32 = 14.;
     let palette = theme::palette();
     let elem_id = id.into();
-    let t = motion::toggle(&format!("switch:{elem_id}"), on);
+    let key = format!("switch:{elem_id}");
+    let t = motion::toggle(&key, on);
+    let slid = motion::slide(&key, f32::from(u8::from(on)), motion::PRESS);
     // The knob leans into its travel, then settles back to a circle.
     let knob_width = KNOB + motion::travel(3., 0.) * (PI * t).sin();
     let travel = theme::SWITCH_WIDTH - 2. - 4. - knob_width;
@@ -490,7 +492,7 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
         .focus(theme::focus_ring)
         .child(
             div()
-                .ml(px(travel * t))
+                .ml(px(travel * slid))
                 .w(px(knob_width))
                 .h(px(KNOB))
                 .rounded(px(if theme::design_system() == DesignSystem::Brutalist {
@@ -566,8 +568,8 @@ pub(crate) fn segmented_group(segments: impl IntoIterator<Item = Segment>) -> Di
         .zip(motion::measured(&group))
         .map(|((x, width), (origin, _))| {
             segment_indicator(
-                motion::tween(&format!("{group}:x"), x - origin, motion::MOVE),
-                motion::tween(&format!("{group}:w"), width, motion::MOVE),
+                motion::slide(&format!("{group}:x"), x - origin, motion::MOVE),
+                motion::slide(&format!("{group}:w"), width, motion::MOVE),
             )
         });
     let unmeasured = pill.is_none();
@@ -592,7 +594,7 @@ pub(crate) fn sliding_segmented_tabs(
     slot_width: f32,
     tabs: Vec<Stateful<Div>>,
 ) -> Div {
-    let slot = motion::tween(group_id, active_index as f32, motion::MOVE);
+    let slot = motion::slide(group_id, active_index as f32, motion::MOVE);
     segment_trough()
         .child(segment_indicator(2. + slot * slot_width, slot_width))
         .children(tabs)
@@ -868,7 +870,7 @@ pub(crate) fn animated_sidebar<R: IntoElement>(
     };
     div()
         .relative()
-        .w(px(width * t))
+        .w(px(width * motion::grow(t)))
         .flex_none()
         .h_full()
         .overflow_hidden()
@@ -906,7 +908,7 @@ pub(crate) fn dropdown_chevron(
 }
 
 fn turning_icon(icon: &'static str, key: String, open: bool, turn: f32, color: u32) -> AnyElement {
-    let t = motion::tween(&key, f32::from(u8::from(open)), motion::MOVE);
+    let t = motion::slide(&key, f32::from(u8::from(open)), motion::MOVE);
     theme::icon(icon)
         .size(px(12.))
         .text_color(rgb(color))

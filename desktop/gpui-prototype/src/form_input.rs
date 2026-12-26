@@ -218,27 +218,7 @@ impl Inbox {
         multiline: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let palette = theme::palette();
-        let active = self.form.bound.as_ref() == Some(&field);
-        let id = id.into();
-        let rest = theme::field_fill();
-        let frame = div()
-            .id(id)
-            .w_full()
-            .when(multiline, |frame| frame.min_h(px(76.)).items_start())
-            .when(!multiline, |frame| frame.h(px(theme::FIELD_HEIGHT)).items_center())
-            .flex()
-            .overflow_hidden()
-            .map(theme::field_frame)
-            .bg(rgb(rest))
-            .text_size(px(theme::LABEL_SIZE))
-            .text_color(rgb(if value.is_empty() {
-                palette.muted
-            } else {
-                palette.ink
-            }))
-            .cursor_text();
-        if active {
+        if self.form.bound.as_ref() == Some(&field) {
             self.form.drawn.set(true);
             self.form.value.replace(value.to_owned());
             let form = FormStyle {
@@ -250,23 +230,13 @@ impl Inbox {
             };
             let editor = self.form.editor.clone();
             editor.update(cx, |input, _| input.bind_form(value, form));
-            return frame.border_color(rgb(palette.accent)).child(editor);
+            return field_frame(id, value, multiline)
+                .border_color(rgb(theme::palette().accent))
+                .child(editor);
         }
-        let shown = if value.is_empty() {
-            placeholder.to_owned()
-        } else if masked {
-            mask_secret(value)
-        } else if self.settings.privacy {
-            "Hidden in privacy mode".to_owned()
-        } else {
-            value.to_owned()
-        };
-        frame
-            .px_3()
-            .when(multiline, |frame| frame.py_2())
-            .when(!multiline, |frame| frame.whitespace_nowrap())
+        self.resting_text_box(id, value, placeholder, masked, multiline)
             .track_focus(&self.form.handle(&field, cx))
-            .hover(move |frame| frame.bg(rgb(theme::hover_fill(rest))))
+            .hover(|frame| frame.bg(rgb(theme::hover_fill(theme::field_fill()))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |inbox, event: &MouseDownEvent, window, cx| {
@@ -282,8 +252,54 @@ impl Inbox {
                     cx.notify();
                 }),
             )
+    }
+
+    /// The same field without its editor. Use it directly for a form that is
+    /// leaving, where another form may already be using the editor.
+    pub(crate) fn resting_text_box(
+        &self,
+        id: impl Into<ElementId>,
+        value: &str,
+        placeholder: &'static str,
+        masked: bool,
+        multiline: bool,
+    ) -> Stateful<Div> {
+        let shown = if value.is_empty() {
+            placeholder.to_owned()
+        } else if masked {
+            mask_secret(value)
+        } else if self.settings.privacy {
+            "Hidden in privacy mode".to_owned()
+        } else {
+            value.to_owned()
+        };
+        field_frame(id, value, multiline)
+            .px_3()
+            .when(multiline, |frame| frame.py_2())
+            .when(!multiline, |frame| frame.whitespace_nowrap())
             .child(div().w_full().min_w_0().child(shown))
     }
+}
+
+/// The box every form field is drawn in.
+fn field_frame(id: impl Into<ElementId>, value: &str, multiline: bool) -> Stateful<Div> {
+    let palette = theme::palette();
+    div()
+        .id(id)
+        .w_full()
+        .when(multiline, |frame| frame.min_h(px(76.)).items_start())
+        .when(!multiline, |frame| frame.h(px(theme::FIELD_HEIGHT)).items_center())
+        .flex()
+        .overflow_hidden()
+        .map(theme::field_frame)
+        .bg(rgb(theme::field_fill()))
+        .text_size(px(theme::LABEL_SIZE))
+        .text_color(rgb(if value.is_empty() {
+            palette.muted
+        } else {
+            palette.ink
+        }))
+        .cursor_text()
 }
 
 #[cfg(all(test, target_os = "linux"))]

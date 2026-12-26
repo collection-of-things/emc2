@@ -80,8 +80,8 @@ impl Inbox {
                                 // Within the row, so a sliding sidebar that
                                 // moves the whole row leaves it in place.
                                 let x = x - row;
-                                let from = motion::tween("inbox-tab-x", x, motion::MOVE);
-                                let width = motion::tween("inbox-tab-w", width, motion::MOVE);
+                                let from = motion::slide("inbox-tab-x", x, motion::MOVE);
+                                let width = motion::slide("inbox-tab-w", width, motion::MOVE);
                                 (from - x, width - 16.)
                             },
                             )

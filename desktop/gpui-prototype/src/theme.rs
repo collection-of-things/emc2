@@ -840,6 +840,30 @@ pub fn refresh_reduced_motion() {
         };
         REDUCED_MOTION.store(read != 0 && animate == 0, Ordering::Relaxed);
     }
+    #[cfg(target_os = "macos")]
+    {
+        use objc::{
+            class, msg_send,
+            runtime::{BOOL, NO, Object},
+            sel, sel_impl,
+        };
+        // SAFETY: called on the main thread; AppKit has both since macOS 10.12.
+        let reduce: BOOL = unsafe {
+            let workspace: *mut Object = msg_send![class!(NSWorkspace), sharedWorkspace];
+            msg_send![workspace, accessibilityDisplayShouldReduceMotion]
+        };
+        REDUCED_MOTION.store(reduce != NO, Ordering::Relaxed);
+    }
+    // GNOME's switch, which other desktops mirror for GTK apps. Asking for it
+    // starts a program, so it must not hold up the window.
+    #[cfg(target_os = "linux")]
+    std::thread::spawn(|| {
+        let answer = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output();
+        let reduce = answer.is_ok_and(|answer| answer.stdout.trim_ascii() == b"false");
+        REDUCED_MOTION.store(reduce, Ordering::Relaxed);
+    });
 }
 pub fn apply_appearance(prefs: AppearancePrefs, system_dark: bool) {
     set_dark(prefs.mode.resolve_dark(system_dark));
@@ -998,7 +1022,6 @@ pub const TRAFFIC_CLOSE_INK: u32 = 0x4d0000;
 pub const TRAFFIC_MIN_INK: u32 = 0x995700;
 #[cfg(not(target_os = "macos"))]
 pub const TRAFFIC_MAX_INK: u32 = 0x006500;
-#[cfg(not(target_os = "macos"))]
 /// Narrowest reader that still shows the contact rail beside the message.
 pub const SENDER_RAIL_MIN_READER: f32 = 580.;
 pub const SENDER_RAIL_WIDTH: f32 = 228.;

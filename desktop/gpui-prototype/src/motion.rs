@@ -160,7 +160,7 @@ struct Registry {
     tracks: HashMap<String, Track>,
     sizes: HashMap<String, (f32, f32, u64)>,
     held: HashMap<String, Box<dyn Any>>,
-    /// Something was measured for the first time and needs one more frame.
+    /// Something was painted at a new size or place and needs one more frame.
     measured: bool,
 }
 
@@ -219,8 +219,8 @@ impl Registry {
     }
 
     fn record(&mut self, key: String, x: f32, length: f32) {
-        let frame = self.frame;
-        self.measured |= self.sizes.insert(key, (x, length, frame)).is_none();
+        let previous = self.sizes.insert(key, (x, length, self.frame));
+        self.measured |= previous.is_none_or(|(old_x, old, _)| (old_x, old) != (x, length));
     }
 
     fn active(&self) -> bool {
@@ -293,6 +293,13 @@ pub(crate) fn toggle(key: &str, on: bool) -> f32 {
     tween(key, f32::from(u8::from(on)), PRESS)
 }
 
+/// [`tween`] for a position, size or angle. With reduced motion it is already
+/// at its target, while colors and fades still use [`tween`].
+pub(crate) fn slide(key: &str, target: f32, spec: Spec) -> f32 {
+    let value = tween(key, target, spec);
+    if theme::reduced_motion() { target } else { value }
+}
+
 /// How far open a surface is, or `None` once it is fully closed and must not
 /// be mounted. Call it every frame, also while closed, so opening can animate.
 pub(crate) fn presence(key: &str, open: bool, enter: Spec, exit: Spec) -> Option<f32> {
@@ -352,6 +359,12 @@ pub(crate) fn travel(distance: f32, t: f32) -> f32 {
     } else {
         distance * (1. - t)
     }
+}
+
+/// The share of its size a surface takes up at progress `t`. All of it with
+/// reduced motion, so the surface only fades.
+pub(crate) fn grow(t: f32) -> f32 {
+    1. - travel(1., t)
 }
 
 /// Fades an element in while it drops `distance` pixels into place from its
@@ -444,8 +457,7 @@ pub(crate) fn collapse_from<E: IntoElement>(
             .into_any_element();
     }
     let shown = match height {
-        Some(height) if !theme::reduced_motion() => px(rest) + (height - px(rest)) * t,
-        Some(height) => height,
+        Some(height) => px(rest) + (height - px(rest)) * grow(t),
         // Not painted yet: stay at rest until the next frame knows better.
         None => px(rest),
     };
@@ -474,7 +486,7 @@ pub(crate) trait Reveal: ParentElement + Sized {
         self.child(
             div()
                 .w_full()
-                .mt(px(-gap * (1. - t)))
+                .mt(px(-travel(gap, t)))
                 .child(collapse(key, open, || body(column))),
         )
     }
@@ -561,6 +573,20 @@ mod tests {
         });
         release_enter(cx);
         assert_eq!(question.read_with(cx, |question, _| question.clicks), 1);
+    }
+
+    #[test]
+    fn a_new_size_asks_for_one_more_frame() {
+        let (mut registry, start) = registry();
+        let mut paint = |ms, width| {
+            at(&mut registry, start, ms);
+            registry.record("tab".to_owned(), 10., width);
+            registry.active()
+        };
+        assert!(paint(16, 40.));
+        assert!(!paint(32, 40.));
+        assert!(paint(48, 52.));
+        assert!(!paint(64, 52.));
     }
 
     #[test]
