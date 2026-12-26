@@ -471,12 +471,14 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.compose_from_reader_with_quote(forward, true, window, cx);
+        self.compose_from_reader_with_quote(forward, "", true, window, cx);
     }
 
+    /// Opens a forward, or a reply that starts with the text `written` so far.
     fn compose_from_reader_with_quote(
         &mut self,
         forward: bool,
+        written: &str,
         include_quote: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -513,7 +515,7 @@ impl Inbox {
                             let content = draft.content.clone();
                             form.set_draft(Some(draft));
                             inbox.load_compose_text(&content, body, cx);
-                            inbox.open_with_closing(None, cx);
+                            inbox.open_with_closing("", None, cx);
                             let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                             cx.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, _| focus.focus(window));
@@ -569,7 +571,7 @@ impl Inbox {
                 ],
                 cx,
             );
-            self.open_with_closing(quoted.as_deref(), cx);
+            self.open_with_closing(written, quoted.as_deref(), cx);
             self.compose_inputs[2].read(cx).focus.focus(window);
             self.refresh_composer(cx);
         }
@@ -591,20 +593,19 @@ impl Inbox {
             .is_some_and(|(account, _)| !self.signature_block(&account).is_empty())
     }
 
-    /// Puts the account's signature and any quoted message under an empty first
-    /// line, and leaves the caret there. Forwarded text already in the message
-    /// stays below the signature. A forward that would outgrow what the mail
-    /// service saves stays unsigned, so it can still be sent.
-    fn open_with_closing(&mut self, quoted: Option<&str>, cx: &mut Context<Self>) {
+    /// Puts the account's signature and any quoted message under the text
+    /// `written` so far, and leaves the caret between them. Forwarded text
+    /// already in the message stays below the signature. What would outgrow the
+    /// longest message the mail service saves is left out, and the status says so.
+    fn open_with_closing(&mut self, written: &str, quoted: Option<&str>, cx: &mut Context<Self>) {
         let Some(account) = self.composer.as_ref().map(|form| form.account.clone()) else {
             return;
         };
-        let closing = message_closing(&self.signature_block(&account), quoted);
-        if !fits(&self.compose_inputs[2].read(cx).field.text, &closing) {
-            if let Some(form) = &mut self.composer {
-                form.status = "The message is too long to add your signature.".into();
-            }
-            return;
+        let signature = self.signature_block(&account);
+        let text = &self.compose_inputs[2].read(cx).field.text;
+        let (closing, left_out) = fitting_closing(&[text, written], &signature, quoted);
+        if let (Some(left_out), Some(form)) = (left_out, &mut self.composer) {
+            form.status = left_out.into();
         }
         self.compose_inputs[2].update(cx, |input, cx| {
             if input.field.text.is_empty() {
@@ -617,6 +618,9 @@ impl Inbox {
         let body = &self.compose_inputs[2].read(cx).field;
         if let Some(form) = &mut self.composer {
             form.opened_body = (body.text.clone(), body.styles.clone());
+        }
+        if !written.is_empty() {
+            self.compose_inputs[2].update(cx, |input, cx| input.insert(0..0, written, cx));
         }
     }
 
@@ -677,15 +681,12 @@ impl Inbox {
         self.quick_reply_quote_preview_open = false;
         self.quick_reply_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.compose_from_reader_with_quote(false, include_quote, window, cx);
-        if !draft_text.is_empty() {
-            self.compose_inputs[2].update(cx, |input, cx| {
-                input.insert(0..0, &draft_text, cx);
-            });
-        }
+        self.compose_from_reader_with_quote(false, &draft_text, include_quote, window, cx);
     }
 
     /// Sends the inline quick-reply text through the standard reply composer flow.
+    /// When the signature or quote had to be left out, the composer stays open
+    /// and says so instead.
     pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.quick_reply_input.read(cx).field.is_composing() {
             cx.notify();
@@ -706,7 +707,7 @@ impl Inbox {
             if form.busy {
                 form.pending_send = true;
                 cx.notify();
-            } else {
+            } else if form.status.is_empty() {
                 self.submit_compose(window, cx);
             }
         }
@@ -800,7 +801,7 @@ impl Inbox {
             ..Default::default()
         });
         self.set_compose_text(Default::default(), cx);
-        self.open_with_closing(None, cx);
+        self.open_with_closing("", None, cx);
         self.compose_inputs[0].read(cx).focus.focus(window);
         self.refresh_composer(cx);
     }
@@ -1033,7 +1034,7 @@ impl Inbox {
                             form.schedule = false;
                             form.load_extras(&Content::default());
                             inbox.set_compose_text(Default::default(), cx);
-                            inbox.open_with_closing(None, cx);
+                            inbox.open_with_closing("", None, cx);
                         }
                     }
                     Err(error) => {
@@ -1561,7 +1562,7 @@ impl Inbox {
                                                                 Default::default(),
                                                                 cx,
                                                             );
-                                                            inbox.open_with_closing(None, cx);
+                                                            inbox.open_with_closing("", None, cx);
                                                             inbox.refresh_composer(cx);
                                                         }
                                                         cx.notify();
@@ -1788,7 +1789,7 @@ impl Inbox {
                                             form.blocked = false;
                                             form.status.clear();
                                             inbox.set_compose_text(Default::default(), cx);
-                                            inbox.open_with_closing(None, cx);
+                                            inbox.open_with_closing("", None, cx);
                                             inbox.compose_inputs[0].read(cx).focus.focus(window);
                                             cx.notify();
                                         }),
@@ -1873,8 +1874,26 @@ fn message_closing(signature: &str, quoted: Option<&str>) -> String {
 /// The longest message the mail service saves, in UTF-16 units.
 const MESSAGE_LIMIT: usize = 1_000_000;
 
-fn fits(text: &str, added: &str) -> bool {
-    text.encode_utf16().count() + added.encode_utf16().count() <= MESSAGE_LIMIT
+/// The most of the closing that fits below `texts`, and what to tell the user
+/// about the rest. The quote matters more than the signature.
+fn fitting_closing(
+    texts: &[&str],
+    signature: &str,
+    quoted: Option<&str>,
+) -> (String, Option<&'static str>) {
+    let units = |text: &str| text.encode_utf16().count();
+    let used: usize = texts.iter().map(|text| units(text)).sum();
+    let unsigned = "The message is too long to add your signature.";
+    let unquoted = "The message is too long to include the original.";
+    [
+        (signature, quoted, None),
+        ("", quoted, Some(unsigned)),
+        (signature, None, Some(unquoted)),
+    ]
+    .into_iter()
+    .map(|(signature, quoted, left_out)| (message_closing(signature, quoted), left_out))
+    .find(|(closing, _)| used + units(closing) <= MESSAGE_LIMIT)
+    .unwrap_or((String::new(), Some(quoted.map_or(unsigned, |_| unquoted))))
 }
 
 /// A message without any text of its own, only the signature it opened with.
@@ -1965,12 +1984,26 @@ mod tests {
     }
 
     #[test]
-    fn a_signature_that_does_not_fit_is_left_out() {
-        let forward = "é".repeat(MESSAGE_LIMIT - 4);
-        assert!(fits(&forward, "Best"));
-        assert!(!fits(&forward, "Best,"));
+    fn only_the_part_of_the_closing_that_fits_is_added() {
+        let room = |units: usize| "é".repeat(MESSAGE_LIMIT - units);
+        let forward = |units, signature| fitting_closing(&[&room(units)], signature, None);
+        assert_eq!(forward(4, "Best"), ("Best".into(), None));
+        let (closing, left_out) = forward(4, "Best,");
+        assert!(closing.is_empty() && left_out.unwrap().contains("signature"));
         // An emoji takes two of the units the mail service counts.
-        assert!(fits(&forward, "👋👋") && !fits(&forward, "👋👋👋"));
+        assert!(forward(4, "👋👋").1.is_none() && forward(4, "👋👋👋").1.is_some());
+
+        // The quote stays when only the signature is too much, and the text
+        // written so far counts too.
+        let quote = format!("> {}", room(20));
+        let reply = |written| fitting_closing(&["", written], "\n\n-- \nAda", Some(&quote));
+        assert_eq!(reply("Yes"), (format!("\n\n-- \nAda\n\n{quote}"), None));
+        let (closing, left_out) = reply("Yes, please.");
+        assert_eq!(closing, format!("\n\n{quote}"));
+        assert!(left_out.unwrap().contains("signature"));
+        let (closing, left_out) = reply("Yes, please do that.");
+        assert_eq!(closing, "\n\n-- \nAda");
+        assert!(left_out.unwrap().contains("original"));
     }
 
     #[test]
