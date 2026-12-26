@@ -1524,13 +1524,11 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
     spanning.sort_by_key(|(range, ..)| range.len());
     // Blank columns that only carry the width of a cell above them are not
     // gutters, so they keep it.
-    for (range, _, extent) in &spanning {
-        let under = &mut columns[range.clone()];
-        let total: f32 = under.iter().map(Column::sized).sum();
-        if total > 0. && under.iter().all(|column| column.empty) {
-            for column in under.iter_mut().filter(|column| !column.open()) {
-                column.min = extent.min * column.sized() / total;
-                column.empty = false;
+    let blank: Vec<bool> = columns.iter().map(|column| column.empty).collect();
+    for (range, ..) in &spanning {
+        if !blank[range.clone()].contains(&false) {
+            for column in &mut columns[range.clone()] {
+                column.empty = column.open();
             }
         }
     }
@@ -1550,26 +1548,42 @@ pub fn columns(rows: &[&Row], size: f32, natural: NaturalSize, data: bool) -> Ve
 /// Gives the columns under a spanning cell what the cell still needs. Columns
 /// that no single cell uses take it all, so they do not vanish. Otherwise the
 /// flexible columns grow, and gutters and icons stay as they are. When nothing
-/// can grow, the empty columns without a width take it.
+/// can grow, the empty columns without a width take it. Room to spare in sized
+/// columns holds the longest word first.
 fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Extent) {
     let missing = |pick: &dyn Fn(&Column) -> f32, columns: &[Column], whole: f32| {
         (whole - columns.iter().map(pick).sum::<f32>()).max(0.)
     };
-    let min = missing(&|column| column.min, columns, extent.min);
+    let mut min = missing(&|column| column.min, columns, extent.min);
+    let unused = seen.contains(&false);
+    let spare = |column: &Column| {
+        let width = if column.empty { 0. } else { column.sized() };
+        (width - column.min).max(0.)
+    };
+    let room: f32 = columns.iter().map(spare).sum();
+    if room > 0. {
+        let grows = unused || columns.iter().any(Column::open);
+        let held = if grows { min.min(room) } else { min };
+        for column in columns.iter_mut() {
+            column.min += held * spare(column) / room;
+        }
+        min -= held;
+    }
     let max = missing(
         &|column| column.px.unwrap_or(column.max),
         columns,
         extent.max,
     );
     let open = |column: &Column| !column.empty && column.open();
-    let unused = seen.contains(&false);
     if !unused && columns.iter().any(open) {
         // Short labels look like icons, so they only grow when nothing else can.
         let roomy = columns.iter().any(|column| open(column) && !column.icon());
         let takes = |column: &Column| open(column) && !(roomy && column.icon());
-        let total: f32 = columns.iter().filter(|c| takes(c)).map(|c| c.max).sum();
+        // A column that is still zero wide can grow too.
+        let weight = |column: &Column| column.max.max(1.);
+        let total: f32 = columns.iter().filter(|c| takes(c)).map(weight).sum();
         for column in columns.iter_mut().filter(|column| takes(column)) {
-            let share = column.max / total.max(1.);
+            let share = weight(column) / total;
             column.min += min * share;
             column.max += max * share;
         }
@@ -3035,6 +3049,51 @@ mod tests {
             true,
         );
         assert_eq!((columns[1].px, columns[1].empty), (Some(20.), true));
+    }
+
+    #[test]
+    fn a_table_keeps_the_longest_merged_word_in_any_row_order() {
+        let word = |length: usize| "w".repeat(length);
+        // The columns below are blank, hold short text, or stretch.
+        for (first, second) in [("", ""), ("a", "b"), ("", "b")] {
+            for sized in [true, false] {
+                let floor_of = |order: [usize; 3]| {
+                    let merged = |length| {
+                        let wide = serde_json::json!({"colspan":2});
+                        cells(&[(word(length).as_str(), wide), ("$5", serde_json::json!({}))])
+                    };
+                    let last = if sized {
+                        serde_json::json!({"width":60})
+                    } else {
+                        serde_json::json!({})
+                    };
+                    let tree = [
+                        merged(4),
+                        merged(18),
+                        cells(&[
+                            (first, serde_json::json!({"width":90})),
+                            (second, last),
+                            ("$5", serde_json::json!({})),
+                        ]),
+                    ];
+                    let tree = nodes(order.map(|index| tree[index].clone()).to_vec().into());
+                    let rows = rows("table", &tree);
+                    floor(&columns(
+                        &rows.iter().collect::<Vec<_>>(),
+                        15.,
+                        NO_IMAGES,
+                        true,
+                    ))
+                };
+                let least = text_width(&word(18), 15., false) + text_width("$5", 15., false);
+                let floors = [[0, 1, 2], [1, 0, 2], [2, 1, 0], [2, 0, 1]].map(floor_of);
+                for floor in floors {
+                    let context = format!("{first:?} {second:?} {sized} {floors:?} {least}");
+                    assert!((floor - floors[0]).abs() < 0.1, "{context}");
+                    assert!(floor >= least - 1. && floor < least + 40., "{context}");
+                }
+            }
+        }
     }
 
     #[test]
