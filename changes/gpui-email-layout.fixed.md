@@ -1,0 +1,1 @@
+Formatted emails now keep the sender's layout: nested layout tables no longer appear as boxes, columns and icons keep their sizes, hidden duplicate text stays hidden, and buttons, colors, alignment and spacing are shown, with text kept readable in light and dark mode.
