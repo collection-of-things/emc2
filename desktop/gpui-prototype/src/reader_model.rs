@@ -1562,10 +1562,14 @@ fn spread_span(columns: &mut [Column], seen: &[bool], cell: &Cell, extent: Exten
     let share = 1. / takes.iter().filter(|takes| **takes).count().max(1) as f32;
     let width = cell.style.width.map(|width| width + cell.style.inset());
     let px = width.map(|px| missing(&|column| column.px.unwrap_or(column.max), columns, px));
+    let claimed = |column: &Column| {
+        let fixed = column.px.map(|px| px / MEASURE * 100.);
+        column.percent.or(fixed).unwrap_or(0.)
+    };
     let percent = cell
         .style
         .width_percent
-        .map(|percent| missing(&|column| column.percent.unwrap_or(0.), columns, percent));
+        .map(|percent| missing(&claimed, columns, percent));
     for (column, _) in columns.iter_mut().zip(takes).filter(|(_, takes)| *takes) {
         *column = Column {
             px: px
@@ -3053,6 +3057,18 @@ mod tests {
             sum(&above[1..3]) >= text_width(text, 15., false) - 1.,
             "{above:?}"
         );
+        // A share of the table counts the fixed column the cell already covers.
+        let half = serde_json::json!({"colspan":2,"widthPercent":50});
+        let note = "A note that needs the rest of the table for its words";
+        let shared = widths(serde_json::json!([
+            cells(&[("Plan", half), (note, plain())]),
+            cells(&[
+                ("Team", serde_json::json!({"width":310})),
+                ("", plain()),
+                (note, plain())
+            ]),
+        ]));
+        assert_eq!(shared[..2], [310., 0.], "{shared:?}");
         // A row that ends one column early does not take that column away.
         let fixed = serde_json::json!({"width":60});
         let short = widths(serde_json::json!([

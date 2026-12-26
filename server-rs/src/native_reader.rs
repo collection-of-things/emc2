@@ -1508,18 +1508,19 @@ struct BackgroundImage {
 
 impl BackgroundImage {
     /// Drawn at no visible size, so loading it could only report the open. A
-    /// thin tile still counts as visible when it repeats along its thin side.
+    /// thin tile counts as visible only when it repeats into one broad strip.
     fn unseen(&self) -> bool {
-        let thin = |px: Option<f64>| px.is_some_and(|px| px <= 2.0);
-        let hidden = |px: Option<f64>, percent: Option<f64>, axis: &str| {
-            let repeats = self.repeat.is_none_or(|repeat| repeat == axis);
-            px.is_some_and(|px| px < 1.0)
-                || thin(px) && !repeats
-                || percent.is_some_and(|percent| percent <= 0.0)
+        type Side = (Option<f64>, Option<f64>, bool);
+        let repeats = |axis| self.repeat.is_none_or(|repeat| repeat == axis);
+        let hidden = |(px, percent, repeats): Side, across: Side| {
+            let broad = across.1.is_some_and(|percent| percent >= 100.0)
+                || !across.2 && across.0.is_some_and(|px| px > 2.0);
+            percent.is_some_and(|percent| percent <= 0.0)
+                || px.is_some_and(|px| px < 1.0 || px <= 2.0 && !(repeats && broad))
         };
-        thin(self.width) && thin(self.height)
-            || hidden(self.width, self.width_percent, "x")
-            || hidden(self.height, self.height_percent, "y")
+        let x = (self.width, self.width_percent, repeats("x"));
+        let y = (self.height, self.height_percent, repeats("y"));
+        hidden(x, y) || hidden(y, x)
     }
 
     fn object(&self, source: &str) -> Value {
@@ -3949,6 +3950,11 @@ mod tests {
             ("100% 2px", "repeat-x", false),
             ("100% 2px", "no-repeat", false),
             ("1px 100%", "repeat-x", true),
+            ("1px 40px", "repeat-x", true),
+            // Too fine to draw, or as small as the image itself turns out to be.
+            ("1px 40px", "repeat", false),
+            ("2px", "repeat", false),
+            ("2px 1%", "repeat-x", false),
             ("2px", "repeat-y", false),
             ("2px", "no-repeat", false),
             ("24px", "no-repeat", true),
