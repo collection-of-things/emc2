@@ -1311,6 +1311,38 @@ impl MailApi {
         self.get("contacts", &[])
     }
 
+    pub fn recipient_suggestions(
+        &self,
+        account_id: &str,
+        query: &str,
+    ) -> Result<Vec<crate::workspace::RecipientSuggestion>> {
+        self.get(
+            "contacts/suggestions",
+            &[("accountId", account_id), ("query", query)],
+        )
+    }
+
+    pub fn hide_suggestion(
+        &self,
+        csrf: &str,
+        account_id: &str,
+        email: &str,
+    ) -> Result<crate::workspace::RecipientSuggestion> {
+        self.write(
+            "POST",
+            "contacts/hidden",
+            csrf,
+            &serde_json::json!({"accountId":account_id,"email":email}),
+        )
+    }
+
+    pub fn restore_suggestion(&self, csrf: &str, id: &str) -> Result<()> {
+        let route = format!("contacts/hidden/{}", segment(id)?);
+        let _: serde::de::IgnoredAny =
+            self.write("DELETE", &route, csrf, &serde_json::json!({}))?;
+        Ok(())
+    }
+
     pub fn create_contact(
         &self,
         csrf: &str,

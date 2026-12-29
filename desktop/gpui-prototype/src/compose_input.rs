@@ -47,7 +47,7 @@ actions!(
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some("ComposeInput");
-    let directional = Some("ComposeInput && !CommandsInput");
+    let directional = Some("ComposeInput && !CommandsInput && !RecipientPicker");
     cx.bind_keys([
         KeyBinding::new("left", Left, context),
         KeyBinding::new("right", Right, context),
@@ -606,9 +606,14 @@ impl Render for ComposeInput {
             layout,
             private,
         };
+        let recipient_picker = self
+            .owner
+            .upgrade()
+            .is_some_and(|owner| owner.read(cx).recipient_picker_active(self.index));
         div()
             .id("compose-input")
             .key_context(match self.index {
+                _ if recipient_picker => "ComposeInput RecipientPicker",
                 Self::COMMANDS => "ComposeInput CommandsInput",
                 2 | Self::QUICK_REPLY => "ComposeInput ComposeBody",
                 Self::FORM if self.form.multiline => "ComposeInput ComposeBody",

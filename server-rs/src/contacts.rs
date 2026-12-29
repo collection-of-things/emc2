@@ -22,6 +22,8 @@ const INVALID: &str = "Enter a valid address and a single-line name.";
 pub fn routes(router: &mut Router) {
     router.get("/api/contacts", list);
     router.get("/api/contacts/suggestions", suggestions);
+    router.post("/api/contacts/hidden", hide);
+    router.delete("/api/contacts/hidden/{id}", restore);
     router.post("/api/contacts", create);
     router.put("/api/contacts/{id}", update);
     router.delete("/api/contacts/{id}", delete);
@@ -34,7 +36,15 @@ pub enum Change {
     Create { account: String, fields: Value },
     Update { id: String, fields: Value },
     Delete { id: String, recent: bool },
+    Hide { account: String, email: String },
+    Restore { id: String },
     Import(Import),
+}
+
+pub struct ContactList {
+    pub saved: Vec<Value>,
+    pub recent: Vec<Value>,
+    pub hidden: Vec<Value>,
 }
 
 pub type Outcome = Result<(StatusCode, Value), (StatusCode, &'static str)>;
@@ -442,9 +452,9 @@ pub fn sort_recent(recent: &mut [Value]) {
 
 async fn list(store: Inject<Store>) -> Response {
     match tokio::task::spawn_blocking(move || store.contacts()).await {
-        Ok(Ok((saved, recent))) => {
-            json_body(wire_json::encode(&json!({"saved":saved,"recent":recent})))
-        }
+        Ok(Ok(contacts)) => json_body(wire_json::encode(
+            &json!({"saved":contacts.saved,"recent":contacts.recent,"hidden":contacts.hidden}),
+        )),
         _ => unreadable_store(),
     }
 }
@@ -473,16 +483,24 @@ async fn suggestions(store: Inject<Store>, request: Request) -> Response {
     if needle.is_empty() {
         return json_body("[]".into());
     }
-    let Ok(Ok((saved, recent))) = tokio::task::spawn_blocking(move || store.contacts()).await
-    else {
+    let Ok(Ok(contacts)) = tokio::task::spawn_blocking(move || store.contacts()).await else {
         return unreadable_store();
     };
-    let mut found: Vec<_> = saved
+    let hidden: HashSet<_> = contacts
+        .hidden
+        .iter()
+        .map(|item| get(item, "email").to_ascii_lowercase())
+        .collect();
+    let mut found: Vec<_> = contacts
+        .saved
         .into_iter()
-        .chain(recent)
+        .chain(contacts.recent)
         .filter_map(|item| {
             let email = get(&item, "email").to_lowercase();
             let name = get(&item, "name").to_lowercase();
+            if hidden.contains(&email) {
+                return None;
+            }
             if !email.contains(&needle) && !name.contains(&needle) {
                 return None;
             }
@@ -506,6 +524,37 @@ async fn suggestions(store: Inject<Store>, request: Request) -> Response {
         .take(8)
         .collect();
     json_body(wire_json::encode(&json!(entries)))
+}
+
+fn hide_input(request: &Request) -> Option<(String, String)> {
+    let input = json_input(request)?;
+    if input.as_object()?.len() != 2 {
+        return None;
+    }
+    let account = input["accountId"].as_str()?;
+    if account.is_empty() || wire_json::units(account).take(201).count() > 200 {
+        return None;
+    }
+    let email = input["email"].as_str()?.trim();
+    if !email.is_ascii() || !valid_email(email) {
+        return None;
+    }
+    Some((account.to_owned(), email.to_owned()))
+}
+
+async fn hide(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {
+    let Some((account, email)) = hide_input(&request) else {
+        return error(StatusCode::BAD_REQUEST, INVALID);
+    };
+    change(store, dispatch, Change::Hide { account, email }).await
+}
+
+async fn restore(
+    store: Inject<Store>,
+    dispatch: Inject<Dispatch>,
+    Params(id): Params<String>,
+) -> Response {
+    change(store, dispatch, Change::Restore { id }).await
 }
 
 async fn create(store: Inject<Store>, dispatch: Inject<Dispatch>, request: Request) -> Response {

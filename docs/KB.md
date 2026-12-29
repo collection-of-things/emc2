@@ -416,15 +416,26 @@ privacy, account data and compose preferences use their existing storage;
 there is no preference migration or reset.
 
 Local contacts (ADR 0084) are encrypted, account-scoped store records served
-from `/api/contacts`. Recent recipients are recorded in `sendMail` only after
-the provider accepts a send. `RecipientInput` completes the address after the
-last comma, so one component serves single-address and comma-separated fields.
-Contacts opens from the Workspace sidebar and Commands, outside Settings.
-Its Saved contacts, Recent recipients and Import contacts sections reuse the
-Settings rail, grouped forms and narrow-screen section selector. Sidebar
-account filters apply to the contact lists; Find contacts filters names and
-addresses locally. Imported entries use the same saved-contact records and
-recipient suggestions. No account migration is needed.
+from `/api/contacts`. Recent recipients are recorded after an outbox send is
+marked sent. The composer completes the comma-delimited recipient token around
+the caret, so To, Cc and Bcc serve single-address and comma-separated fields.
+In the suggestion list, Enter inserts the selected address, Shift+Delete hides
+it without changing the input and Escape dismisses the list. Contacts opens
+from the Workspace sidebar and Commands, outside Settings. Sidebar account
+filters apply to Saved contacts and Recent recipients. Imported entries use the
+same saved-contact records and recipient suggestions. No account migration is
+needed.
+
+Contacts > Hidden lists hidden recipient suggestions across every account so a
+cross-account hide can always be restored. `POST /api/contacts/hidden` stores
+one encrypted `hiddenSuggestion` with a UUID key for a case-insensitive
+address, owned by the source account of the selected suggestion. The service
+filters that address from saved and recent suggestions for all accounts without
+changing the source contact or recent-recipient rows, calling a provider, or
+expanding backups. Hiding survives sends, contact edits or deletion, recent
+eviction and restart; `DELETE /api/contacts/hidden/{id}` restores it, and
+disconnecting the owner account removes it. See
+[ADR 0240](adr/0240-hidden-recipient-suggestions.md).
 
 `POST /api/contacts/import/preview` validates an account-bound UTF-8 CSV or vCard
 without writing. `POST /api/contacts/import` reparses the submitted file and saves

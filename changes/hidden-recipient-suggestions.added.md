@@ -1,0 +1,1 @@
+Recipient suggestions can be hidden from the composer without changing contacts or recent recipients, then restored from Contacts > Hidden. ([#258](https://github.com/collection-of-things/emc2/issues/258))

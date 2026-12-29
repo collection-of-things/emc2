@@ -5,6 +5,8 @@ use emc2_gpui_prototype::compose::{
 };
 use emc2_gpui_prototype::compose_format::{Format, Styles};
 
+mod recipient_picker;
+
 #[derive(Default)]
 pub struct Composer {
     account: String,
@@ -39,6 +41,7 @@ pub struct Composer {
     reply_to: Option<(String, String)>,
     expanded: bool,
     pending_send: bool,
+    picker: recipient_picker::RecipientPicker,
 }
 
 fn body_is(
@@ -1069,6 +1072,7 @@ impl Inbox {
 
     /// Closes the composer. Its last state is kept only to draw the exit.
     fn dismiss_composer(&mut self) {
+        self.clear_recipient_picker();
         self.closing_composer = self.composer.take();
     }
 
@@ -1157,6 +1161,10 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.recipient_picker_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.compose_inputs[2].read(cx).focus.is_focused(window)
             && event.keystroke.modifiers.secondary()
             && !event.keystroke.modifiers.alt
@@ -1608,18 +1616,22 @@ impl Inbox {
                             (*index != 3 || form.show_cc) && (*index != 4 || form.show_bcc)
                         })
                         .map(|(index, label)| {
+                            let mut field = div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(self.compose_inputs[index].clone());
+                            if let Some(picker) = self.recipient_picker_view(index, cx) {
+                                field = field.child(picker);
+                            }
                             div()
                                 .mt_2()
                                 .flex()
                                 .gap(px(theme::COMPOSE_FIELD_GAP))
                                 .items_start()
                                 .child(compose_label(label).pt_2())
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(self.compose_inputs[index].clone()),
-                                )
+                                .child(field)
                         }),
                     )
                     .child(self.compose_tools(form, composing, cx).mt_2())

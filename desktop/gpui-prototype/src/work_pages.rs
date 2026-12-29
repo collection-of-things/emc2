@@ -8,8 +8,8 @@ use emc2_gpui_prototype::{
     mail_date,
     preview::preview_text,
     workspace::{
-        self, CalendarEvent, Commitment, ContactList, Entry, EntryKind, Project, Proposal, Snooze,
-        Status, TodayTab, WorkPage, Workspace,
+        self, CalendarEvent, Commitment, ContactList, Entry, EntryKind, Project, Proposal,
+        RecipientSuggestion, SavedContact, Snooze, Status, TodayTab, WorkPage, Workspace,
     },
 };
 use gpui::{
@@ -67,6 +67,39 @@ impl<T> Feed<T> {
     }
 }
 
+/// Privacy-safe title for one hidden suggestion row.
+fn hidden_suggestion_title(privacy: bool, email: &str) -> String {
+    if privacy {
+        HIDDEN.to_owned()
+    } else {
+        email.to_owned()
+    }
+}
+
+/// Preserves contacts changed locally while an older Contacts load was in flight.
+fn merge_queued_contacts(
+    data: &mut ContactList,
+    saved: Vec<SavedContact>,
+    hidden: Vec<RecipientSuggestion>,
+) {
+    for contact in saved {
+        if !data.saved.iter().any(|existing| {
+            existing.account_id == contact.account_id
+                && existing.email.eq_ignore_ascii_case(&contact.email)
+        }) {
+            data.saved.push(contact);
+        }
+    }
+    data.hidden = hidden;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ContactTab {
+    Saved,
+    Recent,
+    Hidden,
+}
+
 pub(crate) struct WorkState {
     workspace: Feed<Workspace>,
     contacts: Feed<ContactList>,
@@ -75,7 +108,7 @@ pub(crate) struct WorkState {
     day: Date,
     today_tab: TodayTab,
     agent_history: bool,
-    recent_contacts: bool,
+    contact_tab: ContactTab,
     project: Option<String>,
     project_form_open: bool,
     pub(crate) project_name: String,
@@ -100,7 +133,7 @@ impl WorkState {
             day: today,
             today_tab: TodayTab::Open,
             agent_history: false,
-            recent_contacts: false,
+            contact_tab: ContactTab::Saved,
             project: None,
             project_form_open: false,
             project_name: String::new(),
@@ -311,7 +344,7 @@ impl Inbox {
         .detach();
     }
 
-    fn load_contacts(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_contacts(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.contacts.pending, true) {
             self.work.contacts.reload_queued = true;
             return;
@@ -323,32 +356,73 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                let prev_saved = inbox
+                let (prev_saved, prev_hidden) = inbox
                     .work
                     .contacts
                     .data
                     .as_ref()
-                    .map(|contacts| contacts.saved.clone())
+                    .map(|contacts| (contacts.saved.clone(), contacts.hidden.clone()))
                     .unwrap_or_default();
                 let queued = inbox.work.contacts.finish(result);
                 if queued {
                     if let Some(data) = inbox.work.contacts.data.as_mut() {
-                        for saved in prev_saved {
-                            if !data.saved.iter().any(|existing| {
-                                existing.account_id == saved.account_id
-                                    && existing.email.eq_ignore_ascii_case(&saved.email)
-                            }) {
-                                data.saved.push(saved);
-                            }
-                        }
+                        merge_queued_contacts(data, prev_saved, prev_hidden);
                     }
                     inbox.load_contacts(cx);
+                }
+                if let Some(snapshot) = inbox.snapshot.as_ref() {
+                    let connected: HashSet<String> = snapshot
+                        .accounts
+                        .iter()
+                        .map(|account| account.id.clone())
+                        .collect();
+                    if let Some(data) = inbox.work.contacts.data.as_mut() {
+                        data.saved
+                            .retain(|contact| connected.contains(&contact.account_id));
+                        data.recent
+                            .retain(|contact| connected.contains(&contact.account_id));
+                        data.hidden
+                            .retain(|contact| connected.contains(&contact.account_id));
+                    }
                 }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Applies a successful hide to an already loaded Contacts cache.
+    pub(crate) fn note_hidden_suggestion(&mut self, hidden: RecipientSuggestion) {
+        if let Some(contacts) = self.work.contacts.data.as_mut()
+            && !contacts.hidden.iter().any(|item| item.id == hidden.id)
+        {
+            contacts.hidden.push(hidden);
+        }
+    }
+
+    /// Applies a successful restore to an already loaded Contacts cache.
+    pub(crate) fn note_restored_suggestion(&mut self, id: &str) {
+        if let Some(contacts) = self.work.contacts.data.as_mut() {
+            contacts.hidden.retain(|item| item.id != id);
+        }
+    }
+
+    /// Removes cached suggestion state owned by accounts that were disconnected.
+    pub(crate) fn prune_disconnected_suggestions(
+        &mut self,
+        removed: &HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if removed.is_empty() {
+            return;
+        }
+        if let Some(contacts) = self.work.contacts.data.as_mut() {
+            contacts
+                .hidden
+                .retain(|item| !removed.contains(&item.account_id));
+        }
+        self.refresh_active_recipient_picker(cx);
     }
 
     fn load_events(&mut self, cx: &mut Context<Self>) {
@@ -2143,22 +2217,38 @@ impl Inbox {
                 .filter(|contact| self.in_work_scope(&contact.account_id))
                 .count()
         });
+        let hidden = contacts.map(|list| list.hidden.len());
         tabs([
-            tab("contacts-saved", "Saved", saved, !self.work.recent_contacts).on_click(
-                cx.listener(|inbox, _, _, cx| {
-                    inbox.work.recent_contacts = false;
-                    inbox.work.contact_error = None;
-                    cx.notify();
-                }),
-            ),
+            tab(
+                "contacts-saved",
+                "Saved",
+                saved,
+                self.work.contact_tab == ContactTab::Saved,
+            )
+            .on_click(cx.listener(|inbox, _, _, cx| {
+                inbox.work.contact_tab = ContactTab::Saved;
+                inbox.work.contact_error = None;
+                cx.notify();
+            })),
             tab(
                 "contacts-recent",
                 "Recent",
                 recent,
-                self.work.recent_contacts,
+                self.work.contact_tab == ContactTab::Recent,
             )
             .on_click(cx.listener(|inbox, _, _, cx| {
-                inbox.work.recent_contacts = true;
+                inbox.work.contact_tab = ContactTab::Recent;
+                inbox.work.contact_error = None;
+                cx.notify();
+            })),
+            tab(
+                "contacts-hidden",
+                "Hidden",
+                hidden,
+                self.work.contact_tab == ContactTab::Hidden,
+            )
+            .on_click(cx.listener(|inbox, _, _, cx| {
+                inbox.work.contact_tab = ContactTab::Hidden;
                 inbox.work.contact_error = None;
                 cx.notify();
             })),
@@ -2259,6 +2349,45 @@ impl Inbox {
         .detach();
     }
 
+    /// Restores one hidden suggestion by opaque id and reloads dependent local state.
+    fn restore_hidden_suggestion(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.suggestion_change_pending {
+            return;
+        }
+        let Some(csrf) = self.snapshot.as_ref().map(|snapshot| snapshot.csrf.clone()) else {
+            return;
+        };
+        self.suggestion_change_pending = true;
+        self.work.contact_error = None;
+        cx.notify();
+        let api = self.api.clone();
+        let request_id = id.clone();
+        let request = cx
+            .background_executor()
+            .spawn(async move { api.restore_suggestion(&csrf, &request_id) });
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |inbox, cx| {
+                inbox.suggestion_change_pending = false;
+                match result {
+                    Ok(()) => {
+                        inbox.note_restored_suggestion(&id);
+                        inbox.status = Some("Suggestion restored.".into());
+                        inbox.load_contacts(cx);
+                    }
+                    Err(_) => {
+                        inbox.work.contact_error =
+                            Some("Could not restore suggestion. Try again.".into());
+                    }
+                }
+                inbox.refresh_active_recipient_picker(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn contacts_body(&self, cx: &mut Context<Self>) -> Div {
         if self.snapshot.is_some() && self.rail_accounts().is_empty() {
             return Self::work_empty(
@@ -2294,7 +2423,7 @@ impl Inbox {
             .iter()
             .filter(|contact| self.in_work_scope(&contact.account_id))
             .count();
-        let rows: Vec<gpui::AnyElement> = if self.work.recent_contacts {
+        let rows: Vec<gpui::AnyElement> = if self.work.contact_tab == ContactTab::Recent {
             let mut recent: Vec<_> = contacts
                 .recent
                 .iter()
@@ -2357,6 +2486,33 @@ impl Inbox {
                     .into_any_element()
                 })
                 .collect()
+        } else if self.work.contact_tab == ContactTab::Hidden {
+            contacts
+                .hidden
+                .iter()
+                .map(|contact| {
+                    let id = contact.id.clone();
+                    let restore = compact_button(
+                        ElementId::Name(format!("restore-hidden-{}", contact.id).into()),
+                        "Restore",
+                        ActionKind::Secondary,
+                        self.snapshot.is_some() && !self.suggestion_change_pending,
+                    )
+                    .on_click(cx.listener(move |inbox, _, _, cx| {
+                        inbox.restore_hidden_suggestion(id.clone(), cx);
+                    }));
+                    item_row(
+                        ElementId::Name(format!("hidden-suggestion-{}", contact.id).into()),
+                        self.avatar(&contact.email, &contact.account_id),
+                        hidden_suggestion_title(self.settings.privacy, &contact.email),
+                        "Hidden from suggestions for all accounts.",
+                        self.account_name(&contact.account_id).map(SharedString::from),
+                        false,
+                    )
+                    .child(restore)
+                    .into_any_element()
+                })
+                .collect()
         } else {
             let mut saved: Vec<_> = contacts
                 .saved
@@ -2384,8 +2540,8 @@ impl Inbox {
                 })
                 .collect()
         };
-        match (rows.is_empty(), self.work.recent_contacts) {
-            (true, false) => {
+        match (rows.is_empty(), self.work.contact_tab) {
+            (true, ContactTab::Saved) => {
                 let state = if recent_in_scope > 0 {
                     let view_recent = compact_button(
                         "contacts-empty-view-recent",
@@ -2394,7 +2550,7 @@ impl Inbox {
                         true,
                     )
                     .on_click(cx.listener(|inbox, _, _, cx| {
-                        inbox.work.recent_contacts = true;
+                        inbox.work.contact_tab = ContactTab::Recent;
                         inbox.work.contact_error = None;
                         cx.notify();
                     }))
@@ -2414,7 +2570,7 @@ impl Inbox {
                 };
                 Self::work_empty("contacts-body", state)
             }
-            (true, true) => Self::work_empty(
+            (true, ContactTab::Recent) => Self::work_empty(
                 "contacts-body",
                 empty_state(
                     "contacts",
@@ -2422,8 +2578,25 @@ impl Inbox {
                     "People you write to will appear here for quick access.",
                 ),
             ),
+            (true, ContactTab::Hidden) => Self::work_empty(
+                "contacts-body",
+                empty_state(
+                    "contacts",
+                    "Hidden suggestions",
+                    "Hide a suggestion in the composer to stop seeing it across all accounts.",
+                ),
+            ),
             (false, _) => {
                 let mut content = div().flex().flex_col().gap_3();
+                if self.work.contact_tab == ContactTab::Hidden {
+                    content = content.child(
+                        div()
+                            .text_size(px(theme::LABEL_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(palette.ink))
+                            .child("Hidden suggestions"),
+                    );
+                }
                 if let Some(error) = &self.work.contact_error {
                     content = content.child(feedback_banner(error.clone(), true));
                 }
@@ -2431,5 +2604,66 @@ impl Inbox {
                 Self::work_column("contacts-body", content)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(id: &str, account: &str, email: &str) -> SavedContact {
+        SavedContact {
+            id: id.into(),
+            account_id: account.into(),
+            name: "Person".into(),
+            email: email.into(),
+        }
+    }
+
+    fn hidden(id: &str, account: &str, email: &str) -> RecipientSuggestion {
+        RecipientSuggestion {
+            id: id.into(),
+            account_id: account.into(),
+            email: email.into(),
+            name: String::new(),
+        }
+    }
+
+    #[test]
+    fn queued_contacts_preserve_new_hidden_rows_without_duplicates() {
+        let mut data = ContactList::default();
+        merge_queued_contacts(
+            &mut data,
+            vec![saved("saved-new", "one", "Person@Example.test")],
+            vec![hidden("hidden-new", "one", "person@example.test")],
+        );
+        assert_eq!(data.saved.len(), 1);
+        assert_eq!(data.hidden.len(), 1);
+        merge_queued_contacts(
+            &mut data,
+            vec![saved("saved-copy", "one", "person@example.test")],
+            vec![hidden("hidden-new", "two", "person@example.test")],
+        );
+        assert_eq!(data.saved.len(), 1);
+        assert_eq!(data.hidden.len(), 1);
+    }
+
+    #[test]
+    fn queued_contacts_do_not_resurrect_restored_hidden_rows() {
+        let mut data = ContactList {
+            hidden: vec![hidden("restored", "one", "person@example.test")],
+            ..Default::default()
+        };
+        merge_queued_contacts(&mut data, Vec::new(), Vec::new());
+        assert!(data.hidden.is_empty());
+    }
+
+    #[test]
+    fn hidden_contact_rows_mask_addresses_in_privacy_mode() {
+        assert_eq!(hidden_suggestion_title(true, "person@example.test"), HIDDEN);
+        assert_eq!(
+            hidden_suggestion_title(false, "person@example.test"),
+            "person@example.test"
+        );
     }
 }
