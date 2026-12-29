@@ -99,7 +99,7 @@ export default function Keyboard({
     observer.observe(node);
 
     const press = (event: KeyboardEvent) => {
-      if (!onScreen || typing(event.target)) return;
+      if (!onScreen || typing(event.target) || document.querySelector("dialog[open]")) return;
       setDown((current) => new Set(current).add(event.code));
       if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
       const index = commands.findIndex((command) => command.key === event.key.toLowerCase());

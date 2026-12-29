@@ -432,6 +432,7 @@ export default function InboxWindow() {
   // ref so a re-render never resets it and drops held-key repeats.
   keyHandler.current = (event: KeyboardEvent) => {
     if (!inView.current || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.querySelector("dialog[open]")) return;
     const finish = () => finalRef.current?.();
     if (event.key === "Escape") {
       if (composer) {

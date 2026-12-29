@@ -13,13 +13,12 @@ type Command = {
   run: () => void;
 };
 
-/* Installer links are read from the page when the window opens: the page
-   script has already pointed them at the latest release. */
+/* Read visible sizes when Commands opens or the release changes, and follow the page's current link on activation. */
 const installer = (key: Installer, label: string): Command => ({
   id: `download-${key}`,
   group: "Download",
   label,
-  detail: document.querySelector(`[data-asset-size="${key}"]`)?.textContent?.trim(),
+  detail: document.querySelector(`[data-file]:not([hidden]) [data-asset-size="${key}"]`)?.textContent?.trim(),
   icon: "archive",
   run: () => {
     const link = document.querySelector<HTMLAnchorElement>(`a[data-installer="${key}"]`);
@@ -106,17 +105,28 @@ export default function CommandPalette() {
       if (dialog.current?.open) dialog.current.close();
       else show();
     };
-    const openers = document.querySelectorAll<HTMLElement>("[data-palette-open]");
-    openers.forEach((opener) => opener.addEventListener("click", show));
+    const refreshDownloads = () => {
+      if (dialog.current?.open) setCommands(buildCommands());
+    };
+    const openers = document.querySelectorAll<HTMLButtonElement>("[data-palette-open]");
+    openers.forEach((opener) => {
+      opener.addEventListener("click", show);
+      opener.disabled = false;
+    });
     addEventListener("keydown", onChord);
+    addEventListener("emc2:release", refreshDownloads);
     return () => {
-      openers.forEach((opener) => opener.removeEventListener("click", show));
+      openers.forEach((opener) => {
+        opener.disabled = true;
+        opener.removeEventListener("click", show);
+      });
       removeEventListener("keydown", onChord);
+      removeEventListener("emc2:release", refreshDownloads);
     };
   }, []);
 
   /* the field renders after the dialog opens, so it takes focus then */
-  useEffect(() => field.current?.focus(), [commands]);
+  useEffect(() => field.current?.focus(), [commands.length]);
 
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
@@ -148,6 +158,9 @@ export default function CommandPalette() {
       onClick={(event) => {
         /* a click on the backdrop lands on the dialog itself */
         if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") event.stopPropagation();
       }}
       onClose={() => setCommands([])}
       ref={dialog}

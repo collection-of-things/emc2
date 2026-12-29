@@ -502,7 +502,12 @@ section {
   font-size: 12px;
 }
 
-.bar-cmd:active {
+.bar-cmd:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.bar-cmd:enabled:active {
   box-shadow: var(--skeuo-pressed-shadow, none);
   transform: translateY(1px);
 }
@@ -520,7 +525,7 @@ section {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar-cmd:active {
+  .bar-cmd:enabled:active {
     transform: none;
   }
 }
@@ -1185,7 +1190,7 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
 }
 
 .kcap.lit .kcap-top {
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--pink), #fff 12%), var(--pink) 60%);
+  background: linear-gradient(to bottom, var(--pink), color-mix(in srgb, var(--pink), #000 8%) 60%);
 }
 
 /* K is the other half of the Commands chord: marked, not lit */

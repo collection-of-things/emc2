@@ -104,7 +104,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
       <Faq />
     </main>
     <SiteFooter />
-    <CommandPalette client:idle />
+    <CommandPalette client:load />
     {/* Vercel Web Analytics: cookieless page views, sent only on a Vercel
         deployment with Analytics enabled; elsewhere its script request 404s */}
     <Analytics />
@@ -246,7 +246,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
         });
         document.querySelectorAll<HTMLElement>("[data-asset-size]").forEach((node) => {
           const asset = assetOf(node.dataset.assetSize as Installer);
-          if (asset) node.textContent = formatSize(asset.size);
+          node.textContent = asset ? formatSize(asset.size) : "";
         });
         document.querySelectorAll<HTMLElement>("[data-sha]").forEach((code) => {
           const sha = assetOf(code.dataset.sha as Installer)?.sha256 ?? null;
@@ -303,6 +303,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
           const x64 = assetOf("mac-x64");
           if (x64) link.href = x64.url;
         });
+        window.dispatchEvent(new Event("emc2:release"));
       };
 
       const platform = await detectPlatform();
