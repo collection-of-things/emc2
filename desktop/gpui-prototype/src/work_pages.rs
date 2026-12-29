@@ -250,6 +250,7 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_startup();
         self.close_theme_dialog(cx);
         self.settings_page = None;
         self.drafts_page = false;

@@ -76,6 +76,7 @@ impl Inbox {
         if !self.preview || self.setup.is_some() {
             return;
         }
+        self.cancel_pending_startup();
         self.close_theme_dialog(cx);
         self.settings_page = None;
         self.work_page = None;

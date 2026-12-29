@@ -1,5 +1,6 @@
-use emc2_gpui_prototype::mail::{
-    AutoLabel, AutoLabelDefinition, AutoLabelMatch, InboxAutopilot,
+use emc2_gpui_prototype::{
+    mail::{AutoLabel, AutoLabelDefinition, AutoLabelMatch, InboxAutopilot},
+    sidebar_layout::SidebarPin,
 };
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb};
 
@@ -353,6 +354,10 @@ impl Inbox {
                     Ok(()) => {
                         if let Some(snapshot) = &mut inbox.snapshot {
                             snapshot.auto_labels.retain(|l| l.id != id);
+                        }
+                        if inbox.sidebar.inbox.is_pin(&SidebarPin::AutoLabel(id.clone())) {
+                            inbox.sidebar.inbox.set_pin(SidebarPin::AutoLabel(id.clone()), false);
+                            inbox.save_sidebar();
                         }
                         if inbox
                             .settings_pages
@@ -809,7 +814,7 @@ impl Inbox {
                         SettingsField::AutoLabelName,
                         &editor.definition.name,
                         "Label name (e.g. Receipts, VIP, Shipping)",
-                        false,
+                        self.settings.privacy,
                         false,
                         cx,
                     ))

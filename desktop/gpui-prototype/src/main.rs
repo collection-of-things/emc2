@@ -49,14 +49,17 @@ use emc2_gpui_prototype::{
     account::{imap_provider, imap_setup},
     custom_themes::CustomThemeLibrary,
     interaction::{self, InteractionAction, InteractionPreferences, SEQUENCE_TIMEOUT_MS, Shortcut},
-    mail::{Account, MailAction, MailApi, MailView, SavedView, Snapshot, Summary, Undo},
+    mail::{
+        Account, Destination, DestinationHistory, LabelScope, MailAction, MailApi, MailView,
+        ResolvedPin, Snapshot, Summary, Undo, resolve_pin,
+    },
     mail_date,
     reader_model::{Reader, ReaderSettings},
     settings_sections::Section,
     sidebar_layout::{
         AccentColor, AppearanceMode, Density, DesignSystem, Heading, ReaderToolbarMode,
-        ReadingPane, SidebarLayout, StartupView, ThemePreset, ViewportEdges, WindowTransparency,
-        sidebar_file,
+        ReadingPane, SidebarLayout, SidebarPin, StartupView, ThemePreset, ViewportEdges,
+        WindowTransparency, sidebar_file,
     },
     updates::{self, UpdateChannel, UpdateCheck, UpdateStatus},
     workspace::WorkPage,
@@ -171,7 +174,9 @@ struct Inbox {
     linux_inset_state: Option<(gpui::Pixels, gpui::Tiling)>,
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
-    pending_startup_saved_view: Option<String>,
+    pending_startup_saved_view: Option<SidebarPin>,
+    pin_editing: bool,
+    pin_edit_focus: FocusHandle,
     pending_source_mail: Option<(Option<WorkPage>, String)>,
     startup_saved_views_requested: bool,
     interaction: InteractionPreferences,
@@ -250,17 +255,33 @@ fn record_refresh_outcome(
 fn initial_startup_route(
     preview: bool,
     startup: &StartupView,
-) -> (MailView, Option<WorkPage>, Option<String>) {
+) -> (MailView, Option<WorkPage>, Option<SidebarPin>) {
     if preview {
         match startup {
             StartupView::Attention => (MailView::Attention, None, None),
             StartupView::Inbox => (MailView::Primary, None, None),
             StartupView::Today => (MailView::Primary, Some(WorkPage::Today), None),
-            StartupView::Saved(id) => (MailView::Primary, None, Some(id.clone())),
+            StartupView::Saved(id) => {
+                (MailView::Primary, None, Some(SidebarPin::Saved(id.clone())))
+            }
         }
     } else {
         (MailView::Primary, None, None)
     }
+}
+
+/// Returns the pending startup pin only while startup navigation is still safe.
+fn pending_startup_route(
+    pending: Option<SidebarPin>,
+    mail_page: bool,
+    reader_open: bool,
+    composer_open: bool,
+    setup_open: bool,
+    source_pending: bool,
+) -> Option<SidebarPin> {
+    pending.filter(|_| {
+        mail_page && !reader_open && !composer_open && !setup_open && !source_pending
+    })
 }
 
 /// File types a private save name may keep, since any other suffix could be private text.
@@ -615,6 +636,8 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
+            pin_editing: false,
+            pin_edit_focus: cx.focus_handle().tab_stop(true),
             pending_source_mail: clicked_mail.map(|id| (initial_work_page, id)),
             startup_saved_views_requested: false,
             interaction,
@@ -717,6 +740,7 @@ impl Inbox {
             .account_filter
             .as_ref()
             .is_some_and(|id| !snapshot.accounts.iter().any(|account| &account.id == id))
+            && !self.controls.current_destination_is_pin()
         {
             self.account_filter = None;
         }
@@ -835,7 +859,9 @@ impl Inbox {
     }
 
     fn in_unified_inbox(&self, mail: &Summary) -> bool {
-        self.account_filter.is_some() || !self.sidebar.inbox.is_account_excluded(&mail.account_id)
+        self.sidebar
+            .inbox
+            .includes_inbox_account(self.account_filter.as_deref(), &mail.account_id)
     }
 
     pub(crate) fn refresh_inbox_scope(&mut self, cx: &mut Context<Self>) {
@@ -844,56 +870,124 @@ impl Inbox {
         self.rebuild_rows(selected, opened, prev_open_key, cx);
     }
 
-    pub(crate) fn apply_startup_saved_view_if_pending(&mut self, cx: &mut Context<Self>) {
-        let Some(target_id) = self.pending_startup_saved_view.take() else {
-            return;
-        };
-        if self.settings_page.is_some() || self.work_page.is_some() || self.drafts_page {
-            return;
-        }
-        let view = self
-            .settings_pages
-            .saved_views
-            .as_ref()
-            .and_then(|views| views.iter().find(|v| v.id == target_id))
-            .cloned();
-        if let Some(view) = view {
-            self.open_saved_view(&view, cx);
-        }
+    fn cancel_pending_startup(&mut self) {
+        self.pending_startup_saved_view = None;
     }
 
-    pub(crate) fn open_saved_view(&mut self, view: &SavedView, cx: &mut Context<Self>) {
+    fn resolve_sidebar_pin(&self, pin: &SidebarPin) -> Option<ResolvedPin> {
+        let snapshot = self.snapshot.as_ref()?;
+        let views = self.settings_pages.saved_views.as_deref().unwrap_or(&[]);
+        resolve_pin(pin, views, snapshot)
+    }
+
+    pub(crate) fn resolved_sidebar_pins(&self) -> Vec<ResolvedPin> {
+        self.sidebar
+            .inbox
+            .pinned_views
+            .iter()
+            .filter_map(|pin| self.resolve_sidebar_pin(pin))
+            .collect()
+    }
+
+    fn reset_route_input(&mut self, cx: &mut Context<Self>) {
+        self.search_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.controls.reset_route_filters();
+    }
+
+    fn take_pending_startup(&mut self) -> Option<SidebarPin> {
+        pending_startup_route(
+            self.pending_startup_saved_view.take(),
+            self.mail_page(),
+            self.open.is_some(),
+            self.composer.is_some(),
+            self.setup.is_some(),
+            self.pending_source_mail.is_some(),
+        )
+    }
+
+    fn fallback_to_inbox(&mut self, cx: &mut Context<Self>) {
+        self.controls
+            .replace_current_destination(Destination::Folder(MailView::Primary, None));
+        self.controls.clear_checked();
+        self.account_filter = None;
+        self.reset_route_input(cx);
+        self.display_view(MailView::Primary, cx);
+        self.failure_notice(
+            "View unavailable",
+            "Opened Inbox because the selected view, account or label is unavailable.".into(),
+            cx,
+        );
+    }
+
+    pub(crate) fn apply_startup_saved_view_if_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(pin) = self.take_pending_startup() else {
+            return;
+        };
+        let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
+            self.fallback_to_inbox(cx);
+            return;
+        };
+        self.controls
+            .replace_current_destination(Destination::Pin(pin.clone()));
+        self.open_resolved_pin(resolved, cx);
+    }
+
+    fn open_resolved_pin(&mut self, resolved: ResolvedPin, cx: &mut Context<Self>) {
         self.settings_page = None;
         self.work_page = None;
         self.drafts_page = false;
-        let target_view = match view.definition.as_ref() {
-            Some(def) => match def.view.as_str() {
-                "snoozed" => MailView::Snoozed,
-                "handled" => MailView::Handled,
-                "archive" => MailView::Done,
-                "sent" => MailView::Sent,
-                "all" => MailView::Cached,
-                _ => match def.tab.as_str() {
-                    "social" => MailView::Social,
-                    "promotions" => MailView::Promotions,
-                    "newsletters" => MailView::Newsletters,
-                    "transactions" => MailView::Transactions,
-                    "updates" => MailView::Updates,
-                    _ => MailView::Primary,
-                },
-            },
-            None => MailView::Primary,
-        };
-        if let Some(def) = view.definition.as_ref() {
-            let filter = if def.account_filter.is_empty() || def.account_filter == "all" {
-                None
-            } else {
-                Some(def.account_filter.clone())
-            };
-            self.account_filter = filter;
-            self.apply_saved_view_controls(def, cx);
+        self.account_filter = resolved.account.clone();
+        self.controls.reset_route_filters();
+        if let Some(definition) = resolved
+            .saved
+            .as_ref()
+            .and_then(|saved| saved.definition.as_ref())
+        {
+            self.apply_saved_view_controls(definition, cx);
+        } else {
+            self.search_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
         }
-        self.switch_view(target_view, cx);
+        self.controls.set_label_scope(resolved.label_scope.clone());
+        self.display_view(resolved.mailbox, cx);
+    }
+
+    pub(crate) fn open_pin(&mut self, pin: SidebarPin, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
+        let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
+            self.controls.visit(Destination::Pin(pin));
+            self.fallback_to_inbox(cx);
+            return;
+        };
+        self.controls.visit(Destination::Pin(pin));
+        self.open_resolved_pin(resolved, cx);
+    }
+
+    pub(crate) fn display_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
+        match destination {
+            Destination::Folder(view, account) => {
+                if account.as_deref().is_some_and(|account| {
+                    !self.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.accounts.iter().any(|known| known.id == account)
+                    })
+                }) {
+                    self.fallback_to_inbox(cx);
+                    return;
+                }
+                self.account_filter = account;
+                self.reset_route_input(cx);
+                self.display_view(view, cx);
+            }
+            Destination::Pin(pin) => {
+                let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
+                    self.fallback_to_inbox(cx);
+                    return;
+                };
+                self.open_resolved_pin(resolved, cx);
+            }
+        }
     }
 
     /// Accounts as the sidebar lists them, one row per address.
@@ -907,8 +1001,13 @@ impl Inbox {
     }
 
     fn set_account_filter(&mut self, filter: Option<String>, cx: &mut Context<Self>) {
-        if self.account_filter != filter {
-            self.account_filter = filter;
+        self.cancel_pending_startup();
+        if self.account_filter != filter || self.controls.current_destination_is_pin() {
+            if self.controls.current_destination_is_pin() {
+                self.reset_route_input(cx);
+            }
+            self.account_filter = filter.clone();
+            self.controls.visit_folder(self.view, filter);
             self.controls.clear_checked();
             if self.drafts_page {
                 cx.notify();
@@ -1334,7 +1433,12 @@ impl Inbox {
     }
 
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
-        self.controls.visit(view);
+        self.cancel_pending_startup();
+        if self.controls.current_destination_is_pin() {
+            self.reset_route_input(cx);
+        }
+        self.controls
+            .visit_folder(view, self.account_filter.clone());
         self.display_view(view, cx);
     }
 
@@ -1361,7 +1465,8 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.view != view || !self.mail_page() {
+        self.cancel_pending_startup();
+        if self.view != view || !self.mail_page() || self.controls.current_destination_is_pin() {
             self.switch_view(view, cx);
             if matches!(event, ClickEvent::Mouse(_))
                 && self.composer.is_none()
@@ -1682,6 +1787,7 @@ impl Inbox {
     }
 
     fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
         let Some(snapshot) = &self.snapshot else {
             return;
         };
@@ -3191,6 +3297,42 @@ mod review_issue_tests {
     }
 
     #[test]
+    fn startup_pin_gate_accepts_pending_only_before_navigation_is_blocked() {
+        let pin = Some(SidebarPin::Saved("saved-1".into()));
+        assert_eq!(
+            pending_startup_route(pin.clone(), true, false, false, false, false),
+            pin
+        );
+        assert_eq!(
+            pending_startup_route(None, true, false, false, false, false),
+            None
+        );
+        for (mail_page, reader, composer, setup, source) in [
+            (false, false, false, false, false),
+            (true, true, false, false, false),
+            (true, false, true, false, false),
+            (true, false, false, true, false),
+            (true, false, false, false, true),
+        ] {
+            assert_eq!(
+                pending_startup_route(pin.clone(), mail_page, reader, composer, setup, source),
+                None,
+                "blocked startup state {mail_page}/{reader}/{composer}/{setup}/{source} must not navigate late"
+            );
+        }
+    }
+
+    #[test]
+    fn pin_keyboard_activation_distinguishes_keyboard_and_pointer() {
+        assert!(crate::sidebar::pin_keyboard_activation(
+            &gpui::ClickEvent::Keyboard(Default::default())
+        ));
+        assert!(!crate::sidebar::pin_keyboard_activation(
+            &gpui::ClickEvent::Mouse(Default::default())
+        ));
+    }
+
+    #[test]
     fn default_startup_route_opens_today() {
         let default_startup = StartupView::default();
         assert!(
@@ -3206,7 +3348,11 @@ mod review_issue_tests {
         );
         assert!(
             initial_startup_route(true, &StartupView::Saved("v1".into()))
-                == (MailView::Primary, None, Some("v1".into()))
+                == (
+                    MailView::Primary,
+                    None,
+                    Some(SidebarPin::Saved("v1".into()))
+                )
         );
     }
 }

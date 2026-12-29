@@ -11,10 +11,23 @@ enum Sort {
     Relevance,
 }
 
+/// Whether a search hit belongs in the opened pin's saved mailbox.
+fn search_match_in_scope(
+    matches: Option<&HashSet<(String, String)>>,
+    pin_destination: bool,
+    view: MailView,
+    mail: &Summary,
+    now: u64,
+    show_archived: bool,
+) -> bool {
+    matches.is_some_and(|matches| matches.contains(&(mail.account_id.clone(), mail.id.clone())))
+        && (!pin_destination || view.includes_with_archived(mail, now, show_archived))
+}
+
 pub(super) struct Controls {
     header_focus: [FocusHandle; 3],
-    history: Vec<MailView>,
-    location: usize,
+    history: DestinationHistory,
+    label_scope: Option<LabelScope>,
     query: String,
     search_version: u64,
     matches: Option<HashSet<(String, String)>>,
@@ -37,8 +50,8 @@ impl Controls {
     pub fn new(initial_view: MailView, cx: &mut Context<Inbox>) -> Self {
         Self {
             header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            history: vec![initial_view],
-            location: 0,
+            history: DestinationHistory::new(Destination::Folder(initial_view, None)),
+            label_scope: None,
             query: String::new(),
             search_version: 0,
             matches: None,
@@ -71,14 +84,45 @@ impl Controls {
         toggle_checked_set(&mut self.checked, identity)
     }
 
-    pub fn visit(&mut self, view: MailView) {
-        if self.history[self.location] != view {
+    pub fn visit(&mut self, destination: Destination) {
+        if self.history.visit(destination) {
             self.checked.clear();
             self.history_reader = None;
-            self.history.truncate(self.location + 1);
-            self.history.push(view);
-            self.location += 1;
         }
+    }
+
+    pub fn visit_folder(&mut self, view: MailView, account: Option<String>) {
+        self.visit(Destination::Folder(view, account));
+    }
+
+    pub fn current_destination(&self) -> &Destination {
+        self.history.current()
+    }
+
+    pub fn current_destination_is_pin(&self) -> bool {
+        matches!(self.history.current(), Destination::Pin(_))
+    }
+
+    pub fn replace_current_destination(&mut self, destination: Destination) {
+        self.history.replace_current(destination);
+    }
+
+    pub fn set_label_scope(&mut self, label_scope: Option<LabelScope>) {
+        self.label_scope = label_scope;
+    }
+
+    pub fn reset_route_filters(&mut self) {
+        self.query.clear();
+        self.search_version += 1;
+        self.matches = None;
+        self.error = None;
+        self.unread = false;
+        self.pinned = false;
+        self.has_file = false;
+        self.show_archived = false;
+        self.relevance = 0;
+        self.sort = Sort::Newest;
+        self.label_scope = None;
     }
 
     pub fn is_searching(&self) -> bool {
@@ -96,17 +140,28 @@ impl Controls {
             || self.pinned
             || self.has_file
             || self.relevance != 0
+            || self.label_scope.is_some()
     }
 
     pub fn includes(&self, view: MailView, mail: &Summary, now: u64) -> bool {
         let scope = if self.query.is_empty() {
             view.includes_with_archived(mail, now, self.show_archived)
         } else {
-            self.matches.as_ref().is_some_and(|matches| {
-                matches.contains(&(mail.account_id.clone(), mail.id.clone()))
-            })
+            search_match_in_scope(
+                self.matches.as_ref(),
+                self.current_destination_is_pin(),
+                view,
+                mail,
+                now,
+                self.show_archived,
+            )
         };
+        let accepted = self
+            .label_scope
+            .as_ref()
+            .is_none_or(|label| label.matches(mail));
         scope
+            && accepted
             && (!self.unread || mail.unread)
             && (!self.pinned || mail.pinned)
             && (!self.has_file || !mail.attachments.is_empty())
@@ -700,8 +755,18 @@ impl Inbox {
         cx.notify();
     }
 
+    fn leave_pin_when_clearing_filters(&mut self) {
+        if self.controls.current_destination_is_pin() {
+            self.cancel_pending_startup();
+            self.controls
+                .visit_folder(self.view, self.account_filter.clone());
+            self.controls.set_label_scope(None);
+        }
+    }
+
     /// Drops search and the Unread, Pinned, Has file, Archived and relevance filters so the view lists every email.
     pub fn show_all_mail(&mut self, cx: &mut Context<Self>) {
+        self.leave_pin_when_clearing_filters();
         self.controls.unread = false;
         self.controls.pinned = false;
         self.controls.has_file = false;
@@ -727,7 +792,7 @@ impl Inbox {
             self.confirm_trash = None;
             self.account_filter = None;
             if matches!(self.view, MailView::Attention | MailView::Waiting) {
-                self.controls.visit(MailView::Cached);
+                self.controls.visit_folder(MailView::Cached, self.account_filter.clone());
                 self.view = MailView::Cached;
             }
             self.apply_controls(cx);
@@ -738,6 +803,7 @@ impl Inbox {
         if self.controls.query == query {
             return;
         }
+        self.cancel_pending_startup();
         self.controls.query = query.clone();
         self.controls.checked.clear();
         self.controls.error = None;
@@ -820,6 +886,7 @@ impl Inbox {
     }
 
     pub(crate) fn clear_active_filters(&mut self, cx: &mut Context<Self>) {
+        self.leave_pin_when_clearing_filters();
         self.search_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.controls.query.clear();
@@ -840,11 +907,11 @@ impl Inbox {
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
-        self.search_input
-            .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.search(String::new(), cx);
+        self.cancel_pending_startup();
+        self.reset_route_input(cx);
         self.controls.pinned = pinned;
-        self.switch_view(view, cx);
+        self.controls.visit_folder(view, self.account_filter.clone());
+        self.display_view(view, cx);
     }
 
     pub(crate) fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
@@ -875,18 +942,11 @@ impl Inbox {
                 return;
             }
         }
-        let Some(next) = self.controls.location.checked_add_signed(direction) else {
+        let Some(destination) = self.controls.history.move_by(direction).cloned() else {
             return;
         };
-        let Some(&view) = self.controls.history.get(next) else {
-            return;
-        };
-        self.controls.location = next;
         self.controls.checked.clear();
-        self.search_input
-            .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.search(String::new(), cx);
-        self.display_view(view, cx);
+        self.display_destination(destination, cx);
         self.focus.focus(window);
     }
 
@@ -962,13 +1022,13 @@ impl Inbox {
         let back = if in_settings {
             self.settings_pages.can_go_back()
         } else {
-            self.open.is_some() || controls.location > 0
+            self.open.is_some() || controls.history.location() > 0
         };
         let forward = if in_settings {
             self.settings_pages.can_go_forward()
         } else {
             (self.open.is_none() && controls.history_reader.is_some())
-                || controls.location + 1 < controls.history.len()
+                || controls.history.location() + 1 < controls.history.len()
         };
         let filter = controls.filter_open
             || controls.unread
@@ -1194,7 +1254,8 @@ fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BATCH_LIMIT, show_row_checkbox, toggle_checked_set};
+    use super::{BATCH_LIMIT, search_match_in_scope, show_row_checkbox, toggle_checked_set};
+    use emc2_gpui_prototype::mail::{MailView, Summary};
     use std::collections::HashSet;
 
     #[test]
@@ -1204,6 +1265,58 @@ mod tests {
         assert!(show_row_checkbox(true, false, true));
         assert!(show_row_checkbox(true, true, true));
         assert!(!show_row_checkbox(false, true, true));
+    }
+
+    #[test]
+    fn keyword_saved_view_matches_stay_inside_saved_mailbox() {
+        let mail: Summary = serde_json::from_value(serde_json::json!({
+            "id":"m-1",
+            "accountId":"acc-1",
+            "contentVersion":"v1",
+            "sender":"Synthetic",
+            "subject":"Subject",
+            "preview":"",
+            "date":100,
+            "unread":true,
+            "archived":true,
+            "inboxTab":"primary"
+        }))
+        .unwrap();
+        let mut matches = HashSet::new();
+        matches.insert(("acc-1".to_owned(), "m-1".to_owned()));
+
+        assert!(search_match_in_scope(
+            Some(&matches),
+            true,
+            MailView::Cached,
+            &mail,
+            0,
+            false
+        ));
+        assert!(!search_match_in_scope(
+            Some(&matches),
+            true,
+            MailView::Primary,
+            &mail,
+            0,
+            false
+        ));
+        assert!(search_match_in_scope(
+            Some(&matches),
+            false,
+            MailView::Primary,
+            &mail,
+            0,
+            false
+        ));
+        assert!(!search_match_in_scope(
+            None,
+            false,
+            MailView::Cached,
+            &mail,
+            0,
+            false
+        ));
     }
 
     #[test]
