@@ -154,13 +154,15 @@ scope is summarized in [PRODUCT.md](../PRODUCT.md#saved-views-contacts-and-unsub
 
 ## Saved search views
 
-Settings → Inbox stores the opening view, ordered sidebar pins and excluded
-unified Inbox account IDs in browser-local preferences. Needs attention remains the
-default. If a saved opening view is deleted, cannot load, or loses its account
-or label, the app opens Inbox and explains why without showing the saved name.
-The sidebar's Edit pinned views controls work with keyboard and pointer input.
-Exclusion only affects Inbox with All accounts selected, including its sidebar
-and tab counts; individual accounts and other views retain their existing scope.
+Settings → Inbox stores the opening view, ordered saved-view and Auto Label
+sidebar pins, and excluded unified Inbox account IDs in the GPUI sidebar
+preferences file. Today remains the default. If a saved opening view is deleted,
+cannot load, or loses its account or label, the app opens Inbox and explains why
+without showing the saved name. Pins keep their own routes in Back/Forward
+history, even when they target the same mailbox. The sidebar's Edit pinned views
+controls work with keyboard and pointer input. Exclusion only affects Inbox with
+All accounts selected, including its sidebar and tab counts; individual accounts
+and other views retain their existing scope.
 
 See [ADR 0201](adr/0201-inbox-startup-and-pinned-views.md).
 

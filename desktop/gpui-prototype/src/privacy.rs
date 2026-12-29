@@ -516,6 +516,8 @@ mod tests {
             inbox_tab: "primary".into(),
             handled: None,
             attachments: Vec::new(),
+            auto_labels: Vec::new(),
+            label_ids: Vec::new(),
         }
     }
 

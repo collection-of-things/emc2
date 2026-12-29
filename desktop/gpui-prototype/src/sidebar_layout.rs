@@ -789,30 +789,113 @@ impl StartupView {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SidebarPin {
+    Saved(String),
+    AutoLabel(String),
+}
+
+impl SidebarPin {
+    pub fn stable_id(&self) -> String {
+        match self {
+            Self::Saved(id) => format!("saved-{id}"),
+            Self::AutoLabel(id) => format!("auto-label-{id}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinKind {
+    SavedView,
+    AutoLabel,
+}
+
+/// Privacy-safe numbered title shared by the sidebar and Settings.
+pub fn pin_title(kind: PinKind, index: usize, name: &str, privacy: bool) -> String {
+    if privacy {
+        let label = match kind {
+            PinKind::SavedView => "Saved view",
+            PinKind::AutoLabel => "Auto Label",
+        };
+        format!("{label} {}", index + 1)
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Which reorder controls a pin row exposes, independent of pointer or keyboard input.
+pub fn pin_edit_directions(index: usize, pin_count: usize) -> (bool, bool) {
+    (index > 0, index + 1 < pin_count)
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct InboxPrefs {
     pub startup: StartupView,
-    pub pinned_views: Vec<String>,
+    pub pinned_views: Vec<SidebarPin>,
     pub excluded_accounts: Vec<String>,
 }
 
 impl InboxPrefs {
+    pub fn is_pin(&self, pin: &SidebarPin) -> bool {
+        self.pinned_views.iter().any(|known| known == pin)
+    }
+
+    pub fn set_pin(&mut self, pin: SidebarPin, pinned: bool) {
+        if !pinned {
+            self.pinned_views.retain(|known| known != &pin);
+        } else if !self.pinned_views.contains(&pin) {
+            self.pinned_views.push(pin);
+        }
+    }
+
+    pub fn swap_pins(&mut self, a: &SidebarPin, b: &SidebarPin) -> bool {
+        let Some(i) = self.pinned_views.iter().position(|pin| pin == a) else {
+            return false;
+        };
+        let Some(j) = self.pinned_views.iter().position(|pin| pin == b) else {
+            return false;
+        };
+        if i == j {
+            return false;
+        }
+        self.pinned_views.swap(i, j);
+        true
+    }
+
+    /// Moves a visible pin past its visible neighbor, ignoring stale hidden pins.
+    pub fn move_visible_pin(
+        &mut self,
+        pin: &SidebarPin,
+        visible: &[SidebarPin],
+        direction: isize,
+    ) -> bool {
+        let Some(position) = visible.iter().position(|known| known == pin) else {
+            return false;
+        };
+        let Some(neighbor_position) = position.checked_add_signed(direction) else {
+            return false;
+        };
+        let Some(neighbor) = visible.get(neighbor_position) else {
+            return false;
+        };
+        self.swap_pins(pin, neighbor)
+    }
+
     pub fn is_pinned(&self, view_id: &str) -> bool {
-        self.pinned_views.iter().any(|id| id == view_id)
+        self.is_pin(&SidebarPin::Saved(view_id.to_owned()))
     }
 
     pub fn set_pinned(&mut self, view_id: &str, pinned: bool) {
-        if pinned {
-            if !self.is_pinned(view_id) {
-                self.pinned_views.push(view_id.to_owned());
-            }
-        } else {
-            self.pinned_views.retain(|id| id != view_id);
-        }
+        self.set_pin(SidebarPin::Saved(view_id.to_owned()), pinned);
     }
 
     pub fn is_account_excluded(&self, account_id: &str) -> bool {
         self.excluded_accounts.iter().any(|id| id == account_id)
+    }
+
+    /// Whether a message account belongs in Inbox for the selected account scope.
+    pub fn includes_inbox_account(&self, account_filter: Option<&str>, account_id: &str) -> bool {
+        account_filter.map_or_else(|| !self.is_account_excluded(account_id), |id| id == account_id)
     }
 
     pub fn set_account_included(&mut self, account_id: &str, included: bool) {
@@ -918,10 +1001,17 @@ impl SidebarLayout {
                 && let Some(startup) = StartupView::parse(rest)
             {
                 layout.inbox.startup = startup;
+            } else if let Some(id) = line.strip_prefix("inbox pinned-label ") {
+                let id = id.trim();
+                if !id.is_empty() {
+                    layout
+                        .inbox
+                        .set_pin(SidebarPin::AutoLabel(id.to_owned()), true);
+                }
             } else if let Some(id) = line.strip_prefix("inbox pinned ") {
                 let id = id.trim();
                 if !id.is_empty() {
-                    layout.inbox.set_pinned(id, true);
+                    layout.inbox.set_pin(SidebarPin::Saved(id.to_owned()), true);
                 }
             } else if let Some(id) = line.strip_prefix("inbox excluded ") {
                 let id = id.trim();
@@ -1007,8 +1097,11 @@ impl SidebarLayout {
         if self.inbox.startup != StartupView::Today {
             lines.push(format!("inbox startup {}", self.inbox.startup.id()));
         }
-        for id in &self.inbox.pinned_views {
-            lines.push(format!("inbox pinned {id}"));
+        for pin in &self.inbox.pinned_views {
+            match pin {
+                SidebarPin::Saved(id) => lines.push(format!("inbox pinned {id}")),
+                SidebarPin::AutoLabel(id) => lines.push(format!("inbox pinned-label {id}")),
+            }
         }
         for id in &self.inbox.excluded_accounts {
             lines.push(format!("inbox excluded {id}"));
@@ -1233,6 +1326,115 @@ mod tests {
 
         layout.inbox.startup = StartupView::Today;
         assert_eq!(SidebarLayout::parse(&layout.serialize()), layout);
+    }
+
+    #[test]
+    fn mixed_pin_preferences_round_trip_in_order() {
+        let text = "inbox pinned a
+inbox pinned-label label
+inbox pinned b";
+        let layout = SidebarLayout::parse(text);
+        assert_eq!(
+            layout.inbox.pinned_views,
+            vec![
+                SidebarPin::Saved("a".into()),
+                SidebarPin::AutoLabel("label".into()),
+                SidebarPin::Saved("b".into()),
+            ]
+        );
+        assert_eq!(layout.serialize(), text);
+        assert_eq!(SidebarLayout::parse(&layout.serialize()), layout);
+    }
+
+    #[test]
+    fn mixed_pins_dedup_only_within_type_and_unpin_boundaries() {
+        let mut prefs = InboxPrefs::default();
+        prefs.set_pin(SidebarPin::Saved("same".into()), true);
+        prefs.set_pin(SidebarPin::AutoLabel("same".into()), true);
+        prefs.set_pin(SidebarPin::Saved("same".into()), true);
+        prefs.set_pin(SidebarPin::AutoLabel("same".into()), true);
+        assert_eq!(
+            prefs.pinned_views,
+            vec![
+                SidebarPin::Saved("same".into()),
+                SidebarPin::AutoLabel("same".into())
+            ]
+        );
+        prefs.set_pin(SidebarPin::Saved("same".into()), false);
+        assert_eq!(
+            prefs.pinned_views,
+            vec![SidebarPin::AutoLabel("same".into())]
+        );
+        prefs.set_pin(SidebarPin::AutoLabel("same".into()), false);
+        assert!(prefs.pinned_views.is_empty());
+        assert!(!prefs.swap_pins(
+            &SidebarPin::Saved("missing".into()),
+            &SidebarPin::Saved("other".into())
+        ));
+    }
+
+    #[test]
+    fn visible_pin_moves_ignore_stale_hidden_neighbors() {
+        let mut prefs = InboxPrefs::default();
+        for pin in [
+            SidebarPin::Saved("a".into()),
+            SidebarPin::Saved("stale".into()),
+            SidebarPin::AutoLabel("b".into()),
+            SidebarPin::Saved("c".into()),
+        ] {
+            prefs.set_pin(pin, true);
+        }
+        let visible = vec![
+            SidebarPin::Saved("a".into()),
+            SidebarPin::AutoLabel("b".into()),
+            SidebarPin::Saved("c".into()),
+        ];
+        assert!(!prefs.move_visible_pin(&visible[0], &visible, -1));
+        assert!(prefs.move_visible_pin(&visible[0], &visible, 1));
+        assert_eq!(
+            prefs.pinned_views,
+            vec![
+                SidebarPin::AutoLabel("b".into()),
+                SidebarPin::Saved("stale".into()),
+                SidebarPin::Saved("a".into()),
+                SidebarPin::Saved("c".into()),
+            ]
+        );
+        assert!(!prefs.move_visible_pin(&visible[2], &visible, 1));
+    }
+
+    #[test]
+    fn pin_titles_hide_names_with_stable_source_numbers() {
+        assert_eq!(
+            pin_title(PinKind::SavedView, 2, "Receipts", false),
+            "Receipts"
+        );
+        assert_eq!(
+            pin_title(PinKind::SavedView, 2, "Receipts", true),
+            "Saved view 3"
+        );
+        assert_eq!(
+            pin_title(PinKind::AutoLabel, 0, "VIP", true),
+            "Auto Label 1"
+        );
+    }
+
+    #[test]
+    fn inbox_scope_honors_exclusions_only_for_all_accounts() {
+        let mut prefs = InboxPrefs::default();
+        prefs.set_account_included("acc-excluded", false);
+        assert!(prefs.includes_inbox_account(None, "acc-included"));
+        assert!(!prefs.includes_inbox_account(None, "acc-excluded"));
+        assert!(prefs.includes_inbox_account(Some("acc-excluded"), "acc-excluded"));
+        assert!(!prefs.includes_inbox_account(Some("acc-included"), "acc-excluded"));
+    }
+
+    #[test]
+    fn pin_edit_directions_stop_at_row_boundaries() {
+        assert_eq!(pin_edit_directions(0, 1), (false, false));
+        assert_eq!(pin_edit_directions(0, 3), (false, true));
+        assert_eq!(pin_edit_directions(1, 3), (true, true));
+        assert_eq!(pin_edit_directions(2, 3), (true, false));
     }
 
     #[test]

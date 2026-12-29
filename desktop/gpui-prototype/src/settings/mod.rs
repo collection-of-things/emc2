@@ -591,6 +591,7 @@ pub(super) fn help_disclosure_toggle(
 
 impl Inbox {
     pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
         if self.settings_pages.history.get(self.settings_pages.history_index) != Some(&section) {
             self.settings_pages
                 .history
