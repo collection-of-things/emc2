@@ -337,6 +337,7 @@ impl Inbox {
 
     pub(crate) fn close_work_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.work_page = None;
+        self.show_pending_unavailable_notice(cx);
         self.focus.focus(window);
         cx.notify();
     }

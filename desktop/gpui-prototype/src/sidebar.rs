@@ -500,6 +500,7 @@ impl Inbox {
                                             inbox.settings_page = None;
                                             inbox.work_page = None;
                                             inbox.drafts_page = false;
+                                            inbox.show_pending_unavailable_notice(cx);
                                             cx.notify();
                                         }
                                         if inbox.composer.is_none() && inbox.setup.is_none() {

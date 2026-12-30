@@ -93,6 +93,7 @@ impl Inbox {
     pub(crate) fn close_drafts_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drafts_page = false;
         self.drafts_state.confirm_discard = None;
+        self.show_pending_unavailable_notice(cx);
         self.focus.focus(window);
         cx.notify();
     }

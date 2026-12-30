@@ -82,6 +82,29 @@ impl FormInput {
     }
 }
 
+/// Whether the shared editor remains bound for this frame.
+fn keep_form_editor(focused: bool, drawn: bool, opened: bool) -> bool {
+    focused && (drawn || opened)
+}
+
+/// Formats the value shown by a field when its editor is not open.
+fn resting_field_text(
+    value: &str,
+    placeholder: &str,
+    masked: bool,
+    privacy: bool,
+) -> String {
+    if value.is_empty() {
+        placeholder.to_owned()
+    } else if masked {
+        mask_secret(value)
+    } else if privacy {
+        "Hidden in privacy mode".to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
 impl Inbox {
     /// Focuses a form field, for example when its form opens.
     pub(crate) fn focus_form_field(&mut self, field: SettingsField, cx: &mut Context<Self>) {
@@ -104,7 +127,11 @@ impl Inbox {
             self.settings_pages.active_field = landed;
         } else if self.form.bound.is_some()
             && self.form.bound == self.settings_pages.active_field
-            && !(self.form.focus.is_focused(window) && (self.form.drawn.get() || opened))
+            && !keep_form_editor(
+                self.form.focus.is_focused(window),
+                self.form.drawn.get(),
+                opened,
+            )
         {
             self.settings_pages.active_field = None;
         }
@@ -264,15 +291,7 @@ impl Inbox {
         masked: bool,
         multiline: bool,
     ) -> Stateful<Div> {
-        let shown = if value.is_empty() {
-            placeholder.to_owned()
-        } else if masked {
-            mask_secret(value)
-        } else if self.settings.privacy {
-            "Hidden in privacy mode".to_owned()
-        } else {
-            value.to_owned()
-        };
+        let shown = resting_field_text(value, placeholder, masked, self.settings.privacy);
         field_frame(id, value, multiline)
             .px_3()
             .when(multiline, |frame| frame.py_2())
@@ -300,6 +319,32 @@ fn field_frame(id: impl Into<ElementId>, value: &str, multiline: bool) -> Statef
             palette.ink
         }))
         .cursor_text()
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::{keep_form_editor, resting_field_text};
+
+    #[test]
+    fn form_editor_stays_only_while_focused_and_visible() {
+        assert!(keep_form_editor(true, true, false));
+        assert!(keep_form_editor(true, false, true));
+        assert!(!keep_form_editor(false, true, true));
+        assert!(!keep_form_editor(false, false, true));
+    }
+
+    #[test]
+    fn resting_text_distinguishes_privacy_from_secret_masking() {
+        assert_eq!(resting_field_text("", "Placeholder", false, false), "Placeholder");
+        assert_eq!(resting_field_text("Receipts", "", false, false), "Receipts");
+        assert_eq!(
+            resting_field_text("Receipts", "", false, true),
+            "Hidden in privacy mode"
+        );
+        let masked = resting_field_text("secret", "", true, false);
+        assert_ne!(masked, "secret");
+        assert_eq!(resting_field_text("secret", "", true, true), masked);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

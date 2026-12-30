@@ -379,6 +379,7 @@ impl Inbox {
             self.close_theme_dialog(cx);
         }
         self.drafts_page = false;
+        self.show_pending_unavailable_notice(cx);
         self.open_source_mail_by_id(id, cx);
         if self.composer.is_none() && self.setup.is_none() {
             self.focus.focus(window);
