@@ -1,1 +1,0 @@
-Removed legacy Electron, React, and Node mail-service code and updated the release pipeline to test and ship only the native GPUI + Rust installers. ([#413](https://github.com/collection-of-things/emc2/pull/413), [#414](https://github.com/collection-of-things/emc2/pull/414))

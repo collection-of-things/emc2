@@ -383,9 +383,10 @@ The architecture is recorded in [ADR 0079](adr/0079-standalone-android-client.md
 
 ## Source release version
 
-The source package and both lockfile version fields are 0.4.0. The changelog
-section covers the Electron switch to Rust and other changes since v0.3.0.
-An eligible main push uses this exact minor version if it is newer than the
+The source version is in [package.json](../package.json) and both root version
+fields in [package-lock.json](../package-lock.json). For release notes, see
+[CHANGELOG.md](../CHANGELOG.md).
+An eligible main push uses a committed X.Y.0 version if it is newer than all
 stable tags. See [CI and releases](../CONTRIBUTING.md#ci-and-releases) for
 release authorization and the manual-tag option. Source version metadata does
 not establish installer acceptance.
