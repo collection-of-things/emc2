@@ -340,6 +340,7 @@ impl Inbox {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
+        let composing = self.compose_is_composing(window, cx);
         let form = self.composer.as_mut().unwrap();
         if form.busy {
             return;
@@ -356,7 +357,7 @@ impl Inbox {
         };
         let account_id = entry.account_id.clone();
         let draft_id = entry.source_draft_id.clone();
-        let reopen = !form.dirty(&self.compose_inputs, cx);
+        let reopen = !composing && !form.dirty(&self.compose_inputs, cx);
         form.busy = true;
         let api = self.api.clone();
         let csrf = snapshot.csrf.clone();
@@ -1056,6 +1057,9 @@ impl Inbox {
                             form.load_extras(&Content::default());
                             inbox.set_compose_text(Default::default(), cx);
                             inbox.open_with_closing("", None, cx);
+                        } else if !queue {
+                            let index = form.last_field;
+                            inbox.refresh_recipient_picker(index, cx);
                         }
                     }
                     Err(error) => {
@@ -1804,12 +1808,16 @@ impl Inbox {
                                 )
                             })
                             .when(
-                                !form.busy
+                                !composing
+                                    && !form.busy
                                     && !form.dirty(&self.compose_inputs, cx)
                                     && form.draft.is_some(),
                                 |row| {
                                     row.child(compose_button("new-draft", "New draft").on_click(
                                         cx.listener(|inbox, _, window, cx| {
+                                            if inbox.compose_is_composing(window, cx) {
+                                                return;
+                                            }
                                             let form = inbox.composer.as_mut().unwrap();
                                             if form.busy || form.dirty(&inbox.compose_inputs, cx) {
                                                 return;

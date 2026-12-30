@@ -572,19 +572,16 @@ impl Inbox {
         let palette = theme::palette();
         if form.picker.results.is_empty() {
             return form.picker.error.then(|| {
-                div()
-                    .id(gpui::SharedString::from(format!(
-                        "recipient-picker-{index}"
-                    )))
-                    .w_full()
-                    .mt_1()
+                let error = div()
                     .px_2()
                     .py_1()
-                    .rounded(px(theme::control_radius()))
-                    .bg(rgb(palette.raised))
                     .text_size(px(theme::META_SIZE))
                     .text_color(rgb(palette.muted))
                     .child("Suggestions unavailable.")
+                    .into_any_element();
+                crate::ui::menu_surface(vec![error])
+                    .id(gpui::SharedString::from(format!("recipient-picker-{index}")))
+                    .mt_1()
                     .into_any_element()
             });
         }
@@ -686,36 +683,26 @@ impl Inbox {
                     .into_any_element()
             })
             .collect();
+        let results = div()
+            .id("recipient-results")
+            .max_h(px(3. * 46.))
+            .overflow_y_scroll()
+            .track_scroll(&form.picker.scroll)
+            .flex()
+            .flex_col()
+            .children(rows)
+            .into_any_element();
+        let hint = div()
+            .px_2()
+            .pt_1()
+            .text_size(px(theme::META_SIZE))
+            .text_color(rgb(palette.muted))
+            .child("Enter inserts · Shift+Delete hides · Esc dismisses")
+            .into_any_element();
         Some(
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "recipient-picker-{index}"
-                )))
-                .w_full()
+            crate::ui::menu_surface(vec![results, hint])
+                .id(gpui::SharedString::from(format!("recipient-picker-{index}")))
                 .mt_1()
-                .rounded(px(theme::control_radius()))
-                .border_1()
-                .border_color(rgb(palette.rule))
-                .bg(rgb(palette.raised))
-                .py_1()
-                .child(
-                    div()
-                        .id("recipient-results")
-                        .max_h(px(3. * 46.))
-                        .overflow_y_scroll()
-                        .track_scroll(&form.picker.scroll)
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
-                .child(
-                    div()
-                        .px_2()
-                        .pt_1()
-                        .text_size(px(theme::META_SIZE))
-                        .text_color(rgb(palette.muted))
-                        .child("Enter inserts · Shift+Delete hides · Esc dismisses"),
-                )
                 .into_any_element(),
         )
     }
