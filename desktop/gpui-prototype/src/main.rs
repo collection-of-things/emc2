@@ -466,7 +466,7 @@ impl Inbox {
             }
         }));
         compose_subscriptions.push(cx.on_blur(&search_focus, window, |inbox, window, cx| {
-            let query = inbox.controls.search_query();
+            let query = inbox.controls.finish_search_edit();
             inbox.search_input.update(cx, |input, cx| {
                 input.blur(window, cx);
                 if !input.field.is_composing()
@@ -1049,8 +1049,8 @@ impl Inbox {
         self.drafts_page = false;
         self.account_filter = resolved.account.clone();
         self.controls.reset_route_filters();
-        if let Destination::Pin(_, Some(filters)) = self.controls.current_destination().clone() {
-            let query = self.controls.restore_filters(filters);
+        if let Destination::Pin(_, Some(edits)) = self.controls.current_destination().clone() {
+            let query = self.controls.restore_filters(edits.filters);
             self.search_input.update(cx, |input, cx| input.set_text(query, cx));
             self.refresh_search(cx);
         } else if let Some(definition) = resolved

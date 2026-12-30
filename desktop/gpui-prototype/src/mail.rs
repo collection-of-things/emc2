@@ -1129,12 +1129,19 @@ pub struct MailFilters {
     pub sort: Sort,
 }
 
+/// Per-visit filters and whether the user edited the pin's search text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinEdits {
+    pub filters: MailFilters,
+    pub query_edited: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Folder(MailView, Option<String>),
     Pinned(Option<String>, MailFilters),
     /// A fresh pin uses its definition; edits belong only to this visit.
-    Pin(SidebarPin, Option<MailFilters>),
+    Pin(SidebarPin, Option<PinEdits>),
     Filtered(MailView, Option<String>, MailFilters),
 }
 
