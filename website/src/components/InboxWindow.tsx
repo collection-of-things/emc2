@@ -434,6 +434,7 @@ export default function InboxWindow() {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (!inView.current || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.querySelector("dialog[open]")) return;
+    if (event.target instanceof Element && event.target.closest(".feat-grid")) return;
     const finish = () => finalRef.current?.();
     if (event.key === "Escape") {
       if (composer) {
