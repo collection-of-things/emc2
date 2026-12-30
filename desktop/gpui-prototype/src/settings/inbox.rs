@@ -27,6 +27,9 @@ impl Inbox {
                     Ok(views) => {
                         inbox.settings_pages.saved_views_error = false;
                         inbox.settings_pages.saved_views = Some(views);
+                        if inbox.active_pin_unavailable() {
+                            inbox.invalidate_active_pin(cx);
+                        }
                         inbox.apply_startup_saved_view_if_pending(cx);
                     }
                     Err(_) => {

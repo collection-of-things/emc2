@@ -152,6 +152,8 @@ struct Inbox {
     sender_rail_focus: FocusHandle,
     expanded_thread_messages: HashSet<String>,
     controls: controls::Controls,
+    mail_header_focus: [FocusHandle; 3],
+    mail_reader_focus: [FocusHandle; 5],
     /// The sidebar account filter; `None` shows every account.
     account_filter: Option<String>,
     /// Draws the opened email on a light paper card in dark mode.
@@ -285,11 +287,6 @@ fn pending_startup_route(
     pending.filter(|_| {
         startup_surface(mail_page, reader_open, composer_open, setup_open, source_pending)
     })
-}
-
-/// Whether a message account is inside the sidebar account scope.
-fn account_in_scope(filter: Option<&str>, account: &str) -> bool {
-    filter.is_none_or(|id| id == account)
 }
 
 /// Whether startup navigation can still safely change the mail surface.
@@ -649,7 +646,9 @@ impl Inbox {
             sender_rail_open: true,
             sender_rail_focus: cx.focus_handle().tab_stop(true),
             expanded_thread_messages: HashSet::new(),
-            controls: controls::Controls::new(initial_view, cx),
+            controls: controls::Controls::new(initial_view),
+            mail_header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            mail_reader_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             account_filter: None,
             paper: false,
             paper_focus: cx.focus_handle().tab_stop(true),
@@ -734,7 +733,16 @@ impl Inbox {
             self.snapshot = Some(next);
         }
         self.prune_disconnected_suggestions(&removed_accounts, cx);
-        self.rebuild_rows(selected, opened, prev_open_key, cx);
+        if self.active_pin_unavailable() {
+            // Rows still refer to the old snapshot. Save by its original account and message.
+            if let Some(key) = prev_open_key {
+                self.stash_quick_reply_draft_for(key, cx);
+            }
+            self.open = None;
+            self.invalidate_active_pin(cx);
+        } else {
+            self.rebuild_rows(selected, opened, prev_open_key, cx);
+        }
         if let Some((origin_page, id)) = self.pending_source_mail.take()
             && self.work_page == origin_page
             && self.settings_page.is_none()
@@ -906,7 +914,9 @@ impl Inbox {
     }
 
     fn in_account_scope(&self, mail: &Summary) -> bool {
-        account_in_scope(self.account_filter.as_deref(), &mail.account_id)
+        self.account_filter
+            .as_deref()
+            .is_none_or(|id| id == mail.account_id.as_str())
     }
 
     fn in_unified_inbox(&self, mail: &Summary) -> bool {
@@ -930,6 +940,14 @@ impl Inbox {
         let snapshot = self.snapshot.as_ref()?;
         let views = self.settings_pages.saved_views.as_deref().unwrap_or(&[]);
         resolve_pin(pin, views, snapshot)
+    }
+
+    fn active_pin_unavailable(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            self.controls
+                .current_destination()
+                .unavailable_pin(self.settings_pages.saved_views.as_deref(), snapshot)
+        })
     }
 
     pub(crate) fn resolved_sidebar_pins(&self) -> Vec<ResolvedPin> {
@@ -981,17 +999,18 @@ impl Inbox {
         self.unavailable_notice(cx);
     }
 
+    fn invalidate_active_pin(&mut self, cx: &mut Context<Self>) {
+        self.reset_inbox_route(cx);
+        self.reset_mail_view(MailView::Primary, cx);
+        self.pending_unavailable_notice = true;
+        self.show_pending_unavailable_notice(cx);
+    }
+
     pub(crate) fn invalidate_deleted_pin(&mut self, pin: &SidebarPin, cx: &mut Context<Self>) {
         if !self.controls.affected_by_deletion(pin) {
             return;
         }
-        if self.mail_page() {
-            self.fallback_to_inbox(cx);
-        } else {
-            self.reset_inbox_route(cx);
-            self.reset_mail_view(MailView::Primary, cx);
-            self.pending_unavailable_notice = true;
-        }
+        self.invalidate_active_pin(cx);
     }
 
     pub(crate) fn show_pending_unavailable_notice(&mut self, cx: &mut Context<Self>) {
@@ -1085,22 +1104,21 @@ impl Inbox {
 
     fn set_account_filter(&mut self, filter: Option<String>, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
-        if self.account_filter != filter || self.controls.current_destination_is_pin() {
-            if self.controls.current_destination_is_pin() {
-                self.reset_route_input(cx);
-            }
-            self.account_filter = filter.clone();
-            if matches!(self.controls.current_destination(), Destination::Pinned(_)) {
-                self.controls.visit(Destination::Pinned(filter));
-            } else {
-                self.controls.visit_folder(self.view, filter);
-            }
-            self.controls.clear_checked();
-            if self.drafts_page {
-                cx.notify();
-            } else {
-                self.display_view(self.view, cx);
-            }
+        let leaving_pin = self.controls.current_destination_is_pin();
+        let change = self.controls.select_account(
+            self.view,
+            &mut self.account_filter,
+            filter,
+            self.drafts_page,
+        );
+        if leaving_pin {
+            self.search_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+        }
+        match change {
+            controls::AccountChange::Unchanged => {}
+            controls::AccountChange::RebuildUnderDrafts => self.reset_mail_view(self.view, cx),
+            controls::AccountChange::ShowMail => self.display_view(self.view, cx),
         }
     }
 
@@ -1536,9 +1554,9 @@ impl Inbox {
         self.close_reader(cx);
         self.selected = 0;
         self.view = view;
-        if let Some(snapshot) = self.snapshot.take() {
+        if self.snapshot.is_some() {
             self.rows.clear();
-            self.apply_snapshot(snapshot, cx);
+            self.rebuild_rows(None, None, None, cx);
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
@@ -3456,41 +3474,6 @@ mod review_issue_tests {
                     Some(SidebarPin::Saved("v1".into()))
                 )
         );
-    }
-
-    #[test]
-    fn search_reveal_preserves_pin_account_scope_but_not_folder_scope() {
-        let pin = Destination::Pin(SidebarPin::Saved("saved-1".into()));
-        let folder = Destination::Folder(MailView::Cached, None);
-        let scoped = crate::controls::search_account(&pin, Some("acc-1".into()));
-        assert_eq!(scoped.as_deref(), Some("acc-1"));
-        assert!(account_in_scope(scoped.as_deref(), "acc-1"));
-        assert!(!account_in_scope(scoped.as_deref(), "acc-2"));
-
-        let global = crate::controls::search_account(&folder, Some("acc-1".into()));
-        assert_eq!(global, None);
-        assert!(account_in_scope(global.as_deref(), "acc-1"));
-        assert!(account_in_scope(global.as_deref(), "acc-2"));
-
-        let mail: Summary = serde_json::from_value(serde_json::json!({
-            "id":"m-1",
-            "accountId":"acc-1",
-            "contentVersion":"v1",
-            "sender":"Synthetic",
-            "subject":"Subject",
-            "preview":"",
-            "date":100,
-            "unread":true,
-            "archived":false,
-            "inboxTab":"primary",
-            "autoLabels":[{"id":"auto-1","name":"Auto","accountId":"acc-1"}]
-        }))
-        .unwrap();
-        assert!(LabelScope::Auto {
-            account: "acc-1".into(),
-            id: "auto-1".into()
-        }
-        .matches(&mail));
     }
 
     #[test]

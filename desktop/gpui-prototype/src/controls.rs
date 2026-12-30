@@ -24,17 +24,6 @@ fn search_match_in_scope(
         && (!pin_destination || view.includes_with_archived(mail, now, show_archived))
 }
 
-/// The account scope a search keeps when it reveals mail from another page.
-pub(crate) fn search_account(
-    destination: &Destination,
-    account: Option<String>,
-) -> Option<String> {
-    match destination {
-        Destination::Pin(_) => account,
-        _ => None,
-    }
-}
-
 /// Whether deleting `removed` affects the active destination.
 pub(crate) fn affected_by_deletion(
     destination: &Destination,
@@ -83,8 +72,14 @@ fn search_completion(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountChange {
+    Unchanged,
+    RebuildUnderDrafts,
+    ShowMail,
+}
+
 pub(super) struct Controls {
-    header_focus: [FocusHandle; 3],
     history: DestinationHistory,
     label_scope: Option<LabelScope>,
     query: String,
@@ -100,14 +95,12 @@ pub(super) struct Controls {
     sort: Sort,
     checked: HashSet<(String, String)>,
     batch_trash: bool,
-    reader_focus: [FocusHandle; 5],
     more_open: bool,
 }
 
 impl Controls {
-    pub fn new(initial_view: MailView, cx: &mut Context<Inbox>) -> Self {
+    pub fn new(initial_view: MailView) -> Self {
         Self {
-            header_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             history: DestinationHistory::new(Destination::Folder(initial_view, None)),
             label_scope: None,
             query: String::new(),
@@ -123,7 +116,6 @@ impl Controls {
             sort: Sort::Newest,
             checked: HashSet::new(),
             batch_trash: false,
-            reader_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             more_open: false,
         }
     }
@@ -151,12 +143,76 @@ impl Controls {
         self.visit(Destination::Folder(view, account));
     }
 
+    /// Visits a folder or pinned-filter route and returns the destination entered.
+    pub fn visit_folder_route(
+        &mut self,
+        view: MailView,
+        account: Option<String>,
+        pinned: bool,
+    ) -> Destination {
+        let destination = Destination::folder(view, account, pinned);
+        self.visit(destination.clone());
+        destination
+    }
+
+    /// Chooses the global mail route used when a source message is outside the current rows.
+    pub fn visit_source_if_missing(
+        &mut self,
+        row: Option<usize>,
+        account: &mut Option<String>,
+    ) -> Option<Destination> {
+        if row.is_some() {
+            return None;
+        }
+        *account = None;
+        Some(self.visit_folder_route(MailView::Cached, None, false))
+    }
+
     pub fn set_pinned_filter(&mut self, pinned: bool) {
         self.pinned = pinned;
     }
 
     pub fn waiting_for_reader(&self) -> bool {
         self.history.has_forward_reader() && self.search_pending()
+    }
+
+    /// Applies a sidebar account choice and reports how the visible page must rebuild.
+    pub fn select_account(
+        &mut self,
+        view: MailView,
+        account: &mut Option<String>,
+        filter: Option<String>,
+        drafts_page: bool,
+    ) -> AccountChange {
+        if *account == filter && !self.current_destination_is_pin() {
+            return AccountChange::Unchanged;
+        }
+        if self.current_destination_is_pin() {
+            self.reset_route_filters();
+        }
+        *account = filter.clone();
+        if matches!(self.current_destination(), Destination::Pinned(_)) {
+            self.visit(Destination::Pinned(filter));
+        } else {
+            self.visit_folder(view, filter);
+        }
+        self.clear_checked();
+        if drafts_page {
+            AccountChange::RebuildUnderDrafts
+        } else {
+            AccountChange::ShowMail
+        }
+    }
+
+    /// Moves an overlay search onto global mail while keeping its query.
+    pub fn reveal_global_search(&mut self, view: &mut MailView, account: &mut Option<String>) {
+        *account = None;
+        *view = MailView::Cached;
+        self.visit_folder(*view, None);
+        self.clear_checked();
+        let query = std::mem::take(&mut self.query);
+        self.reset_route_filters();
+        self.query = query;
     }
 
     pub fn affected_by_deletion(&self, removed: &SidebarPin) -> bool {
@@ -199,6 +255,18 @@ impl Controls {
 
     pub fn is_searching(&self) -> bool {
         !self.query.is_empty()
+    }
+
+    /// Replaces the search text and invalidates results only when it really changed.
+    pub fn set_search_query(&mut self, query: String) -> bool {
+        if self.query == query {
+            return false;
+        }
+        self.query = query;
+        self.checked.clear();
+        self.error = None;
+        self.matches = None;
+        true
     }
 
     /// Whether search results are still on their way.
@@ -275,7 +343,7 @@ impl Inbox {
                 } else {
                     "Pin email"
                 },
-                &self.controls.reader_focus[3],
+                &self.mail_reader_focus[3],
                 mail.pinned,
             )
             .on_click(cx.listener(move |inbox, _, _, cx| inbox.act_on(row, action, cx))),
@@ -286,7 +354,7 @@ impl Inbox {
                     "reader-reply",
                     "reply",
                     "Reply",
-                    &self.controls.reader_focus[4],
+                    &self.mail_reader_focus[4],
                 )
                 .on_click(
                     cx.listener(|inbox, _, window, cx| {
@@ -329,7 +397,7 @@ impl Inbox {
                     "reader-more",
                     "more",
                     "More email actions",
-                    &self.controls.reader_focus[0],
+                    &self.mail_reader_focus[0],
                 )
                 .on_click(cx.listener(|inbox, _, _, cx| {
                     inbox.controls.more_open = !inbox.controls.more_open;
@@ -349,7 +417,7 @@ impl Inbox {
                             bar = bar.child(reader_button(id, label).on_click(cx.listener(
                                 move |inbox, _, window, cx| {
                                     inbox.controls.more_open = false;
-                                    inbox.controls.reader_focus[0].focus(window);
+                                    inbox.mail_reader_focus[0].focus(window);
                                     inbox.act(action, cx);
                                 },
                             )));
@@ -368,7 +436,7 @@ impl Inbox {
                             "reader-prev",
                             "prev",
                             "Previous email",
-                            &self.controls.reader_focus[1],
+                            &self.mail_reader_focus[1],
                             row != 0,
                         )
                         .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(-1, cx))),
@@ -378,7 +446,7 @@ impl Inbox {
                             "reader-next",
                             "next",
                             "Next email",
-                            &self.controls.reader_focus[2],
+                            &self.mail_reader_focus[2],
                             row + 1 < self.rows.len(),
                         )
                         .on_click(cx.listener(|inbox, _, _, cx| inbox.step_reader(1, cx))),
@@ -848,23 +916,6 @@ impl Inbox {
         }
     }
 
-    /// Drops search and the Unread, Pinned, Has file, Archived and relevance filters so the view lists every email.
-    pub fn show_all_mail(&mut self, cx: &mut Context<Self>) {
-        self.leave_pin_when_clearing_filters();
-        self.controls.unread = false;
-        self.controls.pinned = false;
-        self.controls.has_file = false;
-        self.controls.show_archived = false;
-        self.controls.relevance = 0;
-        if self.controls.query.is_empty() {
-            self.apply_controls(cx);
-        } else {
-            self.search_input
-                .update(cx, |input, cx| input.set_text(String::new(), cx));
-            self.search(String::new(), cx);
-        }
-    }
-
     pub(crate) fn reveal_search_results(&mut self, cx: &mut Context<Self>) {
         let switched_page = !self.mail_page();
         if switched_page {
@@ -874,36 +925,27 @@ impl Inbox {
             self.work_page = None;
             self.drafts_page = false;
             self.confirm_trash = None;
-            self.account_filter = search_account(
-                self.controls.current_destination(),
-                self.account_filter.take(),
-            );
-            if !self.controls.current_destination_is_pin()
-                && matches!(self.view, MailView::Attention | MailView::Waiting)
-            {
-                self.controls.visit_folder(MailView::Cached, self.account_filter.clone());
-                self.view = MailView::Cached;
-            }
+            self.cancel_pending_startup();
+            self.close_reader(cx);
+            self.controls
+                .reveal_global_search(&mut self.view, &mut self.account_filter);
             self.apply_controls(cx);
+            self.refresh_search(cx);
             self.show_pending_unavailable_notice(cx);
         }
     }
 
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.controls.query == query {
+        if !self.controls.set_search_query(query) {
             return;
         }
-        self.cancel_pending_startup();
-        self.controls.query = query.clone();
-        self.controls.checked.clear();
-        self.controls.error = None;
-        self.controls.matches = None;
-        if !query.is_empty() && !self.mail_page() {
+        if self.controls.is_searching() && !self.mail_page() {
             self.reveal_search_results(cx);
         } else {
+            self.cancel_pending_startup();
             self.apply_controls(cx);
+            self.refresh_search(cx);
         }
-        self.refresh_search(cx);
     }
 
     pub fn apply_saved_view_controls(
@@ -1017,8 +1059,9 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         self.cancel_pending_startup();
-        let destination = Destination::folder(view, self.account_filter.clone(), pinned);
-        self.controls.visit(destination.clone());
+        let destination =
+            self.controls
+                .visit_folder_route(view, self.account_filter.clone(), pinned);
         self.display_destination(destination, cx);
     }
 
@@ -1115,7 +1158,7 @@ impl Inbox {
         }
         if self.controls.filter_open && key.key == "escape" {
             self.controls.filter_open = false;
-            self.controls.header_focus[2].focus(window);
+            self.mail_header_focus[2].focus(window);
             cx.notify();
             cx.stop_propagation();
             return true;
@@ -1170,7 +1213,7 @@ impl Inbox {
                         "mail-filter",
                         "filter",
                         "Filters and sort",
-                        &controls.header_focus[2],
+                        &self.mail_header_focus[2],
                         filter,
                     )
                     .on_click(cx.listener(|inbox, _, _, cx| {
@@ -1195,7 +1238,7 @@ impl Inbox {
                         "navigation-back",
                         "back",
                         "Back",
-                        &controls.header_focus[0],
+                        &self.mail_header_focus[0],
                         back,
                     )
                     .on_click(
@@ -1213,7 +1256,7 @@ impl Inbox {
                         "navigation-forward",
                         "forward",
                         "Forward",
-                        &controls.header_focus[1],
+                        &self.mail_header_focus[1],
                         forward,
                     )
                     .on_click(
@@ -1366,11 +1409,189 @@ fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BATCH_LIMIT, search_completion, search_match_in_scope, show_row_checkbox,
-        toggle_checked_set,
+        AccountChange, BATCH_LIMIT, Controls, search_completion, search_match_in_scope,
+        show_row_checkbox, toggle_checked_set,
     };
-    use emc2_gpui_prototype::mail::{MailView, Summary};
+    use emc2_gpui_prototype::mail::{Destination, LabelScope, MailView, Summary};
+    use emc2_gpui_prototype::sidebar_layout::SidebarPin;
     use std::collections::HashSet;
+
+    fn control_summary(id: &str, account: &str, auto_label: bool) -> Summary {
+        let mut value = serde_json::json!({
+            "id": id,
+            "accountId": account,
+            "contentVersion": "v1",
+            "sender": "Synthetic",
+            "subject": "Subject",
+            "preview": "",
+            "date": 100,
+            "unread": false,
+            "pinned": false,
+            "archived": false,
+            "inboxTab": "primary",
+            "labelIds": []
+        });
+        if auto_label {
+            value["autoLabels"] = serde_json::json!([{
+                "id": "auto-1",
+                "name": "Auto",
+                "accountId": account
+            }]);
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn set_search_query_updates_only_real_changes_inside_a_pin() {
+        let mut controls = Controls::new(MailView::Cached);
+        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into())));
+        controls.set_label_scope(Some(LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "auto-1".into(),
+        }));
+        assert!(controls.set_search_query("project".into()));
+        assert_eq!(controls.query, "project");
+        assert!(controls.label_scope.is_some(), "pin query edits keep the label scope");
+        assert!(!controls.set_search_query("project".into()), "unchanged observer text is a no-op");
+
+        let mut matches = HashSet::new();
+        matches.insert(("acc-1".to_owned(), "one".to_owned()));
+        matches.insert(("acc-2".to_owned(), "two".to_owned()));
+        controls.matches = Some(matches);
+        let one = control_summary("one", "acc-1", true);
+        let two = control_summary("two", "acc-2", true);
+        assert!(controls.includes(MailView::Cached, &one, 0));
+        assert!(!controls.includes(MailView::Cached, &two, 0), "the pin label account still excludes the other account");
+    }
+
+    #[test]
+    fn reveal_global_search_leaves_pin_scope_but_preserves_query() {
+        let pin = SidebarPin::AutoLabel("auto-1".into());
+        let mut controls = Controls::new(MailView::Cached);
+        controls.visit(Destination::Pin(pin.clone()));
+        controls.set_label_scope(Some(LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "auto-1".into(),
+        }));
+        controls.unread = true;
+        controls.pinned = true;
+        controls.has_file = true;
+        controls.relevance = 3;
+        controls.query = "project".into();
+        controls.search_version = 7;
+        controls.checked.insert(("one".into(), "acc-1".into()));
+        controls.matches = Some(HashSet::from([("acc-1".to_owned(), "one".to_owned())]));
+        let mut view = MailView::Cached;
+        let mut account = Some("acc-1".to_owned());
+
+        controls.reveal_global_search(&mut view, &mut account);
+
+        assert_eq!(view, MailView::Cached);
+        assert_eq!(account, None);
+        assert_eq!(
+            controls.current_destination(),
+            &Destination::Folder(MailView::Cached, None)
+        );
+        assert_eq!(controls.query, "project", "the explicit search text survives");
+        assert!(controls.label_scope.is_none());
+        assert!(!controls.unread && !controls.pinned && !controls.has_file);
+        assert_eq!(controls.relevance, 0);
+        assert!(controls.checked.is_empty());
+        assert!(controls.matches.is_none(), "pin-scoped results must not leak globally");
+        assert!(controls.search_version > 7);
+        let mut pending = Some(pin.clone());
+        assert_eq!(
+            search_completion(
+                &mut pending,
+                controls.current_destination(),
+                7,
+                controls.search_version,
+                true,
+                true,
+            ),
+            super::SearchCompletion::Stale,
+            "a response for the pin-scoped request is obsolete globally"
+        );
+        assert_eq!(pending, Some(pin.clone()));
+
+        controls.matches = Some(HashSet::from([("acc-2".to_owned(), "two".to_owned())]));
+        let two = control_summary("two", "acc-2", false);
+        assert!(controls.includes(MailView::Cached, &two, 0));
+        assert!(controls.history.move_by(-1).is_some());
+        assert_eq!(controls.current_destination(), &Destination::Pin(pin));
+    }
+
+    #[test]
+    fn drafts_account_selection_from_pin_requests_underlying_rebuild() {
+        let mut controls = Controls::new(MailView::Cached);
+        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into())));
+        controls.set_label_scope(Some(LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "auto-1".into(),
+        }));
+        let labelled = control_summary("labelled", "acc-1", true);
+        let unlabelled = control_summary("unlabelled", "acc-1", false);
+        assert!(controls.includes(MailView::Cached, &labelled, 0));
+        assert!(!controls.includes(MailView::Cached, &unlabelled, 0));
+        let mut account = Some("acc-1".to_owned());
+
+        let change = controls.select_account(
+            MailView::Cached,
+            &mut account,
+            Some("acc-1".to_owned()),
+            true,
+        );
+
+        assert_eq!(change, AccountChange::RebuildUnderDrafts);
+        assert_eq!(account.as_deref(), Some("acc-1"));
+        assert_eq!(
+            controls.current_destination(),
+            &Destination::Folder(MailView::Cached, Some("acc-1".into()))
+        );
+        assert!(controls.includes(MailView::Cached, &labelled, 0));
+        assert!(controls.includes(MailView::Cached, &unlabelled, 0));
+    }
+
+    #[test]
+    fn missing_source_enters_global_cached_without_a_scoped_middle_stop() {
+        let pin = SidebarPin::AutoLabel("auto-1".into());
+        let mut controls = Controls::new(MailView::Primary);
+        controls.visit(Destination::Pin(pin.clone()));
+        let mut account = Some("acc-1".to_owned());
+        controls
+            .history
+            .remember_reader(Some(("acc-1".into(), "reader".into())));
+
+        assert_eq!(controls.visit_source_if_missing(Some(0), &mut account), None);
+        assert_eq!(controls.current_destination(), &Destination::Pin(pin.clone()));
+        assert_eq!(account.as_deref(), Some("acc-1"));
+        assert!(controls.history.has_forward_reader(), "an in-scope source does not navigate");
+
+        let entries = controls.history.len();
+        let destination = controls
+            .visit_source_if_missing(None, &mut account)
+            .unwrap();
+        assert_eq!(
+            destination,
+            Destination::Folder(MailView::Cached, None)
+        );
+        assert_eq!(account, None);
+        assert_eq!(controls.history.len(), entries + 1, "only the global Cached stop is added");
+        // Back from the source reader remembers it without leaving All cached.
+        let source = ("acc-2".to_owned(), "source".to_owned());
+        controls.history.remember_reader(Some(source.clone()));
+        assert_eq!(controls.current_destination(), &destination);
+        assert!(controls.history.has_forward_reader());
+        assert!(controls.history.move_by(-1).is_some());
+        assert_eq!(
+            controls.current_destination(),
+            &Destination::Pin(pin),
+            "Back returns directly to the pin, not a scoped Cached phantom"
+        );
+        assert!(!controls.history.has_forward_reader());
+        assert_eq!(controls.history.move_by(1), Some(&destination));
+        assert_eq!(controls.history.take_forward_reader(), Some(source));
+    }
 
     #[test]
     fn startup_search_completion_tracks_real_result_lifecycle() {
