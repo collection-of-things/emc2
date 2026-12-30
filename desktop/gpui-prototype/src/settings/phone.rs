@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgb,
 };
 
-use crate::{Inbox, theme};
+use crate::{Inbox, motion::Reveal, theme};
 
 use super::{
     ActionKind, compact_button, help_disclosure_toggle, section_heading, setting_row,
@@ -112,15 +112,12 @@ impl Inbox {
                                 })),
                         ),
                     )
-                    .when(help_open, |section| {
+                    .reveal("phone-help", help_open, 8., |section| {
                         section.child(
                             div()
                                 .w_full()
                                 .p_3()
-                                .rounded(px(theme::CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(rgb(palette.rule))
-                                .bg(rgb(palette.soft))
+                                .map(theme::inset)
                                 .flex()
                                 .flex_col()
                                 .gap_1()

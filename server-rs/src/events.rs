@@ -1,4 +1,4 @@
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, io::Write, sync::Mutex};
 
 use laravel::{
     container::Inject,
@@ -45,6 +45,25 @@ impl Events {
         }
     }
 
+    /// Writes each batch of new mail to the tray's private pipe, one line per
+    /// batch, so the tray can announce mail while no window is open.
+    pub async fn announce(&self, mut output: impl Write) {
+        let mut receiver = self.live.subscribe();
+        loop {
+            match receiver.recv().await {
+                Ok(("new-mail", mail)) => {
+                    let line = format!("NEW_MAIL {}\n", wire_json::encode(&mail));
+                    let written = output.write_all(line.as_bytes());
+                    if written.and_then(|()| output.flush()).is_err() {
+                        break;
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+        }
+    }
+
     pub fn changed(&self) {
         let _ = self.live.send(("mail-changed", Value::Null));
     }
@@ -88,14 +107,31 @@ impl Events {
     }
 }
 
-pub async fn subscribe(dispatch: Inject<crate::outbox::Dispatch>) -> EventStream {
+pub async fn subscribe(
+    dispatch: Inject<crate::outbox::Dispatch>,
+    settings: Inject<crate::app::Settings>,
+) -> EventStream {
     let mut receiver = dispatch.events.live.subscribe();
+    let generation = settings.current_token_generation();
     EventStream::new(stream! {
         yield Event::new("ready", "null");
         loop {
+            if settings.current_token_generation() != generation {
+                break;
+            }
             match receiver.recv().await {
-                Ok((name, data)) => yield Event::new(name, wire_json::encode(&data)),
-                Err(RecvError::Lagged(_)) => yield Event::new("mail-changed", "null"),
+                Ok((name, data)) => {
+                    if settings.current_token_generation() != generation {
+                        break;
+                    }
+                    yield Event::new(name, wire_json::encode(&data));
+                }
+                Err(RecvError::Lagged(_)) => {
+                    if settings.current_token_generation() != generation {
+                        break;
+                    }
+                    yield Event::new("mail-changed", "null");
+                }
                 Err(RecvError::Closed) => break,
             }
         }
@@ -131,7 +167,10 @@ pub fn notification(mail: &Value) -> Value {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        Value::String(wire_json::from_units(plain.encode_utf16().take(limit)))
+        let mut kept: Vec<u16> = plain.encode_utf16().take(limit).collect();
+        // Half an emoji would make the whole batch unreadable for the tray.
+        kept.pop_if(|last| (0xd800..0xdc00).contains(last));
+        Value::String(wire_json::from_units(kept.into_iter()))
     };
     json!({"id":mail["id"],"sender":field("sender",120),"subject":field("subject",160),"preview":field("preview",200)})
 }
@@ -139,6 +178,49 @@ pub fn notification(mail: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_tray_pipe_gets_one_line_per_batch_and_no_other_event() {
+        #[derive(Clone, Default)]
+        struct Pipe(std::sync::Arc<Mutex<Vec<u8>>>);
+        impl Write for Pipe {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let events = Events::default();
+        let pipe = Pipe::default();
+        let send = async {
+            tokio::task::yield_now().await;
+            events.oauth(None);
+            events.mail(Vec::new());
+            events.mail(vec![json!({"id":"a","subject":"Two\nlines"}), json!({"id":"b"})]);
+            tokio::task::yield_now().await;
+        };
+        tokio::select! {
+            biased;
+            () = events.announce(pipe.clone()) => unreachable!(),
+            () = send => {}
+        }
+        let text = String::from_utf8(pipe.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        let mail: Value = serde_json::from_str(text.strip_prefix("NEW_MAIL ").unwrap()).unwrap();
+        assert_eq!(mail, json!([{"id":"a","subject":"Two\nlines"},{"id":"b"}]));
+    }
+
+    #[test]
+    fn a_limit_never_cuts_an_emoji_in_half() {
+        let cut = notification(&json!({"id":"a","subject":format!("{}👋", "x".repeat(159))}));
+        let line = wire_json::encode(&json!([cut, {"id":"b"}]));
+        let batch: Vec<Value> = serde_json::from_str(&line).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0]["subject"], "x".repeat(159));
+        let whole = notification(&json!({"id":"a","subject":format!("{}👋", "x".repeat(158))}));
+        assert!(whole["subject"].as_str().unwrap().ends_with('👋'));
+    }
 
     #[test]
     fn arrivals_publish_bounded_plain_text_and_retain_the_latest_sequences() {

@@ -14,8 +14,8 @@ name: Build installers and release
 #   3. Publish release  — validates all artifacts, generates checksums and
 #                         CHANGELOG notes, creates the tag, and publishes.
 #
-# Every job runs on GitHub-hosted runners; Windows and macOS are billed at 2x
-# and 10x the Linux minute rate. Script and Rust tests run once on Linux in
+# Linux and macOS jobs run on Instabox. The Windows job stays on GitHub because
+# Instabox CI has no Windows runner label. Script and Rust tests run once on Linux in
 # parallel with platform jobs, which only build, startup-check and package.
 on:
   push:
@@ -56,7 +56,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (!startsWith(github.event.head_commit.message, 'Release ') &&
        !contains(github.event.head_commit.message, '[skip release]'))
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -124,7 +124,7 @@ jobs:
     name: Release tests (${{ matrix.suite }})
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -148,7 +148,7 @@ jobs:
     name: Release tests (Rust mail service)
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 20
     env:
       RUST_TARGET: x86_64-unknown-linux-gnu
@@ -175,12 +175,14 @@ jobs:
     name: Release tests (GPUI Linux)
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 20
     env:
       RUST_TARGET: x86_64-unknown-linux-gnu
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,8 +191,8 @@ jobs:
           ref: ${{ github.sha }}
       - name: Install GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
             libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
       - name: Setup Rust & build cache
@@ -208,22 +210,43 @@ jobs:
     needs: checks
     if: always() && needs.checks.result != 'skipped' && (needs.checks.result != 'success' || github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != '')
     name: Package (linux-x64)
-    runs-on: ubuntu-22.04
+    runs-on: instabox-medium
+    # Building on Ubuntu 22.04 keeps the AppImage usable on older distributions.
+    container: ubuntu:22.04
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     env:
       RUST_TARGET: x86_64-unknown-linux-gnu
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
       CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
     steps:
       - name: Require successful checks
         if: needs.checks.result != 'success'
         run: exit 1
+      - name: Prepare the Ubuntu 22.04 container
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends build-essential ca-certificates curl file git sudo xz-utils zstd
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          curl --fail --silent --show-error --location \
+            https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init \
+            --output "$RUNNER_TEMP/rustup-init"
+          echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $RUNNER_TEMP/rustup-init" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/rustup-init"
+          "$RUNNER_TEMP/rustup-init" -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
         with:
@@ -237,8 +260,8 @@ jobs:
         run: node scripts/set-build-version.mjs
       - name: Install GPUI build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake pkg-config libfontconfig1-dev libfreetype-dev \
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld cmake pkg-config libfontconfig1-dev libfreetype-dev \
             libssl-dev libwayland-dev libx11-dev libxcb1-dev libxcb-xfixes0-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
       - name: Setup Rust & build cache
@@ -247,8 +270,8 @@ jobs:
           toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
           target: ${{ env.RUST_TARGET }}
           workspaces: |
-            desktop/gpui-prototype -> ../../target
-            server-rs -> ../target
+            server-rs
+            desktop/gpui-prototype
           cache-key-suffix: linux-x64
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
       - name: Build native binaries
@@ -263,7 +286,11 @@ jobs:
             --output "$tool"
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check --strict
           chmod +x "$tool"
-          bash scripts/package-gpui-linux.sh "$CARGO_TARGET_DIR/$RUST_TARGET/release" "$tool"
+          bins="$RUNNER_TEMP/linux-bins"
+          mkdir -p "$bins"
+          cp "desktop/gpui-prototype/target/$RUST_TARGET/release/emc2-gpui-prototype" "$bins/"
+          cp "server-rs/target/$RUST_TARGET/release/emc2-mail-service" "$bins/"
+          bash scripts/package-gpui-linux.sh "$bins" "$tool"
       - name: Check bundled Rust mail service
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -309,7 +336,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Exclude build directories from Windows Defender
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP -ErrorAction SilentlyContinue
       - name: Setup Node & dependencies
@@ -355,7 +383,7 @@ jobs:
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
     name: Package (macos-arm64)
-    runs-on: macos-15
+    runs-on: instabox-macos
     timeout-minutes: 45
     defaults:
       run:
@@ -371,7 +399,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: true
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
         with:
@@ -416,7 +445,7 @@ jobs:
     needs: checks
     if: github.event_name != 'schedule' && !inputs.nightly || needs.checks.outputs.nightly_version != ''
     name: Package (macos-x64)
-    runs-on: macos-15
+    runs-on: instabox-macos
     timeout-minutes: 45
     defaults:
       run:
@@ -433,7 +462,7 @@ jobs:
     name: Publish release
     if: github.event_name == 'push' || startsWith(github.ref, 'refs/tags/v') || needs.checks.outputs.nightly_version != ''
     needs: [checks, release-tests, test-rust-server, test-gpui, linux, windows, macos-arm64, macos-x64]
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     timeout-minutes: 5
     permissions:
       contents: write

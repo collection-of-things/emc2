@@ -36,7 +36,7 @@ use crate::{
     Inbox, theme,
     ui::{
         ActionKind, card as settings_card, compact_button, feedback_banner, keep_pointer_focus,
-        section_heading, segment_tab, segmented_group, setting_row, status_pill, switch,
+        disclosure_chevron, section_heading, segment_tab, segmented_group, setting_row, status_pill, switch,
         toggle_chip,
     },
 };
@@ -66,6 +66,10 @@ const JEV_PROVIDERS: [(&str, &str, &str); 3] = [
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsField {
     SectionFilter,
+    /// One field of the account setup form, by index.
+    Account(usize),
+    /// The name in the new project form.
+    ProjectName,
     Signature(String),
     TemplateName,
     TemplateSubject,
@@ -106,19 +110,10 @@ pub(crate) enum SettingsField {
 }
 
 impl SettingsField {
-    fn multiline(&self) -> bool {
-        matches!(
-            self,
-            Self::Signature(_)
-                | Self::TemplateBody
-                | Self::ImportThemeJson
-                | Self::AutoLabelPrompt
-                | Self::AgentAutoInstruction(_)
-        )
-    }
-
-    fn max_chars(&self) -> usize {
+    pub(crate) fn max_chars(&self) -> usize {
         match self {
+            Self::Account(_) => 1_000,
+            Self::ProjectName => 120,
             Self::ImportThemeJson => MAX_THEME_FILE_BYTES,
             Self::TemplateBody => 50_000,
             Self::Signature(_) => 10_000,
@@ -507,7 +502,9 @@ impl SettingsState {
     }
 }
 
-fn mask_secret(value: &str) -> String {
+/// Bullets for a secret that is not being edited. The count is capped so the
+/// field does not give away a long secret's length.
+pub(crate) fn mask_secret(value: &str) -> String {
     let count = value.chars().count();
     if count == 0 {
         String::new()
@@ -523,7 +520,9 @@ pub(super) fn disclosure_header(
     trailing: Option<AnyElement>,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    keep_pointer_focus(div().id(id.into()))
+    let id = id.into();
+    let chevron = disclosure_chevron(id.clone(), open, palette.muted);
+    keep_pointer_focus(div().id(id))
         .w_full()
         .min_h(px(44.))
         .px_4()
@@ -546,7 +545,7 @@ pub(super) fn disclosure_header(
                 .items_center()
                 .gap_2()
                 .text_color(rgb(palette.muted))
-                .child(theme::icon(if open { "chevron" } else { "chevron-right" }))
+                .child(chevron)
                 .child(
                     div()
                         .text_size(px(theme::LABEL_SIZE))
@@ -564,13 +563,15 @@ pub(super) fn help_disclosure_toggle(
     open: bool,
 ) -> gpui::Stateful<Div> {
     let palette = theme::palette();
-    keep_pointer_focus(div().id(id.into()))
+    let id = id.into();
+    let chevron = disclosure_chevron(id.clone(), open, palette.muted);
+    keep_pointer_focus(div().id(id))
         .px_1()
         .py_1()
         .flex()
         .items_center()
         .gap_1p5()
-        .rounded(px(theme::CONTROL_RADIUS))
+        .rounded(px(theme::control_radius()))
         .border_1()
         .border_color(gpui::transparent_black())
         .cursor_pointer()
@@ -578,7 +579,7 @@ pub(super) fn help_disclosure_toggle(
         .focus(theme::focus_ring)
         .text_color(rgb(palette.muted))
         .hover(move |row| row.text_color(rgb(palette.ink)))
-        .child(theme::icon(if open { "chevron" } else { "chevron-right" }))
+        .child(chevron)
         .child(
             div()
                 .text_size(px(theme::LABEL_SIZE))
@@ -603,7 +604,6 @@ impl Inbox {
         self.settings_page = Some(section);
         self.settings_pages.clear_feedback();
         self.load_settings_section(section, cx);
-        self.pump_animations(crate::ui::ANIMATION_PUMP_MS, cx);
         cx.notify();
     }
 
@@ -698,84 +698,32 @@ impl Inbox {
         {
             return self.handle_shortcut_capture(event, cx);
         }
-        let Some(field) = self.settings_pages.active_field.clone() else {
-            return false;
-        };
-        let key = &event.keystroke;
-        if key.key == "escape" {
-            self.settings_pages.active_field = None;
-            cx.stop_propagation();
-            cx.notify();
-            return true;
-        }
-        if key.key == "tab" {
-            self.settings_pages.active_field = None;
-            cx.notify();
-            return false;
-        }
-        let multiline = field.multiline();
-        let max_chars = field.max_chars();
+        false
+    }
+
+    /// Writes edited text back to the field's own state.
+    pub(crate) fn set_form_value(
+        &mut self,
+        field: SettingsField,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(target) = self.settings_field_mut(&field) else {
-            return false;
+            return;
         };
-        let mut text_changed = false;
-        if key.key == "backspace" {
-            text_changed = target.pop().is_some();
-        } else if key.key == "enter" {
-            if multiline && target.chars().count() < max_chars {
-                target.push('\n');
-                text_changed = true;
-            } else if field == SettingsField::PrivacyHiddenInput {
-                self.submit_privacy_hidden(cx);
-                cx.stop_propagation();
-                return true;
-            } else if field == SettingsField::PrivacyVisibleInput {
-                self.submit_privacy_visible(cx);
-                cx.stop_propagation();
-                return true;
-            } else {
-                self.settings_pages.active_field = None;
-            }
-        } else if key.modifiers.secondary() && key.key == "a" {
-            text_changed = !target.is_empty();
-            target.clear();
-        } else if key.modifiers.secondary() && key.key == "v" {
-            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                let before = target.len();
-                let remaining = max_chars.saturating_sub(target.chars().count());
-                target.extend(
-                    text.chars()
-                        .filter(|c| !c.is_control() || (multiline && *c == '\n'))
-                        .take(remaining),
-                );
-                text_changed = target.len() != before;
-            }
-        } else if !key.modifiers.control && !key.modifiers.platform && !key.modifiers.alt {
-            if let Some(text) = &key.key_char {
-                let before = target.len();
-                let remaining = max_chars.saturating_sub(target.chars().count());
-                target.extend(
-                    text.chars()
-                        .filter(|c| !c.is_control() || (multiline && *c == '\n'))
-                        .take(remaining),
-                );
-                text_changed = target.len() != before;
-            }
-        } else {
-            return false;
-        }
-        if text_changed
-            && let SettingsField::CustomThemeColor(palette_field) = field
-        {
+        *target = text;
+        if let SettingsField::CustomThemeColor(palette_field) = field {
             self.on_custom_theme_color_changed(palette_field, cx);
         }
-        cx.stop_propagation();
-        cx.notify();
-        true
     }
 
     fn settings_field_mut(&mut self, field: &SettingsField) -> Option<&mut String> {
         match field {
+            SettingsField::Account(index) => self.setup.as_mut()?.fields.get_mut(*index),
+            SettingsField::ProjectName => {
+                self.work.project_error = None;
+                Some(&mut self.work.project_name)
+            },
             SettingsField::SectionFilter => Some(&mut self.settings_pages.section_filter),
             SettingsField::Signature(account_id) => Some(
                 self.settings_pages
@@ -926,75 +874,6 @@ impl Inbox {
                 Some(&mut self.settings_pages.privacy_visible_input)
             }
         }
-    }
-
-    pub(crate) fn settings_text_box(
-        &self,
-        id: impl Into<ElementId>,
-        field: SettingsField,
-        value: &str,
-        placeholder: &'static str,
-        masked: bool,
-        multiline: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let palette = theme::palette();
-        let active = self.settings_pages.active_field.as_ref() == Some(&field);
-        let privacy_hidden = self.settings.privacy && !active && !masked && !value.is_empty();
-        let shown = if masked {
-            mask_secret(value)
-        } else if privacy_hidden {
-            "Hidden in privacy mode".to_owned()
-        } else {
-            value.to_owned()
-        };
-        let empty = value.is_empty();
-        let text = if empty {
-            if active {
-                "|".to_owned()
-            } else {
-                placeholder.to_owned()
-            }
-        } else if active {
-            format!("{shown}|")
-        } else {
-            shown
-        };
-        keep_pointer_focus(div().id(id.into()))
-            .w_full()
-            .when(multiline, |box_| box_.min_h(px(76.)).items_start().py_2())
-            .when(!multiline, |box_| box_.h(px(34.)).items_center())
-            .px_3()
-            .flex()
-            .rounded(px(theme::CONTROL_RADIUS))
-            .border_1()
-            .border_color(rgb(if active {
-                palette.accent
-            } else {
-                palette.control_border
-            }))
-            .bg(rgb(palette.pane))
-            .text_size(px(theme::LABEL_SIZE))
-            .text_color(rgb(if empty && !active {
-                palette.muted
-            } else {
-                palette.ink
-            }))
-            .cursor_text()
-            .tab_index(0)
-            .focus(theme::focus_ring)
-            .on_click(cx.listener(move |inbox, _, window, cx| {
-                if inbox
-                    .account_fields
-                    .iter()
-                    .any(|account_field| account_field.is_focused(window))
-                {
-                    inbox.focus.focus(window);
-                }
-                inbox.settings_pages.active_field = Some(field.clone());
-                cx.notify();
-            }))
-            .child(div().w_full().min_w_0().child(text))
     }
 
     fn csrf(&self) -> Option<String> {

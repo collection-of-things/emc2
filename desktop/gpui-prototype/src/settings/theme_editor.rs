@@ -152,7 +152,7 @@ impl Inbox {
         }
     }
 
-    fn set_theme_editor_scheme(&mut self, scheme: ThemeScheme, cx: &mut Context<Self>) {
+    pub(crate) fn set_theme_editor_scheme(&mut self, scheme: ThemeScheme, cx: &mut Context<Self>) {
         if let Some(ThemeDialog::Editor(editor)) = &mut self.settings_pages.theme_dialog {
             editor.scheme = scheme;
             editor.sync_inputs_from_palette();
@@ -435,13 +435,12 @@ impl Inbox {
         cx.refresh_windows();
     }
 
-    pub(crate) fn theme_dialog_card(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let dialog = self.settings_pages.theme_dialog.as_ref()?;
-        Some(match dialog {
+    pub(crate) fn theme_dialog_card(&self, dialog: &ThemeDialog, cx: &mut Context<Self>) -> Div {
+        match dialog {
             ThemeDialog::Editor(editor) => self.render_theme_editor_card(editor, cx),
             ThemeDialog::Import(import) => self.render_import_theme_card(import, cx),
             ThemeDialog::Delete(target) => self.render_delete_theme_card(target, cx),
-        })
+        }
     }
 
     fn render_theme_editor_card(&self, editor: &ThemeEditorState, cx: &mut Context<Self>) -> Div {
@@ -558,7 +557,7 @@ impl Inbox {
                                 div()
                                     .size(px(24.))
                                     .flex_none()
-                                    .rounded(px(theme::CONTROL_RADIUS))
+                                    .rounded(px(theme::control_radius()))
                                     .border_1()
                                     .border_color(rgb(if valid {
                                         palette.control_border

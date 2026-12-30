@@ -1,7 +1,7 @@
 # Project task guide
 
-Read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before
-working on this project. Use the references that match the task.
+Find your task and read the references in its row. Project rules are in
+[AGENTS.md](AGENTS.md).
 
 | Task | Follow |
 | --- | --- |
@@ -11,7 +11,7 @@ working on this project. Use the references that match the task.
 | Change a user workflow | Select checks from [docs/user-journeys.md](docs/user-journeys.md). |
 | Change the interface | Follow [DESIGN.md](DESIGN.md), [UX feedback](docs/ux-feedback-2026-10-12.md) and [.impeccable/design.json](.impeccable/design.json). |
 | Change mail, storage, authentication or MCP | Follow [mail and privacy rules](AGENTS.md#mail-and-privacy) and the affected [ADRs](docs/adr/). Use synthetic data and isolated profiles from [docs/KB.md](docs/KB.md). |
-| Change the version display or update status | Reuse the About and storage facts-row layout and existing update checks. Follow [version and update status](docs/KB.md#about-version-and-update-status) for the package version, browser host comparison and unknown states; verify with `src/about-version.test.tsx`. |
+| Change the version display or update status | Reuse the About and storage facts-row layout and existing update checks. Follow [version and update status](docs/KB.md#about-version-and-update-status) for the package version, browser host comparison and unknown states; verify with the tests in `desktop/gpui-prototype/src/updates.rs`. |
 | Change desktop packaging, Keychain, migration or updates | Read the area-specific ADRs named in [AGENTS.md](AGENTS.md#change-rules) and its [reading list](AGENTS.md#read-for-the-affected-area). |
 | Change Android | Follow [docs/android.md](docs/android.md). |
 | Change the website | Follow [website/AGENTS.md](website/AGENTS.md). |

@@ -216,6 +216,13 @@ impl Styles {
                 span.range.end = span.range.end - edit.len() + inserted;
                 return true;
             }
+            if !edit.is_empty()
+                && span.range.start >= edit.start
+                && span.range.end <= edit.end
+                && (span.range.start > edit.start || span.range.end < edit.end)
+            {
+                return false;
+            }
             span.range.start = span.range.start.min(edit.start);
             span.range.end = if span.range.end <= edit.end {
                 let end = edit.start + inserted;

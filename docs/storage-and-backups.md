@@ -8,38 +8,30 @@ encrypted workspace backup can restore.
 ## Local storage
 
 Mail, account credentials, rules and sync metadata are AES-256-GCM encrypted in
-the app-data folder's `mail` directory. The GPUI app uses `%APPDATA%/Emc²` on
-Windows, the same profile as Electron;
-`~/Library/Application Support/Emc2 GPUI` on macOS; and
+`mail.sqlite` inside the app-data folder's `mail` directory (`0600` file
+permissions, `PRAGMA secure_delete = ON`). Record values are encrypted while
+SQLite row keys (`kind`, `id`) and per-kind row counts remain cleartext
+metadata. Emc² uses `%APPDATA%\Emc²` on Windows,
+`~/Library/Application Support/Emc2 GPUI` on macOS, and
 `$XDG_DATA_HOME/emc2-gpui` (normally `~/.local/share/emc2-gpui`) on Linux.
-GPUI on macOS and Linux starts a new profile and leaves the Electron profile in
-place. Electron used `~/Library/Application Support/Emc²` on macOS and
-`$XDG_CONFIG_HOME/Emc²` (normally `~/.config/Emc²`) on Linux.
 
-On Windows, GPUI protects the database key with DPAPI through the profile's
-`Local State`, as Electron did. On macOS it uses the Keychain, and on Linux the
-Secret Service keyring, with the weaker `mail/key.local` fallback described
-below for fresh profiles. The desktop window never receives the key.
+On Windows, the tray host protects the database key with DPAPI through the
+profile's `Local State` and passes each GPUI window a fresh per-launch desktop
+token without exposing `MAIL_DATA_KEY`. On macOS and Linux, the GPUI process
+unlocks the database key from Keychain or Secret Service (or the Linux local
+fallback below) and passes it to the bundled `emc2-mail-service` child process.
 
-The rest of this section describes Electron profiles. Renamed from Aggregate
-Mail in `0.1.4`.
-
-The first launch under the new name moves the `mail` directory, `settings.env` and
-`Local State` from the old app-data folder into the new one, leaves the old folder
-behind, and records `.renamed-to-emc2` so it never runs twice. Electron
-safeStorage protects the database key using Windows DPAPI, the macOS Keychain or
-an available Linux system keyring. The renderer is sandboxed and has no Node
-access.
-
-On Linux, in GPUI and Electron, when system encryption is unavailable, a fresh profile may store its
+On Linux, when system encryption is unavailable, a fresh profile may store its
 database key in `mail/key.local` with mode `0600` and display a persistent
 weaker-protection warning. The database stays encrypted, but anyone who can read
 that key can decrypt it. An existing local-key profile keeps using that fallback;
 an existing `key.protected` is never replaced or bypassed. See
 [the Linux fallback decision](adr/0027-linux-local-key-fallback.md).
 
-Mail/configuration endpoints require a random desktop-session token, in addition
-to origin and CSRF checks.
+Mail and configuration `/api/*` endpoints require a per-launch desktop-session
+token, in addition to Host, Origin (strictly the service's own origin in release
+builds), and CSRF checks. Active SSE event streams are invalidated immediately
+when the desktop session token rotates or is revoked.
 
 ### Managed connection settings
 
@@ -57,51 +49,42 @@ and mail databases. `.env.example` contains placeholders only. Review source
 changes, commit metadata, logs, screenshots and packaged contents before sharing;
 exclusions cannot detect every secret embedded in source.
 
-### Legacy data and development profiles
+### Development profiles
 
-The first development launch copies the earlier `.data` database using SQLite's
-backup API and preserves the original files. Packaged and development desktop
-builds share the app-data folder. `.data` and `.env` remain available to the
-earlier browser development target.
+`npm run dev` launches GPUI and `server-rs` against an isolated temporary
+profile so development never touches your saved desktop accounts.
 
 ### Service lifetime
 
-This is a single-user desktop client. Its mail service runs while its window is
-open or hidden and stops when you quit. Updates require an explicit action through
-the update icon; browser hosting uses the separate profile described in the
-[browser guide](browser-access.md#local-browser-access).
+This is a single-user desktop client. On macOS and Linux, the bundled Rust mail
+service stops when you close the last window; on Windows, the tray host keeps
+it running until you choose **Quit** in the tray menu. Direct in-app updates
+run on explicit user action under **Settings → About and storage**.
 
 ## Encrypted workspace backups
 
-The file works independently of the original computer's protected storage key.
-Files are limited to 128 MiB.
+Workspace backups create a passphrase-encrypted `.emc2-backup` file that works
+independently of the original computer's OS key store. Files are limited to
+128 MiB.
 
-### Before the Rust update
+### Export a backup
 
-The next Emc² update is planned to move to Rust. Make a workspace backup
-before installing it.
-
-1. On **Windows**, **macOS**, or **Linux**, open the Emc² desktop app. If you
-   see the backup reminder, choose **Open backup settings**. Otherwise, go to
-   **Settings → About and storage → Encrypted workspace backup**.
+1. Open **Settings → About and storage → Encrypted workspace backup**.
 2. Enter and confirm a passphrase of at least 12 characters.
 3. Choose **Export encrypted backup** and save the `.emc2-backup` file somewhere
    safe. Keep its passphrase separately; it cannot be recovered.
 
-**Browser-hosted Emc²:** The browser interface cannot export a workspace backup,
-and a desktop install can have a different profile. If you use hosted Emc², ask
-the host operator to back up its profile and retain its original encryption key
-before upgrading. See the [web update guide](web-updates.md).
-
 ### What a backup contains
 
-Backups contain local commitments, projects, decisions, Teach rules, pins,
-snoozes, drafts, templates, signatures and agent history. They exclude account
-credentials, OAuth tokens, agent/MCP secrets and cached provider mail bodies.
-Drafts and history can contain private text.
+Backups include Inbox state, projects, commitments, decisions, sorting rules,
+templates, signatures, drafts, and assistant proposals. Settings, sender logos,
+contacts, account credentials, OAuth tokens, agent secrets, MCP tokens, and
+cached provider mail bodies are not exported. Drafts and history can contain
+private text.
 
 This does not back up your mailbox or calendar and does not replace your
-provider's own recovery options.
+provider's own recovery options. Decoded backup records are validated on import
+(record IDs, draft IDs, and attachment filenames) before anything is merged.
 
 ### Preview and restore
 

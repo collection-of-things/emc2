@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::{self, Inert, Reveal};
 use emc2_gpui_prototype::compose::{
     Attachment, Content, Draft, Outbox, draft_outbox_status,
 };
@@ -14,6 +15,10 @@ pub struct Composer {
     status: String,
     validation_failed: bool,
     last_field: usize,
+    /// The latest read of the Outbox and preferences. A newer read replaces and
+    /// cancels it, so an old Outbox never lands after a send. Unlike `busy` it
+    /// never locks the fields, so the first characters typed are kept.
+    _refresh: Option<gpui::Task<()>>,
     from_open: bool,
     minimized: bool,
     show_cc: bool,
@@ -21,6 +26,10 @@ pub struct Composer {
     attachments: Vec<Attachment>,
     metadata: Content,
     saved_body: (String, Styles),
+    /// The message text this composer opened with, such as a signature. It is
+    /// not an edit, so closing it unchanged asks nothing and saves nothing.
+    opened_body: (String, Styles),
+    template_menu: bool,
     undo_delay: Option<u64>,
     undo_menu: bool,
     about_undo: bool,
@@ -32,8 +41,17 @@ pub struct Composer {
     pending_send: bool,
 }
 
+fn body_is(
+    body: &emc2_gpui_prototype::compose_text::ComposeText,
+    (text, styles): &(String, Styles),
+) -> bool {
+    text == body.committed() && styles == body.committed_styles()
+}
+
 pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    compose_button_base(id, label).hover(|button| button.bg(rgb(theme::palette().control_hover)))
+    compose_button_base(id, label)
+        .hover(|button| button.bg(rgb(theme::hover_fill(theme::palette().raised))))
+        .active(|button| button.bg(rgb(theme::pressed_fill(theme::palette().raised))))
 }
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
@@ -59,6 +77,7 @@ impl Composer {
             .as_ref()
             .and_then(|html| Styles::reopen(html))
             .unwrap_or_else(|| (content.body.clone(), Styles::default()));
+        self.opened_body = self.saved_body.clone();
         self.metadata = Content {
             in_reply_to: content.in_reply_to.clone(),
             thread_id: content.thread_id.clone(),
@@ -98,12 +117,8 @@ impl Composer {
         }
     }
 
-    fn body_matches(&self, body: &emc2_gpui_prototype::compose_text::ComposeText) -> bool {
-        self.saved_body.0 == body.committed() && &self.saved_body.1 == body.committed_styles()
-    }
-
     fn dirty(&self, fields: &[gpui::Entity<compose_input::ComposeInput>; 5], cx: &App) -> bool {
-        if !self.body_matches(&fields[2].read(cx).field) {
+        if !body_is(&fields[2].read(cx).field, &self.opened_body) {
             return true;
         }
         let content = self.content(fields, cx);
@@ -248,6 +263,8 @@ impl Inbox {
                 } else {
                     form.status = "Undo delay could not be saved.".into();
                 }
+                // Replaces a read from before the change.
+                inbox.refresh_composer(cx);
                 cx.notify();
             })
             .ok();
@@ -267,7 +284,7 @@ impl Inbox {
             return;
         }
         let Some(draft) = form.draft.clone() else {
-            self.composer = None;
+            self.dismiss_composer();
             self.focus.focus(window);
             cx.notify();
             return;
@@ -286,7 +303,7 @@ impl Inbox {
             let result = work.await;
             this.update(cx, |inbox, cx| {
                 if result.is_ok() {
-                    inbox.composer = None;
+                    inbox.dismiss_composer();
                     let focus = inbox.focus.clone();
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, _| focus.focus(window));
@@ -454,12 +471,14 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.compose_from_reader_with_quote(forward, true, window, cx);
+        self.compose_from_reader_with_quote(forward, "", true, window, cx);
     }
 
+    /// Opens a forward, or a reply that starts with the text `written` so far.
     fn compose_from_reader_with_quote(
         &mut self,
         forward: bool,
+        written: &str,
         include_quote: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -496,6 +515,7 @@ impl Inbox {
                             let content = draft.content.clone();
                             form.set_draft(Some(draft));
                             inbox.load_compose_text(&content, body, cx);
+                            inbox.open_with_closing("", None, cx);
                             let focus = inbox.compose_inputs[0].read(cx).focus.clone();
                             cx.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, _| focus.focus(window));
@@ -517,8 +537,7 @@ impl Inbox {
             } else {
                 format!("Re: {}", mail.subject)
             };
-            let quoted = self.quick_reply_quoted_text();
-            let initial_body = combine_quick_reply_body("", quoted.as_deref(), include_quote);
+            let quoted = self.quick_reply_quoted_text().filter(|_| include_quote);
             let mut references = mail.references.clone().unwrap_or_default();
             if let Some(id) = &mail.message_id {
                 references.retain(|entry| entry != id);
@@ -546,24 +565,101 @@ impl Inbox {
                 [
                     address,
                     subject,
-                    initial_body,
+                    String::new(),
                     String::new(),
                     String::new(),
                 ],
                 cx,
             );
-            self.compose_inputs[2].update(cx, |input, cx| {
-                input.field.place(0, false);
-                cx.notify();
-            });
+            self.open_with_closing(written, quoted.as_deref(), cx);
             self.compose_inputs[2].read(cx).focus.focus(window);
             self.refresh_composer(cx);
         }
         cx.notify();
     }
 
+    /// The saved signature of an account as it closes a message, or nothing.
+    pub(crate) fn signature_block(&self, account_id: &str) -> String {
+        self.snapshot
+            .as_ref()
+            .and_then(|state| state.compose_preferences.signatures.get(account_id))
+            .map(|signature| signature_block(signature))
+            .unwrap_or_default()
+    }
+
+    /// Whether a reply to the open message is signed.
+    pub(crate) fn reply_has_signature(&self) -> bool {
+        self.open_message_key()
+            .is_some_and(|(account, _)| !self.signature_block(&account).is_empty())
+    }
+
+    /// Puts the account's signature and any quoted message under the text
+    /// `written` so far, and leaves the caret between them. Forwarded text
+    /// already in the message stays below the signature. What would outgrow the
+    /// longest message the mail service saves is left out, and the status says so.
+    fn open_with_closing(&mut self, written: &str, quoted: Option<&str>, cx: &mut Context<Self>) {
+        let Some(account) = self.composer.as_ref().map(|form| form.account.clone()) else {
+            return;
+        };
+        let signature = self.signature_block(&account);
+        let text = &self.compose_inputs[2].read(cx).field.text;
+        let (closing, left_out) = fitting_closing(&[text, written], &signature, quoted);
+        if let (Some(left_out), Some(form)) = (left_out, &mut self.composer) {
+            form.status = left_out.into();
+        }
+        self.compose_inputs[2].update(cx, |input, cx| {
+            if input.field.text.is_empty() {
+                input.set_text(closing, cx);
+            } else {
+                input.insert(0..0, &closing, cx);
+            }
+            input.field.place(0, false);
+        });
+        let body = &self.compose_inputs[2].read(cx).field;
+        if let Some(form) = &mut self.composer {
+            form.opened_body = (body.text.clone(), body.styles.clone());
+        }
+        if !written.is_empty() {
+            self.compose_inputs[2].update(cx, |input, cx| input.insert(0..0, written, cx));
+        }
+    }
+
+    /// Adds a saved template above the signature and any quoted text, and fills
+    /// an empty subject.
+    fn insert_template(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.compose_editable() || self.compose_is_composing(window, cx) {
+            return;
+        }
+        let Some(template) = self.snapshot.as_ref().and_then(|state| {
+            let templates = &state.compose_preferences.templates;
+            templates.iter().find(|template| template.id == id).cloned()
+        }) else {
+            return;
+        };
+        let signature = self.signature_block(&self.composer.as_ref().unwrap().account);
+        let form = self.composer.as_mut().unwrap();
+        form.template_menu = false;
+        form.status.clear();
+        let body = &self.compose_inputs[2].read(cx).field;
+        let (range, text) = template_insertion(&body.text, &signature, &template.body);
+        if body.text.chars().count() + text.chars().count() > compose_input::BODY_LIMIT {
+            form.status = "The message is too long to add this template.".into();
+            cx.notify();
+            return;
+        }
+        if self.compose_inputs[1].read(cx).field.text.trim().is_empty() {
+            self.compose_inputs[1].update(cx, |input, cx| input.set_text(template.subject, cx));
+        }
+        self.compose_inputs[2].update(cx, |input, cx| input.insert(range, &text, cx));
+        self.compose_inputs[2].read(cx).focus.focus(window);
+        cx.notify();
+    }
+
     /// Returns the formatted quoted parent text that will be appended to a reply, if any.
     pub(crate) fn quick_reply_quoted_text(&self) -> Option<String> {
+        if self.settings.privacy {
+            return None;
+        }
         let raw = self.body.as_ref()?.quote_text();
         if raw.trim().is_empty() {
             return None;
@@ -579,25 +675,18 @@ impl Inbox {
         // Read live `field.text` so any active IME composition is preserved before clearing.
         let draft_text = self.quick_reply_input.read(cx).field.text.clone();
         let include_quote = self.quick_reply_include_quote;
-        let quoted = self.quick_reply_quoted_text();
         self.clear_current_quick_reply_draft();
         self.quick_reply_open = false;
         self.quick_reply_include_quote = true;
         self.quick_reply_quote_preview_open = false;
         self.quick_reply_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.compose_from_reader_with_quote(false, include_quote, window, cx);
-        if !draft_text.is_empty() {
-            let combined = combine_quick_reply_body(&draft_text, quoted.as_deref(), include_quote);
-            self.compose_inputs[2].update(cx, |input, cx| {
-                input.set_text(combined, cx);
-                input.field.place(draft_text.len(), false);
-                cx.notify();
-            });
-        }
+        self.compose_from_reader_with_quote(false, &draft_text, include_quote, window, cx);
     }
 
     /// Sends the inline quick-reply text through the standard reply composer flow.
+    /// When the signature or quote had to be left out, the composer stays open
+    /// and says so instead.
     pub fn send_quick_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.quick_reply_input.read(cx).field.is_composing() {
             cx.notify();
@@ -618,7 +707,7 @@ impl Inbox {
             if form.busy {
                 form.pending_send = true;
                 cx.notify();
-            } else {
+            } else if form.status.is_empty() {
                 self.submit_compose(window, cx);
             }
         }
@@ -712,6 +801,7 @@ impl Inbox {
             ..Default::default()
         });
         self.set_compose_text(Default::default(), cx);
+        self.open_with_closing("", None, cx);
         self.compose_inputs[0].read(cx).focus.focus(window);
         self.refresh_composer(cx);
     }
@@ -753,7 +843,7 @@ impl Inbox {
             return;
         }
         if !form.busy && !form.dirty(&self.compose_inputs, cx) {
-            self.composer = None;
+            self.dismiss_composer();
         } else {
             // Detach the deleted draft identity so saving creates a new draft instead of failing.
             form.set_draft(None);
@@ -801,17 +891,15 @@ impl Inbox {
             return;
         }
         let api = self.api.clone();
-        form.busy = true;
         let work = cx
             .background_executor()
             .spawn(async move { (api.outbox(), api.preferences()) });
-        cx.spawn(async move |this, cx| {
+        form._refresh = Some(cx.spawn(async move |this, cx| {
             let (outbox, preferences) = work.await;
             this.update(cx, |inbox, cx| {
                 let Some(form) = inbox.composer.as_mut() else {
                     return;
                 };
-                form.busy = false;
                 form.undo_delay = preferences
                     .ok()
                     .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
@@ -826,8 +914,7 @@ impl Inbox {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
         cx.notify();
     }
 
@@ -861,7 +948,7 @@ impl Inbox {
         let csrf = snapshot.csrf.clone();
         let mut content = form.content(&self.compose_inputs, cx);
         let body = &self.compose_inputs[2].read(cx).field;
-        if form.body_matches(body)
+        if body_is(body, &form.saved_body)
             && let Some(draft) = &form.draft
         {
             content.body = draft.content.body.clone();
@@ -882,7 +969,9 @@ impl Inbox {
             return;
         }
         let saved_body = (body.committed().to_owned(), body.committed_styles().clone());
-        if queue && (content.to.is_empty() || content.body.is_empty()) {
+        let signature = self.signature_block(&self.composer.as_ref().unwrap().account);
+        let form = self.composer.as_mut().unwrap();
+        if queue && (content.to.is_empty() || unwritten(&content.body, &signature)) {
             form.validation_failed = true;
             form.status = "Add a recipient and message before sending.".into();
             cx.notify();
@@ -917,6 +1006,7 @@ impl Inbox {
                 form.busy = false;
                 match result {
                     Ok((draft, delivery)) => {
+                        form.opened_body = saved_body.clone();
                         form.saved_body = saved_body;
                         form.set_draft(Some(draft));
                         form.status = match delivery {
@@ -944,6 +1034,7 @@ impl Inbox {
                             form.schedule = false;
                             form.load_extras(&Content::default());
                             inbox.set_compose_text(Default::default(), cx);
+                            inbox.open_with_closing("", None, cx);
                         }
                     }
                     Err(error) => {
@@ -976,6 +1067,76 @@ impl Inbox {
             })
     }
 
+    /// Closes the composer. Its last state is kept only to draw the exit.
+    fn dismiss_composer(&mut self) {
+        self.closing_composer = self.composer.take();
+    }
+
+    /// Width of the composer card, `expanded` being 0 to 1.
+    pub(crate) fn composer_width(&self, window: &Window, expanded: f32) -> f32 {
+        let width = f32::from(window.viewport_size().width)
+            - if self.sidebar.open {
+                theme::SIDEBAR_WIDTH
+            } else {
+                0.
+            };
+        let normal = (width * theme::COMPOSE_WIDTH_FRACTION).min(theme::COMPOSE_WIDTH);
+        normal + (width * 0.9 - normal) * expanded
+    }
+
+    /// The composer card over the workspace, also while it arrives and leaves.
+    /// Expanding and minimizing resize it from its bottom right corner.
+    pub(super) fn floating_composer(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let open = self.composer.is_some();
+        let Some(t) = motion::panel("composer", open) else {
+            self.closing_composer = None;
+            return None;
+        };
+        if open {
+            self.closing_composer = None;
+        } else {
+            self.closing_composer.as_ref()?;
+            // The pane reads the live composer, so lend it the closed one.
+            std::mem::swap(&mut self.composer, &mut self.closing_composer);
+        }
+        let resize = |key, on| motion::slide(key, f32::from(u8::from(on)), motion::PRESS);
+        let expanded = resize("composer-expanded", self.compose_expanded());
+        let card_width = self.composer_width(window, expanded);
+        let minimized = resize("composer-minimized", self.compose_minimized());
+        let height = f32::from(window.viewport_size().height);
+        let between = |from: f32, to: f32, t: f32| from + (to - from) * t;
+        let card_height = between(
+            between(
+                (height * theme::COMPOSE_HEIGHT_FRACTION).min(theme::COMPOSE_HEIGHT),
+                height * 0.9,
+                expanded,
+            ),
+            theme::COMPOSE_MINIMIZED_HEIGHT,
+            minimized,
+        );
+        let pane = self.compose_pane(window, cx);
+        if !open {
+            std::mem::swap(&mut self.composer, &mut self.closing_composer);
+        }
+        Some(
+            div()
+                .id("floating-composer")
+                .occlude()
+                .absolute()
+                .right(px(theme::COMPOSE_MARGIN))
+                .bottom(px(theme::COMPOSE_MARGIN - motion::travel(20., t)))
+                .w(px(card_width))
+                .h(px(card_height))
+                .opacity(t)
+                .child(pane)
+                .inert(!open),
+        )
+    }
+
     fn close_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.composer.as_mut().unwrap();
         if form.busy {
@@ -984,7 +1145,7 @@ impl Inbox {
         if form.dirty(&self.compose_inputs, cx) && !form.blocked {
             form.status = "Save your draft before closing.".into();
         } else {
-            self.composer = None;
+            self.dismiss_composer();
             self.focus.focus(window);
         }
         cx.notify();
@@ -1013,6 +1174,10 @@ impl Inbox {
             if form.from_open {
                 form.from_open = false;
                 self.compose_from_focus.focus(window);
+                cx.notify();
+            } else if form.template_menu {
+                form.template_menu = false;
+                self.compose_inputs[2].read(cx).focus.focus(window);
                 cx.notify();
             } else {
                 self.close_composer(window, cx);
@@ -1092,8 +1257,24 @@ impl Inbox {
             30 => "30 seconds",
             _ => "10 seconds",
         };
+        let templates = self
+            .snapshot
+            .as_ref()
+            .map_or(&[][..], |state| &state.compose_preferences.templates);
+        let editable = !form.busy && !form.blocked;
+        let template_menu = form.template_menu && editable;
+        let privacy = self.settings.privacy;
         div().flex().flex_col().gap_2()
             .child(div().flex().flex_wrap().items_center().gap_2()
+                .when(!templates.is_empty(), |row| row.child(
+                    crate::ui::dropdown_trigger("compose-template", "compose-template-chevron", "Insert template", template_menu, editable)
+                        .on_click(cx.listener(|inbox, _, _, cx| {
+                            if inbox.compose_editable() {
+                                inbox.composer.as_mut().unwrap().template_menu ^= true;
+                                cx.notify();
+                            }
+                        })),
+                ))
                 .child(compose_button("attach-files", "").gap_2().child(theme::icon("paperclip")).child("Attach files")
                     .on_click(cx.listener(|inbox, _, window, cx| inbox.attach_files(window, cx))))
                 .child(compose_button("file-limits", "File limits").on_click(cx.listener(|inbox, _, _, cx| {
@@ -1102,7 +1283,35 @@ impl Inbox {
                     cx.notify();
                 })))
                 .when(!form.attachments.is_empty(), |row| row.child(format!("{} {} · {bytes} bytes selected", form.attachments.len(), if form.attachments.len() == 1 {"file"} else {"files"}))))
-            .when(form.file_limits, |column| column.child("Up to 20 files · 25 MiB each · 25 MiB total; provider message limits include encoding"))
+            .reveal("compose-template-menu", template_menu, 8., |column| column.child(
+                crate::ui::menu_surface(
+                    templates
+                        .iter()
+                        .enumerate()
+                        .map(|(index, template)| {
+                            let id = template.id.clone();
+                            let (label, subject) = if privacy {
+                                (format!("Template {}", index + 1), None)
+                            } else {
+                                (
+                                    template.name.clone(),
+                                    (!template.subject.is_empty())
+                                        .then(|| template.subject.clone().into()),
+                                )
+                            };
+                            crate::ui::dropdown_item(("compose-template", index), label, subject, false)
+                                .on_click(cx.listener(move |inbox, _, window, cx| {
+                                    inbox.insert_template(&id, window, cx)
+                                }))
+                                .into_any_element()
+                        })
+                        .collect(),
+                )
+                .id("compose-template-list")
+                .max_h(px(220.))
+                .overflow_y_scroll(),
+            ))
+            .reveal("compose-file-limits", form.file_limits, 8., |column| column.child("Up to 20 files · 25 MiB each · 25 MiB total; provider message limits include encoding"))
             .child(formatting)
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .child("Undo delay")
@@ -1118,9 +1327,8 @@ impl Inbox {
                     form.about_undo = !form.about_undo;
                     cx.notify();
                 }))))
-            .when(form.undo_menu && !form.busy, |column| column.child(
-                crate::ui::dropdown_menu(
-                    "undo-delay-menu",
+            .reveal("undo-delay-menu", form.undo_menu && !form.busy, 8., |column| column.child(
+                crate::ui::menu_surface(
                     [
                         ("undo-off", "Off", 0u64),
                         ("undo-five", "5 seconds", 5),
@@ -1138,7 +1346,7 @@ impl Inbox {
                     .collect(),
                 ),
             ))
-            .when(form.about_undo, |column| column.child("Cancel before submission. No recall after acceptance."))
+            .reveal("compose-about-undo", form.about_undo, 8., |column| column.child("Cancel before submission. No recall after acceptance."))
     }
 
     fn schedule_controls(&self, cx: &mut Context<Self>) -> Div {
@@ -1203,16 +1411,7 @@ impl Inbox {
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
-            .when(!form.expanded, |panel| {
-                panel
-                    .max_w(px(theme::COMPOSE_WIDTH))
-                    .max_h(px(theme::COMPOSE_HEIGHT))
-            })
-            .rounded(px(theme::DIALOG_RADIUS))
-            .bg(rgb(theme::palette().raised))
-            .border_1()
-            .border_color(rgb(theme::palette().rule))
-            .map(theme::menu_shadow)
+            .map(theme::floating_surface)
             .p_4()
             .child(
                 div()
@@ -1312,7 +1511,11 @@ impl Inbox {
                                                 .text_ellipsis()
                                                 .child(sender.to_owned()),
                                         )
-                                        .child(theme::icon("chevron"))
+                                        .child(crate::ui::dropdown_chevron(
+                                            "compose-from",
+                                            form.from_open,
+                                            theme::palette().muted,
+                                        ))
                                         .on_click(
                                             cx.listener(|inbox, _, window, cx| {
                                                 inbox.compose_from_focus.focus(window);
@@ -1323,8 +1526,8 @@ impl Inbox {
                                         ),
                                     ),
                             )
-                            .when(form.from_open, |selector| {
-                                selector.children(
+                            .reveal("compose-from", form.from_open, theme::COMPOSE_FIELD_GAP, |selector| {
+                                selector.child(crate::ui::menu_surface(
                                     self.snapshot
                                         .iter()
                                         .flat_map(|state| state.accounts.iter())
@@ -1335,24 +1538,14 @@ impl Inbox {
                                             } else {
                                                 account.email.clone()
                                             };
-                                            div()
-                                                .id(gpui::SharedString::from(format!(
+                                            crate::ui::dropdown_item(
+                                                gpui::SharedString::from(format!(
                                                     "sender-account-{id}"
-                                                )))
-                                                .ml(px(theme::COMPOSE_LABEL_WIDTH
-                                                    + theme::COMPOSE_FIELD_GAP))
-                                                .px_2()
-                                                .py_1()
-                                                .border_1()
-                                                .border_color(rgb(if id == form.account {
-                                                    theme::palette().accent
-                                                } else {
-                                                    theme::palette().rule
-                                                }))
-                                                .tab_index(0)
-                                                .border_1()
-                                                .focus(theme::focus_ring)
-                                                .child(label)
+                                                )),
+                                                label,
+                                                None,
+                                                id == form.account,
+                                            )
                                                 .on_click(cx.listener(
                                                     move |inbox, _, window, cx| {
                                                         inbox.compose_from_focus.focus(window);
@@ -1371,13 +1564,16 @@ impl Inbox {
                                                                 Default::default(),
                                                                 cx,
                                                             );
+                                                            inbox.open_with_closing("", None, cx);
                                                             inbox.refresh_composer(cx);
                                                         }
                                                         cx.notify();
                                                     },
                                                 ))
-                                        }),
-                                )
+                                                .into_any_element()
+                                        })
+                                        .collect(),
+                                ))
                             }),
                     )
                     .child(
@@ -1426,11 +1622,11 @@ impl Inbox {
                                 )
                         }),
                     )
-                    .child(self.compose_tools(form, composing, cx))
-                    .when(form.schedule, |panel| {
+                    .child(self.compose_tools(form, composing, cx).mt_2())
+                    .reveal("compose-schedule", form.schedule, 0., |panel| {
                         panel.child(self.schedule_controls(cx))
                     })
-                    .when(form.discard, |panel| {
+                    .reveal("compose-discard", form.discard, 0., |panel| {
                         panel.child(
                             div()
                                 .flex()
@@ -1492,6 +1688,7 @@ impl Inbox {
                             .mt_3()
                             .flex()
                             .flex_wrap()
+                            .items_center()
                             .gap_2()
                             .when(composing, |row| {
                                 row.children(["Save draft", "Send"].map(|label| {
@@ -1500,7 +1697,7 @@ impl Inbox {
                                         .h(px(theme::CONTROL_HEIGHT))
                                         .flex()
                                         .items_center()
-                                        .rounded(px(theme::CONTROL_RADIUS))
+                                        .rounded(px(theme::control_radius()))
                                         .bg(rgb(theme::palette().soft))
                                         .text_size(px(theme::LABEL_SIZE))
                                         .text_color(rgb(theme::palette().control_disabled))
@@ -1524,11 +1721,13 @@ impl Inbox {
                                             "Send"
                                         },
                                     ))
-                                    .h(px(36.))
+                                    .h(px(theme::FIELD_HEIGHT))
+                                    .px_4()
+                                    .font_weight(FontWeight::MEDIUM)
                                     .bg(rgb(theme::palette().primary))
                                     .text_color(rgb(theme::palette().primary_ink))
                                     .hover(|button| button.bg(rgb(theme::palette().primary_hover)))
-                                    .border_1()
+                                    .map(theme::button_frame)
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(
                                         |inbox, _, window, cx| {
@@ -1592,6 +1791,7 @@ impl Inbox {
                                             form.blocked = false;
                                             form.status.clear();
                                             inbox.set_compose_text(Default::default(), cx);
+                                            inbox.open_with_closing("", None, cx);
                                             inbox.compose_inputs[0].read(cx).focus.focus(window);
                                             cx.notify();
                                         }),
@@ -1655,16 +1855,96 @@ fn format_quoted_reply(raw: &str) -> String {
         .join("\n")
 }
 
-fn combine_quick_reply_body(
-    draft_text: &str,
-    quoted: Option<&str>,
-    include_quote: bool,
-) -> String {
-    match quoted.filter(|q| include_quote && !q.is_empty()) {
-        Some(quoted) if draft_text.is_empty() => format!("\n\n{quoted}"),
-        Some(quoted) => format!("{draft_text}\n\n{quoted}"),
-        None => draft_text.to_owned(),
+/// A signature as it closes a message, below the standard `-- ` delimiter.
+fn signature_block(signature: &str) -> String {
+    let signature = signature.trim_end();
+    if signature.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n\n-- \n{signature}")
     }
+}
+
+/// Everything below the text the user writes: the signature, then the quote.
+fn message_closing(signature: &str, quoted: Option<&str>) -> String {
+    match quoted.filter(|quoted| !quoted.is_empty()) {
+        Some(quoted) => format!("{signature}\n\n{quoted}"),
+        None => signature.to_owned(),
+    }
+}
+
+/// The longest message the mail service saves, in UTF-16 units.
+const MESSAGE_LIMIT: usize = 1_000_000;
+
+/// The most of the closing that fits below `texts`, and what to tell the user
+/// about the rest. The quote matters more than the signature.
+fn fitting_closing(
+    texts: &[&str],
+    signature: &str,
+    quoted: Option<&str>,
+) -> (String, Option<&'static str>) {
+    let units = |text: &str| text.encode_utf16().count();
+    let used: usize = texts.iter().map(|text| units(text)).sum();
+    let unsigned = "The message is too long to add your signature.";
+    let unquoted = "The message is too long to include the original.";
+    [
+        (signature, quoted, None),
+        ("", quoted, Some(unsigned)),
+        (signature, None, Some(unquoted)),
+    ]
+    .into_iter()
+    .map(|(signature, quoted, left_out)| (message_closing(signature, quoted), left_out))
+    .find(|(closing, _)| used + units(closing) <= MESSAGE_LIMIT)
+    .unwrap_or((String::new(), Some(quoted.map_or(unsigned, |_| unquoted))))
+}
+
+/// A message without any text of its own, only the signature it opened with.
+fn unwritten(body: &str, signature: &str) -> bool {
+    body.is_empty() || !signature.is_empty() && body.trim() == signature.trim()
+}
+
+/// Where the written text ends and its signature, forwarded message or trailing
+/// quote begins.
+fn written_end(text: &str, signature: &str) -> usize {
+    let quote = {
+        let mut start = text.len();
+        for line in text.split_inclusive('\n').rev() {
+            if !line.starts_with('>') {
+                break;
+            }
+            start -= line.len();
+        }
+        (start < text.len()).then_some(start)
+    };
+    [
+        (!signature.is_empty())
+            .then(|| text.find(signature))
+            .flatten(),
+        text.find("\n\n---------- Forwarded message ----------"),
+        quote,
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(text.len())
+}
+
+/// The bytes a template replaces and the text that goes there. Written text
+/// stays, separated from the template by one blank line.
+fn template_insertion(
+    text: &str,
+    signature: &str,
+    template: &str,
+) -> (std::ops::Range<usize>, String) {
+    let end = written_end(text, signature);
+    let written = text[..end].trim_end();
+    let before = if written.is_empty() { "" } else { "\n\n" };
+    // The closing brings its own blank line, except a quote found on its own.
+    let after = if text[end..].starts_with('>') { "\n\n" } else { "" };
+    (
+        written.len()..end,
+        format!("{before}{}{after}", template.trim_end()),
+    )
 }
 
 #[cfg(test)]
@@ -1679,21 +1959,83 @@ mod tests {
     }
 
     #[test]
-    fn quick_reply_body_only_includes_quote_when_enabled() {
+    fn a_reply_closes_with_its_signature_and_then_the_quote() {
         let quoted = format_quoted_reply("Line one\nLine two");
         assert_eq!(quoted, "> Line one\n> Line two");
+        let signature = signature_block("Best,\nAda\n");
+        assert_eq!(signature, "\n\n-- \nBest,\nAda");
         assert_eq!(
-            combine_quick_reply_body("Sounds good", Some(&quoted), true),
-            "Sounds good\n\n> Line one\n> Line two"
+            message_closing(&signature, Some(&quoted)),
+            "\n\n-- \nBest,\nAda\n\n> Line one\n> Line two"
+        );
+        assert_eq!(message_closing(&signature, None), signature);
+        assert_eq!(message_closing("", Some(&quoted)), format!("\n\n{quoted}"));
+        assert_eq!(message_closing("", None), "");
+        assert_eq!(signature_block(" \n "), "");
+    }
+
+    #[test]
+    fn a_signature_alone_is_not_a_message() {
+        let signature = signature_block("Best,\nAda");
+        assert!(unwritten("", "") && unwritten("", &signature));
+        assert!(unwritten(&signature, &signature));
+        assert!(unwritten(signature.trim_start(), &signature));
+        assert!(!unwritten(&format!("Hi{signature}"), &signature));
+        assert!(!unwritten(&format!("{signature}\n\n> Old"), &signature));
+        assert!(!unwritten("Hi", ""));
+    }
+
+    #[test]
+    fn only_the_part_of_the_closing_that_fits_is_added() {
+        let room = |units: usize| "é".repeat(MESSAGE_LIMIT - units);
+        let forward = |units, signature| fitting_closing(&[&room(units)], signature, None);
+        assert_eq!(forward(4, "Best"), ("Best".into(), None));
+        let (closing, left_out) = forward(4, "Best,");
+        assert!(closing.is_empty() && left_out.unwrap().contains("signature"));
+        // An emoji takes two of the units the mail service counts.
+        assert!(forward(4, "👋👋").1.is_none() && forward(4, "👋👋👋").1.is_some());
+
+        // The quote stays when only the signature is too much, and the text
+        // written so far counts too.
+        let quote = format!("> {}", room(20));
+        let reply = |written| fitting_closing(&["", written], "\n\n-- \nAda", Some(&quote));
+        assert_eq!(reply("Yes"), (format!("\n\n-- \nAda\n\n{quote}"), None));
+        let (closing, left_out) = reply("Yes, please.");
+        assert_eq!(closing, format!("\n\n{quote}"));
+        assert!(left_out.unwrap().contains("signature"));
+        let (closing, left_out) = reply("Yes, please do that.");
+        assert_eq!(closing, "\n\n-- \nAda");
+        assert!(left_out.unwrap().contains("original"));
+    }
+
+    #[test]
+    fn templates_go_above_the_signature_forward_and_quote() {
+        let insert = |text: &str, signature: &str| {
+            let (range, added) = template_insertion(text, signature, "Thanks for writing.\n");
+            let mut text = text.to_owned();
+            text.replace_range(range, &added);
+            text
+        };
+        let signature = signature_block("Ada");
+        assert_eq!(insert("", ""), "Thanks for writing.");
+        assert_eq!(insert("Hello", ""), "Hello\n\nThanks for writing.");
+        assert_eq!(
+            insert(&signature, &signature),
+            "Thanks for writing.\n\n-- \nAda"
         );
         assert_eq!(
-            combine_quick_reply_body("Sounds good", Some(&quoted), false),
-            "Sounds good"
+            insert(&format!("Hello{signature}\n\n> Old"), &signature),
+            "Hello\n\nThanks for writing.\n\n-- \nAda\n\n> Old"
         );
         assert_eq!(
-            combine_quick_reply_body("", Some(&quoted), true),
-            "\n\n> Line one\n> Line two"
+            insert("\n\n> Old\n> mail", ""),
+            "Thanks for writing.\n\n> Old\n> mail"
         );
-        assert_eq!(combine_quick_reply_body("Sounds good", None, true), "Sounds good");
+        let forward = "\n\n---------- Forwarded message ----------\nFrom: x";
+        assert_eq!(insert(forward, ""), format!("Thanks for writing.{forward}"));
+        assert_eq!(
+            insert(&format!("{signature}{forward}"), &signature),
+            format!("Thanks for writing.{signature}{forward}")
+        );
     }
 }

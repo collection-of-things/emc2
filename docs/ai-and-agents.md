@@ -38,8 +38,20 @@ TYPESAFE_MODEL=<model id>
 
 A call sends `state` (sender, subject and up to 220 characters of preview) with
 typed `questions` asking for a category, a relevance level and a row label.
-`server/sorting.ts` holds those questions, and a non-`http(s)` endpoint is refused
+`server-rs/src/sorting.rs` holds those questions, and a non-`http(s)` endpoint is refused
 before anything is sent.
+
+## AI-curated Needs attention
+
+When an assistant reply provider key is configured under **Settings → AI and agents**,
+**Needs attention** runs AI agent triage (`POST /api/attention/triage/scan`) over
+unread inbox threads to surface only messages that require your action. Each
+surfaced thread displays a one-line reason with **Reply**, **Snooze**, and
+**Done** quick actions. Newsletters, marketing, automated receipts, status
+notices, and FYI updates are filtered out unless they explicitly ask for action.
+Email headers and bodies are treated as untrusted data so prompt injection
+cannot authorize actions. If no provider key is configured, Needs attention
+shows a direct setup link to **Settings → AI and agents**.
 
 ## Inbox autopilot
 
@@ -161,7 +173,7 @@ beside the file. It enables MCP on the same click when MCP is off.
 
 An existing different `emc2` connection is replaced only after you confirm.
 Restart OpenCode, then run `opencode mcp list`. If the app cannot find one safe
-config file to edit, or in the browser target, open Advanced: manual setup to copy
+config file to edit, open Advanced: manual setup to copy
 the JSON instead: if you have no user config yet, save the copied JSON as one; if
 you already have one, add only the copied `mcp.emc2` entry to its existing `mcp`
 object and never the whole root.
@@ -187,10 +199,16 @@ user sees, for example a CI failure the assistant already fixed. It is local to
 Emc²: the provider mailbox is unchanged, no review proposal is created, and the
 user can return it from the always-visible Handled view or with Undo. `set_inbox_rule` routes a
 sender, optionally only when a subject, body or recipient condition matches, to
-an Inbox tab and re-sorts cached mail at once. It is refused for senders the
-user has written to (unless the tab is Primary) and for the user's own Teach
-rules; `remove_inbox_rule` removes only assistant rules. Settings, Sorting labels
-rules an assistant set. See [ADR 0137](adr/0137-handled-mail-and-agent-inbox-rules.md).
+an Inbox tab and re-sorts cached mail at once. Both `mark_handled` and
+assistant `set_inbox_rule` cannot override protected security or verification
+mail, and `set_inbox_rule` is also refused for senders the user has written to
+(unless the tab is Primary) and for the user's own Teach rules;
+`remove_inbox_rule` removes only assistant rules. Settings, Sorting and Teach
+labels rules an assistant set. See [ADR 0137](adr/0137-handled-mail-and-agent-inbox-rules.md).
+
+Per-assistant quotas bound automated writes: at most 100 pending proposals, 100
+inbox rules, and 200 projects or commitments per assistant. When redacted MCP
+output is enabled, attachment filenames are redacted and `contentId` is omitted.
 
 Search matches sender, address, subject and plain-text body in cached mail.
 Threads link cached messages within one account using Gmail thread IDs or

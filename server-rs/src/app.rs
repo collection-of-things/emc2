@@ -5,7 +5,10 @@ use laravel::http::middleware::{HandleCors, PreventRequestForgery, SpoofMethods,
 use serde_json::{Value, json};
 use std::{
     env,
-    sync::{Arc, RwLock},
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use subtle::ConstantTimeEq;
 use url::Url;
@@ -19,6 +22,7 @@ use crate::{
 
 pub struct Settings {
     desktop_token: Arc<RwLock<String>>,
+    token_generation: Arc<AtomicU64>,
     pub origins: Vec<String>,
     pub csrf: String,
     pub app_url: String,
@@ -49,7 +53,9 @@ impl Settings {
             .context("Invalid APP_URL")?
             .origin()
             .ascii_serialization();
-        let mut origins = vec![origin, "http://127.0.0.1:3001".into()];
+        let mut origins = vec![origin];
+        #[cfg(debug_assertions)]
+        origins.push("http://127.0.0.1:3001".into());
         if let Ok(origin) = env::var("MAIL_RENDERER_ORIGIN")
             && !origin.is_empty()
         {
@@ -59,6 +65,7 @@ impl Settings {
         getrandom::fill(&mut csrf).map_err(|_| anyhow::anyhow!("Cannot generate a CSRF token"))?;
         Ok(Self {
             desktop_token: Arc::new(RwLock::new(desktop_token)),
+            token_generation: Arc::new(AtomicU64::new(0)),
             origins,
             csrf: hex::encode(csrf),
             app_url,
@@ -89,6 +96,14 @@ impl Settings {
 
     pub fn desktop_token_handle(&self) -> Arc<RwLock<String>> {
         self.desktop_token.clone()
+    }
+
+    pub fn token_generation(&self) -> Arc<AtomicU64> {
+        self.token_generation.clone()
+    }
+
+    pub fn current_token_generation(&self) -> u64 {
+        self.token_generation.load(Ordering::SeqCst)
     }
 
     pub fn has_desktop_token(&self) -> bool {

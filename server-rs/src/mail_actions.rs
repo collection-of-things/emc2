@@ -123,7 +123,7 @@ async fn remote(
     id: String,
     action: &'static str,
 ) -> Response {
-    let _attempt = match dispatch.admit() {
+    let _attempt = match dispatch.admit_wait(std::time::Duration::from_secs(5)).await {
         Ok(attempt) => attempt,
         Err(message) => return error(StatusCode::SERVICE_UNAVAILABLE, message),
     };

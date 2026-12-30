@@ -398,28 +398,7 @@ fn inbox_decision(mail: &Value, rules: &[Value]) -> Value {
     make_decision(tab, source, detail, teach_id)
 }
 
-fn classify_inbox<'a>(
-    mail: &'a Value,
-    rule: Option<&'a Value>,
-    address: &str,
-) -> (&'a str, &'static str, Option<&'a str>) {
-    if let Some(rule) = rule {
-        for tab in [
-            "primary",
-            "social",
-            "promotions",
-            "newsletters",
-            "transactions",
-            "updates",
-        ] {
-            if rule["tab"] == tab {
-                return (tab, "teach", rule["id"].as_str());
-            }
-        }
-        if rule["category"] == "important" {
-            return ("primary", "teach", rule["id"].as_str());
-        }
-    }
+pub(crate) fn is_protected_mail(mail: &Value) -> bool {
     let subject_units: Vec<_> = wire_json::units(string(mail, "subject"))
         .take(4096)
         .collect();
@@ -434,11 +413,49 @@ fn classify_inbox<'a>(
     )
     .to_ascii_lowercase();
     let subject = String::from_utf16_lossy(&subject_units).to_ascii_lowercase();
-    if [&subject, &text]
+    [&subject, &text]
         .into_iter()
         .any(|s| PERSONAL.is_match(s) || password_notice(s) || code_near_digits(s))
+}
+
+fn apply_rule<'a>(rule: &'a Value) -> Option<(&'a str, &'static str, Option<&'a str>)> {
+    for tab in [
+        "primary",
+        "social",
+        "promotions",
+        "newsletters",
+        "transactions",
+        "updates",
+    ] {
+        if rule["tab"] == tab {
+            return Some((tab, "teach", rule["id"].as_str()));
+        }
+    }
+    if rule["category"] == "important" {
+        return Some(("primary", "teach", rule["id"].as_str()));
+    }
+    None
+}
+
+fn classify_inbox<'a>(
+    mail: &'a Value,
+    rule: Option<&'a Value>,
+    address: &str,
+) -> (&'a str, &'static str, Option<&'a str>) {
+    if let Some(rule) = rule
+        && rule["agentId"].is_null()
+        && let Some(result) = apply_rule(rule)
     {
+        return result;
+    }
+    if is_protected_mail(mail) {
         return ("primary", "protected", None);
+    }
+    if let Some(rule) = rule
+        && !rule["agentId"].is_null()
+        && let Some(result) = apply_rule(rule)
+    {
+        return result;
     }
     if rule.is_none() {
         if let Some(labels) = mail["autoLabels"].as_array() {
@@ -467,6 +484,8 @@ fn classify_inbox<'a>(
             }
         }
     }
+    let subject = string(mail, "subject").to_ascii_lowercase();
+    let text = format!("{subject} {}", string(mail, "snippet").to_ascii_lowercase());
     let reason = string(mail, "reason");
     match reason {
         "Receipt" => ("transactions", "sorting", Some("Receipt")),
@@ -494,5 +513,47 @@ fn classify_inbox<'a>(
             ("newsletters", "sorting", Some("Newsletter or promotion"))
         }
         _ => ("primary", "default", None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn assistant_rule_cannot_override_protected_mail_while_user_rule_still_applies() {
+        let mail = json!({
+            "id": "m-1",
+            "accountId": "acc-1",
+            "from": "security@example.test",
+            "subject": "Your verification code is 123456",
+            "snippet": "Use this one-time passcode to sign in.",
+            "reason": "Security alert",
+            "direction": "received"
+        });
+        let agent_rule = json!({
+            "id": "r-agent",
+            "sender": "security@example.test",
+            "tab": "promotions",
+            "category": "other",
+            "relevance": 1,
+            "agentId": "agent-1"
+        });
+        let user_rule = json!({
+            "id": "r-user",
+            "sender": "security@example.test",
+            "tab": "updates",
+            "category": "other",
+            "relevance": 2
+        });
+        assert_eq!(
+            classify_inbox(&mail, Some(&agent_rule), "security@example.test"),
+            ("primary", "protected", None)
+        );
+        assert_eq!(
+            classify_inbox(&mail, Some(&user_rule), "security@example.test"),
+            ("updates", "teach", Some("r-user"))
+        );
     }
 }

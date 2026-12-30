@@ -27,11 +27,7 @@ static BYTE_WORK: Semaphore = Semaphore::const_new(1);
 
 pub(crate) fn provider_filename(value: &str) -> String {
     wire_json::from_units(
-        value
-            .replace(
-                |c: char| c.is_ascii_control() || matches!(c, '/' | '\\'),
-                "_",
-            )
+        crate::providers::mime::sanitize_filename(value)
             .encode_utf16()
             .take(255),
     )
@@ -43,9 +39,11 @@ fn valid_metadata(filename: &str, media_type: &str) -> bool {
     });
     (1..=255).contains(&wire_json::units(filename).count())
         && !matches!(filename, "." | "..")
-        && !filename
-            .chars()
-            .any(|c| c <= '\u{1f}' || matches!(c, '\u{7f}' | '/' | '\\' | ':'))
+        && !filename.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '/' | '\\' | ':')
+                || crate::providers::mime::is_bidi_or_format(c)
+        })
         && media_type.len() <= 127
         && MEDIA.is_match(media_type)
 }

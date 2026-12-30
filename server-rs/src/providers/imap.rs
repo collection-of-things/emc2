@@ -33,6 +33,13 @@ type Imap<T = TlsStream<TcpStream>> = Session<Bounded<T>>;
 const INBOX: &str = "INBOX";
 const MAX_LINE: usize = 65_536;
 const LIST_BATCH: u32 = 1024;
+const MAX_IMAP_EXISTS: u32 = 500_000;
+const FETCH_IO: Duration = Duration::from_secs(120);
+
+fn parse_select_count(count: u32) -> Result<u32> {
+    ensure!(count <= MAX_IMAP_EXISTS, "IMAP mailbox size exceeds limit");
+    Ok(count)
+}
 
 async fn responses<T: AsyncRead + AsyncWrite + Unpin + Send>(
     session: &mut Imap<T>,
@@ -320,7 +327,7 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
             batch.push((remote, unread, None));
         } else {
             let oversized = size as usize > mime::RAW_LIMIT;
-            let incoming = timeout(IO, async {
+            let incoming = timeout(FETCH_IO, async {
                 message_source(session, uid, oversized, true, |raw| {
                     if oversized {
                         mime::parse_headers(account, &remote, raw, unread)
@@ -349,7 +356,13 @@ async fn sync_inbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
     }
     fresh.extend(save_batch(store.clone(), account.clone(), batch, cached.clone()).await?);
     let latest = timeout(IO, inbox_snapshot(session)).await??;
-    ensure!(latest == initial, "IMAP listing changed");
+    if latest != initial {
+        let _ = timeout(Duration::from_secs(2), session.logout()).await;
+        if !fresh.is_empty() {
+            return Ok(fresh);
+        }
+        anyhow::bail!("IMAP listing changed");
+    }
     let _ = timeout(Duration::from_secs(2), session.logout()).await;
     let account = account.clone();
     tokio::task::spawn_blocking(move || {
@@ -384,7 +397,8 @@ async fn mailbox_snapshot<S: AsyncRead + AsyncWrite + Unpin + Send>(
     responses(session, command, |response| {
         match response {
             Response::MailboxData(MailboxDatum::Exists(count)) => {
-                ensure!(exists.replace(*count).is_none(), "IMAP listing changed");
+                let count = parse_select_count(*count)?;
+                ensure!(exists.replace(count).is_none(), "IMAP listing changed");
             }
             Response::Done { outcome, .. }
             | Response::Data {
@@ -1636,7 +1650,9 @@ async fn examine_mailbox<S: AsyncRead + AsyncWrite + Unpin + Send>(
         format!("EXAMINE {}", quote_mailbox(path)?),
         |response| {
             match response {
-                Response::MailboxData(MailboxDatum::Exists(n)) => exists = *n,
+                Response::MailboxData(MailboxDatum::Exists(n)) => {
+                    exists = parse_select_count(*n)?;
+                }
                 Response::Done { outcome, .. }
                 | Response::Data {
                     status: Status::Ok,
@@ -2227,6 +2243,10 @@ pub async fn fetch_history_page(
                     if let Some(u) = uid.filter(|u| *u > 0)
                         && seen_uids.insert(u)
                     {
+                        ensure!(
+                            rows.len() < (HISTORY_BATCH as usize) * 2,
+                            "IMAP history page response exceeded expected row limit"
+                        );
                         rows.push((u, size, !seen, mid));
                     }
                 }
@@ -2254,7 +2274,7 @@ pub async fn fetch_history_page(
             continue;
         }
         let mut incoming = timeout(IO, async {
-            message_source(&mut session, *uid, false, true, |raw| {
+            message_source(&mut session, *uid, false, false, |raw| {
                 mime::parse(account, &remote, raw, *unread)
             })
             .await

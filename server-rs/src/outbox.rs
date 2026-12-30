@@ -5,7 +5,7 @@ use std::{
         Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use laravel::container::Inject;
@@ -64,6 +64,16 @@ struct DispatchState {
     active: bool,
     maintenance: bool,
     mcp: usize,
+    running: usize,
+}
+
+struct RunningGuard<'a>(&'a Dispatch);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().running -= 1;
+        self.0.finished.notify_waiters();
+    }
 }
 
 pub struct Attempt<'a>(&'a Dispatch);
@@ -116,8 +126,15 @@ impl Dispatch {
     }
 
     pub fn while_running<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
-        let state = self.state.lock().unwrap();
-        (!state.paused && !state.maintenance && !self.quit_holding()).then(work)
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.paused || state.maintenance || self.quit_holding() {
+                return None;
+            }
+            state.running += 1;
+        }
+        let _guard = RunningGuard(self);
+        Some(work())
     }
     pub fn admit(&self) -> Result<Attempt<'_>, &'static str> {
         let mut state = self.state.lock().unwrap();
@@ -131,8 +148,23 @@ impl Dispatch {
         Ok(Attempt(self))
     }
 
-    pub fn pause(&self) {
-        self.state.lock().unwrap().paused = true;
+    pub async fn admit_wait(&self, wait: Duration) -> Result<Attempt<'_>, &'static str> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let notified = self.finished.notified();
+            match self.admit() {
+                Ok(attempt) => return Ok(attempt),
+                Err(PAUSED) => return Err(PAUSED),
+                Err(busy) => {
+                    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                        return Err(busy);
+                    };
+                    if tokio::time::timeout(remaining, notified).await.is_err() {
+                        return self.admit();
+                    }
+                }
+            }
+        }
     }
 
     pub fn start_maintenance(&self) -> Option<Maintenance<'_>> {
@@ -178,7 +210,10 @@ impl Dispatch {
             let finished = self.finished.notified();
             let done = {
                 let state = self.state.lock().unwrap();
-                !state.active && state.mcp == 0 && !(include_maintenance && state.maintenance)
+                !state.active
+                    && state.mcp == 0
+                    && state.running == 0
+                    && !(include_maintenance && state.maintenance)
             };
             if done {
                 return;
@@ -190,14 +225,19 @@ impl Dispatch {
     pub async fn run(store: Arc<Store>, dispatch: Arc<Self>) {
         const TICK: Duration = Duration::from_millis(250);
         let mut previous = crate::store::now_millis().ok();
+        let mut previous_mono = Instant::now();
         let mut worker: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             tokio::time::sleep(TICK).await;
+            let mono_now = Instant::now();
+            let mono_elapsed = mono_now.duration_since(previous_mono).as_millis() as u64;
+            previous_mono = mono_now;
             let Ok(now) = crate::store::now_millis() else {
                 continue;
             };
-            let recovering =
-                previous.is_none_or(|previous| now < previous || now - previous > 2000);
+            let recovering = previous.is_none_or(|prev| {
+                now < prev || now.saturating_sub(prev).abs_diff(mono_elapsed) > 2000
+            });
             previous = Some(now);
             if dispatch.while_running(|| ()).is_none() {
                 continue;
@@ -209,7 +249,7 @@ impl Dispatch {
                     Ok(Ok(_))
                 )
             {
-                dispatch.pause();
+                tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             }
             if worker.as_ref().is_some_and(|worker| !worker.is_finished()) {
@@ -218,7 +258,7 @@ impl Dispatch {
             if let Some(worker) = worker.take()
                 && worker.await.is_err()
             {
-                dispatch.pause();
+                tokio::time::sleep(Duration::from_secs(2)).await;
                 continue;
             }
             worker = Some(tokio::spawn(Self::dispatch_due(
@@ -240,7 +280,6 @@ impl Dispatch {
         })
         .await
         else {
-            dispatch.pause();
             return;
         };
         for id in due {
@@ -261,12 +300,7 @@ impl Dispatch {
             };
             if response.status().is_server_error() {
                 let hold = store.clone();
-                if !matches!(
-                    tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await,
-                    Ok(Ok(_))
-                ) {
-                    dispatch.pause();
-                }
+                let _ = tokio::task::spawn_blocking(move || hold.hold_outbox(false)).await;
                 break;
             }
         }
@@ -303,7 +337,11 @@ async fn submit_inner(
             "Mail delivery is not available in this service.",
         ));
     };
-    let _attempt = dispatch.admit()?;
+    let _attempt = if scheduled.is_none() {
+        dispatch.admit_wait(Duration::from_secs(5)).await?
+    } else {
+        dispatch.admit()?
+    };
     let begin_store = store.clone();
     let begin_id = id.clone();
     let begin_dispatch = dispatch.clone();

@@ -475,7 +475,7 @@ async fn callback(
     )
     .await;
 
-    let (email, access_token, refresh_token, expires_at) = match exchanged {
+    let (email, microsoft_oid, access_token, refresh_token, expires_at) = match exchanged {
         Ok(tuple) => tuple,
         Err(msg) => {
             dispatch.events.oauth(Some(&msg));
@@ -494,6 +494,7 @@ async fn callback(
         save_store.connect_microsoft(
             target.as_deref(),
             &email,
+            microsoft_oid.as_deref(),
             &access_token,
             refresh_token.as_deref(),
             expires_at,
@@ -538,7 +539,7 @@ async fn exchange_and_profile(
     code: &str,
     code_verifier: &str,
     redirect: &str,
-) -> std::result::Result<(String, String, Option<String>, i64), String> {
+) -> std::result::Result<(String, Option<String>, String, Option<String>, i64), String> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
@@ -596,7 +597,7 @@ async fn exchange_and_profile(
 
     let profile_res = http
         .get(format!(
-            "{MICROSOFT_GRAPH_ORIGIN}/v1.0/me?$select=mail,userPrincipalName"
+            "{MICROSOFT_GRAPH_ORIGIN}/v1.0/me?$select=id,mail,userPrincipalName"
         ))
         .bearer_auth(&access_token)
         .send()
@@ -613,6 +614,11 @@ async fn exchange_and_profile(
         return Err("Microsoft connection failed. Reconnect and try again.".to_owned());
     }
     let profile: Value = serde_json::from_slice(&profile_bytes).unwrap_or_else(|_| json!({}));
+    let microsoft_oid = profile["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+        .map(str::to_owned);
     let email = profile["mail"]
         .as_str()
         .map(str::trim)
@@ -627,7 +633,7 @@ async fn exchange_and_profile(
         .ok_or_else(|| "Microsoft connection failed. Reconnect and try again.".to_owned())?
         .to_owned();
 
-    Ok((email, access_token, refresh_token, expires_at))
+    Ok((email, microsoft_oid, access_token, refresh_token, expires_at))
 }
 
 #[cfg(test)]

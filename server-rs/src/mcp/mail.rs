@@ -301,5 +301,15 @@ pub fn redacted(mail: &Value, now: u64, names: &[String], expanded: bool) -> Val
             *reference = privacy::message_id(reference);
         }
     }
+    if let Some(attachments) = result.get_mut("attachments").and_then(Value::as_array_mut) {
+        for file in attachments {
+            if let Some(filename) = file.get_mut("filename") {
+                *filename = redact_text(filename.as_str().unwrap_or_default(), names).into();
+            }
+            if let Some(obj) = file.as_object_mut() {
+                obj.shift_remove("contentId");
+            }
+        }
+    }
     result
 }
