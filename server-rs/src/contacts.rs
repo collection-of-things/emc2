@@ -483,7 +483,9 @@ async fn suggestions(store: Inject<Store>, request: Request) -> Response {
     if needle.is_empty() {
         return json_body("[]".into());
     }
-    let Ok(Ok(contacts)) = tokio::task::spawn_blocking(move || store.contacts()).await else {
+    let Ok(Ok(contacts)) =
+        tokio::task::spawn_blocking(move || store.suggestion_contacts()).await
+    else {
         return unreadable_store();
     };
     let hidden: HashSet<_> = contacts

@@ -59,7 +59,7 @@ impl RecipientPicker {
             return Some(RecipientPickerAction::Consume);
         }
         let action = picker_key_action(key, modifiers, self.selected)?;
-        let refreshing = changing || self.key.is_some();
+        let refreshing = changing || self.pending.is_some();
         if matches!(action, RecipientPickerAction::Hide(_)) {
             if self.hide_key_down.is_some() {
                 return Some(RecipientPickerAction::Consume);
@@ -323,6 +323,9 @@ impl Inbox {
                 };
                 if !form.picker.accepts_results(&request_key, index) {
                     return;
+                }
+                if let Some(task) = form.picker.pending.take() {
+                    task.detach();
                 }
                 match result {
                     Ok(results) => {
@@ -980,8 +983,11 @@ mod tests {
             let results = std::mem::take(&mut picker.results);
             if changing {
                 picker.key = None;
+            } else {
+                picker.pending = Some(gpui::Task::ready(()));
             }
             assert_eq!(picker.key_down("delete", shift, false, changing), None);
+            picker.pending = None;
             picker.results = results;
             assert_eq!(
                 picker.key_down("delete", shift, false, false),
@@ -992,6 +998,26 @@ mod tests {
                 picker.key_down("delete", shift, false, false),
                 Some(RecipientPickerAction::Hide(0))
             );
+        }
+    }
+
+    #[test]
+    fn settled_empty_lookup_does_not_latch_delete() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for error in [false, true] {
+            let mut picker = picker_with_results();
+            picker.results.clear();
+            picker.error = error;
+            assert_eq!(picker.key_down("delete", shift, false, false), None);
+            picker.release_hide_key(Some("."), true);
+            assert_eq!(
+                picker.key_down("delete", gpui::Modifiers::default(), false, false),
+                None
+            );
+            assert!(picker.hide_key_down.is_none());
         }
     }
 

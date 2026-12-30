@@ -416,9 +416,13 @@ privacy, account data and compose preferences use their existing storage;
 there is no preference migration or reset.
 
 Local contacts (ADR 0084) are encrypted, account-scoped store records served
-from `/api/contacts`. Recent recipients are recorded after an outbox send is
-marked sent. The composer completes the comma-delimited recipient token around
-the caret, so To, Cc and Bcc serve single-address and comma-separated fields.
+from `/api/contacts`. Only To and Cc addresses from accepted sends become
+recent recipients. Bcc can use the picker but does not supply suggestions.
+Older entries with no record of To or Cc use stay in Contacts but do not
+appear in suggestions until used in To or Cc on an accepted send or saved
+independently as contacts. The composer completes the comma-delimited
+recipient token around the caret, so To, Cc and Bcc serve single-address and
+comma-separated fields.
 In the suggestion list, Enter inserts the selected address, Shift+Delete hides
 it without changing the input and Escape dismisses the list. Contacts opens
 from the Workspace sidebar and Commands, outside Settings. Sidebar account

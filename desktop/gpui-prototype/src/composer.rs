@@ -782,6 +782,16 @@ impl Inbox {
             .is_some_and(|form| !form.busy && !form.blocked)
     }
 
+    /// A new draft can reuse the focused To field without another GPUI focus event.
+    fn focus_compose_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.compose_inputs[0].read(cx).focus.clone();
+        if focus.is_focused(window) {
+            self.recipient_focus_changed(0, true, cx);
+        } else {
+            focus.focus(window);
+        }
+    }
+
     pub fn show_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.preview || self.setup.is_some() {
             return;
@@ -811,7 +821,7 @@ impl Inbox {
         });
         self.set_compose_text(Default::default(), cx);
         self.open_with_closing("", None, cx);
-        self.compose_inputs[0].read(cx).focus.focus(window);
+        self.focus_compose_to(window, cx);
         self.refresh_composer(cx);
     }
 
@@ -886,18 +896,10 @@ impl Inbox {
         form.set_draft(Some(draft));
         self.composer = Some(form);
         self.load_compose_text(&content, body, cx);
-        let focus = self.compose_inputs[0].read(cx).focus.clone();
         let owner = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
-                if focus.is_focused(window) {
-                    // Replacing the draft keeps the same To field, so GPUI won't emit focus again.
-                    let _ = owner.update(cx, |inbox, cx| {
-                        inbox.recipient_focus_changed(0, true, cx)
-                    });
-                } else {
-                    focus.focus(window);
-                }
+                let _ = owner.update(cx, |inbox, cx| inbox.focus_compose_to(window, cx));
             });
         });
     }
@@ -1694,8 +1696,9 @@ impl Inbox {
                                         attachment.filename.clone()
                                     })
                                     .child(
-                                        div()
-                                            .id(("remove-compose-attachment", index))
+                                        crate::ui::keep_pointer_focus(
+                                            div().id(("remove-compose-attachment", index)),
+                                        )
                                             .tab_index(0)
                                             .border_1()
                                             .focus(theme::focus_ring)
@@ -1821,7 +1824,7 @@ impl Inbox {
                                             form.status.clear();
                                             inbox.set_compose_text(Default::default(), cx);
                                             inbox.open_with_closing("", None, cx);
-                                            inbox.compose_inputs[0].read(cx).focus.focus(window);
+                                            inbox.focus_compose_to(window, cx);
                                             cx.notify();
                                         }),
                                     ))

@@ -345,6 +345,14 @@ impl Store {
     }
 
     pub fn contacts(&self) -> Result<contacts::ContactList> {
+        self.contact_rows(false)
+    }
+
+    pub fn suggestion_contacts(&self) -> Result<contacts::ContactList> {
+        self.contact_rows(true)
+    }
+
+    fn contact_rows(&self, for_suggestions: bool) -> Result<contacts::ContactList> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let ids: std::collections::HashSet<_> = all(&self.cipher, &db, "account")?
@@ -364,6 +372,12 @@ impl Store {
             .into_iter()
             .filter(connected)
             .collect();
+        // Older rows can include Bcc and carry no evidence of To/Cc use.
+        recent.retain_mut(|row| {
+            let eligible = row.as_object_mut().and_then(|row| row.shift_remove("toOrCc"))
+                == Some(Value::Bool(true));
+            !for_suggestions || eligible
+        });
         let mut hidden: Vec<_> = all(&self.cipher, &db, "hiddenSuggestion")?
             .into_iter()
             .filter(connected)
@@ -634,7 +648,7 @@ impl Store {
             .filter_map(|item| item["lastSentAt"].as_u64())
             .max()
             .unwrap_or(0);
-        for email in ["to", "cc", "bcc"]
+        for email in ["to", "cc"]
             .iter()
             .flat_map(|key| payload[key].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
@@ -657,6 +671,7 @@ impl Store {
             let mut recipient = found.map(|index| recent.swap_remove(index)).unwrap_or_else(|| json!({
                 "kind":"recent","id":Uuid::new_v4().to_string(),"accountId":account,"email":email
             }));
+            recipient["toOrCc"] = true.into();
             recipient["lastSentAt"] = last.into();
             self.put_record(
                 &db,
@@ -3739,6 +3754,75 @@ mod tests {
                 routing.routes(crate::contacts::routes);
             })
             .create()
+    }
+
+    #[tokio::test]
+    async fn recent_suggestions_require_to_or_cc() {
+        let (_profile, _key, store) = recipient_fixture();
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "recentRecipient",
+                "old",
+                &json!({
+                    "kind":"recent","id":"old","accountId":"one",
+                    "email":"old@example.test","lastSentAt":1
+                }),
+            )
+            .unwrap();
+        drop(db);
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"one","to":["direct@example.test"],"cc":["copy@example.test"],
+                "bcc":["blind@example.test","old@example.test"]
+            }))
+            .unwrap();
+        let app = contacts_app(store.clone());
+        let mut counts = Vec::new();
+        for query in ["direct", "copy", "blind", "old", "mixed"] {
+            let response = app
+                .get(format!("/api/contacts/suggestions?accountId=two&query={query}"))
+                .await;
+            response.assert_ok();
+            let body = response.json();
+            let suggestions = body.as_array().unwrap();
+            assert!(suggestions.iter().all(|row| row.get("toOrCc").is_none()));
+            counts.push((query, suggestions.len()));
+        }
+        assert_eq!(
+            counts,
+            [
+                ("direct", 1),
+                ("copy", 1),
+                ("blind", 0),
+                ("old", 0),
+                ("mixed", 1),
+            ]
+        );
+        let list = app.get("/api/contacts").await;
+        list.assert_ok();
+        let list = list.json();
+        let recent = list["recent"].as_array().unwrap();
+        assert_eq!(recent.len(), 3);
+        assert!(
+            recent
+                .iter()
+                .all(|row| row.get("toOrCc").is_none() && row["email"] != "blind@example.test")
+        );
+        assert!(
+            recent
+                .iter()
+                .any(|row| row["id"] == "old" && row["lastSentAt"] == 1)
+        );
+        store
+            .record_recent_recipients(&json!({"accountId":"one","cc":["OLD@example.test"]}))
+            .unwrap();
+        let response = app
+            .get("/api/contacts/suggestions?accountId=two&query=old")
+            .await;
+        response.assert_ok();
+        assert_eq!(response.json()[0]["id"], "old");
     }
 
     #[tokio::test]
