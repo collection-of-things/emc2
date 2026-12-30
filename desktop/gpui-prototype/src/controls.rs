@@ -1150,17 +1150,12 @@ impl Inbox {
     pub(crate) fn navigate_to_folder(
         &mut self,
         view: MailView,
+        account: Option<String>,
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
-        if !pinned && self.controls.is_searching() {
-            self.switch_view(view, cx);
-            return;
-        }
         self.cancel_pending_startup();
-        let destination =
-            self.controls
-                .visit_folder_route(view, self.account_filter.clone(), pinned);
+        let destination = self.controls.visit_folder_route(view, account, pinned);
         self.display_destination(destination, cx);
     }
 
