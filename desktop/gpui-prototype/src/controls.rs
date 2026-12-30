@@ -1,4 +1,5 @@
 use super::*;
+use emc2_gpui_prototype::sidebar_layout::{InboxPrefs, PinKind, pin_title};
 use std::{cmp::Ordering, collections::HashSet};
 
 const BATCH_LIMIT: usize = 200;
@@ -69,6 +70,20 @@ fn search_completion(
         SearchCompletion::Fallback
     } else {
         SearchCompletion::Apply
+    }
+}
+
+/// Formats the removable label for an unpinned saved view or Auto Label.
+fn unpinned_title(pin: &SidebarPin, index: usize, name: &str, privacy: bool) -> String {
+    let (kind, label) = match pin {
+        SidebarPin::Saved(_) => (PinKind::SavedView, "Saved view"),
+        SidebarPin::AutoLabel(_) => (PinKind::AutoLabel, "Auto Label"),
+    };
+    let title = pin_title(kind, index, name, privacy);
+    if privacy {
+        title
+    } else {
+        format!("{label}: {title}")
     }
 }
 
@@ -176,6 +191,36 @@ impl Controls {
         self.history.has_forward_reader() && self.search_pending()
     }
 
+    /// Keep the current folder when its selected account disappears.
+    pub fn clear_missing_account(&mut self) {
+        if let Some((view, Some(_), pinned)) = self.current_destination().folder_route() {
+            self.replace_current_destination(Destination::folder(view, None, pinned));
+            self.clear_checked();
+        }
+    }
+
+    /// Returns the active pin when it is no longer present in sidebar preferences.
+    fn unpinned_view(&self, prefs: &InboxPrefs) -> Option<&SidebarPin> {
+        match self.current_destination() {
+            Destination::Pin(pin) if !prefs.is_pin(pin) => Some(pin),
+            _ => None,
+        }
+    }
+
+    /// Leaves a pin while clearing filters, returning whether the route changed.
+    fn leave_pin_when_clearing_filters(
+        &mut self,
+        view: MailView,
+        account: Option<String>,
+    ) -> bool {
+        if !self.current_destination_is_pin() {
+            return false;
+        }
+        self.visit_folder(view, account);
+        self.set_label_scope(None);
+        true
+    }
+
     /// Applies a sidebar account choice and reports how the visible page must rebuild.
     pub fn select_account(
         &mut self,
@@ -208,7 +253,7 @@ impl Controls {
     pub fn reveal_global_search(&mut self, view: &mut MailView, account: &mut Option<String>) {
         *account = None;
         *view = MailView::Cached;
-        self.visit_folder(*view, None);
+        self.visit(Destination::GlobalSearch(self.query.clone()));
         self.clear_checked();
         let query = std::mem::take(&mut self.query);
         self.reset_route_filters();
@@ -263,6 +308,13 @@ impl Controls {
             return false;
         }
         self.query = query;
+        if matches!(self.current_destination(), Destination::GlobalSearch(prev) if prev != &self.query) {
+            self.replace_current_destination(if self.query.is_empty() {
+                Destination::Folder(MailView::Cached, None)
+            } else {
+                Destination::GlobalSearch(self.query.clone())
+            });
+        }
         self.checked.clear();
         self.error = None;
         self.matches = None;
@@ -908,11 +960,11 @@ impl Inbox {
     }
 
     fn leave_pin_when_clearing_filters(&mut self) {
-        if self.controls.current_destination_is_pin() {
+        if self
+            .controls
+            .leave_pin_when_clearing_filters(self.view, self.account_filter.clone())
+        {
             self.cancel_pending_startup();
-            self.controls
-                .visit_folder(self.view, self.account_filter.clone());
-            self.controls.set_label_scope(None);
         }
     }
 
@@ -1040,15 +1092,8 @@ impl Inbox {
         self.leave_pin_when_clearing_filters();
         self.search_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
-        self.controls.query.clear();
-        self.controls.search_version += 1;
-        self.controls.matches = None;
-        self.controls.error = None;
-        self.controls.unread = false;
-        self.controls.pinned = false;
-        self.controls.has_file = false;
-        self.controls.show_archived = false;
-        self.controls.relevance = 0;
+        self.controls.set_search_query(String::new());
+        self.controls.reset_route_filters();
         self.apply_controls(cx);
     }
 
@@ -1276,6 +1321,34 @@ impl Inbox {
 
     pub fn search_feedback(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let mut rows = Vec::new();
+        if let Some(pin) = self.controls.unpinned_view(&self.sidebar.inbox)
+            && let Some(resolved) = self.resolve_sidebar_pin(pin)
+        {
+            let title = unpinned_title(
+                pin,
+                resolved.source_index,
+                &resolved.name,
+                self.settings.privacy,
+            );
+            rows.push(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(
+                        filter_button("clear-unpinned-view", "Clear view").on_click(cx.listener(
+                            |inbox, _, window, cx| {
+                                inbox.clear_active_filters(cx);
+                                inbox.focus.focus(window);
+                            },
+                        )),
+                    ),
+            );
+        }
         if let Some(error) = self.controls.error.as_ref() {
             rows.push(
                 div()
@@ -1358,6 +1431,13 @@ impl Inbox {
                     .child(
                         filter_button("reset-mail-filters", "Reset filters and sort").on_click(
                             cx.listener(|inbox, _, _, cx| {
+                                if inbox
+                                    .controls
+                                    .unpinned_view(&inbox.sidebar.inbox)
+                                    .is_some()
+                                {
+                                    inbox.leave_pin_when_clearing_filters();
+                                }
                                 inbox.controls.unread = false;
                                 inbox.controls.pinned = false;
                                 inbox.controls.has_file = false;
@@ -1477,7 +1557,7 @@ mod tests {
         controls.pinned = true;
         controls.has_file = true;
         controls.relevance = 3;
-        controls.query = "project".into();
+        controls.query = "pro".into();
         controls.search_version = 7;
         controls.checked.insert(("one".into(), "acc-1".into()));
         controls.matches = Some(HashSet::from([("acc-1".to_owned(), "one".to_owned())]));
@@ -1490,15 +1570,22 @@ mod tests {
         assert_eq!(account, None);
         assert_eq!(
             controls.current_destination(),
-            &Destination::Folder(MailView::Cached, None)
+            &Destination::GlobalSearch("pro".into())
         );
-        assert_eq!(controls.query, "project", "the explicit search text survives");
+        assert_eq!(
+            controls.current_destination().folder_route(),
+            Some((MailView::Cached, None, false))
+        );
+        assert_eq!(controls.query, "pro", "the explicit search text survives");
         assert!(controls.label_scope.is_none());
         assert!(!controls.unread && !controls.pinned && !controls.has_file);
         assert_eq!(controls.relevance, 0);
         assert!(controls.checked.is_empty());
         assert!(controls.matches.is_none(), "pin-scoped results must not leak globally");
         assert!(controls.search_version > 7);
+        let len = controls.history.len();
+        assert!(controls.set_search_query("project".into()));
+        assert_eq!(controls.history.len(), len);
         let mut pending = Some(pin.clone());
         assert_eq!(
             search_completion(
@@ -1517,8 +1604,117 @@ mod tests {
         controls.matches = Some(HashSet::from([("acc-2".to_owned(), "two".to_owned())]));
         let two = control_summary("two", "acc-2", false);
         assert!(controls.includes(MailView::Cached, &two, 0));
+        let reader = ("acc-2".to_owned(), "two".to_owned());
+        controls.history.remember_reader(Some(reader.clone()));
+        let before = controls.search_version;
         assert!(controls.history.move_by(-1).is_some());
         assert_eq!(controls.current_destination(), &Destination::Pin(pin));
+        controls.reset_route_filters();
+
+        let Some(Destination::GlobalSearch(query)) = controls.history.move_by(1).cloned() else {
+            panic!("missing search")
+        };
+        assert_eq!(query, "project");
+        controls.reset_route_filters();
+        controls.set_search_query(query);
+        assert!(controls.waiting_for_reader());
+        assert_eq!(
+            search_completion(
+                &mut None,
+                controls.current_destination(),
+                before,
+                controls.search_version,
+                false,
+                true,
+            ),
+            super::SearchCompletion::Stale
+        );
+        assert_eq!(controls.history.take_forward_reader(), Some(reader.clone()));
+        controls.history.remember_reader(Some(reader));
+        controls.set_search_query(String::new());
+        assert!(!controls.history.has_forward_reader());
+        controls.history.move_by(-1);
+        assert_eq!(
+            controls.history.move_by(1),
+            Some(&Destination::Folder(MailView::Cached, None))
+        );
+    }
+
+    #[test]
+    fn clear_missing_account_keeps_the_folder_route() {
+        let mut controls = Controls::new(MailView::Cached);
+        controls.visit_folder(MailView::Cached, Some("a".into()));
+        controls.checked.insert(("m".into(), "a".into()));
+        controls.clear_missing_account();
+        assert_eq!(controls.history.len(), 1);
+        assert_eq!(
+            controls.current_destination(),
+            &Destination::Folder(MailView::Cached, None)
+        );
+        assert!(controls.checked.is_empty());
+
+        controls.visit(Destination::Pinned(Some("a".into())));
+        controls
+            .history
+            .remember_reader(Some(("a".into(), "m".into())));
+        controls.clear_missing_account();
+        assert_eq!(
+            controls.current_destination(),
+            &Destination::Pinned(None)
+        );
+        assert!(!controls.history.has_forward_reader());
+
+        let pin = Destination::Pin(SidebarPin::AutoLabel("auto".into()));
+        controls.visit(pin.clone());
+        controls.clear_missing_account();
+        assert_eq!(controls.current_destination(), &pin);
+    }
+
+    #[test]
+    fn unpinned_view_is_visible_and_leaves_without_losing_plain_query() {
+        use emc2_gpui_prototype::sidebar_layout::InboxPrefs;
+
+        for (pin, plain, private) in [
+            (
+                SidebarPin::Saved("s".into()),
+                "Saved view: Private",
+                "Saved view 3",
+            ),
+            (
+                SidebarPin::AutoLabel("l".into()),
+                "Auto Label: Private",
+                "Auto Label 3",
+            ),
+        ] {
+            let mut prefs = InboxPrefs::default();
+            let mut controls = Controls::new(MailView::Cached);
+            assert_eq!(controls.unpinned_view(&prefs), None);
+            controls.set_label_scope(Some(LabelScope::Auto {
+                account: "acc-1".into(),
+                id: "auto-1".into(),
+            }));
+            controls.query = "keep".into();
+            controls.visit(Destination::Pin(pin.clone()));
+            prefs.set_pin(pin.clone(), true);
+            assert_eq!(controls.unpinned_view(&prefs), None);
+            prefs.set_pin(pin.clone(), false);
+            assert_eq!(controls.unpinned_view(&prefs), Some(&pin));
+            assert!(controls.label_scope.is_some());
+            assert_eq!(super::unpinned_title(&pin, 2, "Private", false), plain);
+            assert_eq!(super::unpinned_title(&pin, 2, "Private", true), private);
+
+            assert!(controls.leave_pin_when_clearing_filters(
+                MailView::Cached,
+                Some("acc-1".into())
+            ));
+            assert!(controls.label_scope.is_none());
+            assert_eq!(controls.query, "keep");
+            assert_eq!(controls.unpinned_view(&prefs), None);
+            assert_eq!(
+                controls.current_destination(),
+                &Destination::Folder(MailView::Cached, Some("acc-1".into()))
+            );
+        }
     }
 
     #[test]
