@@ -431,6 +431,7 @@ export default function InboxWindow() {
   // every render so it always sees current state, and visibility lives in a
   // ref so a re-render never resets it and drops held-key repeats.
   keyHandler.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (!inView.current || event.ctrlKey || event.metaKey || event.altKey) return;
     if (document.querySelector("dialog[open]")) return;
     const finish = () => finalRef.current?.();

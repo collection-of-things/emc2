@@ -104,6 +104,7 @@ export default function CommandPalette() {
       const chord = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!chord || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
       event.preventDefault();
+      if (event.repeat) return;
       if (dialog.current?.open) dialog.current.close();
       else show();
     };

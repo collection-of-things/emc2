@@ -99,14 +99,15 @@ export default function Keyboard({
     observer.observe(node);
 
     const press = (event: KeyboardEvent) => {
-      if (!onScreen || typing(event.target) || document.querySelector("dialog[open]")) return;
+      if (!onScreen || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (typing(event.target) || document.querySelector("dialog[open]")) return;
       setDown((current) => new Set(current).add(event.code));
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const index = commands.findIndex((command) => command.key === event.key.toLowerCase());
       if (index < 0) return;
       /* "/" opens quick find in some browsers; the board has it here */
       event.preventDefault();
-      pick.current(index);
+      if (!event.repeat) pick.current(index);
     };
     const release = (event: KeyboardEvent) => {
       /* a released ⌘ swallows the keyup of whatever it was held with */
@@ -117,12 +118,13 @@ export default function Keyboard({
         return next;
       });
     };
-    addEventListener("keydown", press);
+    /* capture gives this board first refusal when it overlaps the hero inbox */
+    addEventListener("keydown", press, true);
     addEventListener("keyup", release);
     addEventListener("blur", clear);
     return () => {
       observer.disconnect();
-      removeEventListener("keydown", press);
+      removeEventListener("keydown", press, true);
       removeEventListener("keyup", release);
       removeEventListener("blur", clear);
     };

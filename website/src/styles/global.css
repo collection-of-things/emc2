@@ -29,7 +29,7 @@
   --kbd-cap: linear-gradient(to bottom, #ffffff, #dcebf2);
   --kbd-cap-ink: #0a3a50;
   --kbd-cap-edge: rgba(0, 30, 50, 0.3);
-  --kbd-hint: var(--pink);
+  --kbd-hint: color-mix(in srgb, var(--pink), #000 17%);
   /* the browser chrome colour the head script sets per theme */
   --theme-color: #1880ab;
 
@@ -713,7 +713,7 @@ section {
   gap: 6px 18px;
   padding: 0;
   list-style: none;
-  color: var(--soft);
+  color: var(--app-text);
   font-size: var(--fs-small);
 }
 
@@ -730,10 +730,6 @@ section {
   padding: 4px;
   border-radius: 7px;
   background: #fff;
-}
-
-.hero-providers .hero-providers-any {
-  color: var(--faint);
 }
 
 /* the window-style switch closes the hero rail, right aligned */
@@ -930,7 +926,7 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   display: none;
   margin-top: 12px;
   font-size: var(--fs-small);
-  color: var(--faint);
+  color: var(--app-text);
 }
 
 @media (hover: none), (max-width: 760px) {
@@ -942,7 +938,7 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
 .feat-try {
   margin-top: 12px;
   font-size: var(--fs-small);
-  color: var(--faint);
+  color: var(--app-text);
 }
 
 /* the feature list, set like a spec sheet: hairline-separated items whose
@@ -5446,6 +5442,7 @@ button.mrow:hover:not(.on) {
 
 .pal-item[aria-selected="true"] {
   background: var(--app-selected);
+  box-shadow: inset 3px 0 var(--app-text);
 }
 
 .pal-item svg {
