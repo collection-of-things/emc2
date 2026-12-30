@@ -480,6 +480,9 @@ impl Inbox {
         }
         compose_subscriptions.push(cx.observe_window_activation(window, |inbox, window, _| {
             inbox.window_active = window.is_window_active();
+            if !inbox.window_active {
+                inbox.release_recipient_hide_key(None);
+            }
             // The system setting can change while the app is in the background.
             theme::refresh_reduced_motion();
         }));
@@ -2773,6 +2776,9 @@ impl Render for Inbox {
                 if theme::set_keyboard_focus(true) {
                     cx.refresh_windows();
                 }
+            }))
+            .capture_key_up(cx.listener(|inbox, event: &gpui::KeyUpEvent, _, _| {
+                inbox.release_recipient_hide_key(Some(&event.keystroke.key));
             }))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(

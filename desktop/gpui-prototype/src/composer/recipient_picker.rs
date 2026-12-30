@@ -22,6 +22,7 @@ pub(crate) struct RecipientPicker {
     pending: Option<gpui::Task<()>>,
     error: bool,
     suppressed: Option<PickerKey>,
+    hide_key_down: Option<String>,
     scroll: gpui::ScrollHandle,
 }
 
@@ -34,8 +35,9 @@ impl RecipientPicker {
         self.error = false;
     }
 
-    fn clear_all(&mut self) {
+    pub(super) fn clear_all(&mut self) {
         self.focused = None;
+        self.hide_key_down = None;
         self.clear_results();
         self.suppressed = None;
     }
@@ -43,6 +45,57 @@ impl RecipientPicker {
     /// Whether an async response still belongs to the focused, unchanged token.
     fn accepts_results(&self, key: &PickerKey, field: usize) -> bool {
         self.focused == Some(field) && self.key.as_ref() == Some(key)
+    }
+
+    /// Routes a physical key through the active picker without deciding focus or IME state.
+    fn key_down(
+        &mut self,
+        key: &str,
+        modifiers: gpui::Modifiers,
+        held: bool,
+        changing: bool,
+    ) -> Option<RecipientPickerAction> {
+        if self.hide_key_down.as_deref() == Some(key) {
+            return Some(RecipientPickerAction::Consume);
+        }
+        let action = picker_key_action(key, modifiers, self.selected)?;
+        if self.hide_key_down.is_some() && matches!(action, RecipientPickerAction::Hide(_)) {
+            return Some(RecipientPickerAction::Consume);
+        }
+        let action = picker_key_dispatch(
+            action,
+            held,
+            !self.results.is_empty(),
+            changing || self.key.is_some(),
+        )?;
+        if matches!(action, RecipientPickerAction::Hide(_)) {
+            self.hide_key_down = Some(key.to_owned());
+        }
+        Some(action)
+    }
+
+    /// Releases the physical key that hid a suggestion, or all keys when the window deactivates.
+    fn release_hide_key(&mut self, key: Option<&str>) {
+        if key.is_none() || self.hide_key_down.as_deref() == key {
+            self.hide_key_down = None;
+        }
+    }
+
+    /// Moves picker focus, dropping visible results whenever the focused field changes.
+    fn focus_changed(&mut self, index: usize, focused: bool) {
+        let next = if focused && matches!(index, 0 | 3 | 4) {
+            Some(index)
+        } else if focused || self.focused == Some(index) {
+            None
+        } else {
+            return;
+        };
+        if self.focused == next {
+            return;
+        }
+        self.focused = next;
+        self.hide_key_down = None;
+        self.clear_results();
     }
 }
 
@@ -178,12 +231,7 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         if let Some(form) = self.composer.as_mut() {
-            if focused && matches!(index, 0 | 3 | 4) {
-                form.picker.focused = Some(index);
-            } else if focused || form.picker.focused == Some(index) {
-                form.picker.focused = None;
-                form.picker.clear_results();
-            }
+            form.picker.focus_changed(index, focused);
         }
         if focused {
             self.refresh_recipient_picker(index, cx);
@@ -446,16 +494,10 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((field, selected, has_results, refreshing)) =
-            self.composer.as_ref().and_then(|form| {
-                let field = form.picker.focused?;
-                Some((
-                    field,
-                    form.picker.selected,
-                    !form.picker.results.is_empty(),
-                    self.suggestion_change_pending || form.picker.key.is_some(),
-                ))
-            })
+        let Some(field) = self
+            .composer
+            .as_ref()
+            .and_then(|form| form.picker.focused)
         else {
             return false;
         };
@@ -464,17 +506,31 @@ impl Inbox {
             return false;
         }
         let key = &event.keystroke;
-        let Some(action) = picker_key_action(&key.key, key.modifiers, selected) else {
-            return false;
-        };
-        let Some(action) = picker_key_dispatch(action, event.is_held, has_results, refreshing)
-        else {
+        let changing = self.suggestion_change_pending;
+        let Some(action) = self.composer.as_mut().and_then(|form| {
+            form.picker
+                .key_down(&key.key, key.modifiers, event.is_held, changing)
+        }) else {
             return false;
         };
         if !matches!(action, RecipientPickerAction::Consume) {
             self.recipient_picker_action(action, cx);
         }
         true
+    }
+
+    /// Releases a latched recipient-hide key in the active composer.
+    pub(crate) fn release_recipient_hide_key(&mut self, key: Option<&str>) {
+        if let Some(form) = self.composer.as_mut() {
+            form.picker.release_hide_key(key);
+        }
+    }
+
+    /// Whether a recipient field still has this physical hide key pressed.
+    pub(crate) fn recipient_hide_key_down(&self, field: usize, key: &str) -> bool {
+        self.composer.as_ref().is_some_and(|form| {
+            form.picker.focused == Some(field) && form.picker.hide_key_down.as_deref() == Some(key)
+        })
     }
 
     /// Reloads suggestions for whichever recipient field is currently active.
@@ -848,6 +904,182 @@ mod tests {
         assert_eq!(
             suggestion_display(false, 1, &suggestion),
             "Person Name <person@example.test>"
+        );
+    }
+
+    fn test_suggestion(email: &str) -> RecipientSuggestion {
+        RecipientSuggestion {
+            id: format!("id-{email}"),
+            account_id: "account".into(),
+            email: email.into(),
+            name: String::new(),
+        }
+    }
+
+    fn picker_with_results() -> RecipientPicker {
+        RecipientPicker {
+            focused: Some(0),
+            key: Some(PickerKey {
+                account: "account".into(),
+                field: 0,
+                range: 0..4,
+                query: "abcd".into(),
+            }),
+            results: vec![test_suggestion("first@example.test")],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn hide_key_latch_protects_text_until_release_or_focus_loss() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let plain = gpui::Modifiers::default();
+        let mut picker = picker_with_results();
+
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0))
+        );
+        picker.clear_results();
+        assert_eq!(
+            picker.key_down("delete", shift, false, true),
+            Some(RecipientPickerAction::Consume),
+            "the physical Delete key stays consumed while Shift is still down"
+        );
+        assert_eq!(
+            picker.key_down("delete", plain, false, false),
+            Some(RecipientPickerAction::Consume),
+            "the physical Delete key stays consumed after its results clear"
+        );
+        picker.results = vec![test_suggestion("next@example.test")];
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Consume),
+            "new results do not turn the same physical press into another hide"
+        );
+        assert_eq!(
+            picker.key_down("delete", plain, false, false),
+            Some(RecipientPickerAction::Consume),
+            "releasing Shift before Delete must not expose ordinary text deletion"
+        );
+        picker.release_hide_key(Some("backspace"));
+        assert_eq!(
+            picker.key_down("delete", plain, false, false),
+            Some(RecipientPickerAction::Consume),
+            "an unrelated key release must not clear the latch"
+        );
+        assert_eq!(
+            picker.key_down("down", plain, true, false),
+            Some(RecipientPickerAction::Move(1)),
+            "arrow repeat remains available while Delete is latched"
+        );
+
+        picker.release_hide_key(Some("delete"));
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0)),
+            "the matching key release allows a fresh hide"
+        );
+        picker.release_hide_key(Some("delete"));
+        assert_eq!(
+            picker.key_down("delete", plain, false, false),
+            None,
+            "after release, ordinary Delete passes back to text editing"
+        );
+
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0))
+        );
+        picker.focus_changed(3, true);
+        picker.results = vec![test_suggestion("cc@example.test")];
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0)),
+            "changing recipient fields resets the old physical key"
+        );
+        picker.focus_changed(3, false);
+        picker.results = vec![test_suggestion("to@example.test")];
+        picker.focused = Some(0);
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0)),
+            "losing focus resets the old physical key"
+        );
+        picker.release_hide_key(None);
+        picker.results = vec![test_suggestion("again@example.test")];
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0)),
+            "window deactivation releases every physical key"
+        );
+        picker.clear_all();
+        picker.focused = Some(0);
+        picker.results = vec![test_suggestion("reset@example.test")];
+        assert_eq!(
+            picker.key_down("delete", shift, false, false),
+            Some(RecipientPickerAction::Hide(0)),
+            "clearing the picker resets the old physical key"
+        );
+    }
+
+    #[test]
+    fn block_after_failure_preserves_draft_and_clears_pending_picker() {
+        let draft: Draft = serde_json::from_value(serde_json::json!({
+            "id": "draft-1",
+            "accountId": "acc-1",
+            "revision": 3,
+            "sendUnknown": false,
+            "to": ["person@example.test"],
+            "subject": "Subject",
+            "body": "Body"
+        }))
+        .unwrap();
+        let key = PickerKey {
+            account: "acc-1".into(),
+            field: 0,
+            range: 0..4,
+            query: "abcd".into(),
+        };
+        let mut form = Composer::default();
+        form.set_draft(Some(draft));
+        form.status = "Save not confirmed: network".into();
+        form.picker.focused = Some(0);
+        form.picker.key = Some(key.clone());
+        form.picker.results = vec![emc2_gpui_prototype::workspace::RecipientSuggestion {
+            id: "suggestion".into(),
+            account_id: "acc-1".into(),
+            email: "person@example.test".into(),
+            name: String::new(),
+        }];
+        form.picker.suppressed = Some(key.clone());
+        form.picker.error = true;
+        form.picker.hide_key_down = Some("delete".into());
+
+        form.block_after_failure();
+
+        assert!(form.blocked);
+        assert!(!form.busy);
+        assert_eq!(
+            form.draft.as_ref().map(|draft| draft.id.as_str()),
+            Some("draft-1")
+        );
+        assert_eq!(form.status, "Save not confirmed: network");
+        assert!(form.picker.results.is_empty());
+        assert_eq!(form.picker.focused, None);
+        assert_eq!(form.picker.key, None);
+        assert_eq!(form.picker.suppressed, None);
+        assert!(!form.picker.error);
+        assert_eq!(form.picker.hide_key_down, None);
+        assert!(!form.picker.accepts_results(&key, 0));
+        assert_eq!(
+            form.picker
+                .key_down("escape", gpui::Modifiers::default(), false, false),
+            None,
+            "a blocked composer must not keep a visible picker consuming Escape"
         );
     }
 

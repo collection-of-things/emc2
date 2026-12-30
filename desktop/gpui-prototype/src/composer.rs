@@ -66,6 +66,12 @@ fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<
 }
 
 impl Composer {
+    /// Stops retrying after an uncertain save or queue outcome and drops active suggestion state.
+    fn block_after_failure(&mut self) {
+        self.blocked = true;
+        self.picker.clear_all();
+    }
+
     fn set_draft(&mut self, draft: Option<Draft>) {
         if self.draft.as_ref().map(|draft| &draft.id) != draft.as_ref().map(|draft| &draft.id) {
             self.discard = false;
@@ -908,6 +914,7 @@ impl Inbox {
                     .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
                 match outbox {
                     Ok(outbox) => form.outbox = outbox,
+                    Err(_) if form.blocked => {}
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
                 }
                 let should_send = std::mem::take(&mut form.pending_send);
@@ -1029,7 +1036,7 @@ impl Inbox {
                                 "Queued. Check Outbox for delivery.".into()
                             }
                             Some(Err(error)) => {
-                                form.blocked = true;
+                                form.block_after_failure();
                                 format!("Queue not confirmed: {error}. Review Outbox before another send.")
                             }
                         };
@@ -1041,7 +1048,7 @@ impl Inbox {
                         }
                     }
                     Err(error) => {
-                        form.blocked = true;
+                        form.block_after_failure();
                         form.status = format!("Save not confirmed: {error}. Copy your text before closing and review Drafts.");
                     }
                 }

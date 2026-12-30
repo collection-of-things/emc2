@@ -283,7 +283,17 @@ impl ComposeInput {
         cx.notify();
     }
 
-    fn delete(&mut self, movement: Movement, cx: &mut Context<Self>) {
+    fn delete(&mut self, movement: Movement, key: &'static str, cx: &mut Context<Self>) {
+        // Bound Delete actions run before the root key listener, so a still-held
+        // hide key must suppress the edit even after Shift has been released.
+        if matches!(self.index, 0 | 3 | 4)
+            && self
+                .owner
+                .upgrade()
+                .is_some_and(|owner| owner.read(cx).recipient_hide_key_down(self.index, key))
+        {
+            return;
+        }
         if self.editable(cx) {
             if self.field.selection().is_empty() {
                 self.field.navigate(movement, true);
@@ -737,8 +747,12 @@ impl Render for ComposeInput {
                 input.field.select_all();
                 cx.notify();
             }))
-            .on_action(cx.listener(|input, _: &Backspace, _, cx| input.delete(Movement::Left, cx)))
-            .on_action(cx.listener(|input, _: &Delete, _, cx| input.delete(Movement::Right, cx)))
+            .on_action(cx.listener(|input, _: &Backspace, _, cx| {
+                input.delete(Movement::Left, "backspace", cx)
+            }))
+            .on_action(cx.listener(|input, _: &Delete, _, cx| {
+                input.delete(Movement::Right, "delete", cx)
+            }))
             .on_action(cx.listener(|input, _: &Copy, _, cx| input.copy(cx)))
             .on_action(cx.listener(|input, _: &Cut, _, cx| {
                 input.copy(cx);
