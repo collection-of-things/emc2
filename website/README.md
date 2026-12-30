@@ -86,9 +86,9 @@ The frame and 3D styling are present in the initial HTML and need no query flags
 
 The header is 52px tall on desktop and 48px at tablet and phone widths, with
 white text and matching 32px controls on the frame's blue; Download uses the
-footer's pink finish. The desktop navigation stays centered between the
-"Emc²" word and the action group: the Commands button, a theme toggle, an outline star with the
-live GitHub star count, and Download.
+footer's pink finish. The desktop navigation stays centered when space allows
+between the "Emc²" word and the action group: the Commands button, a theme
+toggle, an outline star with the live GitHub star count, and Download.
 Unavailable counts stay hidden. Below 1025px, a native Menu disclosure keeps
 section links available and closes after navigation, Escape or an outside
 click.
