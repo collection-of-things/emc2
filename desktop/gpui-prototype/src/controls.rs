@@ -148,6 +148,10 @@ impl Controls {
     }
 
     pub fn visit_folder(&mut self, view: MailView, account: Option<String>) {
+        // All cached exits the Pinned shortcut without clearing user-selected filters.
+        if view == MailView::Cached && matches!(self.current_destination(), Destination::Pinned(..)) {
+            self.pinned = false;
+        }
         self.visit(Destination::filtered(view, account, self.filters()));
     }
 
@@ -1805,6 +1809,43 @@ mod tests {
         controls.set_pinned_filter(false);
         controls.remember_filters();
         assert!(matches!(controls.current_destination(), Destination::Filtered(MailView::Cached, None, filters) if !filters.pinned && filters.query == "invoice"));
+    }
+
+    #[test]
+    fn all_cached_leaves_the_pinned_route_but_keeps_the_search() {
+        let mut controls = Controls::new(MailView::Primary);
+        let account = Some("a".to_owned());
+        controls.visit_folder_route(MailView::Cached, account.clone(), true);
+        controls.set_pinned_filter(true);
+        controls.unread = true;
+        controls.sort = Sort::Oldest;
+        controls.set_search_query("invoice".into());
+        let pinned = controls.filters();
+        let mut hit = control_summary("hit", "a", false);
+        hit.unread = true;
+        controls.matches = Some(HashSet::from([("a".into(), "hit".into())]));
+        assert!(!controls.includes(MailView::Cached, &hit, 0));
+        controls.visit_folder(MailView::Cached, account.clone());
+        assert!(controls.includes(MailView::Cached, &hit, 0));
+        let all = MailFilters {
+            pinned: false,
+            ..pinned.clone()
+        };
+        assert_eq!(controls.filters(), all);
+        assert_eq!(
+            restore_folder(&mut controls, -1),
+            (MailView::Cached, account.clone())
+        );
+        assert_eq!(controls.filters(), pinned);
+        assert!(matches!(
+            controls.current_destination(),
+            Destination::Pinned(..)
+        ));
+        assert_eq!(
+            restore_folder(&mut controls, 1),
+            (MailView::Cached, account)
+        );
+        assert_eq!(controls.filters(), all);
     }
 
     #[test]
