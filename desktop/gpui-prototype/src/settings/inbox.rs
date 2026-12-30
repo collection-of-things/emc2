@@ -9,10 +9,18 @@ use super::{
 };
 
 impl Inbox {
+    /// Coalesces ordinary startup, Settings and retry requests.
     pub(crate) fn fetch_saved_views(&mut self, cx: &mut Context<Self>) {
         if self.settings_pages.saved_views_loading {
             return;
         }
+        self.reload_saved_views(cx);
+    }
+
+    /// A successful mutation supersedes even an in-flight read of the previous list.
+    fn reload_saved_views(&mut self, cx: &mut Context<Self>) {
+        self.settings_pages.saved_views_version += 1;
+        let version = self.settings_pages.saved_views_version;
         self.settings_pages.saved_views_loading = true;
         self.settings_pages.saved_views_error = false;
         let api = self.api.clone();
@@ -22,6 +30,9 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {
+                if version != inbox.settings_pages.saved_views_version {
+                    return;
+                }
                 inbox.settings_pages.saved_views_loading = false;
                 match result {
                     Ok(views) => {
@@ -76,7 +87,7 @@ impl Inbox {
                         inbox.settings_pages.renaming_view = None;
                         inbox.settings_pages.active_field = None;
                         inbox.settings_pages.status = Some("Saved view renamed.".to_owned());
-                        inbox.fetch_saved_views(cx);
+                        inbox.reload_saved_views(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
                 }
@@ -126,7 +137,7 @@ impl Inbox {
                             inbox.settings_pages.status = Some("Saved view deleted.".to_owned());
                         }
                         inbox.invalidate_deleted_pin(&SidebarPin::Saved(id.clone()), cx);
-                        inbox.fetch_saved_views(cx);
+                        inbox.reload_saved_views(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
                 }
