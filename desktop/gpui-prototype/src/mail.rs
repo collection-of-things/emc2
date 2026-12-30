@@ -1132,7 +1132,7 @@ pub struct MailFilters {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Folder(MailView, Option<String>),
-    Pinned(Option<String>),
+    Pinned(Option<String>, MailFilters),
     Pin(SidebarPin),
     Filtered(MailView, Option<String>, MailFilters),
 }
@@ -1141,7 +1141,13 @@ impl Destination {
     /// Builds a folder destination, keeping the pinned-quick-filter route distinct.
     pub fn folder(view: MailView, account: Option<String>, pinned: bool) -> Self {
         if pinned {
-            Self::Pinned(account)
+            Self::Pinned(
+                account,
+                MailFilters {
+                    pinned: true,
+                    ..Default::default()
+                },
+            )
         } else {
             Self::Folder(view, account)
         }
@@ -1162,7 +1168,7 @@ impl Destination {
             Self::Folder(view, account) | Self::Filtered(view, account, _) => {
                 Some((*view, account.clone(), false))
             }
-            Self::Pinned(account) => Some((MailView::Cached, account.clone(), true)),
+            Self::Pinned(account, _) => Some((MailView::Cached, account.clone(), true)),
             Self::Pin(_) => None,
         }
     }
@@ -1209,6 +1215,7 @@ impl DestinationHistory {
     }
 
     pub fn visit(&mut self, destination: Destination) -> bool {
+        self.collapse_neighbors();
         if self.current() == &destination {
             return false;
         }
@@ -1219,11 +1226,31 @@ impl DestinationHistory {
         true
     }
 
-    pub fn replace_current(&mut self, destination: Destination) {
+    /// A live edit can briefly match another visit while the user types.
+    pub fn edit_current(&mut self, destination: Destination) {
         self.entries[self.location] = destination;
         if self.has_forward_reader() {
             self.reader = None;
         }
+    }
+
+    /// Structural replacements settle immediately, unlike a search in progress.
+    pub fn replace_current(&mut self, destination: Destination) {
+        self.edit_current(destination);
+        self.collapse_neighbors();
+    }
+
+    /// Looks past equal neighbors without changing an in-progress edit.
+    pub fn can_move(&self, direction: isize) -> bool {
+        let mut i = self.location;
+        while let Some(next) = i.checked_add_signed(direction).filter(|&n| n < self.entries.len() && n != i) {
+            if self.entries[next] != *self.current() { return true; }
+            i = next;
+        }
+        false
+    }
+
+    fn collapse_neighbors(&mut self) {
         let old = self.location;
         let first = if old > 0 && self.entries[old - 1] == self.entries[old] {
             old - 1
@@ -1271,6 +1298,7 @@ impl DestinationHistory {
     }
 
     pub fn move_by(&mut self, direction: isize) -> Option<&Destination> {
+        self.collapse_neighbors();
         let next = self.location.checked_add_signed(direction)?;
         if next >= self.entries.len() {
             return None;
@@ -3730,7 +3758,7 @@ mod tests {
             Some("acc-1".into()),
             true,
         );
-        assert_eq!(pinned, super::Destination::Pinned(Some("acc-1".into())));
+        assert!(matches!(&pinned, super::Destination::Pinned(_, filters) if filters.pinned));
         assert_eq!(
             pinned.folder_route(),
             Some((MailView::Cached, Some("acc-1".into()), true))
@@ -3750,7 +3778,7 @@ mod tests {
     #[test]
     fn history_restores_pinned_filter_route_separately_from_plain_cached() {
         let account = Some("acc-1".into());
-        let pinned = super::Destination::Pinned(account.clone());
+        let pinned = super::Destination::folder(MailView::Cached, account.clone(), true);
         let archive = super::Destination::Folder(MailView::Done, account.clone());
         let mut history = super::DestinationHistory::new(pinned.clone());
         assert!(history.visit(archive));
@@ -3852,7 +3880,7 @@ mod tests {
         assert!(!history.has_forward_reader(), "replacing the reader location invalidates it");
 
         let account = Some("acc-1".into());
-        let pinned = super::Destination::Pinned(account.clone());
+        let pinned = super::Destination::folder(MailView::Cached, account.clone(), true);
         let cached = super::Destination::Folder(MailView::Cached, account);
         let mut history = super::DestinationHistory::new(pinned);
         assert!(history.visit(cached.clone()));

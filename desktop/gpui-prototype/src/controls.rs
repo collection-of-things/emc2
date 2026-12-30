@@ -195,10 +195,18 @@ impl Controls {
 
     /// Stores the live filter snapshot in the current folder history entry.
     fn remember_filters(&mut self) {
-        if let Some((view, account, false)) = self.current_destination().folder_route() {
-            let next = Destination::filtered(view, account, self.filters());
+        if let Some((view, account, pinned)) = self.current_destination().folder_route() {
+            let next = if pinned && self.pinned {
+                Destination::Pinned(account, self.filters())
+            } else {
+                Destination::filtered(view, account, self.filters())
+            };
             if self.current_destination() != &next {
-                self.replace_current_destination(next);
+                if self.is_searching() {
+                    self.history.edit_current(next);
+                } else {
+                    self.replace_current_destination(next);
+                }
             }
         }
     }
@@ -235,6 +243,7 @@ impl Controls {
                 Destination::Filtered(_, _, filters) => {
                     Destination::filtered(view, None, filters.clone())
                 }
+                Destination::Pinned(_, filters) => Destination::Pinned(None, filters.clone()),
                 _ => Destination::folder(view, None, pinned),
             };
             self.replace_current_destination(next);
@@ -279,8 +288,8 @@ impl Controls {
             self.reset_route_filters();
         }
         *account = filter.clone();
-        if matches!(self.current_destination(), Destination::Pinned(_)) {
-            self.visit(Destination::Pinned(filter));
+        if matches!(self.current_destination(), Destination::Pinned(..)) {
+            self.visit(Destination::Pinned(filter, self.filters()));
         } else {
             self.visit_folder(view, filter);
         }
@@ -986,20 +995,14 @@ impl Inbox {
         cx.notify();
     }
 
+    /// Explicit filter and sort choices take precedence over delayed startup.
     fn apply_controls(&mut self, cx: &mut Context<Self>) {
-        if !self.controls.pinned
-            && matches!(
-                self.controls.current_destination(),
-                Destination::Pinned(_)
-            )
-        {
-            let destination = Destination::filtered(
-                self.view,
-                self.account_filter.clone(),
-                self.controls.filters(),
-            );
-            self.controls.replace_current_destination(destination);
-        }
+        self.cancel_pending_startup();
+        self.rebuild_filtered_rows(cx);
+    }
+
+    /// Search responses update rows without counting as user navigation.
+    fn rebuild_filtered_rows(&mut self, cx: &mut Context<Self>) {
         self.controls.remember_filters();
         let (selected, opened) = self.row_identities();
         let prev_open_key = self.open_message_key();
@@ -1045,7 +1048,6 @@ impl Inbox {
         if !query.is_empty() && (!self.mail_page() || start) {
             self.reveal_search_results(query, cx);
         } else if self.controls.set_search_query(query) {
-            self.cancel_pending_startup();
             self.apply_controls(cx);
             self.refresh_search(cx);
         }
@@ -1132,7 +1134,7 @@ impl Inbox {
                             Some("Search unavailable. Check the search terms and try again.".into())
                     }
                 }
-                inbox.apply_controls(cx);
+                inbox.rebuild_filtered_rows(cx);
             })
             .ok();
         })
@@ -1274,14 +1276,14 @@ impl Inbox {
         let back = if in_settings {
             self.settings_pages.can_go_back()
         } else {
-            self.open.is_some() || controls.history.location() > 0
+            self.open.is_some() || controls.history.can_move(-1)
         };
         let forward = if in_settings {
             self.settings_pages.can_go_forward()
         } else {
             !(self.open.is_none() && controls.waiting_for_reader())
                 && ((self.open.is_none() && controls.history.has_forward_reader())
-                    || controls.history.location() + 1 < controls.history.len())
+                    || controls.history.can_move(1))
         };
         let filter = controls.filter_open
             || controls.unread
@@ -1581,7 +1583,7 @@ mod tests {
         let (view, account, pinned) = destination.folder_route().unwrap();
         controls.reset_route_filters();
         controls.set_pinned_filter(pinned);
-        if let Destination::Filtered(_, _, filters) = destination {
+        if let Destination::Filtered(_, _, filters) | Destination::Pinned(_, filters) = destination {
             controls.restore_filters(filters);
         }
         controls.remember_filters();
@@ -1760,6 +1762,80 @@ mod tests {
     }
 
     #[test]
+    fn typing_through_an_earlier_query_keeps_both_searches() {
+        let mut controls = Controls::new(MailView::Primary);
+        let mut view = MailView::Primary;
+        let mut account = None;
+        controls.reveal_global_search(&mut view, &mut account, "tax".into());
+        controls.reveal_global_search(&mut view, &mut account, "t".into());
+        for q in ["ta", "tax", "taxe", "taxes"] {
+            assert!(controls.set_search_query(q.into()));
+        }
+        assert_eq!(controls.history.len(), 3);
+        assert_eq!(restore_folder(&mut controls, -1), (MailView::Cached, None));
+        assert_eq!(controls.query, "tax");
+        assert_eq!(restore_folder(&mut controls, 1), (MailView::Cached, None));
+        assert_eq!(controls.query, "taxes");
+    }
+
+    #[test]
+    fn pinned_search_restores_filters_and_sort_across_accounts() {
+        let mut controls = Controls::new(MailView::Primary);
+        let mut account = None;
+        controls.visit_folder_route(MailView::Cached, None, true);
+        controls.set_pinned_filter(true);
+        assert!(controls.set_search_query("invoice".into()));
+        controls.unread = true;
+        controls.sort = Sort::Oldest;
+        controls.remember_filters();
+        let expected = controls.filters();
+        assert_eq!(controls.select_account(MailView::Cached, &mut account, Some("a".into()), false), AccountChange::ShowMail);
+        assert_eq!(restore_folder(&mut controls, -1), (MailView::Cached, None));
+        assert_eq!(controls.filters(), expected);
+        assert_eq!(restore_folder(&mut controls, 1), (MailView::Cached, Some("a".into())));
+        assert_eq!(controls.filters(), expected);
+        assert_eq!(controls.current_destination().folder_route(), Some((MailView::Cached, Some("a".into()), true)));
+        controls.reset_route_filters();
+        controls.clear_missing_account();
+        assert_eq!(controls.current_destination().folder_route(), Some((MailView::Cached, None, true)));
+        assert_eq!(controls.history.len(), 2);
+        assert_eq!(restore_folder(&mut controls, -1), (MailView::Primary, None));
+        assert_eq!(restore_folder(&mut controls, 1), (MailView::Cached, None));
+        assert_eq!(controls.filters(), expected);
+        controls.set_pinned_filter(false);
+        controls.remember_filters();
+        assert!(matches!(controls.current_destination(), Destination::Filtered(MailView::Cached, None, filters) if !filters.pinned && filters.query == "invoice"));
+    }
+
+    #[test]
+    fn equal_searches_collapse_on_navigation_without_losing_the_reader() {
+        let mut controls = Controls::new(MailView::Primary);
+        let mut view = MailView::Primary;
+        let mut account = None;
+        controls.reveal_global_search(&mut view, &mut account, "tax".into());
+        controls.reveal_global_search(&mut view, &mut account, "t".into());
+        controls.set_search_query("tax".into());
+        assert_eq!(controls.history.len(), 3);
+        assert!(controls.history.can_move(-1));
+        assert!(!controls.history.can_move(1));
+        let reader = ("a".into(), "m".into());
+        controls.history.remember_reader(Some(reader.clone()));
+        assert_eq!(restore_folder(&mut controls, -1), (MailView::Primary, None));
+        assert_eq!(controls.history.len(), 2);
+        assert!(!controls.history.has_forward_reader());
+        assert_eq!(restore_folder(&mut controls, 1), (MailView::Cached, None));
+        assert_eq!(controls.history.take_forward_reader(), Some(reader));
+        controls.reveal_global_search(&mut view, &mut account, "taxes".into());
+        restore_folder(&mut controls, -1);
+        controls.set_search_query("taxes".into());
+        assert!(!controls.history.can_move(1), "only an equal visit is ahead");
+        controls.visit_folder(MailView::Sent, None);
+        assert_eq!(controls.history.len(), 3);
+        assert_eq!(restore_folder(&mut controls, -1), (MailView::Cached, None));
+        assert_eq!(controls.query, "taxes");
+    }
+
+    #[test]
     fn filtered_mailbox_scope_survives_account_navigation() {
         let mut controls = Controls::new(MailView::Primary);
         let mut view = MailView::Primary;
@@ -1909,14 +1985,14 @@ mod tests {
         );
         assert!(controls.checked.is_empty());
 
-        controls.visit(Destination::Pinned(Some("a".into())));
+        controls.visit(Destination::folder(MailView::Cached, Some("a".into()), true));
         controls
             .history
             .remember_reader(Some(("a".into(), "m".into())));
         controls.clear_missing_account();
         assert_eq!(
             controls.current_destination(),
-            &Destination::Pinned(None)
+            &Destination::folder(MailView::Cached, None, true)
         );
         assert!(!controls.history.has_forward_reader());
 
