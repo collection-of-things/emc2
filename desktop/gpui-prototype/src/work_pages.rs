@@ -411,10 +411,11 @@ impl Inbox {
         };
         self.work_page = None;
         let mut row = row_for(self);
-        if row.is_none() {
-            self.show_all_mail(cx);
-            self.set_account_filter(None, cx);
-            self.switch_view(MailView::Cached, cx);
+        if let Some(destination) = self
+            .controls
+            .visit_source_if_missing(row, &mut self.account_filter)
+        {
+            self.display_destination(destination, cx);
             row = row_for(self);
         }
         match row {
