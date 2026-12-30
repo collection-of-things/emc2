@@ -1133,7 +1133,8 @@ pub struct MailFilters {
 pub enum Destination {
     Folder(MailView, Option<String>),
     Pinned(Option<String>, MailFilters),
-    Pin(SidebarPin),
+    /// A fresh pin uses its definition; edits belong only to this visit.
+    Pin(SidebarPin, Option<MailFilters>),
     Filtered(MailView, Option<String>, MailFilters),
 }
 
@@ -1169,13 +1170,13 @@ impl Destination {
                 Some((*view, account.clone(), false))
             }
             Self::Pinned(account, _) => Some((MailView::Cached, account.clone(), true)),
-            Self::Pin(_) => None,
+            Self::Pin(..) => None,
         }
     }
 
     /// Whether this pin no longer resolves against the successful server state.
     pub fn unavailable_pin(&self, views: Option<&[SavedView]>, snapshot: &Snapshot) -> bool {
-        let Self::Pin(pin) = self else {
+        let Self::Pin(pin, _) = self else {
             return false;
         };
         if matches!(pin, SidebarPin::Saved(_)) && views.is_none() {
@@ -3769,7 +3770,7 @@ mod tests {
             Some((MailView::Done, Some("acc-1".into()), false))
         );
         assert_eq!(
-            super::Destination::Pin(crate::sidebar_layout::SidebarPin::Saved("saved".into()))
+            super::Destination::Pin(crate::sidebar_layout::SidebarPin::Saved("saved".into()), None)
                 .folder_route(),
             None
         );
@@ -3798,8 +3799,8 @@ mod tests {
     #[test]
     fn destination_history_replaces_startup_and_moves_without_duplicates() {
         use crate::sidebar_layout::SidebarPin;
-        let pin_a = super::Destination::Pin(SidebarPin::Saved("a".into()));
-        let pin_b = super::Destination::Pin(SidebarPin::Saved("b".into()));
+        let pin_a = super::Destination::Pin(SidebarPin::Saved("a".into()), None);
+        let pin_b = super::Destination::Pin(SidebarPin::Saved("b".into()), None);
         let mut history =
             super::DestinationHistory::new(super::Destination::Folder(MailView::Primary, None));
         history.replace_current(pin_a.clone());
@@ -3819,8 +3820,8 @@ mod tests {
     #[test]
     fn destination_history_reader_is_scoped_to_its_location() {
         use crate::sidebar_layout::SidebarPin;
-        let pin_one = super::Destination::Pin(SidebarPin::Saved("one".into()));
-        let pin_two = super::Destination::Pin(SidebarPin::Saved("two".into()));
+        let pin_one = super::Destination::Pin(SidebarPin::Saved("one".into()), None);
+        let pin_two = super::Destination::Pin(SidebarPin::Saved("two".into()), None);
         let mut history = super::DestinationHistory::new(pin_one);
         assert!(history.visit(pin_two.clone()));
         history.remember_reader(Some(("acc-2".into(), "shared".into())));
@@ -3869,7 +3870,7 @@ mod tests {
         use crate::sidebar_layout::SidebarPin;
 
         let inbox = super::Destination::Folder(MailView::Primary, None);
-        let saved = super::Destination::Pin(SidebarPin::Saved("saved".into()));
+        let saved = super::Destination::Pin(SidebarPin::Saved("saved".into()), None);
         let mut history = super::DestinationHistory::new(inbox.clone());
         assert!(history.visit(saved));
         history.remember_reader(Some(("acc-1".into(), "message".into())));
@@ -3896,7 +3897,7 @@ mod tests {
             "the right neighbor reader is remapped onto the collapsed entry"
         );
 
-        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()));
+        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()), None);
         let sent = super::Destination::Folder(MailView::Sent, None);
         let mut history = super::DestinationHistory::new(inbox.clone());
         assert!(history.visit(pin));
@@ -3916,7 +3917,7 @@ mod tests {
             Some(("acc-1".into(), "sent-message".into()))
         );
 
-        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()));
+        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()), None);
         let mut history = super::DestinationHistory::new(inbox.clone());
         assert!(history.visit(pin));
         assert!(history.visit(inbox));
@@ -3939,8 +3940,8 @@ mod tests {
         assert!(snapshot.labels.iter().any(|label| label.id == "provider-1"));
         let definition = saved_definition();
         let views = vec![saved_view("saved-1", definition.clone())];
-        let saved = super::Destination::Pin(SidebarPin::Saved("saved-1".into()));
-        let auto = super::Destination::Pin(SidebarPin::AutoLabel("auto-1".into()));
+        let saved = super::Destination::Pin(SidebarPin::Saved("saved-1".into()), None);
+        let auto = super::Destination::Pin(SidebarPin::AutoLabel("auto-1".into()), None);
         assert!(!saved.unavailable_pin(Some(&views), &snapshot));
         assert!(!auto.unavailable_pin(Some(&views), &snapshot));
         assert!(!saved.unavailable_pin(None, &snapshot), "unloaded saved views are not yet invalidating");
@@ -3954,7 +3955,7 @@ mod tests {
         let missing_owner = merged(missing_owner);
         assert!(saved.unavailable_pin(Some(&views), &missing_owner));
         assert!(auto.unavailable_pin(Some(&views), &missing_owner));
-        let unrelated = super::Destination::Pin(SidebarPin::AutoLabel("same".into()));
+        let unrelated = super::Destination::Pin(SidebarPin::AutoLabel("same".into()), None);
         assert!(!unrelated.unavailable_pin(Some(&views), &missing_owner));
 
         let mut missing_auto = pin_test_snapshot_value();
