@@ -460,9 +460,16 @@ impl Inbox {
             }
         }));
         compose_subscriptions.push(cx.on_blur(&search_focus, window, |inbox, window, cx| {
-            inbox
-                .search_input
-                .update(cx, |input, cx| input.blur(window, cx));
+            let query = inbox.controls.search_query();
+            inbox.search_input.update(cx, |input, cx| {
+                input.blur(window, cx);
+                if !input.field.is_composing()
+                    && input.field.committed().trim().is_empty()
+                    && !query.is_empty()
+                {
+                    input.set_text(query.to_owned(), cx);
+                }
+            });
         }));
         let schedule_focus = cx.focus_handle().tab_stop(true);
         let schedule_input = cx.new(|_| {
@@ -1002,18 +1009,23 @@ impl Inbox {
             return;
         };
         self.controls
-            .replace_current_destination(Destination::Pin(pin.clone()));
+            .replace_current_destination(Destination::Pin(pin.clone(), None));
         self.open_resolved_pin(resolved, cx);
         self.startup_search = self.controls.is_searching().then_some(pin);
     }
 
+    /// Resolves scope afresh while restoring any edits made during this visit.
     fn open_resolved_pin(&mut self, resolved: ResolvedPin, cx: &mut Context<Self>) {
         self.settings_page = None;
         self.work_page = None;
         self.drafts_page = false;
         self.account_filter = resolved.account.clone();
         self.controls.reset_route_filters();
-        if let Some(definition) = resolved
+        if let Destination::Pin(_, Some(filters)) = self.controls.current_destination().clone() {
+            let query = self.controls.restore_filters(filters);
+            self.search_input.update(cx, |input, cx| input.set_text(query, cx));
+            self.refresh_search(cx);
+        } else if let Some(definition) = resolved
             .saved
             .as_ref()
             .and_then(|saved| saved.definition.as_ref())
@@ -1030,11 +1042,11 @@ impl Inbox {
     pub(crate) fn open_pin(&mut self, pin: SidebarPin, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
         let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
-            self.controls.visit(Destination::Pin(pin));
+            self.controls.visit(Destination::Pin(pin, None));
             self.fallback_to_inbox(cx);
             return;
         };
-        self.controls.visit(Destination::Pin(pin));
+        self.controls.visit(Destination::Pin(pin, None));
         self.open_resolved_pin(resolved, cx);
     }
 
@@ -1063,7 +1075,7 @@ impl Inbox {
             self.display_view(view, cx);
             return;
         }
-        let Destination::Pin(pin) = destination else {
+        let Destination::Pin(pin, _) = destination else {
             return;
         };
         let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
@@ -1092,7 +1104,7 @@ impl Inbox {
             filter,
             self.drafts_page,
         );
-        if leaving_pin {
+        if leaving_pin && !self.controls.is_searching() {
             self.search_input
                 .update(cx, |input, cx| input.set_text(String::new(), cx));
         }
@@ -1521,9 +1533,13 @@ impl Inbox {
 
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
-        if self.controls.current_destination_is_pin()
-            || (matches!(self.controls.current_destination(), Destination::Pinned(..))
-                && !self.controls.is_searching())
+        if self.controls.current_destination_is_pin() {
+            self.controls.leave_sidebar_pin();
+            if !self.controls.is_searching() {
+                self.search_input.update(cx, |input, cx| input.set_text(String::new(), cx));
+            }
+        } else if matches!(self.controls.current_destination(), Destination::Pinned(..))
+            && !self.controls.is_searching()
         {
             self.reset_route_input(cx);
         }
@@ -3460,7 +3476,7 @@ mod review_issue_tests {
 
     #[test]
     fn deleted_pin_matches_only_direct_or_dependent_destinations() {
-        let direct = Destination::Pin(SidebarPin::Saved("saved-1".into()));
+        let direct = Destination::Pin(SidebarPin::Saved("saved-1".into()), None);
         assert!(crate::controls::affected_by_deletion(
             &direct,
             None,
@@ -3472,7 +3488,7 @@ mod review_issue_tests {
             &SidebarPin::Saved("other".into())
         ));
 
-        let dependent = Destination::Pin(SidebarPin::Saved("dependent".into()));
+        let dependent = Destination::Pin(SidebarPin::Saved("dependent".into()), None);
         let auto = LabelScope::Auto {
             account: "acc-1".into(),
             id: "auto-1".into(),

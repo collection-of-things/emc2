@@ -200,7 +200,7 @@ impl Inbox {
             self.settings.privacy,
         );
         let active = self.mail_page()
-            && matches!(self.controls.current_destination(), Destination::Pin(current) if current == &pin);
+            && matches!(self.controls.current_destination(), Destination::Pin(current, _) if current == &pin);
         let palette = theme::palette();
         let stable = pin.stable_id();
         let (can_move_up, can_move_down) = pin_edit_directions(index, pin_count);

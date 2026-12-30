@@ -25,9 +25,9 @@ pub(crate) fn affected_by_deletion(
     removed: &SidebarPin,
 ) -> bool {
     match (destination, removed) {
-        (Destination::Pin(current), _) if current == removed => true,
+        (Destination::Pin(current, _), _) if current == removed => true,
         (
-            Destination::Pin(SidebarPin::Saved(_)),
+            Destination::Pin(SidebarPin::Saved(_), _),
             SidebarPin::AutoLabel(id),
         ) => {
             matches!(label, Some(LabelScope::Auto { id: active, .. }) if active == id)
@@ -58,7 +58,7 @@ fn search_completion(
     let startup = pending.take();
     if failed
         && untouched
-        && matches!(current, Destination::Pin(pin) if startup.as_ref() == Some(pin))
+        && matches!(current, Destination::Pin(pin, _) if startup.as_ref() == Some(pin))
     {
         SearchCompletion::Fallback
     } else {
@@ -197,8 +197,15 @@ impl Controls {
         }
     }
 
-    /// Stores the live filter snapshot in the current folder history entry.
+    /// Stores user edits in the current visit without changing the saved definition.
     fn remember_filters(&mut self) {
+        if let Destination::Pin(pin, _) = self.current_destination() {
+            let next = Destination::Pin(pin.clone(), Some(self.filters()));
+            if self.current_destination() != &next {
+                self.history.edit_current(next);
+            }
+            return;
+        }
         if let Some((view, account, pinned)) = self.current_destination().folder_route() {
             let next = if pinned && self.pinned {
                 Destination::Pinned(account, self.filters())
@@ -258,7 +265,7 @@ impl Controls {
     /// Returns the active pin when it is no longer present in sidebar preferences.
     fn unpinned_view(&self, prefs: &InboxPrefs) -> Option<&SidebarPin> {
         match self.current_destination() {
-            Destination::Pin(pin) if !prefs.is_pin(pin) => Some(pin),
+            Destination::Pin(pin, _) if !prefs.is_pin(pin) => Some(pin),
             _ => None,
         }
     }
@@ -277,6 +284,15 @@ impl Controls {
         true
     }
 
+    /// Leaving a pin drops its label, but carries a search edited during this visit.
+    pub(super) fn leave_sidebar_pin(&mut self) {
+        match self.current_destination() {
+            Destination::Pin(_, Some(_)) if self.is_searching() => self.set_label_scope(None),
+            Destination::Pin(..) => self.reset_route_filters(),
+            _ => {}
+        }
+    }
+
     /// Applies a sidebar account choice and reports how the visible page must rebuild.
     pub fn select_account(
         &mut self,
@@ -288,9 +304,7 @@ impl Controls {
         if *account == filter && !self.current_destination_is_pin() {
             return AccountChange::Unchanged;
         }
-        if self.current_destination_is_pin() {
-            self.reset_route_filters();
-        }
+        self.leave_sidebar_pin();
         *account = filter.clone();
         if matches!(self.current_destination(), Destination::Pinned(..)) {
             self.visit(Destination::Pinned(filter, self.filters()));
@@ -333,7 +347,7 @@ impl Controls {
     }
 
     pub fn current_destination_is_pin(&self) -> bool {
-        matches!(self.history.current(), Destination::Pin(_))
+        matches!(self.history.current(), Destination::Pin(..))
     }
 
     pub fn replace_current_destination(&mut self, destination: Destination) {
@@ -365,6 +379,11 @@ impl Controls {
 
     pub fn is_searching(&self) -> bool {
         !self.query.is_empty()
+    }
+
+    /// The mail query to restore when an overlay search is abandoned.
+    pub(super) fn search_query(&self) -> &str {
+        &self.query
     }
 
     /// Replaces the search text and invalidates results only when it really changed.
@@ -1002,12 +1021,12 @@ impl Inbox {
     /// Explicit filter and sort choices take precedence over delayed startup.
     fn apply_controls(&mut self, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
+        self.controls.remember_filters();
         self.rebuild_filtered_rows(cx);
     }
 
     /// Search responses update rows without counting as user navigation.
     fn rebuild_filtered_rows(&mut self, cx: &mut Context<Self>) {
-        self.controls.remember_filters();
         let (selected, opened) = self.row_identities();
         let prev_open_key = self.open_message_key();
         self.rebuild_rows(selected, opened, prev_open_key, cx);
@@ -1040,8 +1059,9 @@ impl Inbox {
         self.show_pending_unavailable_notice(cx);
     }
 
+    /// A blank edit outside mail must not rewrite the hidden search visit.
     pub fn search(&mut self, query: String, cx: &mut Context<Self>) {
-        if query == self.controls.query {
+        if query == self.controls.query || (query.is_empty() && !self.mail_page()) {
             return;
         }
         let start = !self.controls.is_searching()
@@ -1597,7 +1617,7 @@ mod tests {
     #[test]
     fn set_search_query_updates_only_real_changes_inside_a_pin() {
         let mut controls = Controls::new(MailView::Cached);
-        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into())));
+        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into()), None));
         controls.set_label_scope(Some(LabelScope::Auto {
             account: "acc-1".into(),
             id: "auto-1".into(),
@@ -1618,10 +1638,78 @@ mod tests {
     }
 
     #[test]
+    fn leaving_an_edited_pin_keeps_the_search_but_not_its_label() {
+        for pin in [SidebarPin::Saved("s".into()), SidebarPin::AutoLabel("auto-1".into())] {
+            let mut controls = Controls::new(MailView::Primary);
+            let mut account = Some("a".to_owned());
+            controls.visit(Destination::Pin(pin.clone(), None));
+            controls.set_label_scope(Some(LabelScope::Auto {
+                account: "a".into(),
+                id: "auto-1".into(),
+            }));
+            assert!(controls.set_search_query("invoice".into()));
+            assert!(controls.set_search_query("receipt".into()));
+            controls.unread = true;
+            controls.sort = Sort::Oldest;
+            controls.remember_filters();
+            let edited = controls.filters();
+            controls.matches = Some(HashSet::from([("b".into(), "hit".into())]));
+            let mut hit = control_summary("hit", "b", false);
+            hit.unread = true;
+            assert!(!controls.includes(MailView::Cached, &hit, 0));
+            assert_eq!(
+                controls.select_account(MailView::Cached, &mut account, Some("b".into()), false),
+                AccountChange::ShowMail
+            );
+            assert_eq!(controls.filters(), edited);
+            assert!(controls.label_scope.is_none());
+            assert!(controls.includes(MailView::Cached, &hit, 0));
+            assert_eq!(
+                controls.current_destination(),
+                &Destination::Filtered(MailView::Cached, Some("b".into()), edited.clone())
+            );
+            assert_eq!(
+                controls.history.move_by(-1),
+                Some(&Destination::Pin(pin, Some(edited)))
+            );
+        }
+    }
+
+    #[test]
+    fn edited_pin_restores_the_reader_after_search_results_arrive() {
+        for pin in [SidebarPin::Saved("s".into()), SidebarPin::AutoLabel("auto-1".into())] {
+            let mut controls = Controls::new(MailView::Primary);
+            let fresh = Destination::Pin(pin.clone(), None);
+            controls.visit(fresh.clone());
+            controls.set_search_query("receipt".into());
+            let edited = controls.current_destination().clone();
+            assert_ne!(edited, fresh);
+            let reader = ("a".to_owned(), "hit".to_owned());
+            controls.history.remember_reader(Some(reader.clone()));
+            assert_eq!(restore_folder(&mut controls, -1), (MailView::Primary, None));
+            assert_eq!(controls.history.move_by(1), Some(&edited));
+            let Destination::Pin(restored, Some(filters)) = edited else {
+                panic!("missing edited pin");
+            };
+            assert_eq!(restored, pin);
+            controls.reset_route_filters();
+            assert_eq!(controls.restore_filters(filters), "receipt");
+            assert!(controls.waiting_for_reader());
+            assert_eq!(
+                search_completion(&mut None, controls.current_destination(), 2, 2, false, true),
+                super::SearchCompletion::Apply
+            );
+            controls.matches = Some(HashSet::from([reader.clone()]));
+            assert!(!controls.waiting_for_reader());
+            assert_eq!(controls.history.take_forward_reader(), Some(reader));
+        }
+    }
+
+    #[test]
     fn reveal_global_search_leaves_pin_scope_but_preserves_query() {
         let pin = SidebarPin::AutoLabel("auto-1".into());
         let mut controls = Controls::new(MailView::Cached);
-        controls.visit(Destination::Pin(pin.clone()));
+        controls.visit(Destination::Pin(pin.clone(), None));
         controls.set_label_scope(Some(LabelScope::Auto {
             account: "acc-1".into(),
             id: "auto-1".into(),
@@ -1688,7 +1776,7 @@ mod tests {
         controls.history.remember_reader(Some(reader.clone()));
         let before = controls.search_version;
         assert!(controls.history.move_by(-1).is_some());
-        assert_eq!(controls.current_destination(), &Destination::Pin(pin));
+        assert_eq!(controls.current_destination(), &Destination::Pin(pin, None));
         controls.reset_route_filters();
 
         let Some(Destination::Filtered(_, _, filters)) = controls.history.move_by(1).cloned()
@@ -2037,7 +2125,7 @@ mod tests {
         );
         assert!(!controls.history.has_forward_reader());
 
-        let pin = Destination::Pin(SidebarPin::AutoLabel("auto".into()));
+        let pin = Destination::Pin(SidebarPin::AutoLabel("auto".into()), None);
         controls.visit(pin.clone());
         controls.clear_missing_account();
         assert_eq!(controls.current_destination(), &pin);
@@ -2067,7 +2155,7 @@ mod tests {
                 id: "auto-1".into(),
             }));
             controls.query = "keep".into();
-            controls.visit(Destination::Pin(pin.clone()));
+            controls.visit(Destination::Pin(pin.clone(), None));
             prefs.set_pin(pin.clone(), true);
             assert_eq!(controls.unpinned_view(&prefs), None);
             prefs.set_pin(pin.clone(), false);
@@ -2093,7 +2181,7 @@ mod tests {
     #[test]
     fn drafts_account_selection_from_pin_requests_underlying_rebuild() {
         let mut controls = Controls::new(MailView::Cached);
-        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into())));
+        controls.visit(Destination::Pin(SidebarPin::AutoLabel("auto-1".into()), None));
         controls.set_label_scope(Some(LabelScope::Auto {
             account: "acc-1".into(),
             id: "auto-1".into(),
@@ -2125,14 +2213,14 @@ mod tests {
     fn missing_source_enters_global_cached_without_a_scoped_middle_stop() {
         let pin = SidebarPin::AutoLabel("auto-1".into());
         let mut controls = Controls::new(MailView::Primary);
-        controls.visit(Destination::Pin(pin.clone()));
+        controls.visit(Destination::Pin(pin.clone(), None));
         let mut account = Some("acc-1".to_owned());
         controls
             .history
             .remember_reader(Some(("acc-1".into(), "reader".into())));
 
         assert_eq!(controls.visit_source_if_missing(Some(0), &mut account), None);
-        assert_eq!(controls.current_destination(), &Destination::Pin(pin.clone()));
+        assert_eq!(controls.current_destination(), &Destination::Pin(pin.clone(), None));
         assert_eq!(account.as_deref(), Some("acc-1"));
         assert!(controls.history.has_forward_reader(), "an in-scope source does not navigate");
 
@@ -2154,7 +2242,7 @@ mod tests {
         assert!(controls.history.move_by(-1).is_some());
         assert_eq!(
             controls.current_destination(),
-            &Destination::Pin(pin),
+            &Destination::Pin(pin, None),
             "Back returns directly to the pin, not a scoped Cached phantom"
         );
         assert!(!controls.history.has_forward_reader());
@@ -2167,7 +2255,7 @@ mod tests {
         use emc2_gpui_prototype::sidebar_layout::SidebarPin;
 
         let pin = SidebarPin::Saved("saved-1".into());
-        let current = emc2_gpui_prototype::mail::Destination::Pin(pin.clone());
+        let current = emc2_gpui_prototype::mail::Destination::Pin(pin.clone(), None);
         let rejected: std::result::Result<HashSet<(String, String)>, &str> =
             Err("unmatched quote");
         let success: std::result::Result<HashSet<(String, String)>, &str> = Ok(HashSet::new());
