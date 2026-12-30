@@ -869,7 +869,7 @@ impl Inbox {
                         waiting.contains(&index)
                             && self.controls.includes(MailView::Cached, mail, now)
                     } else if self.view == MailView::Attention {
-                        (self.controls.is_searching()
+                        ((self.controls.current_destination_is_pin() && self.controls.is_searching())
                             || attention_ids.contains(mail.id.as_str()))
                             && self.controls.includes(MailView::Attention, mail, now)
                     } else {
@@ -1080,11 +1080,13 @@ impl Inbox {
             self.account_filter = account;
             self.reset_route_input(cx);
             self.controls.set_pinned_filter(pinned);
-            if let Destination::GlobalSearch(query) = destination {
-                self.controls.set_search_query(query.clone());
+            if let Destination::Filtered(_, _, filters) = destination {
+                let query = self.controls.restore_filters(filters);
                 self.search_input
                     .update(cx, |input, cx| input.set_text(query, cx));
-                self.refresh_search(cx);
+                if self.controls.is_searching() {
+                    self.refresh_search(cx);
+                }
             }
             self.display_view(view, cx);
             return;
@@ -1550,7 +1552,7 @@ impl Inbox {
         if self.controls.current_destination_is_pin()
             || matches!(
                 self.controls.current_destination(),
-                Destination::Pinned(_) | Destination::GlobalSearch(_)
+                Destination::Pinned(_)
             )
         {
             self.reset_route_input(cx);
@@ -1594,7 +1596,7 @@ impl Inbox {
             || self.controls.current_destination_is_pin()
             || matches!(
                 self.controls.current_destination(),
-                Destination::Pinned(_) | Destination::GlobalSearch(_)
+                Destination::Pinned(_)
             )
         {
             self.switch_view(view, cx);
