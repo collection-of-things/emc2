@@ -1,5 +1,6 @@
 ---
 import Bento from "../components/Bento.astro";
+import CommandPalette from "../components/CommandPalette";
 import Compare from "../components/Compare.astro";
 import Download from "../components/Download.astro";
 import Faq from "../components/Faq.astro";
@@ -103,6 +104,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
       <Faq />
     </main>
     <SiteFooter />
+    <CommandPalette client:load />
     {/* Vercel Web Analytics: cookieless page views, sent only on a Vercel
         deployment with Analytics enabled; elsewhere its script request 404s */}
     <Analytics />
@@ -149,6 +151,11 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
       const initialOs = visitorOs ?? "mac";
       if (visitorOs) document.documentElement.dataset.os = visitorOs;
       if (hero) hero.dataset.os = initialOs;
+      if (visitorOs && visitorOs !== "mac") {
+        document.querySelectorAll("[data-mod-key]").forEach((node) => {
+          node.textContent = "Ctrl K";
+        });
+      }
       const segments = [...document.querySelectorAll<HTMLElement>("[data-os-switch]")];
       const syncSwitch = (os: OsKey) => {
         segments.forEach((seg) => {
@@ -239,7 +246,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
         });
         document.querySelectorAll<HTMLElement>("[data-asset-size]").forEach((node) => {
           const asset = assetOf(node.dataset.assetSize as Installer);
-          if (asset) node.textContent = formatSize(asset.size);
+          node.textContent = asset ? formatSize(asset.size) : "";
         });
         document.querySelectorAll<HTMLElement>("[data-sha]").forEach((code) => {
           const sha = assetOf(code.dataset.sha as Installer)?.sha256 ?? null;
@@ -296,6 +303,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
           const x64 = assetOf("mac-x64");
           if (x64) link.href = x64.url;
         });
+        window.dispatchEvent(new Event("emc2:release"));
       };
 
       const platform = await detectPlatform();
@@ -364,19 +372,22 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
       /* Privacy switches: each row lights up with its consequence. */
       document.querySelectorAll<HTMLElement>("[data-band]").forEach((band) => {
         const toggle = band.querySelector<HTMLButtonElement>(".toggle")!;
-        const consequence = band.querySelector<HTMLElement>(".switch-c")!;
+        /* the line keeps both wordings and room for the longer one; the inner
+           span is the text that swaps */
+        const line = band.querySelector<HTMLElement>(".switch-c")!;
+        const consequence = line.querySelector<HTMLElement>("[data-switch-text]") ?? line;
         if (toggle.getAttribute("aria-disabled") === "true") return;
         toggle.addEventListener("click", () => {
           const on = toggle.getAttribute("aria-checked") !== "true";
           toggle.setAttribute("aria-checked", String(on));
           band.classList.toggle("on", on);
           if (reduced) {
-            consequence.textContent = (on ? consequence.dataset.on : consequence.dataset.off) ?? "";
+            consequence.textContent = (on ? line.dataset.on : line.dataset.off) ?? "";
             return;
           }
           consequence.classList.add("swap");
           window.setTimeout(() => {
-            consequence.textContent = (on ? consequence.dataset.on : consequence.dataset.off) ?? "";
+            consequence.textContent = (on ? line.dataset.on : line.dataset.off) ?? "";
             consequence.classList.remove("swap");
           }, 160);
         });
@@ -476,18 +487,23 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
         const value = parseFloat(getComputedStyle(host).getPropertyValue("--p"));
         return Number.isFinite(value) ? value : 0;
       };
-      /* The resting clip's top edge = hero text bottom + 48px, measured once
+      /* The resting clip's top edge = hero rail bottom + 28px, measured once
          fonts settle and on resize. */
       const heroFrame = document.querySelector<HTMLElement>(".hero-frame");
-      const heroMetaEl = document.querySelector<HTMLElement>(".hero-meta");
+      const heroRail = document.querySelector<HTMLElement>(".hero-rail");
       const measureRest = () => {
-        if (!hero || !heroFrame || !heroMetaEl) return;
+        if (!hero || !heroFrame || !heroRail) return;
+        if (!hero.hasAttribute("data-measured")) hero.setAttribute("data-measured", "");
         const lift = -32 * Math.min(1, readP() * 2.86);
         const top =
-          heroMetaEl.getBoundingClientRect().bottom -
+          heroRail.getBoundingClientRect().bottom -
           heroFrame.getBoundingClientRect().top -
           lift;
-        if (top > 0) hero.style.setProperty("--rest-top", `${Math.round(top + 48)}px`);
+        if (top > 0) {
+          hero.style.setProperty("--rest-top", `${Math.round(top + 28)}px`);
+        } else {
+          hero.removeAttribute("data-measured");
+        }
       };
       measureRest();
       document.fonts?.ready.then(measureRest);
@@ -561,7 +577,9 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
            the scroll path only reads the (already-forced) top */
         let span = 0;
         const measureSpan = () => {
-          span = heroStage ? heroStage.getBoundingClientRect().height - innerHeight : 0;
+          const sticky = heroFrame && getComputedStyle(heroFrame).position === "sticky";
+          span = sticky && heroStage ? heroStage.getBoundingClientRect().height - innerHeight : 0;
+          if (span <= 0) hero.style.removeProperty("--p");
         };
         measureSpan();
         document.fonts?.ready.then(measureSpan);
@@ -573,7 +591,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
           }
         };
         const onScroll = () => {
-          if (!queued) {
+          if (span > 0 && !queued) {
             queued = true;
             requestAnimationFrame(drive);
           }

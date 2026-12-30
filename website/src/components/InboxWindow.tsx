@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { messages, type AccountKey, type Category, type Message } from "../lib/messages";
 import { searchMail } from "../lib/search";
 import { Icon } from "../lib/icons";
+import { targetsVisibleDemo } from "../lib/demo-focus";
 import {
   accountNumber,
   accountOf,
@@ -431,7 +432,10 @@ export default function InboxWindow() {
   // every render so it always sees current state, and visibility lives in a
   // ref so a re-render never resets it and drops held-key repeats.
   keyHandler.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (!inView.current || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.querySelector("dialog[open]")) return;
+    if (targetsVisibleDemo(event.target, ".feat-grid")) return;
     const finish = () => finalRef.current?.();
     if (event.key === "Escape") {
       if (composer) {

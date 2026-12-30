@@ -2,7 +2,8 @@
 import InboxWindow from "./InboxWindow";
 import Painting from "./Painting.astro";
 import { osMarks, osOrder } from "../lib/os";
-import { formatDate, type LatestRelease } from "../lib/release";
+import type { LatestRelease } from "../lib/release";
+import { providers } from "../lib/providers";
 import { GITHUB_REPO } from "../lib/site";
 import sky from "../assets/art/sky.jpg";
 import skyDark from "../assets/art/sky-dark.jpg";
@@ -17,21 +18,46 @@ const macX64Url = release?.assets["mac-x64"]?.url ?? `${GITHUB_REPO}/releases/la
 <section class="hero wrap" id="top" data-os="mac">
   <div class="hero-stage">
     <div class="hero-frame">
-      <h1 class="hero-h">One inbox for every account</h1>
-      <p class="hero-sub">
-        Emc² is a free, open-source email client for Windows, macOS and Linux. Gmail,
-        iCloud, Fastmail, Yahoo and any IMAP account in one inbox that sorts itself
-        and stays encrypted on your machine.
-      </p>
-      <div class="hero-actions">
-        <a class="btn btn-fill" data-hero-download href="#download">
-          <svg class="hero-osmark" data-hero-osmark hidden viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-            <path fill="currentColor" />
-          </svg>
-          <span data-hero-label>Download</span>
-        </a>
-        <a class="btn btn-ghost" href={GITHUB_REPO} rel="noreferrer" target="_blank">View on GitHub</a>
-        <span class="hero-side">
+      <div class="hero-copy">
+        <h1 class="hero-h"><span>One inbox for</span> <span>every account</span></h1>
+        <div class="hero-aside">
+          <p class="hero-sub">
+            Emc² is a free, open-source email client for Windows, macOS and Linux. Gmail,
+            iCloud, Fastmail, Yahoo and any IMAP account in one inbox that sorts itself
+            and stays encrypted on your machine.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-fill btn-lg" data-hero-download href="#download">
+              <svg class="hero-osmark" data-hero-osmark hidden viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                <path fill="currentColor" />
+              </svg>
+              <span data-hero-label>Download</span>
+            </a>
+            <a class="btn btn-ghost btn-lg" href={GITHUB_REPO} rel="noreferrer" target="_blank">View on GitHub</a>
+          </div>
+          <p class="hero-meta">
+            <span class="hm-item" data-release-only hidden={!release}>
+              Version <span data-release-version>{release?.version}</span>
+            </span>
+            <span class="hm-item" data-hero-platform hidden />
+            <a class="hm-item" data-hero-intel href={macX64Url} rel="noreferrer" hidden>Intel Mac?</a>
+            <a class="hm-item" href={`${GITHUB_REPO}/blob/main/CHANGELOG.md`} rel="noreferrer" target="_blank">Changelog</a>
+            <a class="hm-item" href="#download">All downloads</a>
+          </p>
+        </div>
+        {/* what connects on the left, the window style on the right */}
+        <div class="hero-rail">
+          <ul class="hero-providers" aria-label="Connects to">
+            {providers.map((provider) => (
+              <li>
+                <svg viewBox={provider.viewBox} width="15" height="15" aria-hidden="true">
+                  {provider.paths.map((d) => <path d={d} fill={provider.hex} />)}
+                </svg>
+                <span>{provider.name}</span>
+              </li>
+            ))}
+            <li class="hero-providers-any">Any IMAP server</li>
+          </ul>
           <span class="os-switch" role="radiogroup" aria-label="Window style">
             {osOrder.map((key, index) => (
               <button
@@ -55,20 +81,8 @@ const macX64Url = release?.assets["mac-x64"]?.url ?? `${GITHUB_REPO}/releases/la
               </button>
             ))}
           </span>
-        </span>
+        </div>
       </div>
-      <p class="hero-meta">
-        <span class="hm-item" data-release-only hidden={!release}>
-          Version <span data-release-version>{release?.version}</span>
-        </span>
-        <span class="hm-item" data-release-only hidden={!release}>
-          <span data-release-date>{release ? formatDate(release.publishedAt) : null}</span>
-        </span>
-        <span class="hm-item" data-hero-platform hidden />
-        <a class="hm-item" data-hero-intel href={macX64Url} rel="noreferrer" hidden>Intel Mac?</a>
-        <a class="hm-item" href={`${GITHUB_REPO}/blob/main/CHANGELOG.md`} rel="noreferrer" target="_blank">Changelog</a>
-        <a class="hm-item" href="#download">All downloads</a>
-      </p>
       <div class="hero-panel">
         <Painting
           src={sky}

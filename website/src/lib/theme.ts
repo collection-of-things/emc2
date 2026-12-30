@@ -48,10 +48,12 @@ export const followSystemTheme = () => {
 /* fires after every data-theme change on <html>, whoever made it */
 export const onThemeChange = (listener: (theme: Theme) => void) => {
   let last = currentTheme();
-  new MutationObserver(() => {
+  const observer = new MutationObserver(() => {
     const next = currentTheme();
     if (next === last) return;
     last = next;
     listener(next);
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
 };

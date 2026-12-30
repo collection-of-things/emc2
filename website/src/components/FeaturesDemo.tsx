@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { startPaintShader, type PaintShaderOptions } from "../lib/paint-shader";
 import { currentTheme, onThemeChange, type Theme } from "../lib/theme";
 import { Icon, type IconName } from "../lib/icons";
+import Keyboard, { type BoardCommand } from "./Keyboard";
 import {
   ArchiveFragment,
   ComposeFragment,
@@ -19,10 +20,12 @@ import {
 // hairline under it fills pink over the 4.5s dwell before the next item
 // takes over. A click or arrow key picks and restarts the timer; under
 // reduced motion nothing moves by itself.
-const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragment: () => JSX.Element }[] = [
+const COMMANDS: (BoardCommand & { name: string; icon: IconName; note: string; fragment: () => JSX.Element })[] = [
   {
     name: "Search all mail",
     key: "/",
+    code: "Slash",
+    short: "Search",
     icon: "search",
     note: "One query across every account and folder, Sent, Archive and Snoozed included. It forgives a typo",
     fragment: SearchFragment,
@@ -30,6 +33,8 @@ const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragm
   {
     name: "Archive",
     key: "e",
+    code: "KeyE",
+    short: "Archive",
     icon: "archive",
     note: "Done archives, never deletes. The row leaves your inbox and stays searchable",
     fragment: ArchiveFragment,
@@ -37,6 +42,8 @@ const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragm
   {
     name: "Teach sorting",
     key: "m",
+    code: "KeyM",
+    short: "Teach",
     icon: "tag",
     note: "Correct one sender and preview the rule before it applies. Your rules win over the AI sorter",
     fragment: TeachFragment,
@@ -44,6 +51,8 @@ const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragm
   {
     name: "Hide personal information",
     key: "p",
+    code: "KeyP",
+    short: "Hide",
     icon: "eye",
     note: "Before you share your screen: names, subjects and previews are hidden, and accounts show by number",
     fragment: PrivacyFragment,
@@ -51,6 +60,8 @@ const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragm
   {
     name: "Comfortable / Compact",
     key: "d",
+    code: "KeyD",
+    short: "Density",
     icon: "rows",
     note: "Two densities. Mail that may need you keeps its taller two-line row",
     fragment: DensityFragment,
@@ -58,6 +69,8 @@ const COMMANDS: { name: string; key: string; icon: IconName; note: string; fragm
   {
     name: "Compose",
     key: "c",
+    code: "KeyC",
+    short: "Compose",
     icon: "compose",
     note: "Plain-text mail with a signature for each account. Templates add text without replacing your draft",
     fragment: ComposeFragment,
@@ -180,6 +193,8 @@ export default function FeaturesDemo({ art }: { art?: ComponentChildren }) {
         <canvas aria-hidden="true" className="art-gl" data-art="dark" ref={darkShader} />
         <Swap active={active} items={COMMANDS.map((command) => command.fragment)} />
       </div>
+      {/* mounted after hydration, when the visitor's own legends are known */}
+      {ready && <Keyboard active={active} commands={COMMANDS} onPick={pick} />}
     </div>
   );
 }
