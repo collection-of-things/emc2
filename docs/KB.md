@@ -154,13 +154,15 @@ scope is summarized in [PRODUCT.md](../PRODUCT.md#saved-views-contacts-and-unsub
 
 ## Saved search views
 
-Settings → Inbox stores the opening view, ordered sidebar pins and excluded
-unified Inbox account IDs in browser-local preferences. Needs attention remains the
-default. If a saved opening view is deleted, cannot load, or loses its account
-or label, the app opens Inbox and explains why without showing the saved name.
-The sidebar's Edit pinned views controls work with keyboard and pointer input.
-Exclusion only affects Inbox with All accounts selected, including its sidebar
-and tab counts; individual accounts and other views retain their existing scope.
+Settings → Inbox stores the opening view, ordered saved-view and Auto Label
+sidebar pins, and excluded unified Inbox account IDs in the GPUI sidebar
+preferences file. Today remains the default. If a saved opening view is deleted,
+cannot load, or loses its account or label, the app opens Inbox and explains why
+without showing the saved name. Pins keep their own routes in Back/Forward
+history, even when they target the same mailbox. The sidebar's Edit pinned views
+controls work with keyboard and pointer input. Exclusion only affects Inbox with
+All accounts selected, including its sidebar and tab counts; individual accounts
+and other views retain their existing scope.
 
 See [ADR 0201](adr/0201-inbox-startup-and-pinned-views.md).
 
@@ -2412,9 +2414,11 @@ persistence reuse their existing handlers.
 Handled stays visible in the sidebar before first use; its empty view explains the local reversible action. Katagami Sans is the bundled interface face across desktop platforms, with platform UI fallbacks. See [ADR 0171](adr/0171-katagami-interface-type.md). Shared empty states carry a title, explanation and optional icon/action in workspace, contacts, assistant and settings lists. See [ADR 0143](adr/0143-discoverable-empty-states-and-interface-type.md).
 
 
-`SearchToolbar` uses App’s existing search state. A new nonempty query opens
-All cached across all accounts and clears inherited mail filters. Continued
-typing preserves deliberate narrowing. The command palette uses the
+`SearchToolbar` uses App’s existing search state. Searching from Today,
+Settings or Drafts opens All cached across all accounts and clears inherited
+filters, even if a pin was open. Searching within a mail pin keeps its account
+and label filters. Continued typing preserves deliberate narrowing.
+The command palette uses the
 same navigation and action guards. Agent sections keep their forms mounted,
 so switching to Review queue or Activity retains unsaved setup. Presets do not
 create grants, enable MCP or grant immediate creation. Existing grants are not

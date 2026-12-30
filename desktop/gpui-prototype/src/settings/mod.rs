@@ -333,6 +333,7 @@ pub(crate) struct SettingsState {
     // Inbox saved views
     pub saved_views: Option<Vec<SavedView>>,
     pub saved_views_loading: bool,
+    pub saved_views_version: u64,
     pub saved_views_error: bool,
     pub renaming_view: Option<SavedViewRename>,
     // Sorting rules & Auto Labels
@@ -425,6 +426,7 @@ impl SettingsState {
             editing_template: None,
             saved_views: None,
             saved_views_loading: false,
+            saved_views_version: 0,
             saved_views_error: false,
             renaming_view: None,
             rule_draft: RuleDraft::default(),
@@ -591,6 +593,7 @@ pub(super) fn help_disclosure_toggle(
 
 impl Inbox {
     pub(crate) fn select_settings_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
         if self.settings_pages.history.get(self.settings_pages.history_index) != Some(&section) {
             self.settings_pages
                 .history

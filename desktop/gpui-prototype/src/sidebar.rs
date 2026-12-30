@@ -1,8 +1,8 @@
 //! Navigation sidebar (Workspace, Mail, and Accounts sections).
 
 use emc2_gpui_prototype::{
-    mail::MailView,
-    sidebar_layout::{DesignSystem, Heading},
+    mail::{Destination, MailView, ResolvedPin},
+    sidebar_layout::{DesignSystem, Heading, PinKind, SidebarPin, pin_edit_directions, pin_title},
     workspace::WorkPage,
 };
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb, rgba};
@@ -11,7 +11,7 @@ use crate::{
     Inbox, now_millis, sender_visual,
     shell::icon_control,
     theme,
-    ui::{control_base, count_badge, keep_pointer_focus},
+    ui::{control_base, count_badge, icon_button, keep_pointer_focus, text_button},
 };
 
 const NAV_ICON_SIZE: f32 = 15.;
@@ -86,6 +86,11 @@ fn rail_row_styled(
         )
 }
 
+/// Keyboard activation needs a visible focus target if its control disappears;
+/// pointer focus never enters the control.
+pub(crate) fn pin_keyboard_activation(event: &gpui::ClickEvent) -> bool {
+    matches!(event, gpui::ClickEvent::Keyboard(_))
+}
 
 impl Inbox {
     fn rail_section(
@@ -135,7 +140,7 @@ impl Inbox {
         count: usize,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let active = self.mail_page() && self.view == view;
+        let active = self.mail_page() && self.view == view && !self.controls.current_destination_is_pin();
         rail_item(view.label(), icon, view.label(), active)
             .tab_index(0)
             .border_1()
@@ -148,6 +153,167 @@ impl Inbox {
             }))
     }
 
+
+    fn toggle_pin_editing(&mut self, cx: &mut Context<Self>) {
+        self.pin_editing = !self.pin_editing;
+        cx.notify();
+    }
+
+    fn unpin_sidebar_pin(&mut self, pin: SidebarPin, cx: &mut Context<Self>) {
+        self.sidebar.inbox.set_pin(pin, false);
+        if self.resolved_sidebar_pins().is_empty() {
+            self.pin_editing = false;
+        }
+        self.save_sidebar();
+        cx.notify();
+    }
+
+    fn move_sidebar_pin(&mut self, pin: SidebarPin, direction: isize, cx: &mut Context<Self>) {
+        let visible: Vec<SidebarPin> = self
+            .resolved_sidebar_pins()
+            .into_iter()
+            .map(|resolved| resolved.pin)
+            .collect();
+        if self.sidebar.inbox.move_visible_pin(&pin, &visible, direction) {
+            self.save_sidebar();
+            cx.notify();
+        }
+    }
+
+    fn pinned_view_row(
+        &self,
+        resolved: ResolvedPin,
+        index: usize,
+        pin_count: usize,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let pin = resolved.pin.clone();
+        let open_pin = pin.clone();
+        let kind = match &pin {
+            SidebarPin::Saved(_) => PinKind::SavedView,
+            SidebarPin::AutoLabel(_) => PinKind::AutoLabel,
+        };
+        let label = pin_title(
+            kind,
+            resolved.source_index,
+            &resolved.name,
+            self.settings.privacy,
+        );
+        let active = self.mail_page()
+            && matches!(self.controls.current_destination(), Destination::Pin(current, _) if current == &pin);
+        let palette = theme::palette();
+        let stable = pin.stable_id();
+        let (can_move_up, can_move_down) = pin_edit_directions(index, pin_count);
+        div()
+            .id(gpui::SharedString::from(format!("pin-row-{stable}")))
+            .w_full()
+            .min_h(px(theme::nav_height()))
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                keep_pointer_focus(
+                    div().id(gpui::SharedString::from(format!("pin-open-{stable}"))),
+                )
+                .flex_1()
+                .min_w_0()
+                .h(px(theme::nav_height()))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2p5()
+                .rounded(px(theme::control_radius()))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_size(px(theme::LABEL_SIZE))
+                .text_color(rgb(palette.nav_ink))
+                .cursor_pointer()
+                .hover(move |row| row.bg(rgba(palette.nav_selected)))
+                .when(active, |row| {
+                    row.bg(rgba(palette.nav_selected))
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .tab_index(0)
+                .focus(theme::focus_ring)
+                .child(nav_icon_slot(
+                    match kind {
+                        PinKind::SavedView => "filter",
+                        PinKind::AutoLabel => "star",
+                    },
+                    palette.nav_ink,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .line_height(px(NAV_ICON_SLOT))
+                        .line_clamp(1)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(label),
+                )
+                .on_click(cx.listener(move |inbox, _, window, cx| {
+                    inbox.open_pin(open_pin.clone(), cx);
+                    if inbox.composer.is_none() && inbox.setup.is_none() {
+                        inbox.focus.focus(window);
+                    }
+                })),
+            )
+            .when(self.pin_editing, |row| {
+                let mut controls = div().flex().flex_none().items_center();
+                if can_move_up {
+                    let pin = pin.clone();
+                    controls = controls.child(
+                        icon_button(
+                            gpui::SharedString::from(format!("pin-up-{stable}")),
+                            "prev",
+                            "Move pinned view up",
+                        )
+                        .on_click(cx.listener(move |inbox, event, window, cx| {
+                            inbox.move_sidebar_pin(pin.clone(), -1, cx);
+                            if pin_keyboard_activation(event) && index == 1 {
+                                inbox.pin_edit_focus.focus(window);
+                            }
+                        })),
+                    );
+                }
+                if can_move_down {
+                    let pin = pin.clone();
+                    controls = controls.child(
+                        icon_button(
+                            gpui::SharedString::from(format!("pin-down-{stable}")),
+                            "next",
+                            "Move pinned view down",
+                        )
+                        .on_click(cx.listener(move |inbox, event, window, cx| {
+                            inbox.move_sidebar_pin(pin.clone(), 1, cx);
+                            if pin_keyboard_activation(event) && index + 2 == pin_count {
+                                inbox.pin_edit_focus.focus(window);
+                            }
+                        })),
+                    );
+                }
+                row.child(controls.child(
+                    icon_button(
+                        gpui::SharedString::from(format!("pin-remove-{stable}")),
+                        "close",
+                        "Unpin view",
+                    )
+                    .on_click(cx.listener(move |inbox, event, window, cx| {
+                        let keyboard = pin_keyboard_activation(event);
+                        inbox.unpin_sidebar_pin(pin.clone(), cx);
+                        if keyboard {
+                            if inbox.pin_editing {
+                                inbox.pin_edit_focus.focus(window);
+                            } else {
+                                inbox.rail_focus[1].focus(window);
+                            }
+                        }
+                    })),
+                ))
+            })
+            .into_any_element()
+    }
 
     pub(crate) fn source_rail(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         let ready = self.preview && self.snapshot.is_some();
@@ -168,6 +334,12 @@ impl Inbox {
             _ => 0,
         };
         let waiting_due = counts.waiting_due;
+        let pins = if ready {
+            self.resolved_sidebar_pins()
+        } else {
+            Vec::new()
+        };
+        let pin_count = pins.len();
         // Settings and workspace pages replace the mail views, so none of them reads as current.
         let current = self.mail_page();
         let mut nav = div()
@@ -310,7 +482,7 @@ impl Inbox {
                             "inbox-view",
                             "inbox",
                             "Inbox",
-                            current && self.view.inbox_tab().is_some(),
+                            current && self.view.inbox_tab().is_some() && !self.controls.current_destination_is_pin(),
                         )
                             .when_some(inbox_count, |row, count| row.child(count_badge(count)))
                             .when(self.preview, |row| {
@@ -318,13 +490,17 @@ impl Inbox {
                                     .border_1()
                                     .focus(theme::focus_ring)
                                     .on_click(cx.listener(|inbox, _, window, cx| {
-                                        if inbox.view.inbox_tab().is_none() {
+                                        inbox.cancel_pending_startup();
+                                        if inbox.view.inbox_tab().is_none()
+                                            || inbox.controls.current_destination_is_pin()
+                                        {
                                             inbox.switch_view(MailView::Primary, cx);
                                         } else if !inbox.mail_page() {
                                             inbox.close_theme_dialog(cx);
                                             inbox.settings_page = None;
                                             inbox.work_page = None;
                                             inbox.drafts_page = false;
+                                            inbox.show_pending_unavailable_notice(cx);
                                             cx.notify();
                                         }
                                         if inbox.composer.is_none() && inbox.setup.is_none() {
@@ -372,66 +548,25 @@ impl Inbox {
                             cx,
                         ))
                         .children(
-                            self.sidebar
-                                .inbox
-                                .pinned_views
-                                .iter()
+                            pins.into_iter()
                                 .enumerate()
-                                .filter_map(|(index, id)| {
-                                    let view = self
-                                        .settings_pages
-                                        .saved_views
-                                        .as_ref()?
-                                        .iter()
-                                        .find(|v| &v.id == id)?
-                                        .clone();
-                                    let label = if self.settings.privacy {
-                                        format!("Saved view {}", index + 1)
-                                    } else {
-                                        view.name.clone()
-                                    };
-                                    let palette = theme::palette();
-                                    Some(
-                                        keep_pointer_focus(
-                                            div().id(gpui::SharedString::from(format!(
-                                                "pinned-saved-view-{index}"
-                                            ))),
-                                        )
-                                        .w_full()
-                                        .h(px(theme::nav_height()))
-                                        .px_2()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2p5()
-                                        .rounded(px(theme::control_radius()))
-                                        .border_1()
-                                        .border_color(gpui::transparent_black())
-                                        .text_size(px(theme::LABEL_SIZE))
-                                        .text_color(rgb(palette.nav_ink))
-                                        .cursor_pointer()
-                                        .hover(move |row| row.bg(rgba(palette.nav_selected)))
-                                        .tab_index(0)
-                                        .focus(theme::focus_ring)
-                                        .child(nav_icon_slot("filter", palette.nav_ink))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .line_height(px(NAV_ICON_SLOT))
-                                                .line_clamp(1)
-                                                .overflow_hidden()
-                                                .text_ellipsis()
-                                                .child(label),
-                                        )
-                                        .on_click(cx.listener(move |inbox, _, window, cx| {
-                                            inbox.open_saved_view(&view, cx);
-                                            if inbox.composer.is_none() && inbox.setup.is_none() {
-                                                inbox.focus.focus(window);
-                                            }
-                                        })),
-                                    )
-                                }),
+                                .map(|(index, resolved)| {
+                                    self.pinned_view_row(resolved, index, pin_count, cx)
+                                })
+                                .collect::<Vec<_>>(),
                         )
+                        .when(pin_count > 0, |mail| {
+                            mail.child(div().pt_1().child(
+                                text_button(
+                                    "edit-pinned-views",
+                                    if self.pin_editing { "Done" } else { "Edit pinned views" },
+                                )
+                                .track_focus(&self.pin_edit_focus)
+                                .on_click(cx.listener(|inbox, _, _, cx| {
+                                    inbox.toggle_pin_editing(cx)
+                                })),
+                            ))
+                        })
                     }),
                 )),
         );
@@ -744,5 +879,21 @@ impl Inbox {
                 )
             })
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::NAV_ICON_SLOT;
+    use crate::theme;
+
+    #[test]
+    fn pin_edit_row_keeps_title_width_at_worst_case() {
+        // Mail rows sit inside the rail's px_3 horizontal inset.
+        let available = theme::SIDEBAR_WIDTH - 2. * 12.;
+        // Up, down and unpin buttons plus the row's gap_1.
+        let actions = 3. * theme::CONTROL_HEIGHT + 4.;
+        // The open row's px_2 and border on both sides, its icon slot and gap_2p5.
+        let title_chrome = 2. * (8. + 1.) + NAV_ICON_SLOT + 10.;
+        assert!(available - actions - title_chrome >= 40.);
+    }
 }

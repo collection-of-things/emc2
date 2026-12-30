@@ -499,6 +499,7 @@ impl Inbox {
         if !self.reply_available(forward) {
             return;
         }
+        self.cancel_pending_startup();
         let snapshot = self.snapshot.as_ref().unwrap();
         let mail = &snapshot.messages[self.rows[self.open.unwrap()]];
         let account = mail.account_id.clone();
@@ -821,13 +822,15 @@ impl Inbox {
             .snapshot
             .as_ref()
             .and_then(|state| state.accounts.first())
+            .map(|account| account.id.clone())
         else {
             self.status = Some("Connect an account first.".into());
             cx.notify();
             return;
         };
+        self.cancel_pending_startup();
         self.composer = Some(Composer {
-            account: account.id.clone(),
+            account,
             ..Default::default()
         });
         self.set_compose_text(Default::default(), cx);
@@ -905,6 +908,7 @@ impl Inbox {
         let body = form.saved_body.clone();
         let content = draft.content.clone();
         form.set_draft(Some(draft));
+        self.cancel_pending_startup();
         self.composer = Some(form);
         self.load_compose_text(&content, body, cx);
         Self::defer_focus_compose_to(window, cx);

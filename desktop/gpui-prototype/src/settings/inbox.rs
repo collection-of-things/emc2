@@ -1,4 +1,4 @@
-use emc2_gpui_prototype::sidebar_layout::StartupView;
+use emc2_gpui_prototype::sidebar_layout::{PinKind, SidebarPin, StartupView, pin_title};
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px, rgb};
 
 use crate::{Inbox, theme};
@@ -9,10 +9,18 @@ use super::{
 };
 
 impl Inbox {
+    /// Coalesces ordinary startup, Settings and retry requests.
     pub(crate) fn fetch_saved_views(&mut self, cx: &mut Context<Self>) {
         if self.settings_pages.saved_views_loading {
             return;
         }
+        self.reload_saved_views(cx);
+    }
+
+    /// A successful mutation supersedes even an in-flight read of the previous list.
+    fn reload_saved_views(&mut self, cx: &mut Context<Self>) {
+        self.settings_pages.saved_views_version += 1;
+        let version = self.settings_pages.saved_views_version;
         self.settings_pages.saved_views_loading = true;
         self.settings_pages.saved_views_error = false;
         let api = self.api.clone();
@@ -22,16 +30,26 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = work.await;
             this.update(cx, |inbox, cx| {
+                if version != inbox.settings_pages.saved_views_version {
+                    return;
+                }
                 inbox.settings_pages.saved_views_loading = false;
                 match result {
                     Ok(views) => {
                         inbox.settings_pages.saved_views_error = false;
                         inbox.settings_pages.saved_views = Some(views);
+                        if inbox.active_pin_unavailable() {
+                            inbox.invalidate_active_pin(cx);
+                        }
                         inbox.apply_startup_saved_view_if_pending(cx);
                     }
-                    Err(err) => {
+                    Err(_) => {
                         inbox.settings_pages.saved_views_error = true;
-                        inbox.settings_pages.error = Some(err.to_string());
+                        inbox.settings_pages.error =
+                            Some("Saved views could not be loaded.".to_owned());
+                        if inbox.take_pending_startup().is_some() {
+                            inbox.fallback_to_inbox(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -69,7 +87,7 @@ impl Inbox {
                         inbox.settings_pages.renaming_view = None;
                         inbox.settings_pages.active_field = None;
                         inbox.settings_pages.status = Some("Saved view renamed.".to_owned());
-                        inbox.fetch_saved_views(cx);
+                        inbox.reload_saved_views(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
                 }
@@ -105,12 +123,21 @@ impl Inbox {
                         if inbox.sidebar.inbox.startup == StartupView::Saved(id.clone()) {
                             inbox.sidebar.inbox.startup = StartupView::Inbox;
                             sidebar_changed = true;
+                            inbox.settings_pages.status = Some(
+                                "Saved view deleted. Opening view reset to Inbox.".to_owned(),
+                            );
                         }
                         if sidebar_changed {
                             inbox.save_sidebar();
                         }
-                        inbox.settings_pages.status = Some("Saved view deleted.".to_owned());
-                        inbox.fetch_saved_views(cx);
+                        if let Some(views) = inbox.settings_pages.saved_views.as_mut() {
+                            views.retain(|view| view.id != id);
+                        }
+                        if inbox.settings_pages.status.is_none() {
+                            inbox.settings_pages.status = Some("Saved view deleted.".to_owned());
+                        }
+                        inbox.invalidate_deleted_pin(&SidebarPin::Saved(id.clone()), cx);
+                        inbox.reload_saved_views(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
                 }
@@ -129,9 +156,9 @@ impl Inbox {
         }
     }
 
-    fn toggle_pinned_view(&mut self, view_id: String, cx: &mut Context<Self>) {
-        let next = !self.sidebar.inbox.is_pinned(&view_id);
-        self.sidebar.inbox.set_pinned(&view_id, next);
+    fn toggle_pin(&mut self, pin: SidebarPin, cx: &mut Context<Self>) {
+        let next = !self.sidebar.inbox.is_pin(&pin);
+        self.sidebar.inbox.set_pin(pin, next);
         self.save_sidebar();
         cx.notify();
     }
@@ -150,9 +177,19 @@ impl Inbox {
         let startup = &self.sidebar.inbox.startup;
         let saved_views = self.settings_pages.saved_views.as_deref().unwrap_or(&[]);
         let unavailable_startup = match startup {
-            StartupView::Saved(id) => !saved_views.iter().any(|v| &v.id == id),
+            StartupView::Saved(id) => self
+                .resolve_sidebar_pin(&SidebarPin::Saved(id.clone()))
+                .is_none(),
             _ => false,
         };
+        let startup_saved_views: Vec<_> = saved_views
+            .iter()
+            .enumerate()
+            .filter(|(_, view)| {
+                self.resolve_sidebar_pin(&SidebarPin::Saved(view.id.clone()))
+                    .is_some()
+            })
+            .collect();
 
         let mut startup_rows: Vec<AnyElement> = vec![setting_row(
             "Opening view",
@@ -194,7 +231,7 @@ impl Inbox {
             ]),
         )];
 
-        if !saved_views.is_empty() {
+        if !startup_saved_views.is_empty() {
             startup_rows.push(
                 div()
                     .w_full()
@@ -210,14 +247,16 @@ impl Inbox {
                             .child("Or open a saved view on startup"),
                     )
                     .child(div().flex().flex_wrap().gap_2().children(
-                        saved_views.iter().enumerate().map(|(index, view)| {
+                        startup_saved_views.iter().map(|(index, view)| {
+                            let index = *index;
                             let view_id = view.id.clone();
                             let active = *startup == StartupView::Saved(view.id.clone());
-                            let label = if self.settings.privacy {
-                                format!("Saved view {}", index + 1)
-                            } else {
-                                view.name.clone()
-                            };
+                            let label = pin_title(
+                                PinKind::SavedView,
+                                index,
+                                &view.name,
+                                self.settings.privacy,
+                            );
                             toggle_chip(
                                 SharedString::from(format!("startup-saved-{index}")),
                                 label,
@@ -317,18 +356,23 @@ impl Inbox {
                     } else {
                         let view_for_rename = view.clone();
                         let pin_id = view.id.clone();
-                        let pinned = self.sidebar.inbox.is_pinned(&view.id);
+                        let pin = SidebarPin::Saved(pin_id.clone());
+                        let pinned = self.sidebar.inbox.is_pin(&pin);
+                        let available = self.resolve_sidebar_pin(&pin).is_some();
                         let del_id = view.id.clone();
                         let del_rev = view.revision;
-                        let display_name = if self.settings.privacy {
-                            format!("Saved view {}", index + 1)
-                        } else {
-                            view.name.clone()
-                        };
+                        let display_name = pin_title(
+                            PinKind::SavedView,
+                            index,
+                            &view.name,
+                            self.settings.privacy,
+                        );
                         setting_row(
                             display_name,
                             Some(
-                                if pinned {
+                                if !available {
+                                    "Unavailable"
+                                } else if pinned {
                                     "Pinned in sidebar under Mail"
                                 } else {
                                     "Not pinned"
@@ -339,7 +383,7 @@ impl Inbox {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(
+                                .child(if available || pinned {
                                     toggle_chip(
                                         SharedString::from(format!("pin-view-{index}")),
                                         if pinned { "Pinned" } else { "Pin" },
@@ -347,10 +391,17 @@ impl Inbox {
                                     )
                                     .on_click(cx.listener(
                                         move |inbox, _, _, cx| {
-                                            inbox.toggle_pinned_view(pin_id.clone(), cx);
+                                            inbox.toggle_pin(SidebarPin::Saved(pin_id.clone()), cx);
                                         },
-                                    )),
-                                )
+                                    ))
+                                } else {
+                                    compact_button(
+                                        SharedString::from(format!("pin-view-{index}")),
+                                        "Unavailable",
+                                        ActionKind::Secondary,
+                                        false,
+                                    )
+                                })
                                 .child(
                                     compact_button(
                                         SharedString::from(format!("rename-view-{index}")),
@@ -395,6 +446,59 @@ impl Inbox {
                     }
                 })
                 .collect()
+        };
+
+        let auto_label_rows: Vec<AnyElement> = if let Some(snapshot) = self.snapshot.as_ref()
+            && !snapshot.auto_labels.is_empty()
+        {
+            snapshot
+                .auto_labels
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    let pin = SidebarPin::AutoLabel(label.id.clone());
+                    let pinned = self.sidebar.inbox.is_pin(&pin);
+                    let available = self.resolve_sidebar_pin(&pin).is_some();
+                    let display_name = pin_title(
+                        PinKind::AutoLabel,
+                        index,
+                        &label.name,
+                        self.settings.privacy,
+                    );
+                    setting_row(
+                        display_name,
+                        Some(
+                            if !available {
+                                "Unavailable"
+                            } else if pinned {
+                                "Pinned in sidebar under Mail"
+                            } else {
+                                "Not pinned"
+                            }
+                            .into(),
+                        ),
+                        if available || pinned {
+                            toggle_chip(
+                                SharedString::from(format!("pin-auto-label-{index}")),
+                                if pinned { "Pinned" } else { "Pin" },
+                                pinned,
+                            )
+                            .on_click(cx.listener(move |inbox, _, _, cx| {
+                                inbox.toggle_pin(pin.clone(), cx);
+                            }))
+                        } else {
+                            compact_button(
+                                SharedString::from(format!("pin-auto-label-{index}")),
+                                "Unavailable",
+                                ActionKind::Secondary,
+                                false,
+                            )
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
         };
 
         let accounts = self.rail_accounts();
@@ -446,9 +550,12 @@ impl Inbox {
                 div()
                     .text_size(px(theme::PREVIEW_SIZE))
                     .text_color(rgb(palette.muted))
-                    .child("Pin saved views under Mail."),
+                    .child("Pin saved views and Auto Labels under Mail."),
             )
             .child(settings_card(view_rows))
+            .when(!auto_label_rows.is_empty(), |section| {
+                section.child(settings_card(auto_label_rows))
+            })
             .child(section_heading("Unified inbox"))
             .child(
                 div()

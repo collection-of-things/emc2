@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{notices::MailArrival, reader_model::Reader};
+use crate::{notices::MailArrival, reader_model::Reader, sidebar_layout::SidebarPin};
 
 /// The service's attachment download limit.
 pub const ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
@@ -28,6 +28,8 @@ pub struct MailApi {
 pub struct Snapshot {
     pub messages: Vec<Summary>,
     pub accounts: Vec<Account>,
+    #[serde(default)]
+    pub labels: Vec<ProviderLabel>,
     pub mail_cursor: String,
     mail_mode: MailMode,
     removed_mail_ids: Vec<String>,
@@ -210,6 +212,163 @@ pub struct SavedView {
     pub definition: Option<SavedViewDefinition>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LabelScope {
+    Auto { account: String, id: String },
+    Provider { account: String, id: String },
+}
+
+impl LabelScope {
+    pub fn matches(&self, mail: &Summary) -> bool {
+        match self {
+            Self::Auto { account, id } => {
+                mail.account_id == *account && mail.auto_labels.iter().any(|label| label.id == *id)
+            }
+            Self::Provider { account, id } => {
+                mail.account_id == *account && mail.label_ids.contains(id)
+            }
+        }
+    }
+}
+
+/// A sidebar pin resolved against currently available accounts, labels and saved definitions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedPin {
+    pub pin: SidebarPin,
+    pub mailbox: MailView,
+    pub account: Option<String>,
+    pub label_scope: Option<LabelScope>,
+    pub saved: Option<SavedView>,
+    pub name: String,
+    pub source_index: usize,
+}
+
+fn account_exists(snapshot: &Snapshot, id: &str) -> bool {
+    snapshot.accounts.iter().any(|account| account.id == id)
+}
+
+/// Maps a stored saved-view mailbox without treating unsupported destinations as Inbox.
+pub fn saved_definition_mailbox(definition: &SavedViewDefinition) -> Option<MailView> {
+    match definition.view.as_str() {
+        "snoozed" => Some(MailView::Snoozed),
+        "handled" => Some(MailView::Handled),
+        "archive" => Some(MailView::Done),
+        "sent" => Some(MailView::Sent),
+        "all" => Some(MailView::Cached),
+        "inbox" => match definition.tab.as_str() {
+            "social" => Some(MailView::Social),
+            "promotions" => Some(MailView::Promotions),
+            "newsletters" => Some(MailView::Newsletters),
+            "transactions" => Some(MailView::Transactions),
+            "updates" => Some(MailView::Updates),
+            "primary" => Some(MailView::Primary),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn saved_label_scope(
+    definition: &SavedViewDefinition,
+    snapshot: &Snapshot,
+) -> Option<Option<LabelScope>> {
+    let filter = definition.label_filter.trim();
+    if filter.is_empty() || filter == "all" {
+        return Some(None);
+    }
+    let requested_account = (!definition.account_filter.trim().is_empty()
+        && definition.account_filter != "all")
+        .then_some(definition.account_filter.trim());
+    if let Some(id) = filter.strip_prefix("auto:") {
+        let label = snapshot.auto_labels.iter().find(|label| label.id == id)?;
+        if requested_account.is_some_and(|account| account != label.account_id)
+            || !account_exists(snapshot, &label.account_id)
+        {
+            return None;
+        }
+        return Some(Some(LabelScope::Auto {
+            account: label.account_id.clone(),
+            id: label.id.clone(),
+        }));
+    }
+    let (account, id) = filter.split_once(':')?;
+    if account.is_empty() || id.is_empty() {
+        return None;
+    }
+    if requested_account.is_some_and(|requested| requested != account)
+        || !account_exists(snapshot, account)
+    {
+        return None;
+    }
+    let label = snapshot
+        .labels
+        .iter()
+        .find(|label| label.account_id == account && label.id == id)?;
+    Some(Some(LabelScope::Provider {
+        account: label.account_id.clone(),
+        id: label.id.clone(),
+    }))
+}
+
+/// Resolves a pin without broadening unavailable account or label scopes.
+pub fn resolve_pin(
+    pin: &SidebarPin,
+    views: &[SavedView],
+    snapshot: &Snapshot,
+) -> Option<ResolvedPin> {
+    match pin {
+        SidebarPin::AutoLabel(id) => {
+            let (source_index, label) = snapshot
+                .auto_labels
+                .iter()
+                .enumerate()
+                .find(|(_, label)| label.id == *id)?;
+            if !account_exists(snapshot, &label.account_id) {
+                return None;
+            }
+            Some(ResolvedPin {
+                pin: pin.clone(),
+                mailbox: MailView::Cached,
+                account: Some(label.account_id.clone()),
+                label_scope: Some(LabelScope::Auto {
+                    account: label.account_id.clone(),
+                    id: label.id.clone(),
+                }),
+                saved: None,
+                name: label.name.clone(),
+                source_index,
+            })
+        }
+        SidebarPin::Saved(id) => {
+            let (source_index, saved) =
+                views.iter().enumerate().find(|(_, view)| view.id == *id)?;
+            let definition = saved.definition.as_ref()?;
+            let mailbox = saved_definition_mailbox(definition)?;
+            let account = if definition.account_filter.trim().is_empty()
+                || definition.account_filter == "all"
+            {
+                None
+            } else {
+                let account = definition.account_filter.trim();
+                if !account_exists(snapshot, account) {
+                    return None;
+                }
+                Some(account.to_owned())
+            };
+            let label_scope = saved_label_scope(definition, snapshot)?;
+            Some(ResolvedPin {
+                pin: pin.clone(),
+                mailbox,
+                account,
+                label_scope,
+                saved: Some(saved.clone()),
+                name: saved.name.clone(),
+                source_index,
+            })
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplyReminderPreferences {
@@ -252,6 +411,13 @@ impl ReplyReminderPreferences {
             && hours < 24
             && minutes < 60
     }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderLabel {
+    pub id: String,
+    pub account_id: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
@@ -654,6 +820,11 @@ struct ApiError {
     error: String,
 }
 
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AssignedLabel {
+    pub id: String,
+}
+
 /// Stores envelope data. The body arrives only when a message is opened.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -685,7 +856,17 @@ pub struct Summary {
     pub inbox_tab: String,
     pub handled: Option<serde::de::IgnoredAny>,
     #[serde(default)]
+    pub auto_labels: Vec<AssignedLabel>,
+    #[serde(default, deserialize_with = "deserialize_label_ids")]
+    pub label_ids: Vec<String>,
+    #[serde(default)]
     pub attachments: Vec<Attachment>,
+}
+
+fn deserialize_label_ids<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    Option::<Vec<String>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 /// Attachment metadata from the mail summary; bytes download on request.
@@ -731,7 +912,7 @@ enum SearchMatch {
     Draft,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailView {
     Attention,
     Primary,
@@ -926,6 +1107,212 @@ impl MailView {
             MailAction::Trash => true,
             MailAction::Pin | MailAction::Unpin => unreachable!(),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Newest,
+    Oldest,
+    Relevance,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MailFilters {
+    pub query: String,
+    pub unread: bool,
+    pub pinned: bool,
+    pub has_file: bool,
+    pub show_archived: bool,
+    pub relevance: u8,
+    pub sort: Sort,
+}
+
+/// Per-visit filters and whether the user edited the pin's search text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinEdits {
+    pub filters: MailFilters,
+    pub query_edited: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Folder(MailView, Option<String>),
+    Pinned(Option<String>, MailFilters),
+    /// A fresh pin uses its definition; edits belong only to this visit.
+    Pin(SidebarPin, Option<PinEdits>),
+    Filtered(MailView, Option<String>, MailFilters),
+}
+
+impl Destination {
+    /// Builds a folder destination, keeping the pinned-quick-filter route distinct.
+    pub fn folder(view: MailView, account: Option<String>, pinned: bool) -> Self {
+        if pinned {
+            Self::Pinned(
+                account,
+                MailFilters {
+                    pinned: true,
+                    ..Default::default()
+                },
+            )
+        } else {
+            Self::Folder(view, account)
+        }
+    }
+
+    /// Builds a folder destination with its route-local filter snapshot.
+    pub fn filtered(view: MailView, account: Option<String>, filters: MailFilters) -> Self {
+        if filters == MailFilters::default() {
+            Self::Folder(view, account)
+        } else {
+            Self::Filtered(view, account, filters)
+        }
+    }
+
+    /// Returns the mailbox, account and pinned-filter state for non-pin destinations.
+    pub fn folder_route(&self) -> Option<(MailView, Option<String>, bool)> {
+        match self {
+            Self::Folder(view, account) | Self::Filtered(view, account, _) => {
+                Some((*view, account.clone(), false))
+            }
+            Self::Pinned(account, _) => Some((MailView::Cached, account.clone(), true)),
+            Self::Pin(..) => None,
+        }
+    }
+
+    /// Whether this pin no longer resolves against the successful server state.
+    pub fn unavailable_pin(&self, views: Option<&[SavedView]>, snapshot: &Snapshot) -> bool {
+        let Self::Pin(pin, _) = self else {
+            return false;
+        };
+        if matches!(pin, SidebarPin::Saved(_)) && views.is_none() {
+            return false;
+        }
+        resolve_pin(pin, views.unwrap_or_default(), snapshot).is_none()
+    }
+}
+
+/// Ordered mail navigation history; Back and Forward move without adding entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DestinationHistory {
+    entries: Vec<Destination>,
+    location: usize,
+    reader: Option<(usize, String, String)>,
+}
+
+impl DestinationHistory {
+    pub fn new(initial: Destination) -> Self {
+        Self {
+            entries: vec![initial],
+            location: 0,
+            reader: None,
+        }
+    }
+
+    pub fn current(&self) -> &Destination {
+        &self.entries[self.location]
+    }
+
+    pub fn location(&self) -> usize {
+        self.location
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn visit(&mut self, destination: Destination) -> bool {
+        self.collapse_neighbors();
+        if self.current() == &destination {
+            return false;
+        }
+        self.entries.truncate(self.location + 1);
+        self.entries.push(destination);
+        self.location += 1;
+        self.reader = None;
+        true
+    }
+
+    /// A live edit can briefly match another visit while the user types.
+    pub fn edit_current(&mut self, destination: Destination) {
+        self.entries[self.location] = destination;
+        if self.has_forward_reader() {
+            self.reader = None;
+        }
+    }
+
+    /// Structural replacements settle immediately, unlike a search in progress.
+    pub fn replace_current(&mut self, destination: Destination) {
+        self.edit_current(destination);
+        self.collapse_neighbors();
+    }
+
+    /// Looks past equal neighbors without changing an in-progress edit.
+    pub fn can_move(&self, direction: isize) -> bool {
+        let mut i = self.location;
+        while let Some(next) = i.checked_add_signed(direction).filter(|&n| n < self.entries.len() && n != i) {
+            if self.entries[next] != *self.current() { return true; }
+            i = next;
+        }
+        false
+    }
+
+    fn collapse_neighbors(&mut self) {
+        let old = self.location;
+        let first = if old > 0 && self.entries[old - 1] == self.entries[old] {
+            old - 1
+        } else {
+            old
+        };
+        let last = if self.entries.get(old + 1) == Some(&self.entries[old]) {
+            old + 1
+        } else {
+            old
+        };
+        if last > first {
+            self.entries.drain(first + 1..=last);
+            self.location = first;
+            if let Some((i, _, _)) = &mut self.reader {
+                if *i > last {
+                    *i -= last - first;
+                } else if *i >= first {
+                    *i = first;
+                }
+            }
+        }
+    }
+
+    /// Remembers the open reader at this history location as `(account, message)`.
+    pub fn remember_reader(&mut self, key: Option<(String, String)>) {
+        self.reader = key.map(|(account, id)| (self.location, account, id));
+    }
+
+    /// Whether Forward can first restore the reader remembered at the current location.
+    pub fn has_forward_reader(&self) -> bool {
+        self.reader
+            .as_ref()
+            .is_some_and(|(location, _, _)| *location == self.location)
+    }
+
+    /// Takes the remembered reader only while still at the location where it was open.
+    pub fn take_forward_reader(&mut self) -> Option<(String, String)> {
+        if !self.has_forward_reader() {
+            return None;
+        }
+        self.reader
+            .take()
+            .map(|(_, account, id)| (account, id))
+    }
+
+    pub fn move_by(&mut self, direction: isize) -> Option<&Destination> {
+        self.collapse_neighbors();
+        let next = self.location.checked_add_signed(direction)?;
+        if next >= self.entries.len() {
+            return None;
+        }
+        self.location = next;
+        self.entries.get(self.location)
     }
 }
 
@@ -3125,6 +3512,477 @@ mod tests {
             assert!(!title.is_empty(), "missing title for {}", view.label());
             assert!(!body.is_empty(), "missing body for {}", view.label());
         }
+    }
+
+    fn pin_test_snapshot_value() -> serde_json::Value {
+        serde_json::json!({
+            "accounts": [
+                {"id":"acc-1","provider":"test","email":"one@example.test"},
+                {"id":"acc-2","provider":"test","email":"two@example.test"}
+            ],
+            "labels": [
+                {"id":"provider-1","accountId":"acc-1","name":"Projects","type":"user"},
+                {"id":"same","accountId":"acc-1","name":"One","type":"user"},
+                {"id":"same","accountId":"acc-2","name":"Two","type":"user"}
+            ],
+            "autoLabels": [
+                {"id":"auto-1","accountId":"acc-1","name":"Auto one","match":{"kind":"filter","query":"project"},"revision":"r1"},
+                {"id":"same","accountId":"acc-2","name":"Auto two","match":{"kind":"filter","query":"other"},"revision":"r2"}
+            ],
+            "mailCursor":"1",
+            "mailMode":"snapshot",
+            "removedMailIds":[],
+            "csrf":"synthetic",
+            "syncing":false,
+            "googleConfigured":false,
+            "messages":[]
+        })
+    }
+
+    fn pin_test_snapshot() -> super::Snapshot {
+        serde_json::from_value(pin_test_snapshot_value()).unwrap()
+    }
+
+    fn pin_test_summary(account: &str) -> Summary {
+        serde_json::from_value(serde_json::json!({
+            "id":"m-1",
+            "accountId":account,
+            "contentVersion":"v1",
+            "sender":"Synthetic",
+            "subject":"Subject",
+            "preview":"",
+            "date":100,
+            "unread":true,
+            "archived":false,
+            "inboxTab":"primary",
+            "autoLabels":[{"id":"same","name":"Auto","accountId":account}],
+            "labelIds":["same","INBOX"]
+        }))
+        .unwrap()
+    }
+
+    fn saved_view(id: &str, definition: super::SavedViewDefinition) -> super::SavedView {
+        super::SavedView {
+            id: id.into(),
+            name: format!("Name {id}"),
+            revision: 1,
+            definition: Some(definition),
+        }
+    }
+
+    fn saved_definition() -> super::SavedViewDefinition {
+        super::SavedViewDefinition {
+            view: "all".into(),
+            tab: "primary".into(),
+            query: "project receipts".into(),
+            account_filter: "acc-1".into(),
+            label_filter: "auto:auto-1".into(),
+            read_filter: "unread".into(),
+            relevance_filter: "3".into(),
+            sort: "relevance".into(),
+        }
+    }
+
+    #[test]
+    fn snapshot_label_ids_accept_null_or_missing_and_reject_non_lists() {
+        let summary = |id: &str, labels: Option<serde_json::Value>| {
+            let mut value = serde_json::json!({
+                "id": id,
+                "accountId": "acc-1",
+                "contentVersion": "v1",
+                "sender": "Synthetic",
+                "subject": "Subject",
+                "preview": "",
+                "date": 100,
+                "unread": true,
+                "archived": false,
+                "inboxTab": "primary"
+            });
+            if let Some(labels) = labels {
+                value["labelIds"] = labels;
+            }
+            value
+        };
+        let mut snapshot = pin_test_snapshot_value();
+        snapshot["messages"] = serde_json::json!([
+            summary("null-labels", Some(serde_json::Value::Null)),
+            summary("missing-labels", None),
+            summary("listed-labels", Some(serde_json::json!(["INBOX", "same"]))),
+        ]);
+        let snapshot: super::Snapshot = serde_json::from_value(snapshot).unwrap();
+        assert!(snapshot.messages[0].label_ids.is_empty());
+        assert!(snapshot.messages[1].label_ids.is_empty());
+        assert_eq!(snapshot.messages[2].label_ids, ["INBOX", "same"]);
+
+        let mut invalid = pin_test_snapshot_value();
+        invalid["messages"] = serde_json::json!([summary("bad", Some(serde_json::json!("INBOX")))]);
+        assert!(serde_json::from_value::<super::Snapshot>(invalid).is_err());
+    }
+
+    #[test]
+    fn label_scope_matches_assignments_only_in_owning_account() {
+        let one = pin_test_summary("acc-1");
+        let two = pin_test_summary("acc-2");
+        assert_eq!(one.auto_labels.len(), 1);
+        assert!(one.label_ids.iter().any(|id| id == "same"));
+        let auto = super::LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "same".into(),
+        };
+        assert!(auto.matches(&one));
+        assert!(!auto.matches(&two));
+        let provider = super::LabelScope::Provider {
+            account: "acc-2".into(),
+            id: "same".into(),
+        };
+        assert!(provider.matches(&two));
+        assert!(!provider.matches(&one));
+    }
+
+    #[test]
+    fn resolves_auto_label_pin_to_cached_scoped_account() {
+        let snapshot = pin_test_snapshot();
+        let resolved = super::resolve_pin(
+            &crate::sidebar_layout::SidebarPin::AutoLabel("auto-1".into()),
+            &[],
+            &snapshot,
+        )
+        .unwrap();
+        assert_eq!(resolved.mailbox, MailView::Cached);
+        assert_eq!(resolved.account.as_deref(), Some("acc-1"));
+        assert_eq!(resolved.source_index, 0);
+        assert_eq!(
+            resolved.label_scope,
+            Some(super::LabelScope::Auto {
+                account: "acc-1".into(),
+                id: "auto-1".into()
+            })
+        );
+    }
+
+    #[test]
+    fn resolves_valid_saved_pin_without_losing_filters_or_query() {
+        let snapshot = pin_test_snapshot();
+        let view = saved_view("saved-1", saved_definition());
+        let resolved = super::resolve_pin(
+            &crate::sidebar_layout::SidebarPin::Saved("saved-1".into()),
+            &[view],
+            &snapshot,
+        )
+        .unwrap();
+        assert_eq!(resolved.mailbox, MailView::Cached);
+        assert_eq!(resolved.account.as_deref(), Some("acc-1"));
+        assert_eq!(
+            resolved
+                .saved
+                .as_ref()
+                .unwrap()
+                .definition
+                .as_ref()
+                .unwrap()
+                .query,
+            "project receipts"
+        );
+        assert_eq!(
+            resolved.label_scope,
+            Some(super::LabelScope::Auto {
+                account: "acc-1".into(),
+                id: "auto-1".into()
+            })
+        );
+    }
+
+    #[test]
+    fn resolves_provider_label_keys_and_rejects_mismatches() {
+        let snapshot = pin_test_snapshot();
+        let mut definition = saved_definition();
+        definition.label_filter = "acc-1:provider-1".into();
+        let view = saved_view("saved-1", definition.clone());
+        let resolved = super::resolve_pin(
+            &crate::sidebar_layout::SidebarPin::Saved("saved-1".into()),
+            &[view],
+            &snapshot,
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.label_scope,
+            Some(super::LabelScope::Provider {
+                account: "acc-1".into(),
+                id: "provider-1".into()
+            })
+        );
+
+        definition.label_filter = "acc-2:provider-1".into();
+        let mismatched = saved_view("saved-1", definition);
+        assert!(
+            super::resolve_pin(
+                &crate::sidebar_layout::SidebarPin::Saved("saved-1".into()),
+                &[mismatched],
+                &snapshot,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn unavailable_saved_pin_inputs_never_resolve_to_broader_views() {
+        let snapshot = pin_test_snapshot();
+        for (label_filter, account_filter, view_name) in [
+            ("auto:missing", "acc-1", "all"),
+            ("acc-1:missing", "acc-1", "all"),
+            ("all", "missing-account", "all"),
+            ("all", "all", "drafts"),
+            ("bare-label", "all", "all"),
+        ] {
+            let mut definition = saved_definition();
+            definition.label_filter = label_filter.into();
+            definition.account_filter = account_filter.into();
+            definition.view = view_name.into();
+            let view = saved_view("saved-1", definition);
+            assert!(
+                super::resolve_pin(
+                    &crate::sidebar_layout::SidebarPin::Saved("saved-1".into()),
+                    &[view],
+                    &snapshot,
+                )
+                .is_none(),
+                "{label_filter}/{account_filter}/{view_name} unexpectedly resolved"
+            );
+        }
+        assert!(
+            super::resolve_pin(
+                &crate::sidebar_layout::SidebarPin::Saved("deleted".into()),
+                &[],
+                &snapshot,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn folder_route_distinguishes_pinned_filter_from_plain_cached() {
+        let pinned = super::Destination::folder(
+            MailView::Cached,
+            Some("acc-1".into()),
+            true,
+        );
+        assert!(matches!(&pinned, super::Destination::Pinned(_, filters) if filters.pinned));
+        assert_eq!(
+            pinned.folder_route(),
+            Some((MailView::Cached, Some("acc-1".into()), true))
+        );
+        let plain = super::Destination::folder(MailView::Done, Some("acc-1".into()), false);
+        assert_eq!(
+            plain.folder_route(),
+            Some((MailView::Done, Some("acc-1".into()), false))
+        );
+        assert_eq!(
+            super::Destination::Pin(crate::sidebar_layout::SidebarPin::Saved("saved".into()), None)
+                .folder_route(),
+            None
+        );
+    }
+
+    #[test]
+    fn history_restores_pinned_filter_route_separately_from_plain_cached() {
+        let account = Some("acc-1".into());
+        let pinned = super::Destination::folder(MailView::Cached, account.clone(), true);
+        let archive = super::Destination::Folder(MailView::Done, account.clone());
+        let mut history = super::DestinationHistory::new(pinned.clone());
+        assert!(history.visit(archive));
+        assert!(history.move_by(-1).is_some());
+        assert_eq!(history.current(), &pinned);
+        assert_eq!(
+            history.current().folder_route(),
+            Some((MailView::Cached, account.clone(), true))
+        );
+        assert_ne!(
+            pinned,
+            super::Destination::Folder(MailView::Cached, account),
+            "the pinned-filter route must not collapse into ordinary All cached"
+        );
+    }
+
+    #[test]
+    fn destination_history_replaces_startup_and_moves_without_duplicates() {
+        use crate::sidebar_layout::SidebarPin;
+        let pin_a = super::Destination::Pin(SidebarPin::Saved("a".into()), None);
+        let pin_b = super::Destination::Pin(SidebarPin::Saved("b".into()), None);
+        let mut history =
+            super::DestinationHistory::new(super::Destination::Folder(MailView::Primary, None));
+        history.replace_current(pin_a.clone());
+        assert_eq!(history.len(), 1);
+        assert_eq!(history.current(), &pin_a);
+
+        assert!(history.visit(pin_b.clone()));
+        assert!(history.move_by(-1).is_some());
+        assert_eq!(history.current(), &pin_a);
+        assert!(history.move_by(1).is_some());
+        assert_eq!(history.current(), &pin_b);
+        assert_eq!(history.len(), 2, "back/forward must not add entries");
+        assert!(!history.visit(pin_b.clone()));
+        assert_eq!(history.len(), 2, "same pin click must not duplicate");
+    }
+
+    #[test]
+    fn destination_history_reader_is_scoped_to_its_location() {
+        use crate::sidebar_layout::SidebarPin;
+        let pin_one = super::Destination::Pin(SidebarPin::Saved("one".into()), None);
+        let pin_two = super::Destination::Pin(SidebarPin::Saved("two".into()), None);
+        let mut history = super::DestinationHistory::new(pin_one);
+        assert!(history.visit(pin_two.clone()));
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+
+        assert!(history.move_by(-1).is_some());
+        assert!(!history.has_forward_reader());
+        assert_eq!(history.take_forward_reader(), None);
+        assert!(history.move_by(1).is_some());
+        assert!(history.has_forward_reader());
+        assert_eq!(
+            history.take_forward_reader(),
+            Some(("acc-2".into(), "shared".into()))
+        );
+        assert_eq!(history.take_forward_reader(), None);
+
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+        history.replace_current(pin_two.clone());
+        assert!(!history.has_forward_reader());
+
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+        assert!(history.move_by(-1).is_some());
+        history.replace_current(super::Destination::Folder(MailView::Primary, None));
+        assert!(history.move_by(1).is_some());
+        assert!(history.has_forward_reader(), "replacing another entry keeps its reader");
+
+        assert!(history.move_by(-1).is_some());
+        assert!(history.visit(super::Destination::Folder(MailView::Done, None)));
+        assert!(!history.has_forward_reader());
+    }
+
+    #[test]
+    fn destination_history_distinguishes_account_scopes_on_same_folder() {
+        let first = super::Destination::Folder(MailView::Cached, Some("acc-1".into()));
+        let second = super::Destination::Folder(MailView::Cached, Some("acc-2".into()));
+        let mut history = super::DestinationHistory::new(first.clone());
+        assert!(history.visit(second.clone()));
+        assert_eq!(history.len(), 2);
+        assert!(history.move_by(-1).is_some());
+        assert_eq!(history.current(), &first);
+        assert!(history.move_by(1).is_some());
+        assert_eq!(history.current(), &second);
+    }
+
+    #[test]
+    fn destination_history_replacement_collapses_adjacent_duplicates() {
+        use crate::sidebar_layout::SidebarPin;
+
+        let inbox = super::Destination::Folder(MailView::Primary, None);
+        let saved = super::Destination::Pin(SidebarPin::Saved("saved".into()), None);
+        let mut history = super::DestinationHistory::new(inbox.clone());
+        assert!(history.visit(saved));
+        history.remember_reader(Some(("acc-1".into(), "message".into())));
+        history.replace_current(inbox.clone());
+        assert_eq!(history.len(), 1, "replacing with the left neighbor collapses it");
+        assert_eq!(history.location(), 0);
+        assert_eq!(history.current(), &inbox);
+        assert!(!history.has_forward_reader(), "replacing the reader location invalidates it");
+
+        let account = Some("acc-1".into());
+        let pinned = super::Destination::folder(MailView::Cached, account.clone(), true);
+        let cached = super::Destination::Folder(MailView::Cached, account);
+        let mut history = super::DestinationHistory::new(pinned);
+        assert!(history.visit(cached.clone()));
+        history.remember_reader(Some(("acc-1".into(), "cached-message".into())));
+        assert!(history.move_by(-1).is_some());
+        history.replace_current(cached.clone());
+        assert_eq!(history.len(), 1, "replacing with the right neighbor collapses it");
+        assert_eq!(history.location(), 0);
+        assert_eq!(history.current(), &cached);
+        assert_eq!(
+            history.take_forward_reader(),
+            Some(("acc-1".into(), "cached-message".into())),
+            "the right neighbor reader is remapped onto the collapsed entry"
+        );
+
+        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()), None);
+        let sent = super::Destination::Folder(MailView::Sent, None);
+        let mut history = super::DestinationHistory::new(inbox.clone());
+        assert!(history.visit(pin));
+        assert!(history.visit(inbox.clone()));
+        assert!(history.visit(sent.clone()));
+        history.remember_reader(Some(("acc-1".into(), "sent-message".into())));
+        assert!(history.move_by(-1).is_some());
+        assert!(history.move_by(-1).is_some());
+        history.replace_current(inbox.clone());
+        assert_eq!(history.len(), 2, "matching neighbors on both sides collapse together");
+        assert_eq!(history.location(), 0);
+        assert_eq!(history.current(), &inbox);
+        assert!(history.move_by(1).is_some());
+        assert_eq!(history.current(), &sent, "Forward reaches Sent without collapsed stops");
+        assert_eq!(
+            history.take_forward_reader(),
+            Some(("acc-1".into(), "sent-message".into()))
+        );
+
+        let pin = super::Destination::Pin(SidebarPin::Saved("middle".into()), None);
+        let mut history = super::DestinationHistory::new(inbox.clone());
+        assert!(history.visit(pin));
+        assert!(history.visit(inbox));
+        assert_eq!(history.len(), 3, "nonadjacent equal visits stay distinct");
+    }
+
+    #[test]
+    fn unavailable_pin_tracks_successful_snapshot_merges() {
+        use crate::sidebar_layout::SidebarPin;
+
+        fn merged(value: serde_json::Value) -> super::Snapshot {
+            let mut snapshot = pin_test_snapshot();
+            snapshot.merge(serde_json::from_value(value).unwrap());
+            snapshot
+        }
+
+        let snapshot = pin_test_snapshot();
+        assert!(snapshot.accounts.iter().any(|account| account.id == "acc-1"));
+        assert!(snapshot.auto_labels.iter().any(|label| label.id == "auto-1"));
+        assert!(snapshot.labels.iter().any(|label| label.id == "provider-1"));
+        let definition = saved_definition();
+        let views = vec![saved_view("saved-1", definition.clone())];
+        let saved = super::Destination::Pin(SidebarPin::Saved("saved-1".into()), None);
+        let auto = super::Destination::Pin(SidebarPin::AutoLabel("auto-1".into()), None);
+        assert!(!saved.unavailable_pin(Some(&views), &snapshot));
+        assert!(!auto.unavailable_pin(Some(&views), &snapshot));
+        assert!(!saved.unavailable_pin(None, &snapshot), "unloaded saved views are not yet invalidating");
+        assert!(saved.unavailable_pin(Some(&[]), &snapshot), "an empty successful refetch invalidates");
+        assert!(!super::Destination::Folder(MailView::Cached, None).unavailable_pin(Some(&views), &snapshot));
+
+        let mut missing_owner = pin_test_snapshot_value();
+        missing_owner["accounts"] = serde_json::json!([
+            {"id":"acc-2","provider":"test","email":"two@example.test"}
+        ]);
+        let missing_owner = merged(missing_owner);
+        assert!(saved.unavailable_pin(Some(&views), &missing_owner));
+        assert!(auto.unavailable_pin(Some(&views), &missing_owner));
+        let unrelated = super::Destination::Pin(SidebarPin::AutoLabel("same".into()), None);
+        assert!(!unrelated.unavailable_pin(Some(&views), &missing_owner));
+
+        let mut missing_auto = pin_test_snapshot_value();
+        missing_auto["autoLabels"] = serde_json::json!([
+            {"id":"same","accountId":"acc-2","name":"Auto two","match":{"kind":"filter","query":"other"},"revision":"r2"}
+        ]);
+        let missing_auto = merged(missing_auto);
+        assert!(auto.unavailable_pin(Some(&views), &missing_auto));
+        assert!(saved.unavailable_pin(Some(&views), &missing_auto), "the saved view depends on the lost Auto Label");
+
+        let mut provider_definition = definition;
+        provider_definition.label_filter = "acc-1:provider-1".into();
+        let provider_views = vec![saved_view("saved-1", provider_definition)];
+        let mut missing_provider = pin_test_snapshot_value();
+        missing_provider["labels"] = serde_json::json!([
+            {"id":"same","accountId":"acc-1","name":"One","type":"user"},
+            {"id":"same","accountId":"acc-2","name":"Two","type":"user"}
+        ]);
+        let missing_provider = merged(missing_provider);
+        assert!(saved.unavailable_pin(Some(&provider_views), &missing_provider));
     }
 
     #[test]

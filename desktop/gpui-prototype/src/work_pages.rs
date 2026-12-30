@@ -322,6 +322,7 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_startup();
         self.close_theme_dialog(cx);
         self.settings_page = None;
         self.drafts_page = false;
@@ -336,6 +337,7 @@ impl Inbox {
 
     pub(crate) fn close_work_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.work_page = None;
+        self.show_pending_unavailable_notice(cx);
         self.focus.focus(window);
         cx.notify();
     }
@@ -505,11 +507,13 @@ impl Inbox {
                 .position(|&index| snapshot.messages[index].id == id)
         };
         self.work_page = None;
+        self.show_pending_unavailable_notice(cx);
         let mut row = row_for(self);
-        if row.is_none() {
-            self.show_all_mail(cx);
-            self.set_account_filter(None, cx);
-            self.switch_view(MailView::Cached, cx);
+        if let Some(destination) = self
+            .controls
+            .visit_source_if_missing(row, &mut self.account_filter)
+        {
+            self.display_destination(destination, cx);
             row = row_for(self);
         }
         match row {

@@ -76,6 +76,7 @@ impl Inbox {
         if !self.preview || self.setup.is_some() {
             return;
         }
+        self.cancel_pending_startup();
         self.close_theme_dialog(cx);
         self.settings_page = None;
         self.work_page = None;
@@ -92,6 +93,7 @@ impl Inbox {
     pub(crate) fn close_drafts_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drafts_page = false;
         self.drafts_state.confirm_discard = None;
+        self.show_pending_unavailable_notice(cx);
         self.focus.focus(window);
         cx.notify();
     }
