@@ -2602,11 +2602,11 @@ impl Inbox {
                 true
             }
             InteractionAction::GoInbox if self.preview => {
-                self.navigate_to_folder(MailView::Primary, None, false, cx);
+                self.navigate_to_folder(MailView::Primary, false, cx);
                 true
             }
             InteractionAction::GoSent if self.preview => {
-                self.navigate_to_folder(MailView::Sent, None, false, cx);
+                self.navigate_to_folder(MailView::Sent, false, cx);
                 true
             }
             InteractionAction::GoDrafts if self.preview => {
@@ -2614,15 +2614,15 @@ impl Inbox {
                 true
             }
             InteractionAction::GoAll if self.preview => {
-                self.navigate_to_folder(MailView::Cached, None, false, cx);
+                self.navigate_to_folder(MailView::Cached, false, cx);
                 true
             }
             InteractionAction::GoPinned if self.preview => {
-                self.navigate_to_folder(MailView::Cached, None, true, cx);
+                self.navigate_to_folder(MailView::Cached, true, cx);
                 true
             }
             InteractionAction::GoSnoozed if self.preview => {
-                self.navigate_to_folder(MailView::Snoozed, None, false, cx);
+                self.navigate_to_folder(MailView::Snoozed, false, cx);
                 true
             }
             InteractionAction::Teach if self.preview => {

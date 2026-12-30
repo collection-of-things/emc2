@@ -1636,12 +1636,7 @@ impl Inbox {
                 true,
             )
             .on_click(cx.listener(|inbox, _, window, cx| {
-                inbox.navigate_to_folder(
-                    MailView::Primary,
-                    inbox.account_filter.clone(),
-                    false,
-                    cx,
-                );
+                inbox.navigate_to_folder(MailView::Primary, false, cx);
                 inbox.focus.focus(window);
             }))
             .into_any_element();
