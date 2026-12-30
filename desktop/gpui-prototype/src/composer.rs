@@ -58,7 +58,7 @@ pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Sta
 }
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control_base(id, label)
+    crate::ui::keep_pointer_focus(control_base(id, label))
         .text_color(rgb(theme::palette().nav_ink))
         .tab_index(0)
         .border_1()
@@ -887,8 +887,18 @@ impl Inbox {
         self.composer = Some(form);
         self.load_compose_text(&content, body, cx);
         let focus = self.compose_inputs[0].read(cx).focus.clone();
+        let owner = cx.weak_entity();
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, _| focus.focus(window));
+            let _ = window.update(cx, |_, window, cx| {
+                if focus.is_focused(window) {
+                    // Replacing the draft keeps the same To field, so GPUI won't emit focus again.
+                    let _ = owner.update(cx, |inbox, cx| {
+                        inbox.recipient_focus_changed(0, true, cx)
+                    });
+                } else {
+                    focus.focus(window);
+                }
+            });
         });
     }
 

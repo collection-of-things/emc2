@@ -55,28 +55,33 @@ impl RecipientPicker {
         held: bool,
         changing: bool,
     ) -> Option<RecipientPickerAction> {
-        if self.hide_key_down.as_deref() == Some(key) {
+        if self.matches_hide_key(key, cfg!(target_os = "linux")) {
             return Some(RecipientPickerAction::Consume);
         }
         let action = picker_key_action(key, modifiers, self.selected)?;
-        if self.hide_key_down.is_some() && matches!(action, RecipientPickerAction::Hide(_)) {
-            return Some(RecipientPickerAction::Consume);
-        }
-        let action = picker_key_dispatch(
-            action,
-            held,
-            !self.results.is_empty(),
-            changing || self.key.is_some(),
-        )?;
+        let refreshing = changing || self.key.is_some();
         if matches!(action, RecipientPickerAction::Hide(_)) {
-            self.hide_key_down = Some(key.to_owned());
+            if self.hide_key_down.is_some() {
+                return Some(RecipientPickerAction::Consume);
+            }
+            if refreshing || !self.results.is_empty() {
+                self.hide_key_down = Some(key.to_owned());
+            }
         }
-        Some(action)
+        picker_key_dispatch(action, held, !self.results.is_empty(), refreshing)
     }
 
-    /// Releases the physical key that hid a suggestion, or all keys when the window deactivates.
-    fn release_hide_key(&mut self, key: Option<&str>) {
-        if key.is_none() || self.hide_key_down.as_deref() == key {
+    // XKB may rename keypad Delete after Shift is released with Num Lock on.
+    fn matches_hide_key(&self, key: &str, linux: bool) -> bool {
+        self.hide_key_down.as_deref() == Some(key)
+            || (linux
+                && self.hide_key_down.as_deref() == Some("delete")
+                && matches!(key, "decimal" | "separator"))
+    }
+
+    /// Releases the hide shortcut on key-up or window deactivation.
+    fn release_hide_key(&mut self, key: Option<&str>, linux: bool) {
+        if key.is_none_or(|key| self.matches_hide_key(key, linux)) {
             self.hide_key_down = None;
         }
     }
@@ -522,7 +527,7 @@ impl Inbox {
     /// Releases a latched recipient-hide key in the active composer.
     pub(crate) fn release_recipient_hide_key(&mut self, key: Option<&str>) {
         if let Some(form) = self.composer.as_mut() {
-            form.picker.release_hide_key(key);
+            form.picker.release_hide_key(key, cfg!(target_os = "linux"));
         }
     }
 
@@ -931,6 +936,66 @@ mod tests {
     }
 
     #[test]
+    fn keypad_delete_release_tracks_linux_num_lock_aliases() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for alias in ["decimal", "separator"] {
+            let mut picker = picker_with_results();
+            assert_eq!(
+                picker.key_down("delete", shift, false, false),
+                Some(RecipientPickerAction::Hide(0))
+            );
+            picker.release_hide_key(Some("."), true);
+            picker.release_hide_key(Some(","), true);
+            picker.release_hide_key(Some(alias), false);
+            assert_eq!(
+                picker.key_down("delete", shift, false, false),
+                Some(RecipientPickerAction::Consume)
+            );
+            assert!(picker.matches_hide_key(alias, true));
+            assert!(!picker.matches_hide_key(alias, false));
+            picker.release_hide_key(Some(alias), true);
+            assert!(!picker.matches_hide_key(alias, true));
+            assert_eq!(
+                picker.key_down(alias, gpui::Modifiers::default(), false, false),
+                None
+            );
+            assert_eq!(
+                picker.key_down("delete", shift, false, false),
+                Some(RecipientPickerAction::Hide(0))
+            );
+        }
+    }
+
+    #[test]
+    fn holding_hide_before_suggestions_arrive_requires_a_fresh_press() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for changing in [false, true] {
+            let mut picker = picker_with_results();
+            let results = std::mem::take(&mut picker.results);
+            if changing {
+                picker.key = None;
+            }
+            assert_eq!(picker.key_down("delete", shift, false, changing), None);
+            picker.results = results;
+            assert_eq!(
+                picker.key_down("delete", shift, false, false),
+                Some(RecipientPickerAction::Consume)
+            );
+            picker.release_hide_key(Some("delete"), false);
+            assert_eq!(
+                picker.key_down("delete", shift, false, false),
+                Some(RecipientPickerAction::Hide(0))
+            );
+        }
+    }
+
+    #[test]
     fn hide_key_latch_protects_text_until_release_or_focus_loss() {
         let shift = gpui::Modifiers {
             shift: true,
@@ -965,7 +1030,7 @@ mod tests {
             Some(RecipientPickerAction::Consume),
             "releasing Shift before Delete must not expose ordinary text deletion"
         );
-        picker.release_hide_key(Some("backspace"));
+        picker.release_hide_key(Some("backspace"), false);
         assert_eq!(
             picker.key_down("delete", plain, false, false),
             Some(RecipientPickerAction::Consume),
@@ -977,13 +1042,13 @@ mod tests {
             "arrow repeat remains available while Delete is latched"
         );
 
-        picker.release_hide_key(Some("delete"));
+        picker.release_hide_key(Some("delete"), false);
         assert_eq!(
             picker.key_down("delete", shift, false, false),
             Some(RecipientPickerAction::Hide(0)),
             "the matching key release allows a fresh hide"
         );
-        picker.release_hide_key(Some("delete"));
+        picker.release_hide_key(Some("delete"), false);
         assert_eq!(
             picker.key_down("delete", plain, false, false),
             None,
@@ -1009,7 +1074,7 @@ mod tests {
             Some(RecipientPickerAction::Hide(0)),
             "losing focus resets the old physical key"
         );
-        picker.release_hide_key(None);
+        picker.release_hide_key(None, false);
         picker.results = vec![test_suggestion("again@example.test")];
         assert_eq!(
             picker.key_down("delete", shift, false, false),
