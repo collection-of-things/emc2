@@ -1052,7 +1052,7 @@ impl Inbox {
             self.account_filter = account;
             self.reset_route_input(cx);
             self.controls.set_pinned_filter(pinned);
-            if let Destination::Filtered(_, _, filters) = destination {
+            if let Destination::Filtered(_, _, filters) | Destination::Pinned(_, filters) = destination {
                 let query = self.controls.restore_filters(filters);
                 self.search_input
                     .update(cx, |input, cx| input.set_text(query, cx));
@@ -1522,10 +1522,8 @@ impl Inbox {
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
         if self.controls.current_destination_is_pin()
-            || matches!(
-                self.controls.current_destination(),
-                Destination::Pinned(_)
-            )
+            || (matches!(self.controls.current_destination(), Destination::Pinned(..))
+                && !self.controls.is_searching())
         {
             self.reset_route_input(cx);
         }
@@ -1568,7 +1566,7 @@ impl Inbox {
             || self.controls.current_destination_is_pin()
             || matches!(
                 self.controls.current_destination(),
-                Destination::Pinned(_)
+                Destination::Pinned(..)
             )
         {
             self.switch_view(view, cx);
