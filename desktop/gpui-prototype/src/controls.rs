@@ -1147,15 +1147,17 @@ impl Inbox {
         self.apply_controls(cx);
     }
 
+    /// Opens a fresh folder in the selected account without narrowing the current search.
     pub(crate) fn navigate_to_folder(
         &mut self,
         view: MailView,
-        account: Option<String>,
         pinned: bool,
         cx: &mut Context<Self>,
     ) {
         self.cancel_pending_startup();
-        let destination = self.controls.visit_folder_route(view, account, pinned);
+        let destination =
+            self.controls
+                .visit_folder_route(view, self.account_filter.clone(), pinned);
         self.display_destination(destination, cx);
     }
 
