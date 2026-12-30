@@ -1110,12 +1110,31 @@ impl MailView {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Newest,
+    Oldest,
+    Relevance,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MailFilters {
+    pub query: String,
+    pub unread: bool,
+    pub pinned: bool,
+    pub has_file: bool,
+    pub show_archived: bool,
+    pub relevance: u8,
+    pub sort: Sort,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Folder(MailView, Option<String>),
     Pinned(Option<String>),
     Pin(SidebarPin),
-    GlobalSearch(String),
+    Filtered(MailView, Option<String>, MailFilters),
 }
 
 impl Destination {
@@ -1128,13 +1147,23 @@ impl Destination {
         }
     }
 
+    /// Builds a folder destination with its route-local filter snapshot.
+    pub fn filtered(view: MailView, account: Option<String>, filters: MailFilters) -> Self {
+        if filters == MailFilters::default() {
+            Self::Folder(view, account)
+        } else {
+            Self::Filtered(view, account, filters)
+        }
+    }
+
     /// Returns the mailbox, account and pinned-filter state for non-pin destinations.
     pub fn folder_route(&self) -> Option<(MailView, Option<String>, bool)> {
         match self {
-            Self::Folder(view, account) => Some((*view, account.clone(), false)),
+            Self::Folder(view, account) | Self::Filtered(view, account, _) => {
+                Some((*view, account.clone(), false))
+            }
             Self::Pinned(account) => Some((MailView::Cached, account.clone(), true)),
             Self::Pin(_) => None,
-            Self::GlobalSearch(_) => Some((MailView::Cached, None, false)),
         }
     }
 
