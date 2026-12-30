@@ -4396,16 +4396,15 @@ button.mrow:hover:not(.on) {
   transition: opacity 600ms ease;
 }
 
-/* resting geometry; --rest-top is measured by script once loaded */
+/* Resting geometry custom properties; script measures --rest-top before
+   enabling the scroll scene. */
 .hero {
   --rest-side: max(var(--pad), calc((100vw - var(--max)) / 2 + var(--pad)));
-  --rest-top: 430px;
   --win-h: min(760px, calc(100svh - var(--bar-h) - 96px));
 }
 
 @media (max-width: 760px) {
   .hero {
-    --rest-top: 540px;
     --win-h: min(760px, calc(100svh - var(--bar-h) - 80px));
   }
 }
@@ -4413,190 +4412,108 @@ button.mrow:hover:not(.on) {
 /* On short screens the stacked copy and window switch need to scroll normally. */
 @media (prefers-reduced-motion: no-preference) and (min-height: 680px) {
   @supports (animation-timeline: view()) {
-    .hero {
+    .hero[data-measured] {
       timeline-scope: --hs;
-      padding-top: 0;
     }
 
-    .hero-stage {
+    .hero[data-measured] .hero-stage {
       view-timeline-name: --hs;
-      height: 220svh;
-      width: 100vw;
-      margin-left: calc(50% - 50vw);
       animation-name: hero-open;
       animation-timing-function: linear;
       animation-fill-mode: both;
       animation-timeline: view();
       animation-range: contain 0% contain 75%;
     }
-
-    .hero-frame {
-      position: sticky;
-      top: 0;
-      height: 100svh;
-      overflow: clip;
-      padding: clamp(72px, 10vh, 120px) var(--rest-side) 0;
-    }
-
-    .hero-panel {
-      position: absolute;
-      inset: 0;
-      margin: 0;
-      height: auto;
-      border-radius: 0;
-      overflow: visible;
-    }
-
-    /* the clip goes on the media layers, not the panel: an accelerated
-       canvas inside a clip-path'd ancestor composites with a stale clip.
-       The 1.08 rest scale expands the clipped region ~4% each way around
-       centre, so the insets compensate — the visible edges land exactly on
-       the wrap content box at rest and open to the viewport as --p runs */
-    .hero-panel .art,
-    .hero-panel .art-gl {
-      clip-path: inset(
-        calc((1 - var(--p)) * (50svh - (50svh - var(--rest-top)) / 1.08))
-        calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
-        0px
-        calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
-        round calc((1 - var(--p)) * 24px) calc((1 - var(--p)) * 24px) 0px 0px
-      );
-    }
-
-    .hero-panel .art,
-    .hero-panel .art-gl {
-      transform: scale(calc(1.08 - var(--p) * 0.08));
-    }
-
-    .hero-win {
-      top: calc(var(--rest-top) + 32px);
-      left: calc(var(--rest-side) + 24px);
-      right: calc(var(--rest-side) + 24px);
-      bottom: auto;
-      height: var(--win-h);
-      transform: translateY(calc(var(--p) * ((100svh + var(--bar-h) - var(--win-h)) / 2 - var(--rest-top) - 32px)))
-        scale(calc(0.94 + var(--p) * 0.06));
-      transform-origin: 50% 30%;
-    }
-
-    .hero-win .appwin {
-      box-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.05),
-        0 calc(12px + var(--p) * 20px) calc(32px + var(--p) * 40px) rgba(0, 0, 0, calc(0.08 + var(--p) * 0.08)),
-        0 0 0 0.5px rgba(0, 0, 0, 0.05);
-    }
-
-    .hero-h,
-    .hero-sub,
-    .hero-actions,
-    .hero-meta,
-    .hero-rail {
-      opacity: calc(1 - min(1, var(--p) * 2.86));
-      transform: translateY(calc(-32px * min(1, var(--p) * 2.86)));
-    }
-
-    @media (max-width: 760px) {
-      .hero-stage {
-        height: 170svh;
-      }
-
-      .hero-frame {
-        padding-top: 56px;
-      }
-
-      .hero-win {
-        top: calc(var(--rest-top) + 20px);
-        left: calc(var(--rest-side) + 12px);
-        right: calc(var(--rest-side) + 12px);
-      }
-    }
   }
 
-  @supports not (animation-timeline: view()) {
-    html:not(.no-js) .hero {
-      padding-top: 0;
+  .hero[data-measured] {
+    padding-top: 0;
+  }
+
+  .hero[data-measured] .hero-stage {
+    height: 220svh;
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+  }
+
+  .hero[data-measured] .hero-frame {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    overflow: clip;
+    padding: clamp(72px, 10vh, 120px) var(--rest-side) 0;
+  }
+
+  .hero[data-measured] .hero-panel {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    height: auto;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  /* the clip goes on the media layers, not the panel: an accelerated
+     canvas inside a clip-path'd ancestor composites with a stale clip.
+     The 1.08 rest scale expands the clipped region ~4% each way around
+     centre, so the insets compensate — the visible edges land exactly on
+     the wrap content box at rest and open to the viewport as --p runs */
+  .hero[data-measured] .hero-panel .art,
+  .hero[data-measured] .hero-panel .art-gl {
+    clip-path: inset(
+      calc((1 - var(--p)) * (50svh - (50svh - var(--rest-top)) / 1.08))
+      calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
+      0px
+      calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
+      round calc((1 - var(--p)) * 24px) calc((1 - var(--p)) * 24px) 0px 0px
+    );
+  }
+
+  .hero[data-measured] .hero-panel .art,
+  .hero[data-measured] .hero-panel .art-gl {
+    transform: scale(calc(1.08 - var(--p) * 0.08));
+  }
+
+  .hero[data-measured] .hero-win {
+    top: calc(var(--rest-top) + 32px);
+    left: calc(var(--rest-side) + 24px);
+    right: calc(var(--rest-side) + 24px);
+    bottom: auto;
+    height: var(--win-h);
+    transform: translateY(calc(var(--p) * ((100svh + var(--bar-h) - var(--win-h)) / 2 - var(--rest-top) - 32px)))
+      scale(calc(0.94 + var(--p) * 0.06));
+    transform-origin: 50% 30%;
+  }
+
+  .hero[data-measured] .hero-win .appwin {
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.05),
+      0 calc(12px + var(--p) * 20px) calc(32px + var(--p) * 40px) rgba(0, 0, 0, calc(0.08 + var(--p) * 0.08)),
+      0 0 0 0.5px rgba(0, 0, 0, 0.05);
+  }
+
+  .hero[data-measured] .hero-h,
+  .hero[data-measured] .hero-sub,
+  .hero[data-measured] .hero-actions,
+  .hero[data-measured] .hero-meta,
+  .hero[data-measured] .hero-rail {
+    opacity: calc(1 - min(1, var(--p) * 2.86));
+    transform: translateY(calc(-32px * min(1, var(--p) * 2.86)));
+  }
+
+  @media (max-width: 760px) {
+    .hero[data-measured] .hero-stage {
+      height: 170svh;
     }
 
-    html:not(.no-js) .hero-stage {
-      height: 220svh;
-      width: 100vw;
-      margin-left: calc(50% - 50vw);
+    .hero[data-measured] .hero-frame {
+      padding-top: 56px;
     }
 
-    html:not(.no-js) .hero-frame {
-      position: sticky;
-      top: 0;
-      height: 100svh;
-      overflow: clip;
-      padding: clamp(72px, 10vh, 120px) var(--rest-side) 0;
-    }
-
-    html:not(.no-js) .hero-panel {
-      position: absolute;
-      inset: 0;
-      margin: 0;
-      height: auto;
-      border-radius: 0;
-      overflow: visible;
-    }
-
-    html:not(.no-js) .hero-panel .art,
-    html:not(.no-js) .hero-panel .art-gl {
-      clip-path: inset(
-        calc((1 - var(--p)) * (50svh - (50svh - var(--rest-top)) / 1.08))
-        calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
-        0px
-        calc((1 - var(--p)) * (50vw - (50vw - var(--rest-side)) / 1.08))
-        round calc((1 - var(--p)) * 24px) calc((1 - var(--p)) * 24px) 0px 0px
-      );
-    }
-
-    html:not(.no-js) .hero-panel .art,
-    html:not(.no-js) .hero-panel .art-gl {
-      transform: scale(calc(1.08 - var(--p) * 0.08));
-    }
-
-    html:not(.no-js) .hero-win {
-      top: calc(var(--rest-top) + 32px);
-      left: calc(var(--rest-side) + 24px);
-      right: calc(var(--rest-side) + 24px);
-      bottom: auto;
-      height: var(--win-h);
-      transform: translateY(calc(var(--p) * ((100svh + var(--bar-h) - var(--win-h)) / 2 - var(--rest-top) - 32px)))
-        scale(calc(0.94 + var(--p) * 0.06));
-      transform-origin: 50% 30%;
-    }
-
-    html:not(.no-js) .hero-win .appwin {
-      box-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.05),
-        0 calc(12px + var(--p) * 20px) calc(32px + var(--p) * 40px) rgba(0, 0, 0, calc(0.08 + var(--p) * 0.08)),
-        0 0 0 0.5px rgba(0, 0, 0, 0.05);
-    }
-
-    html:not(.no-js) .hero-h,
-    html:not(.no-js) .hero-sub,
-    html:not(.no-js) .hero-actions,
-    html:not(.no-js) .hero-meta,
-    html:not(.no-js) .hero-rail {
-      opacity: calc(1 - min(1, var(--p) * 2.86));
-      transform: translateY(calc(-32px * min(1, var(--p) * 2.86)));
-    }
-
-    @media (max-width: 760px) {
-      html:not(.no-js) .hero-stage {
-        height: 170svh;
-      }
-
-      html:not(.no-js) .hero-frame {
-        padding-top: 56px;
-      }
-
-      html:not(.no-js) .hero-win {
-        top: calc(var(--rest-top) + 20px);
-        left: calc(var(--rest-side) + 12px);
-        right: calc(var(--rest-side) + 12px);
-      }
+    .hero[data-measured] .hero-win {
+      top: calc(var(--rest-top) + 20px);
+      left: calc(var(--rest-side) + 12px);
+      right: calc(var(--rest-side) + 12px);
     }
   }
 }

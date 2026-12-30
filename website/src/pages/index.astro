@@ -493,12 +493,17 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
       const heroRail = document.querySelector<HTMLElement>(".hero-rail");
       const measureRest = () => {
         if (!hero || !heroFrame || !heroRail) return;
+        if (!hero.hasAttribute("data-measured")) hero.setAttribute("data-measured", "");
         const lift = -32 * Math.min(1, readP() * 2.86);
         const top =
           heroRail.getBoundingClientRect().bottom -
           heroFrame.getBoundingClientRect().top -
           lift;
-        if (top > 0) hero.style.setProperty("--rest-top", `${Math.round(top + 28)}px`);
+        if (top > 0) {
+          hero.style.setProperty("--rest-top", `${Math.round(top + 28)}px`);
+        } else {
+          hero.removeAttribute("data-measured");
+        }
       };
       measureRest();
       document.fonts?.ready.then(measureRest);

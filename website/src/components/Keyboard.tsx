@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { detectOs } from "../lib/release";
+import { targetsVisibleDemo } from "../lib/demo-focus";
 
 type Cap = {
   /* KeyboardEvent.code values that press this cap */
@@ -101,7 +102,7 @@ export default function Keyboard({
     const press = (event: KeyboardEvent) => {
       if (!onScreen || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (typing(event.target) || document.querySelector("dialog[open]")) return;
-      if (event.target instanceof Element && event.target.closest(".appwin-hero")) return;
+      if (targetsVisibleDemo(event.target, ".appwin-hero")) return;
       setDown((current) => new Set(current).add(event.code));
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const index = commands.findIndex((command) => command.key === event.key.toLowerCase());
