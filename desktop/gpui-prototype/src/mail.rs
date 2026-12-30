@@ -857,10 +857,16 @@ pub struct Summary {
     pub handled: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     pub auto_labels: Vec<AssignedLabel>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_label_ids")]
     pub label_ids: Vec<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+}
+
+fn deserialize_label_ids<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<String>, D::Error> {
+    Option::<Vec<String>>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 /// Attachment metadata from the mail summary; bytes download on request.
@@ -1107,7 +1113,28 @@ impl MailView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Folder(MailView, Option<String>),
+    Pinned(Option<String>),
     Pin(SidebarPin),
+}
+
+impl Destination {
+    /// Builds a folder destination, keeping the pinned-quick-filter route distinct.
+    pub fn folder(view: MailView, account: Option<String>, pinned: bool) -> Self {
+        if pinned {
+            Self::Pinned(account)
+        } else {
+            Self::Folder(view, account)
+        }
+    }
+
+    /// Returns the mailbox, account and pinned-filter state for non-pin destinations.
+    pub fn folder_route(&self) -> Option<(MailView, Option<String>, bool)> {
+        match self {
+            Self::Folder(view, account) => Some((*view, account.clone(), false)),
+            Self::Pinned(account) => Some((MailView::Cached, account.clone(), true)),
+            Self::Pin(_) => None,
+        }
+    }
 }
 
 /// Ordered mail navigation history; Back and Forward move without adding entries.
@@ -1115,6 +1142,7 @@ pub enum Destination {
 pub struct DestinationHistory {
     entries: Vec<Destination>,
     location: usize,
+    reader: Option<(usize, String, String)>,
 }
 
 impl DestinationHistory {
@@ -1122,6 +1150,7 @@ impl DestinationHistory {
         Self {
             entries: vec![initial],
             location: 0,
+            reader: None,
         }
     }
 
@@ -1144,11 +1173,37 @@ impl DestinationHistory {
         self.entries.truncate(self.location + 1);
         self.entries.push(destination);
         self.location += 1;
+        self.reader = None;
         true
     }
 
     pub fn replace_current(&mut self, destination: Destination) {
         self.entries[self.location] = destination;
+        if self.has_forward_reader() {
+            self.reader = None;
+        }
+    }
+
+    /// Remembers the open reader at this history location as `(account, message)`.
+    pub fn remember_reader(&mut self, key: Option<(String, String)>) {
+        self.reader = key.map(|(account, id)| (self.location, account, id));
+    }
+
+    /// Whether Forward can first restore the reader remembered at the current location.
+    pub fn has_forward_reader(&self) -> bool {
+        self.reader
+            .as_ref()
+            .is_some_and(|(location, _, _)| *location == self.location)
+    }
+
+    /// Takes the remembered reader only while still at the location where it was open.
+    pub fn take_forward_reader(&mut self) -> Option<(String, String)> {
+        if !self.has_forward_reader() {
+            return None;
+        }
+        self.reader
+            .take()
+            .map(|(_, account, id)| (account, id))
     }
 
     pub fn move_by(&mut self, direction: isize) -> Option<&Destination> {
@@ -3327,8 +3382,8 @@ mod tests {
         }
     }
 
-    fn pin_test_snapshot() -> super::Snapshot {
-        serde_json::from_value(serde_json::json!({
+    fn pin_test_snapshot_value() -> serde_json::Value {
+        serde_json::json!({
             "accounts": [
                 {"id":"acc-1","provider":"test","email":"one@example.test"},
                 {"id":"acc-2","provider":"test","email":"two@example.test"}
@@ -3349,8 +3404,11 @@ mod tests {
             "syncing":false,
             "googleConfigured":false,
             "messages":[]
-        }))
-        .unwrap()
+        })
+    }
+
+    fn pin_test_snapshot() -> super::Snapshot {
+        serde_json::from_value(pin_test_snapshot_value()).unwrap()
     }
 
     fn pin_test_summary(account: &str) -> Summary {
@@ -3391,6 +3449,42 @@ mod tests {
             relevance_filter: "3".into(),
             sort: "relevance".into(),
         }
+    }
+
+    #[test]
+    fn snapshot_label_ids_accept_null_or_missing_and_reject_non_lists() {
+        let summary = |id: &str, labels: Option<serde_json::Value>| {
+            let mut value = serde_json::json!({
+                "id": id,
+                "accountId": "acc-1",
+                "contentVersion": "v1",
+                "sender": "Synthetic",
+                "subject": "Subject",
+                "preview": "",
+                "date": 100,
+                "unread": true,
+                "archived": false,
+                "inboxTab": "primary"
+            });
+            if let Some(labels) = labels {
+                value["labelIds"] = labels;
+            }
+            value
+        };
+        let mut snapshot = pin_test_snapshot_value();
+        snapshot["messages"] = serde_json::json!([
+            summary("null-labels", Some(serde_json::Value::Null)),
+            summary("missing-labels", None),
+            summary("listed-labels", Some(serde_json::json!(["INBOX", "same"]))),
+        ]);
+        let snapshot: super::Snapshot = serde_json::from_value(snapshot).unwrap();
+        assert!(snapshot.messages[0].label_ids.is_empty());
+        assert!(snapshot.messages[1].label_ids.is_empty());
+        assert_eq!(snapshot.messages[2].label_ids, ["INBOX", "same"]);
+
+        let mut invalid = pin_test_snapshot_value();
+        invalid["messages"] = serde_json::json!([summary("bad", Some(serde_json::json!("INBOX")))]);
+        assert!(serde_json::from_value::<super::Snapshot>(invalid).is_err());
     }
 
     #[test]
@@ -3534,6 +3628,50 @@ mod tests {
     }
 
     #[test]
+    fn folder_route_distinguishes_pinned_filter_from_plain_cached() {
+        let pinned = super::Destination::folder(
+            MailView::Cached,
+            Some("acc-1".into()),
+            true,
+        );
+        assert_eq!(pinned, super::Destination::Pinned(Some("acc-1".into())));
+        assert_eq!(
+            pinned.folder_route(),
+            Some((MailView::Cached, Some("acc-1".into()), true))
+        );
+        let plain = super::Destination::folder(MailView::Done, Some("acc-1".into()), false);
+        assert_eq!(
+            plain.folder_route(),
+            Some((MailView::Done, Some("acc-1".into()), false))
+        );
+        assert_eq!(
+            super::Destination::Pin(crate::sidebar_layout::SidebarPin::Saved("saved".into()))
+                .folder_route(),
+            None
+        );
+    }
+
+    #[test]
+    fn history_restores_pinned_filter_route_separately_from_plain_cached() {
+        let account = Some("acc-1".into());
+        let pinned = super::Destination::Pinned(account.clone());
+        let archive = super::Destination::Folder(MailView::Done, account.clone());
+        let mut history = super::DestinationHistory::new(pinned.clone());
+        assert!(history.visit(archive));
+        assert!(history.move_by(-1).is_some());
+        assert_eq!(history.current(), &pinned);
+        assert_eq!(
+            history.current().folder_route(),
+            Some((MailView::Cached, account.clone(), true))
+        );
+        assert_ne!(
+            pinned,
+            super::Destination::Folder(MailView::Cached, account),
+            "the pinned-filter route must not collapse into ordinary All cached"
+        );
+    }
+
+    #[test]
     fn destination_history_replaces_startup_and_moves_without_duplicates() {
         use crate::sidebar_layout::SidebarPin;
         let pin_a = super::Destination::Pin(SidebarPin::Saved("a".into()));
@@ -3552,6 +3690,41 @@ mod tests {
         assert_eq!(history.len(), 2, "back/forward must not add entries");
         assert!(!history.visit(pin_b.clone()));
         assert_eq!(history.len(), 2, "same pin click must not duplicate");
+    }
+
+    #[test]
+    fn destination_history_reader_is_scoped_to_its_location() {
+        use crate::sidebar_layout::SidebarPin;
+        let pin_one = super::Destination::Pin(SidebarPin::Saved("one".into()));
+        let pin_two = super::Destination::Pin(SidebarPin::Saved("two".into()));
+        let mut history = super::DestinationHistory::new(pin_one);
+        assert!(history.visit(pin_two.clone()));
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+
+        assert!(history.move_by(-1).is_some());
+        assert!(!history.has_forward_reader());
+        assert_eq!(history.take_forward_reader(), None);
+        assert!(history.move_by(1).is_some());
+        assert!(history.has_forward_reader());
+        assert_eq!(
+            history.take_forward_reader(),
+            Some(("acc-2".into(), "shared".into()))
+        );
+        assert_eq!(history.take_forward_reader(), None);
+
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+        history.replace_current(pin_two.clone());
+        assert!(!history.has_forward_reader());
+
+        history.remember_reader(Some(("acc-2".into(), "shared".into())));
+        assert!(history.move_by(-1).is_some());
+        history.replace_current(super::Destination::Folder(MailView::Primary, None));
+        assert!(history.move_by(1).is_some());
+        assert!(history.has_forward_reader(), "replacing another entry keeps its reader");
+
+        assert!(history.move_by(-1).is_some());
+        assert!(history.visit(super::Destination::Folder(MailView::Done, None)));
+        assert!(!history.has_forward_reader());
     }
 
     #[test]

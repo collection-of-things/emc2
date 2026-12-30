@@ -175,6 +175,8 @@ struct Inbox {
     custom_themes: CustomThemeLibrary,
     system_dark: bool,
     pending_startup_saved_view: Option<SidebarPin>,
+    startup_search: Option<SidebarPin>,
+    pending_unavailable_notice: bool,
     pin_editing: bool,
     pin_edit_focus: FocusHandle,
     pending_source_mail: Option<(Option<WorkPage>, String)>,
@@ -280,8 +282,29 @@ fn pending_startup_route(
     source_pending: bool,
 ) -> Option<SidebarPin> {
     pending.filter(|_| {
-        mail_page && !reader_open && !composer_open && !setup_open && !source_pending
+        startup_surface(mail_page, reader_open, composer_open, setup_open, source_pending)
     })
+}
+
+/// Whether a message account is inside the sidebar account scope.
+fn account_in_scope(filter: Option<&str>, account: &str) -> bool {
+    filter.is_none_or(|id| id == account)
+}
+
+/// Whether startup navigation can still safely change the mail surface.
+fn startup_surface(
+    mail_page: bool,
+    reader_open: bool,
+    composer_open: bool,
+    setup_open: bool,
+    source_pending: bool,
+) -> bool {
+    mail_page && !reader_open && !composer_open && !setup_open && !source_pending
+}
+
+/// Consumes a deferred unavailable-view notice only when mail is visible.
+fn take_unavailable_notice(pending: &mut bool, mail_page: bool) -> bool {
+    mail_page && std::mem::take(pending)
 }
 
 /// File types a private save name may keep, since any other suffix could be private text.
@@ -636,6 +659,8 @@ impl Inbox {
             custom_themes,
             system_dark,
             pending_startup_saved_view,
+            startup_search: None,
+            pending_unavailable_notice: false,
             pin_editing: false,
             pin_edit_focus: cx.focus_handle().tab_stop(true),
             pending_source_mail: clicked_mail.map(|id| (initial_work_page, id)),
@@ -853,9 +878,7 @@ impl Inbox {
     }
 
     fn in_account_scope(&self, mail: &Summary) -> bool {
-        self.account_filter
-            .as_ref()
-            .is_none_or(|id| &mail.account_id == id)
+        account_in_scope(self.account_filter.as_deref(), &mail.account_id)
     }
 
     fn in_unified_inbox(&self, mail: &Summary) -> bool {
@@ -872,6 +895,7 @@ impl Inbox {
 
     fn cancel_pending_startup(&mut self) {
         self.pending_startup_saved_view = None;
+        self.startup_search = None;
     }
 
     fn resolve_sidebar_pin(&self, pin: &SidebarPin) -> Option<ResolvedPin> {
@@ -906,18 +930,47 @@ impl Inbox {
         )
     }
 
-    fn fallback_to_inbox(&mut self, cx: &mut Context<Self>) {
+    fn reset_inbox_route(&mut self, cx: &mut Context<Self>) {
+        self.cancel_pending_startup();
         self.controls
             .replace_current_destination(Destination::Folder(MailView::Primary, None));
         self.controls.clear_checked();
         self.account_filter = None;
         self.reset_route_input(cx);
-        self.display_view(MailView::Primary, cx);
+    }
+
+    fn unavailable_notice(&mut self, cx: &mut Context<Self>) {
         self.failure_notice(
             "View unavailable",
             "Opened Inbox because the selected view, account or label is unavailable.".into(),
             cx,
         );
+    }
+
+    fn fallback_to_inbox(&mut self, cx: &mut Context<Self>) {
+        self.reset_inbox_route(cx);
+        self.display_view(MailView::Primary, cx);
+        self.unavailable_notice(cx);
+    }
+
+    pub(crate) fn invalidate_deleted_pin(&mut self, pin: &SidebarPin, cx: &mut Context<Self>) {
+        if !self.controls.affected_by_deletion(pin) {
+            return;
+        }
+        if self.mail_page() {
+            self.fallback_to_inbox(cx);
+        } else {
+            self.reset_inbox_route(cx);
+            self.reset_mail_view(MailView::Primary, cx);
+            self.pending_unavailable_notice = true;
+        }
+    }
+
+    pub(crate) fn show_pending_unavailable_notice(&mut self, cx: &mut Context<Self>) {
+        let mail_page = self.mail_page();
+        if take_unavailable_notice(&mut self.pending_unavailable_notice, mail_page) {
+            self.unavailable_notice(cx);
+        }
     }
 
     pub(crate) fn apply_startup_saved_view_if_pending(&mut self, cx: &mut Context<Self>) {
@@ -931,6 +984,7 @@ impl Inbox {
         self.controls
             .replace_current_destination(Destination::Pin(pin.clone()));
         self.open_resolved_pin(resolved, cx);
+        self.startup_search = self.controls.is_searching().then_some(pin);
     }
 
     fn open_resolved_pin(&mut self, resolved: ResolvedPin, cx: &mut Context<Self>) {
@@ -966,28 +1020,29 @@ impl Inbox {
 
     pub(crate) fn display_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
-        match destination {
-            Destination::Folder(view, account) => {
-                if account.as_deref().is_some_and(|account| {
-                    !self.snapshot.as_ref().is_some_and(|snapshot| {
-                        snapshot.accounts.iter().any(|known| known.id == account)
-                    })
-                }) {
-                    self.fallback_to_inbox(cx);
-                    return;
-                }
-                self.account_filter = account;
-                self.reset_route_input(cx);
-                self.display_view(view, cx);
+        if let Some((view, account, pinned)) = destination.folder_route() {
+            if account.as_deref().is_some_and(|account| {
+                !self.snapshot.as_ref().is_some_and(|snapshot| {
+                    snapshot.accounts.iter().any(|known| known.id == account)
+                })
+            }) {
+                self.fallback_to_inbox(cx);
+                return;
             }
-            Destination::Pin(pin) => {
-                let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
-                    self.fallback_to_inbox(cx);
-                    return;
-                };
-                self.open_resolved_pin(resolved, cx);
-            }
+            self.account_filter = account;
+            self.reset_route_input(cx);
+            self.controls.set_pinned_filter(pinned);
+            self.display_view(view, cx);
+            return;
         }
+        let Destination::Pin(pin) = destination else {
+            return;
+        };
+        let Some(resolved) = self.resolve_sidebar_pin(&pin) else {
+            self.fallback_to_inbox(cx);
+            return;
+        };
+        self.open_resolved_pin(resolved, cx);
     }
 
     /// Accounts as the sidebar lists them, one row per address.
@@ -1007,7 +1062,11 @@ impl Inbox {
                 self.reset_route_input(cx);
             }
             self.account_filter = filter.clone();
-            self.controls.visit_folder(self.view, filter);
+            if matches!(self.controls.current_destination(), Destination::Pinned(_)) {
+                self.controls.visit(Destination::Pinned(filter));
+            } else {
+                self.controls.visit_folder(self.view, filter);
+            }
             self.controls.clear_checked();
             if self.drafts_page {
                 cx.notify();
@@ -1221,6 +1280,7 @@ impl Inbox {
             self.select_settings_section(Section::Accounts, cx);
         } else {
             self.close_theme_dialog(cx);
+            self.show_pending_unavailable_notice(cx);
         }
         self.focus.focus(window);
         cx.notify();
@@ -1434,7 +1494,9 @@ impl Inbox {
 
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
-        if self.controls.current_destination_is_pin() {
+        if self.controls.current_destination_is_pin()
+            || matches!(self.controls.current_destination(), Destination::Pinned(_))
+        {
             self.reset_route_input(cx);
         }
         self.controls
@@ -1442,11 +1504,7 @@ impl Inbox {
         self.display_view(view, cx);
     }
 
-    fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
-        self.close_theme_dialog(cx);
-        self.settings_page = None;
-        self.work_page = None;
-        self.drafts_page = false;
+    fn reset_mail_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.close_reader(cx);
         self.selected = 0;
         self.view = view;
@@ -1458,6 +1516,15 @@ impl Inbox {
         cx.notify();
     }
 
+    fn display_view(&mut self, view: MailView, cx: &mut Context<Self>) {
+        self.close_theme_dialog(cx);
+        self.settings_page = None;
+        self.work_page = None;
+        self.drafts_page = false;
+        self.pending_unavailable_notice = false;
+        self.reset_mail_view(view, cx);
+    }
+
     fn activate_mail_view(
         &mut self,
         view: MailView,
@@ -1466,7 +1533,11 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         self.cancel_pending_startup();
-        if self.view != view || !self.mail_page() || self.controls.current_destination_is_pin() {
+        if self.view != view
+            || !self.mail_page()
+            || self.controls.current_destination_is_pin()
+            || matches!(self.controls.current_destination(), Destination::Pinned(_))
+        {
             self.switch_view(view, cx);
             if matches!(event, ClickEvent::Mouse(_))
                 && self.composer.is_none()
@@ -3354,5 +3425,90 @@ mod review_issue_tests {
                     Some(SidebarPin::Saved("v1".into()))
                 )
         );
+    }
+
+    #[test]
+    fn search_reveal_preserves_pin_account_scope_but_not_folder_scope() {
+        let pin = Destination::Pin(SidebarPin::Saved("saved-1".into()));
+        let folder = Destination::Folder(MailView::Cached, None);
+        let scoped = crate::controls::search_account(&pin, Some("acc-1".into()));
+        assert_eq!(scoped.as_deref(), Some("acc-1"));
+        assert!(account_in_scope(scoped.as_deref(), "acc-1"));
+        assert!(!account_in_scope(scoped.as_deref(), "acc-2"));
+
+        let global = crate::controls::search_account(&folder, Some("acc-1".into()));
+        assert_eq!(global, None);
+        assert!(account_in_scope(global.as_deref(), "acc-1"));
+        assert!(account_in_scope(global.as_deref(), "acc-2"));
+
+        let mail: Summary = serde_json::from_value(serde_json::json!({
+            "id":"m-1",
+            "accountId":"acc-1",
+            "contentVersion":"v1",
+            "sender":"Synthetic",
+            "subject":"Subject",
+            "preview":"",
+            "date":100,
+            "unread":true,
+            "archived":false,
+            "inboxTab":"primary",
+            "autoLabels":[{"id":"auto-1","name":"Auto","accountId":"acc-1"}]
+        }))
+        .unwrap();
+        assert!(LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "auto-1".into()
+        }
+        .matches(&mail));
+    }
+
+    #[test]
+    fn deleted_pin_matches_only_direct_or_dependent_destinations() {
+        let direct = Destination::Pin(SidebarPin::Saved("saved-1".into()));
+        assert!(crate::controls::affected_by_deletion(
+            &direct,
+            None,
+            &SidebarPin::Saved("saved-1".into())
+        ));
+        assert!(!crate::controls::affected_by_deletion(
+            &direct,
+            None,
+            &SidebarPin::Saved("other".into())
+        ));
+
+        let dependent = Destination::Pin(SidebarPin::Saved("dependent".into()));
+        let auto = LabelScope::Auto {
+            account: "acc-1".into(),
+            id: "auto-1".into(),
+        };
+        assert!(crate::controls::affected_by_deletion(
+            &dependent,
+            Some(&auto),
+            &SidebarPin::AutoLabel("auto-1".into())
+        ));
+        let provider = LabelScope::Provider {
+            account: "acc-1".into(),
+            id: "auto-1".into(),
+        };
+        assert!(!crate::controls::affected_by_deletion(
+            &dependent,
+            Some(&provider),
+            &SidebarPin::AutoLabel("auto-1".into())
+        ));
+        assert!(!crate::controls::affected_by_deletion(
+            &Destination::Folder(MailView::Cached, None),
+            Some(&auto),
+            &SidebarPin::AutoLabel("auto-1".into())
+        ));
+    }
+
+    #[test]
+    fn unavailable_notice_is_deferred_until_mail_page_and_consumed_once() {
+        let mut pending = true;
+        assert!(!take_unavailable_notice(&mut pending, false));
+        assert!(pending, "overlay state must not consume the deferred notice");
+        assert!(take_unavailable_notice(&mut pending, true));
+        assert!(!pending);
+        assert!(!take_unavailable_notice(&mut pending, true));
     }
 }

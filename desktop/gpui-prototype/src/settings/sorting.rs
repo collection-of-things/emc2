@@ -369,6 +369,7 @@ impl Inbox {
                             inbox.settings_pages.auto_label_editor = None;
                         }
                         inbox.settings_pages.status = Some("Auto Label deleted.".to_owned());
+                        inbox.invalidate_deleted_pin(&SidebarPin::AutoLabel(id.clone()), cx);
                         inbox.refresh(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
@@ -814,7 +815,7 @@ impl Inbox {
                         SettingsField::AutoLabelName,
                         &editor.definition.name,
                         "Label name (e.g. Receipts, VIP, Shipping)",
-                        self.settings.privacy,
+                        false,
                         false,
                         cx,
                     ))

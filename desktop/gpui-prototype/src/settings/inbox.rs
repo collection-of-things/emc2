@@ -122,6 +122,7 @@ impl Inbox {
                         if inbox.settings_pages.status.is_none() {
                             inbox.settings_pages.status = Some("Saved view deleted.".to_owned());
                         }
+                        inbox.invalidate_deleted_pin(&SidebarPin::Saved(id.clone()), cx);
                         inbox.fetch_saved_views(cx);
                     }
                     Err(err) => inbox.settings_pages.error = Some(err.to_string()),
@@ -305,7 +306,7 @@ impl Inbox {
                                 SettingsField::SavedViewRename,
                                 &name,
                                 "Saved view name",
-                                self.settings.privacy,
+                                false,
                                 false,
                                 cx,
                             )))

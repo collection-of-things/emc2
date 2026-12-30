@@ -24,6 +24,65 @@ fn search_match_in_scope(
         && (!pin_destination || view.includes_with_archived(mail, now, show_archived))
 }
 
+/// The account scope a search keeps when it reveals mail from another page.
+pub(crate) fn search_account(
+    destination: &Destination,
+    account: Option<String>,
+) -> Option<String> {
+    match destination {
+        Destination::Pin(_) => account,
+        _ => None,
+    }
+}
+
+/// Whether deleting `removed` affects the active destination.
+pub(crate) fn affected_by_deletion(
+    destination: &Destination,
+    label: Option<&LabelScope>,
+    removed: &SidebarPin,
+) -> bool {
+    match (destination, removed) {
+        (Destination::Pin(current), _) if current == removed => true,
+        (
+            Destination::Pin(SidebarPin::Saved(_)),
+            SidebarPin::AutoLabel(id),
+        ) => {
+            matches!(label, Some(LabelScope::Auto { id: active, .. }) if active == id)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SearchCompletion {
+    Stale,
+    Apply,
+    Fallback,
+}
+
+/// Settles one search response while preserving stale startup guards.
+fn search_completion(
+    pending: &mut Option<SidebarPin>,
+    current: &Destination,
+    version: u64,
+    current_version: u64,
+    failed: bool,
+    untouched: bool,
+) -> SearchCompletion {
+    if version != current_version {
+        return SearchCompletion::Stale;
+    }
+    let startup = pending.take();
+    if failed
+        && untouched
+        && matches!(current, Destination::Pin(pin) if startup.as_ref() == Some(pin))
+    {
+        SearchCompletion::Fallback
+    } else {
+        SearchCompletion::Apply
+    }
+}
+
 pub(super) struct Controls {
     header_focus: [FocusHandle; 3],
     history: DestinationHistory,
@@ -43,7 +102,6 @@ pub(super) struct Controls {
     batch_trash: bool,
     reader_focus: [FocusHandle; 5],
     more_open: bool,
-    history_reader: Option<String>,
 }
 
 impl Controls {
@@ -67,7 +125,6 @@ impl Controls {
             batch_trash: false,
             reader_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             more_open: false,
-            history_reader: None,
         }
     }
 
@@ -87,12 +144,27 @@ impl Controls {
     pub fn visit(&mut self, destination: Destination) {
         if self.history.visit(destination) {
             self.checked.clear();
-            self.history_reader = None;
         }
     }
 
     pub fn visit_folder(&mut self, view: MailView, account: Option<String>) {
         self.visit(Destination::Folder(view, account));
+    }
+
+    pub fn set_pinned_filter(&mut self, pinned: bool) {
+        self.pinned = pinned;
+    }
+
+    pub fn waiting_for_reader(&self) -> bool {
+        self.history.has_forward_reader() && self.search_pending()
+    }
+
+    pub fn affected_by_deletion(&self, removed: &SidebarPin) -> bool {
+        affected_by_deletion(
+            self.history.current(),
+            self.label_scope.as_ref(),
+            removed,
+        )
     }
 
     pub fn current_destination(&self) -> &Destination {
@@ -748,6 +820,18 @@ impl Inbox {
     }
 
     fn apply_controls(&mut self, cx: &mut Context<Self>) {
+        if !self.controls.pinned
+            && matches!(
+                self.controls.current_destination(),
+                Destination::Pinned(_)
+            )
+        {
+            self.controls
+                .replace_current_destination(Destination::Folder(
+                    self.view,
+                    self.account_filter.clone(),
+                ));
+        }
         let (selected, opened) = self.row_identities();
         let prev_open_key = self.open_message_key();
         self.rebuild_rows(selected, opened, prev_open_key, cx);
@@ -790,12 +874,18 @@ impl Inbox {
             self.work_page = None;
             self.drafts_page = false;
             self.confirm_trash = None;
-            self.account_filter = None;
-            if matches!(self.view, MailView::Attention | MailView::Waiting) {
+            self.account_filter = search_account(
+                self.controls.current_destination(),
+                self.account_filter.take(),
+            );
+            if !self.controls.current_destination_is_pin()
+                && matches!(self.view, MailView::Attention | MailView::Waiting)
+            {
                 self.controls.visit_folder(MailView::Cached, self.account_filter.clone());
                 self.view = MailView::Cached;
             }
             self.apply_controls(cx);
+            self.show_pending_unavailable_notice(cx);
         }
     }
 
@@ -865,8 +955,27 @@ impl Inbox {
             }
             let result = executor.spawn(async move { api.search(&query) }).await;
             this.update(cx, |inbox, cx| {
-                if inbox.controls.search_version != version {
-                    return;
+                let untouched = startup_surface(
+                    inbox.mail_page(),
+                    inbox.open.is_some(),
+                    inbox.composer.is_some(),
+                    inbox.setup.is_some(),
+                    inbox.pending_source_mail.is_some(),
+                );
+                match search_completion(
+                    &mut inbox.startup_search,
+                    inbox.controls.current_destination(),
+                    version,
+                    inbox.controls.search_version,
+                    result.is_err(),
+                    untouched,
+                ) {
+                    SearchCompletion::Stale => return,
+                    SearchCompletion::Fallback => {
+                        inbox.fallback_to_inbox(cx);
+                        return;
+                    }
+                    SearchCompletion::Apply => {}
                 }
                 match result {
                     Ok(matches) => {
@@ -908,32 +1017,33 @@ impl Inbox {
         cx: &mut Context<Self>,
     ) {
         self.cancel_pending_startup();
-        self.reset_route_input(cx);
-        self.controls.pinned = pinned;
-        self.controls.visit_folder(view, self.account_filter.clone());
-        self.display_view(view, cx);
+        let destination = Destination::folder(view, self.account_filter.clone(), pinned);
+        self.controls.visit(destination.clone());
+        self.display_destination(destination, cx);
     }
 
     pub(crate) fn move_view_history(&mut self, direction: isize, window: &mut Window, cx: &mut Context<Self>) {
         if direction == -1
-            && let Some(row) = self.open
+            && self.open.is_some()
         {
-            self.controls.history_reader = self.snapshot.as_ref().and_then(|snapshot| {
-                self.rows
-                    .get(row)
-                    .map(|&index| snapshot.messages[index].id.clone())
-            });
+            let key = self.open_message_key();
+            self.controls.history.remember_reader(key);
             self.close_reader(cx);
             self.reveal_mail_row(self.selected, ScrollStrategy::Center);
             self.focus.focus(window);
             cx.notify();
             return;
         }
+        if direction == 1 && self.open.is_none() && self.controls.waiting_for_reader() {
+            return;
+        }
         if direction == 1
             && self.open.is_none()
-            && let Some(id) = self.controls.history_reader.take()
+            && let Some((account, id)) = self.controls.history.take_forward_reader()
         {
-            let row = self.visible_batch().position(|mail| mail.id == id);
+            let row = self
+                .visible_batch()
+                .position(|mail| mail.account_id == account && mail.id == id);
             if let Some(row) = row {
                 self.selected = row;
                 self.open_row(row, cx);
@@ -1027,8 +1137,9 @@ impl Inbox {
         let forward = if in_settings {
             self.settings_pages.can_go_forward()
         } else {
-            (self.open.is_none() && controls.history_reader.is_some())
-                || controls.history.location() + 1 < controls.history.len()
+            !(self.open.is_none() && controls.waiting_for_reader())
+                && ((self.open.is_none() && controls.history.has_forward_reader())
+                    || controls.history.location() + 1 < controls.history.len())
         };
         let filter = controls.filter_open
             || controls.unread
@@ -1254,9 +1365,69 @@ fn filter_button(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BATCH_LIMIT, search_match_in_scope, show_row_checkbox, toggle_checked_set};
+    use super::{
+        BATCH_LIMIT, search_completion, search_match_in_scope, show_row_checkbox,
+        toggle_checked_set,
+    };
     use emc2_gpui_prototype::mail::{MailView, Summary};
     use std::collections::HashSet;
+
+    #[test]
+    fn startup_search_completion_tracks_real_result_lifecycle() {
+        use emc2_gpui_prototype::sidebar_layout::SidebarPin;
+
+        let pin = SidebarPin::Saved("saved-1".into());
+        let current = emc2_gpui_prototype::mail::Destination::Pin(pin.clone());
+        let rejected: std::result::Result<HashSet<(String, String)>, &str> =
+            Err("unmatched quote");
+        let success: std::result::Result<HashSet<(String, String)>, &str> = Ok(HashSet::new());
+        let mut pending = Some(pin.clone());
+
+        assert_eq!(
+            search_completion(&mut pending, &current, 1, 2, rejected.is_err(), true),
+            super::SearchCompletion::Stale
+        );
+        assert_eq!(pending, Some(pin.clone()), "stale results keep the guard");
+
+        assert_eq!(
+            search_completion(&mut pending, &current, 2, 2, rejected.is_err(), true),
+            super::SearchCompletion::Fallback
+        );
+        assert_eq!(pending, None, "current rejection consumes the guard");
+
+        pending = Some(pin.clone());
+        assert_eq!(
+            search_completion(&mut pending, &current, 3, 3, success.is_err(), true),
+            super::SearchCompletion::Apply
+        );
+        assert_eq!(pending, None, "success consumes without redirecting");
+
+        assert_eq!(
+            search_completion(&mut pending, &current, 4, 4, rejected.is_err(), true),
+            super::SearchCompletion::Apply,
+            "a later failure with no startup guard keeps the normal search error"
+        );
+
+        let mut cancelled: Option<SidebarPin> = None;
+        assert_eq!(
+            search_completion(&mut cancelled, &current, 5, 5, rejected.is_err(), true),
+            super::SearchCompletion::Apply
+        );
+
+        let mut pending = Some(pin.clone());
+        let folder = emc2_gpui_prototype::mail::Destination::Folder(MailView::Primary, None);
+        assert_eq!(
+            search_completion(&mut pending, &folder, 6, 6, rejected.is_err(), true),
+            super::SearchCompletion::Apply
+        );
+
+        let mut pending = Some(pin.clone());
+        assert_eq!(
+            search_completion(&mut pending, &current, 7, 7, rejected.is_err(), false),
+            super::SearchCompletion::Apply,
+            "a touched surface keeps the normal search error"
+        );
+    }
 
     #[test]
     fn row_checkbox_appears_only_on_hover_or_when_checked() {
