@@ -103,6 +103,7 @@ export default function Keyboard({
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (typing(event.target) || document.querySelector("dialog[open]")) return;
       if (!onScreen && !targetsVisibleDemo(event.target, ".feat-grid")) return;
+      if (!node.getClientRects().length) return;
       if (targetsVisibleDemo(event.target, ".appwin-hero")) return;
       setDown((current) => new Set(current).add(event.code));
       if (event.metaKey || event.ctrlKey || event.altKey) return;
