@@ -1115,6 +1115,7 @@ pub enum Destination {
     Folder(MailView, Option<String>),
     Pinned(Option<String>),
     Pin(SidebarPin),
+    GlobalSearch(String),
 }
 
 impl Destination {
@@ -1133,6 +1134,7 @@ impl Destination {
             Self::Folder(view, account) => Some((*view, account.clone(), false)),
             Self::Pinned(account) => Some((MailView::Cached, account.clone(), true)),
             Self::Pin(_) => None,
+            Self::GlobalSearch(_) => Some((MailView::Cached, None, false)),
         }
     }
 

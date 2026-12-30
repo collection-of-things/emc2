@@ -776,6 +776,7 @@ impl Inbox {
             && !self.controls.current_destination_is_pin()
         {
             self.account_filter = None;
+            self.controls.clear_missing_account();
         }
         let snapshot = self.snapshot.as_ref().unwrap();
         let now = now_millis();
@@ -1039,18 +1040,24 @@ impl Inbox {
 
     pub(crate) fn display_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
-        if let Some((view, account, pinned)) = destination.folder_route() {
+        if let Some((view, mut account, pinned)) = destination.folder_route() {
             if account.as_deref().is_some_and(|account| {
                 !self.snapshot.as_ref().is_some_and(|snapshot| {
                     snapshot.accounts.iter().any(|known| known.id == account)
                 })
             }) {
-                self.fallback_to_inbox(cx);
-                return;
+                self.controls.clear_missing_account();
+                account = None;
             }
             self.account_filter = account;
             self.reset_route_input(cx);
             self.controls.set_pinned_filter(pinned);
+            if let Destination::GlobalSearch(query) = destination {
+                self.controls.set_search_query(query.clone());
+                self.search_input
+                    .update(cx, |input, cx| input.set_text(query, cx));
+                self.refresh_search(cx);
+            }
             self.display_view(view, cx);
             return;
         }
@@ -1513,7 +1520,10 @@ impl Inbox {
     fn switch_view(&mut self, view: MailView, cx: &mut Context<Self>) {
         self.cancel_pending_startup();
         if self.controls.current_destination_is_pin()
-            || matches!(self.controls.current_destination(), Destination::Pinned(_))
+            || matches!(
+                self.controls.current_destination(),
+                Destination::Pinned(_) | Destination::GlobalSearch(_)
+            )
         {
             self.reset_route_input(cx);
         }
@@ -1554,7 +1564,10 @@ impl Inbox {
         if self.view != view
             || !self.mail_page()
             || self.controls.current_destination_is_pin()
-            || matches!(self.controls.current_destination(), Destination::Pinned(_))
+            || matches!(
+                self.controls.current_destination(),
+                Destination::Pinned(_) | Destination::GlobalSearch(_)
+            )
         {
             self.switch_view(view, cx);
             if matches!(event, ClickEvent::Mouse(_))

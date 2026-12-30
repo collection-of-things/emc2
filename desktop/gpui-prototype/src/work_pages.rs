@@ -410,6 +410,7 @@ impl Inbox {
                 .position(|&index| snapshot.messages[index].id == id)
         };
         self.work_page = None;
+        self.show_pending_unavailable_notice(cx);
         let mut row = row_for(self);
         if let Some(destination) = self
             .controls
