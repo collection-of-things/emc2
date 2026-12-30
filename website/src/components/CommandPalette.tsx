@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon, type IconName } from "../lib/icons";
 import { detectOs, type Installer } from "../lib/release";
 import { GITHUB_REPO, RELEASES } from "../lib/site";
-import { currentTheme, setTheme } from "../lib/theme";
+import { currentTheme, onThemeChange, setTheme } from "../lib/theme";
 
 type Command = {
   id: string;
@@ -87,25 +87,27 @@ export default function CommandPalette() {
   /* empty while closed, so the window is only in the page while in use */
   const [commands, setCommands] = useState<Command[]>([]);
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [selection, setSelection] = useState(0);
   const shown = commands.filter((command) => matches(command, query));
+  const cursor = Math.min(selection, Math.max(0, shown.length - 1));
 
   useEffect(() => {
     const show = () => {
       setCommands(buildCommands());
       setQuery("");
-      setCursor(0);
+      setSelection(0);
       dialog.current?.showModal();
     };
     const mac = detectOs() === "mac";
     const onChord = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       const chord = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (!chord || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
       event.preventDefault();
       if (dialog.current?.open) dialog.current.close();
       else show();
     };
-    const refreshDownloads = () => {
+    const refreshCommands = () => {
       if (dialog.current?.open) setCommands(buildCommands());
     };
     const openers = document.querySelectorAll<HTMLButtonElement>("[data-palette-open]");
@@ -113,15 +115,17 @@ export default function CommandPalette() {
       opener.addEventListener("click", show);
       opener.disabled = false;
     });
+    const stopThemeListener = onThemeChange(refreshCommands);
     addEventListener("keydown", onChord);
-    addEventListener("emc2:release", refreshDownloads);
+    addEventListener("emc2:release", refreshCommands);
     return () => {
       openers.forEach((opener) => {
         opener.disabled = true;
         opener.removeEventListener("click", show);
       });
+      stopThemeListener();
       removeEventListener("keydown", onChord);
-      removeEventListener("emc2:release", refreshDownloads);
+      removeEventListener("emc2:release", refreshCommands);
     };
   }, []);
 
@@ -139,6 +143,7 @@ export default function CommandPalette() {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       run(shown[cursor]);
@@ -148,7 +153,7 @@ export default function CommandPalette() {
     event.preventDefault();
     if (!shown.length) return;
     const step = event.key === "ArrowDown" ? 1 : -1;
-    setCursor((cursor + step + shown.length) % shown.length);
+    setSelection((cursor + step + shown.length) % shown.length);
   };
 
   return (
@@ -177,7 +182,7 @@ export default function CommandPalette() {
               autocomplete="off"
               onInput={(event) => {
                 setQuery(event.currentTarget.value);
-                setCursor(0);
+                setSelection(0);
               }}
               placeholder="Search downloads, sections and links"
               ref={field}
@@ -196,7 +201,7 @@ export default function CommandPalette() {
                 id={`pal-${command.id}`}
                 key={command.id}
                 onClick={() => run(command)}
-                onPointerMove={() => setCursor(index)}
+                onPointerMove={() => setSelection(index)}
                 role="option"
               >
                 <Icon name={command.icon} size={15} />

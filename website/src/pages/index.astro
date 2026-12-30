@@ -572,7 +572,9 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
            the scroll path only reads the (already-forced) top */
         let span = 0;
         const measureSpan = () => {
-          span = heroStage ? heroStage.getBoundingClientRect().height - innerHeight : 0;
+          const sticky = heroFrame && getComputedStyle(heroFrame).position === "sticky";
+          span = sticky && heroStage ? heroStage.getBoundingClientRect().height - innerHeight : 0;
+          if (span <= 0) hero.style.removeProperty("--p");
         };
         measureSpan();
         document.fonts?.ready.then(measureSpan);
@@ -584,7 +586,7 @@ const safeJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003
           }
         };
         const onScroll = () => {
-          if (!queued) {
+          if (span > 0 && !queued) {
             queued = true;
             requestAnimationFrame(drive);
           }

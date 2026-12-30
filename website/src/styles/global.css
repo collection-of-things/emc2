@@ -4409,7 +4409,8 @@ button.mrow:hover:not(.on) {
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
+/* On short screens the stacked copy and window switch need to scroll normally. */
+@media (prefers-reduced-motion: no-preference) and (min-height: 680px) {
   @supports (animation-timeline: view()) {
     .hero {
       timeline-scope: --hs;
