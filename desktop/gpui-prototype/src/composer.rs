@@ -388,10 +388,7 @@ impl Inbox {
                         form.reply_to = None;
                         form.schedule = false;
                         inbox.load_compose_text(&content, body, cx);
-                        let focus = inbox.compose_inputs[0].read(cx).focus.clone();
-                        cx.defer(move |cx| {
-                            let _ = window.update(cx, |_, window, _| focus.focus(window));
-                        });
+                        Self::defer_focus_compose_to(window, cx);
                         if inbox.drafts_page {
                             inbox.refresh_drafts_page(cx);
                         }
@@ -525,10 +522,7 @@ impl Inbox {
                             form.set_draft(Some(draft));
                             inbox.load_compose_text(&content, body, cx);
                             inbox.open_with_closing("", None, cx);
-                            let focus = inbox.compose_inputs[0].read(cx).focus.clone();
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| focus.focus(window));
-                            });
+                            Self::defer_focus_compose_to(handle, cx);
                         }
                         _ => {
                             form.status = "Forward could not be prepared. No mail was sent.".into()
@@ -792,6 +786,16 @@ impl Inbox {
         }
     }
 
+    /// Restored drafts may reuse a To field that already has keyboard focus.
+    fn defer_focus_compose_to(window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        let owner = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = owner.update(cx, |inbox, cx| inbox.focus_compose_to(window, cx));
+            });
+        });
+    }
+
     pub fn show_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.preview || self.setup.is_some() {
             return;
@@ -896,12 +900,7 @@ impl Inbox {
         form.set_draft(Some(draft));
         self.composer = Some(form);
         self.load_compose_text(&content, body, cx);
-        let owner = cx.weak_entity();
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                let _ = owner.update(cx, |inbox, cx| inbox.focus_compose_to(window, cx));
-            });
-        });
+        Self::defer_focus_compose_to(window, cx);
     }
 
     fn refresh_composer(&mut self, cx: &mut Context<Self>) {
