@@ -14,6 +14,59 @@ unversioned history without treating it as a release record.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-31
+
+### Added
+
+- New messages, replies and forwards start with the sending account's saved signature, and the composer can insert your saved templates.
+- New mail now shows in-app notices, desktop notifications and sounds, following your notification settings, and archiving, snoozing or deleting shows a confirmation.
+- Recipient suggestions can be hidden from the composer without changing contacts or recent recipients, then restored from Contacts > Hidden. Only To and Cc addresses from accepted sends feed recent suggestions. ([#258](https://github.com/collection-of-things/emc2/issues/258))
+- Saved views and Auto Labels can be pinned together in the GPUI sidebar with reliable startup, history, reordering, and privacy-safe names. ([#322](https://github.com/collection-of-things/emc2/issues/322))
+
+### Changed
+
+- Menus, dialogs, the composer, sections and settings now animate both open and closed, continue smoothly when interrupted, and stay instant for keyboard shortcuts.
+- The landing page has a larger hero, a deeper privacy section, a Commands window on Ctrl K / ⌘K and an on-page keyboard for trying the app's shortcuts. The FAQ now explains in-app updates.
+
+### Fixed
+
+- Design systems, themes and density now apply to the whole app, and buttons, segmented controls and shadows look consistent in light and dark mode.
+- The composer no longer loses the first characters typed while it opens.
+- Formatted emails now keep the sender's layout: nested layout tables no longer appear as boxes, columns and icons keep their sizes, hidden duplicate text stays hidden, and buttons, colors, alignment and spacing are shown, with text kept readable in light and dark mode.
+- Emails that style themselves with style blocks, background images, side-by-side columns or cells spanning several rows now show their desktop layout, and wide data tables scroll instead of breaking words.
+- Settings, account and project fields now show a blinking caret and support mouse selection, copy and paste, input methods and spaces on Windows.
+- The macOS-style window buttons now close, minimize and maximize the window on Windows.
+
+## 0.5.11 - 2026-12-25
+
+### Added
+
+- GPUI Settings > Appearance now offers System, Light and Dark mode, the Lumen, Graphite, Midnight and Forest themes, and seven accent colors, saved across restarts.
+- GPUI Settings > Appearance now adds window transparency and opacity, side-by-side vs full-width reading pane, full-width reader toolbar modes, inset vs flush viewport edges, comfortable vs compact density, and macOS/Windows window control style and placement, saved across restarts.
+- GPUI Settings > Appearance now supports creating, importing, editing, duplicating, exporting, and deleting up to 32 custom themes with live preview and `.emc2-theme.json` file support.
+- Added direct in-place self-updating in Settings -> About and storage across Windows, macOS, and Linux, downloading SHA-256 verified release payloads, replacing the installed app with automatic rollback on failure, and restarting Emc2 without requiring a new installer.
+- Replace the remaining Electron placeholders in GPUI Settings and Agent review with native editors and approve/reject controls backed by the Rust mail service.
+- Settings > Accounts again lists every supported provider with inline setup inside Settings, and connected accounts regain Rename, Retry connection, Reconnect with Microsoft, Disconnect and History import controls.
+- Settings > Google and connections, Phone access, and Sender logos in the GPUI app now match the Electron setup guides, Microsoft OAuth configuration (persisted by `server-rs`), connection help, refresh/browser-host guidance, and company logo disclosure.
+- Settings > Notifications in the GPUI app now has per-account new-mail policies (All mail, Needs attention, Off), quiet hours with a time zone, sender and conversation exceptions, and the Electron delivery controls: in-app and desktop switches, position, duration, sender/subject/preview details, click to open, new-mail sound with a custom audio file, a notification preview and Reset notification defaults.
+- Completed full Rust mail-service parity (`server-rs/`) including inbox-tab overrides, sent no-reply reminders, per-account notification policies, IMAP folder browsing and UID MOVE, resumable history import, Microsoft/Outlook OAuth with Graph mail sync/actions/send/search, and auto-labels. ([#406](https://github.com/collection-of-things/emc2/pull/406), [#407](https://github.com/collection-of-things/emc2/pull/407), [#408](https://github.com/collection-of-things/emc2/pull/408), [#409](https://github.com/collection-of-things/emc2/pull/409), [#410](https://github.com/collection-of-things/emc2/pull/410), [#411](https://github.com/collection-of-things/emc2/pull/411), [#416](https://github.com/collection-of-things/emc2/pull/416))
+
+### Changed
+
+- Redesigned Needs attention to use AI agent triage with one-line reasons, Reply/Snooze/Done quick actions, and a direct setup state linking to AI settings when no provider is configured.
+- Clicking Drafts in the GPUI desktop app now opens a dedicated full-page Drafts and Outbox section instead of embedding the drafts list in the email composer.
+- Refined the native GPUI interface with Phosphor Regular outline icons, aligned sidebar navigation with Accounts in the main flow, branded New message CTA, concentric 12px/4px viewport corners, opaque Windows frame antialiasing, O(1) cached sidebar/tab counts per frame, tuned SQLite pragmas, and thin-LTO release builds. ([#417](https://github.com/collection-of-things/emc2/pull/417))
+- Removed legacy Electron, React, and Node mail-service code and updated the release pipeline to test and ship only the native GPUI + Rust installers. ([#413](https://github.com/collection-of-things/emc2/pull/413), [#414](https://github.com/collection-of-things/emc2/pull/414))
+- Standardized the GPUI desktop UI around a single canonical design system: concentric pane/tab corners, Inter on Windows and Linux, native SF Pro on macOS, crisp neutral light and near-black dark palettes, and shared GPUI UI primitives (`desktop/gpui-prototype/src/ui.rs`). Added `npm run dev` targeting GPUI + `server-rs/` directly and added Rust `server-rs/` and GPUI Linux/Windows test gates to PR CI.
+
+### Fixed
+
+- Show a red bottom-left refresh error toast that clears on recovery, open on Today by default, speed up cold inbox startup by persisting encrypted `mailSummary` cache records and prewarming on boot, navigate to global mail search results from Settings and workspace pages, add inline Projects creation and Recent-to-Saved Contacts saving, and drive GPUI animation frames reliably when animations are enabled.
+- Improved dark-mode contrast and visual hierarchy across the native GPUI desktop interface (toggle switches, segmented controls, sidebar selection, and translucent dark window frame).
+- Fixed GPUI sender/company logos, connected-account and provider icons, centered Settings and empty-state layouts, stabilized Appearance card widths, switched Windows/Linux UI typography to Geist, added smooth switch/button/dropdown animations, and moved the sidebar toggle beside the Emc² logo.
+- Windows GPUI system tray icon registration now retries when Explorer is busy, falls back to the embedded Emc² icon at small tray size, allows `TaskbarCreated` across UIPI, and exits cleanly on window close if no tray icon is available.
+- Added shared animated GPUI dropdown and disclosure primitives, upgraded sidebar folds, composer undo-delay, Jev provider dropdown, and template disclosures, and added Settings back/forward/close navigation chrome.
+
 ## 0.5.1 - 2026-12-09
 
 ### Beta

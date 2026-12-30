@@ -1,1 +1,0 @@
-Saved views and Auto Labels can be pinned together in the GPUI sidebar with reliable startup, history, reordering, and privacy-safe names. ([#322](https://github.com/collection-of-things/emc2/issues/322))
