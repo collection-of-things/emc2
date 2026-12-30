@@ -36,8 +36,8 @@ const section = (hash: string, label: string, icon: IconName): Command => ({
   run: () => window.location.assign(`#${hash}`),
 });
 
-const project = (url: string, label: string, icon: IconName): Command => ({
-  id: `project-${label}`,
+const project = (id: string, url: string, label: string, icon: IconName): Command => ({
+  id: `project-${id}`,
   group: "Project",
   label,
   icon,
@@ -57,11 +57,11 @@ const buildCommands = (): Command[] => {
     section("compare", "Why switch", "tag"),
     section("download", "All downloads and checksums", "receipt"),
     section("faq", "Questions", "search"),
-    project(GITHUB_REPO, "View on GitHub", "newspaper"),
-    project(RELEASES, "Releases", "archive"),
-    project(`${GITHUB_REPO}/blob/main/CHANGELOG.md`, "Changelog", "newspaper"),
-    project(`${GITHUB_REPO}/blob/main/SECURITY.md`, "Security policy", "eye"),
-    project(`${GITHUB_REPO}/issues`, "Report a bug", "compose"),
+    project("github", GITHUB_REPO, "View on GitHub", "newspaper"),
+    project("releases", RELEASES, "Releases", "archive"),
+    project("changelog", `${GITHUB_REPO}/blob/main/CHANGELOG.md`, "Changelog", "newspaper"),
+    project("security", `${GITHUB_REPO}/blob/main/SECURITY.md`, "Security policy", "eye"),
+    project("issues", `${GITHUB_REPO}/issues`, "Report a bug", "compose"),
     {
       id: "theme",
       group: "Page",
