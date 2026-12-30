@@ -3,6 +3,7 @@ use std::{ops::Range, time::Duration};
 use emc2_gpui_prototype::{compose_text::ComposeText, workspace::RecipientSuggestion};
 
 use super::*;
+use crate::compose_input::RECIPIENT_LIMIT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PickerKey {
@@ -75,13 +76,15 @@ pub(crate) enum RecipientPickerAction {
     Insert(usize),
     Hide(usize),
     Dismiss,
+    Consume,
 }
 
 /// Maps picker-only keystrokes without disturbing ordinary typing or editing keys.
-fn picker_key_action(
+fn picker_key_action_for_platform(
     key: &str,
     modifiers: gpui::Modifiers,
     selected: usize,
+    macos: bool,
 ) -> Option<RecipientPickerAction> {
     let plain = !modifiers.modified();
     if plain && key == "up" {
@@ -92,7 +95,7 @@ fn picker_key_action(
         Some(RecipientPickerAction::Insert(selected))
     } else if plain && key == "escape" {
         Some(RecipientPickerAction::Dismiss)
-    } else if key == "delete"
+    } else if (key == "delete" || (macos && key == "backspace"))
         && modifiers.shift
         && !modifiers.control
         && !modifiers.platform
@@ -103,6 +106,35 @@ fn picker_key_action(
     } else {
         None
     }
+}
+
+fn picker_key_action(
+    key: &str,
+    modifiers: gpui::Modifiers,
+    selected: usize,
+) -> Option<RecipientPickerAction> {
+    picker_key_action_for_platform(key, modifiers, selected, cfg!(target_os = "macos"))
+}
+
+/// Decides whether a mapped picker key acts, passes through, or is only consumed.
+fn picker_key_dispatch(
+    action: RecipientPickerAction,
+    held: bool,
+    has_results: bool,
+    refreshing: bool,
+) -> Option<RecipientPickerAction> {
+    if held && matches!(action, RecipientPickerAction::Hide(_)) && (has_results || refreshing) {
+        return Some(RecipientPickerAction::Consume);
+    }
+    has_results.then_some(action)
+}
+
+/// Whether replacing a token with an address stays inside the recipient field limit.
+fn recipient_replacement_fits(text: &str, range: Range<usize>, email: &str) -> bool {
+    text[..range.start].encode_utf16().count()
+        + email.encode_utf16().count()
+        + text[range.end..].encode_utf16().count()
+        <= RECIPIENT_LIMIT
 }
 
 /// Whether a callback still points at the same row in the active field.
@@ -317,6 +349,19 @@ impl Inbox {
                     return;
                 };
                 let field = key.field;
+                let fits = recipient_replacement_fits(
+                    &self.compose_inputs[field].read(cx).field.text,
+                    key.range.clone(),
+                    &suggestion.email,
+                );
+                if !fits {
+                    self.failure_notice(
+                        "Recipient not added",
+                        "The address would exceed the recipient field limit.".into(),
+                        cx,
+                    );
+                    return;
+                }
                 if let Some(form) = self.composer.as_mut() {
                     form.picker.suppressed = Some(PickerKey {
                         account: key.account.clone(),
@@ -344,6 +389,7 @@ impl Inbox {
                 };
                 self.hide_recipient_suggestion(suggestion, cx);
             }
+            RecipientPickerAction::Consume => {}
         }
     }
 
@@ -400,10 +446,17 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((field, selected)) = self.composer.as_ref().and_then(|form| {
-            let field = form.picker.focused?;
-            (!form.picker.results.is_empty()).then_some((field, form.picker.selected))
-        }) else {
+        let Some((field, selected, has_results, refreshing)) =
+            self.composer.as_ref().and_then(|form| {
+                let field = form.picker.focused?;
+                Some((
+                    field,
+                    form.picker.selected,
+                    !form.picker.results.is_empty(),
+                    self.suggestion_change_pending || form.picker.key.is_some(),
+                ))
+            })
+        else {
             return false;
         };
         let input = self.compose_inputs[field].read(cx);
@@ -414,7 +467,13 @@ impl Inbox {
         let Some(action) = picker_key_action(&key.key, key.modifiers, selected) else {
             return false;
         };
-        self.recipient_picker_action(action, cx);
+        let Some(action) = picker_key_dispatch(action, event.is_held, has_results, refreshing)
+        else {
+            return false;
+        };
+        if !matches!(action, RecipientPickerAction::Consume) {
+            self.recipient_picker_action(action, cx);
+        }
         true
     }
 
@@ -663,6 +722,89 @@ mod tests {
         );
         for key in ["delete", "backspace", "tab", "a"] {
             assert_eq!(picker_key_action(key, plain, 2), None);
+        }
+    }
+
+    #[test]
+    fn compact_mac_delete_hides_only_with_shift() {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let action = |key, modifiers, macos| {
+            picker_key_action_for_platform(key, modifiers, 2, macos)
+        };
+        assert_eq!(
+            action("backspace", shift, true),
+            Some(RecipientPickerAction::Hide(2))
+        );
+        assert_eq!(action("backspace", shift, false), None);
+        for macos in [true, false] {
+            assert_eq!(
+                action("delete", shift, macos),
+                Some(RecipientPickerAction::Hide(2))
+            );
+            for key in ["backspace", "delete"] {
+                for modifiers in [
+                    gpui::Modifiers::default(),
+                    gpui::Modifiers {
+                        control: true,
+                        ..shift
+                    },
+                    gpui::Modifiers {
+                        platform: true,
+                        ..shift
+                    },
+                    gpui::Modifiers {
+                        alt: true,
+                        ..shift
+                    },
+                    gpui::Modifiers {
+                        function: true,
+                        ..shift
+                    },
+                ] {
+                    assert_eq!(action(key, modifiers, macos), None);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn held_hide_is_consumed_without_blocking_first_press_or_movement() {
+        assert_eq!(
+            picker_key_dispatch(RecipientPickerAction::Hide(0), true, true, false),
+            Some(RecipientPickerAction::Consume)
+        );
+        assert_eq!(
+            picker_key_dispatch(RecipientPickerAction::Hide(0), true, false, true),
+            Some(RecipientPickerAction::Consume)
+        );
+        assert_eq!(
+            picker_key_dispatch(RecipientPickerAction::Hide(0), false, true, false),
+            Some(RecipientPickerAction::Hide(0))
+        );
+        assert_eq!(
+            picker_key_dispatch(RecipientPickerAction::Move(1), true, true, false),
+            Some(RecipientPickerAction::Move(1))
+        );
+        assert_eq!(
+            picker_key_dispatch(RecipientPickerAction::Hide(0), false, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn recipient_replacement_counts_utf16_units_at_the_exact_limit() {
+        for (ascii_len, expected) in [(9987, true), (9988, false)] {
+            let prefix = format!("{}\u{1f600},", "a".repeat(ascii_len));
+            let text = format!("{prefix}naïve,x");
+            let start = prefix.len();
+            let end = start + "naïve".len();
+            assert_eq!(
+                recipient_replacement_fits(&text, start..end, "a@b.test"),
+                expected
+            );
         }
     }
 

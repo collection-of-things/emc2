@@ -76,21 +76,34 @@ fn hidden_suggestion_title(privacy: bool, email: &str) -> String {
     }
 }
 
-/// Preserves contacts changed locally while an older Contacts load was in flight.
-fn merge_queued_contacts(
-    data: &mut ContactList,
-    saved: Vec<SavedContact>,
-    hidden: Vec<RecipientSuggestion>,
-) {
+/// Preserves saved contacts changed locally while an older Contacts load was in flight.
+fn merge_queued_saved_contacts(data: &mut ContactList, saved: &[SavedContact]) {
     for contact in saved {
         if !data.saved.iter().any(|existing| {
             existing.account_id == contact.account_id
                 && existing.email.eq_ignore_ascii_case(&contact.email)
         }) {
-            data.saved.push(contact);
+            data.saved.push(contact.clone());
         }
     }
-    data.hidden = hidden;
+}
+
+enum HiddenChange {
+    Hide(RecipientSuggestion),
+    Restore(String),
+}
+
+impl HiddenChange {
+    fn apply(&self, data: &mut ContactList) {
+        match self {
+            Self::Hide(row) => {
+                if !data.hidden.iter().any(|known| known.id == row.id) {
+                    data.hidden.push(row.clone());
+                }
+            }
+            Self::Restore(id) => data.hidden.retain(|row| row.id != *id),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,6 +116,7 @@ enum ContactTab {
 pub(crate) struct WorkState {
     workspace: Feed<Workspace>,
     contacts: Feed<ContactList>,
+    hidden_changes: Vec<HiddenChange>,
     events: Feed<Vec<CalendarEvent>>,
     month: Date,
     day: Date,
@@ -128,6 +142,7 @@ impl WorkState {
         Self {
             workspace: Feed::default(),
             contacts: Feed::default(),
+            hidden_changes: Vec::new(),
             events: Feed::default(),
             month: workspace::first_of_month(today),
             day: today,
@@ -146,6 +161,30 @@ impl WorkState {
             proposal_pending: None,
             proposal_error: None,
         }
+    }
+
+    /// Records one hidden-suggestion mutation made while Contacts may be loading.
+    fn note_hidden_change(&mut self, change: HiddenChange) {
+        if let Some(data) = self.contacts.data.as_mut() {
+            change.apply(data);
+        }
+        if self.contacts.pending {
+            self.hidden_changes.push(change);
+        }
+    }
+
+    /// Finishes a Contacts load while preserving local changes made during that load.
+    fn finish_contacts<E>(&mut self, mut result: Result<ContactList, E>) -> bool {
+        if let Ok(data) = &mut result {
+            if self.contacts.reload_queued && let Some(previous) = &self.contacts.data {
+                merge_queued_saved_contacts(data, &previous.saved);
+            }
+            for change in &self.hidden_changes {
+                change.apply(data);
+            }
+        }
+        self.hidden_changes.clear();
+        self.contacts.finish(result)
     }
 }
 
@@ -356,18 +395,7 @@ impl Inbox {
         cx.spawn(async move |this, cx| {
             let result = load.await;
             this.update(cx, |inbox, cx| {
-                let (prev_saved, prev_hidden) = inbox
-                    .work
-                    .contacts
-                    .data
-                    .as_ref()
-                    .map(|contacts| (contacts.saved.clone(), contacts.hidden.clone()))
-                    .unwrap_or_default();
-                let queued = inbox.work.contacts.finish(result);
-                if queued {
-                    if let Some(data) = inbox.work.contacts.data.as_mut() {
-                        merge_queued_contacts(data, prev_saved, prev_hidden);
-                    }
+                if inbox.work.finish_contacts(result) {
                     inbox.load_contacts(cx);
                 }
                 if let Some(snapshot) = inbox.snapshot.as_ref() {
@@ -392,20 +420,15 @@ impl Inbox {
         .detach();
     }
 
-    /// Applies a successful hide to an already loaded Contacts cache.
+    /// Applies a successful hide to Contacts state.
     pub(crate) fn note_hidden_suggestion(&mut self, hidden: RecipientSuggestion) {
-        if let Some(contacts) = self.work.contacts.data.as_mut()
-            && !contacts.hidden.iter().any(|item| item.id == hidden.id)
-        {
-            contacts.hidden.push(hidden);
-        }
+        self.work.note_hidden_change(HiddenChange::Hide(hidden));
     }
 
-    /// Applies a successful restore to an already loaded Contacts cache.
+    /// Applies a successful restore to Contacts state.
     pub(crate) fn note_restored_suggestion(&mut self, id: &str) {
-        if let Some(contacts) = self.work.contacts.data.as_mut() {
-            contacts.hidden.retain(|item| item.id != id);
-        }
+        self.work
+            .note_hidden_change(HiddenChange::Restore(id.to_owned()));
     }
 
     /// Removes cached suggestion state owned by accounts that were disconnected.
@@ -2629,33 +2652,89 @@ mod tests {
         }
     }
 
-    #[test]
-    fn queued_contacts_preserve_new_hidden_rows_without_duplicates() {
-        let mut data = ContactList::default();
-        merge_queued_contacts(
-            &mut data,
-            vec![saved("saved-new", "one", "Person@Example.test")],
-            vec![hidden("hidden-new", "one", "person@example.test")],
-        );
-        assert_eq!(data.saved.len(), 1);
-        assert_eq!(data.hidden.len(), 1);
-        merge_queued_contacts(
-            &mut data,
-            vec![saved("saved-copy", "one", "person@example.test")],
-            vec![hidden("hidden-new", "two", "person@example.test")],
-        );
-        assert_eq!(data.saved.len(), 1);
-        assert_eq!(data.hidden.len(), 1);
+    fn hidden_ids(work: &WorkState) -> Vec<String> {
+        work.contacts
+            .data
+            .as_ref()
+            .map(|contacts| contacts.hidden.iter().map(|row| row.id.clone()).collect())
+            .unwrap_or_default()
     }
 
     #[test]
-    fn queued_contacts_do_not_resurrect_restored_hidden_rows() {
-        let mut data = ContactList {
-            hidden: vec![hidden("restored", "one", "person@example.test")],
+    fn queued_error_does_not_wipe_hidden_rows_from_first_load() {
+        let mut work = WorkState::new(0);
+        work.contacts.pending = true;
+        work.contacts.reload_queued = true;
+        let first = ContactList {
+            hidden: vec![hidden("server", "one", "person@example.test")],
             ..Default::default()
         };
-        merge_queued_contacts(&mut data, Vec::new(), Vec::new());
-        assert!(data.hidden.is_empty());
+        assert!(work.finish_contacts(Ok::<_, ()>(first)));
+        work.contacts.pending = true;
+        assert!(!work.finish_contacts(Err::<ContactList, _>(())));
+        assert_eq!(hidden_ids(&work), ["server"]);
+    }
+
+    #[test]
+    fn hidden_changes_apply_in_order_to_inflight_contacts_loads() {
+        let mut work = WorkState::new(0);
+        work.contacts.data = Some(ContactList {
+            hidden: vec![
+                hidden("stale", "one", "stale@example.test"),
+                hidden("restored", "one", "restored@example.test"),
+            ],
+            ..Default::default()
+        });
+        work.contacts.pending = true;
+        work.note_hidden_change(HiddenChange::Hide(hidden(
+            "new",
+            "one",
+            "new@example.test",
+        )));
+        work.note_hidden_change(HiddenChange::Restore("restored".into()));
+        work.contacts.reload_queued = true;
+        let remote = ContactList {
+            hidden: vec![
+                hidden("fresh", "one", "fresh@example.test"),
+                hidden("restored", "one", "restored@example.test"),
+            ],
+            ..Default::default()
+        };
+        assert!(work.finish_contacts(Ok::<_, ()>(remote)));
+        assert_eq!(hidden_ids(&work), ["fresh", "new"]);
+
+        work.contacts.pending = true;
+        let authoritative = ContactList {
+            hidden: vec![hidden("restored", "one", "restored@example.test")],
+            ..Default::default()
+        };
+        assert!(!work.finish_contacts(Ok::<_, ()>(authoritative)));
+        assert_eq!(hidden_ids(&work), ["restored"]);
+    }
+
+    #[test]
+    fn pending_hide_without_cache_is_recorded_once() {
+        let mut work = WorkState::new(0);
+        work.contacts.pending = true;
+        let row = hidden("new", "one", "new@example.test");
+        work.note_hidden_change(HiddenChange::Hide(row.clone()));
+        work.note_hidden_change(HiddenChange::Hide(row));
+        assert!(!work.finish_contacts(Ok::<_, ()>(ContactList::default())));
+        assert_eq!(hidden_ids(&work), ["new"]);
+    }
+
+    #[test]
+    fn queued_saved_contacts_merge_without_case_duplicates() {
+        let mut data = ContactList::default();
+        merge_queued_saved_contacts(
+            &mut data,
+            &[saved("saved-new", "one", "Person@Example.test")],
+        );
+        merge_queued_saved_contacts(
+            &mut data,
+            &[saved("saved-copy", "one", "person@example.test")],
+        );
+        assert_eq!(data.saved.len(), 1);
     }
 
     #[test]

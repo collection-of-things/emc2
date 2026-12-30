@@ -78,6 +78,9 @@ pub fn bind_keys(cx: &mut App) {
 /// Most characters the message field accepts.
 pub const BODY_LIMIT: usize = 100_000;
 
+/// Most UTF-16 units one recipient field accepts.
+pub(crate) const RECIPIENT_LIMIT: usize = 10_000;
+
 pub struct ComposeInput {
     owner: WeakEntity<Inbox>,
     pub focus: FocusHandle,
@@ -249,7 +252,7 @@ impl ComposeInput {
     ) {
         if self.editable(cx) {
             let limit = match self.index {
-                0 => 10_000,
+                0 | 3 | 4 => RECIPIENT_LIMIT,
                 1 => 998,
                 2 => BODY_LIMIT,
                 Self::SEARCH => 8192,
