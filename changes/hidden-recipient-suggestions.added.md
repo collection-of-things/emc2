@@ -1,0 +1,1 @@
+Recipient suggestions can be hidden from the composer without changing contacts or recent recipients, then restored from Contacts > Hidden. Only To and Cc addresses from accepted sends feed recent suggestions. ([#258](https://github.com/collection-of-things/emc2/issues/258))

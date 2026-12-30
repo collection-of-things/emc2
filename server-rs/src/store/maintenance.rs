@@ -45,6 +45,7 @@ const KINDS: &[&str] = &[
     "draft",
     "contact",
     "recentRecipient",
+    "hiddenSuggestion",
 ];
 
 pub const BUSY: &str = "Storage is busy with another reader. Try maintenance after it closes.";

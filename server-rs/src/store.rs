@@ -344,7 +344,15 @@ impl Store {
         Ok(domains.into_iter().collect())
     }
 
-    pub fn contacts(&self) -> Result<(Vec<Value>, Vec<Value>)> {
+    pub fn contacts(&self) -> Result<contacts::ContactList> {
+        self.contact_rows(false)
+    }
+
+    pub fn suggestion_contacts(&self) -> Result<contacts::ContactList> {
+        self.contact_rows(true)
+    }
+
+    fn contact_rows(&self, for_suggestions: bool) -> Result<contacts::ContactList> {
         let mut reader = self.reader()?;
         let db = reader.db.transaction()?;
         let ids: std::collections::HashSet<_> = all(&self.cipher, &db, "account")?
@@ -364,9 +372,36 @@ impl Store {
             .into_iter()
             .filter(connected)
             .collect();
+        // Older rows can include Bcc and carry no evidence of To/Cc use.
+        recent.retain_mut(|row| {
+            let eligible = row.as_object_mut().and_then(|row| row.shift_remove("toOrCc"))
+                == Some(Value::Bool(true));
+            !for_suggestions || eligible
+        });
+        let mut hidden: Vec<_> = all(&self.cipher, &db, "hiddenSuggestion")?
+            .into_iter()
+            .filter(connected)
+            .collect();
         contacts::sort_saved(&mut saved);
         contacts::sort_recent(&mut recent);
-        Ok((saved, recent))
+        hidden.sort_by(|a, b| {
+            mail_summary::COLLATION
+                .compare(
+                    a["email"].as_str().unwrap_or_default(),
+                    b["email"].as_str().unwrap_or_default(),
+                )
+                .then_with(|| {
+                    mail_summary::COLLATION.compare(
+                        a["id"].as_str().unwrap_or_default(),
+                        b["id"].as_str().unwrap_or_default(),
+                    )
+                })
+        });
+        Ok(contacts::ContactList {
+            saved,
+            recent,
+            hidden,
+        })
     }
 
     pub fn change_contact(&self, change: contacts::Change) -> Result<contacts::Outcome> {
@@ -377,6 +412,45 @@ impl Store {
         let missing = (StatusCode::NOT_FOUND, "Contact not found.");
         let (id, account, fields, mut contact, status) = match change {
             Change::Import(input) => return self.import_contacts(db, input),
+            Change::Hide { account, email } => {
+                let source_exists = get(&self.cipher, &db, "account", &account)?.is_some()
+                    && all(&self.cipher, &db, "contact")?
+                        .into_iter()
+                        .chain(all(&self.cipher, &db, "recentRecipient")?)
+                        .any(|item| {
+                            item["accountId"].as_str() == Some(account.as_str())
+                                && item["email"]
+                                    .as_str()
+                                    .is_some_and(|other| other.eq_ignore_ascii_case(&email))
+                        });
+                if !source_exists {
+                    return Ok(Err(missing));
+                }
+                if let Some(existing) = all(&self.cipher, &db, "hiddenSuggestion")?
+                    .into_iter()
+                    .find(|item| {
+                        item["email"]
+                            .as_str()
+                            .is_some_and(|other| other.eq_ignore_ascii_case(&email))
+                    })
+                {
+                    db.commit()?;
+                    return Ok(Ok((StatusCode::OK, existing)));
+                }
+                let id = Uuid::new_v4().to_string();
+                let row = json!({"id":id,"accountId":account,"email":email});
+                self.put_record(&db, "hiddenSuggestion", &id, &row)?;
+                db.commit()?;
+                return Ok(Ok((StatusCode::OK, row)));
+            }
+            Change::Restore { id } => {
+                if get(&self.cipher, &db, "hiddenSuggestion", &id)?.is_none() {
+                    return Ok(Err(missing));
+                }
+                remove_record(&db, "hiddenSuggestion", &id)?;
+                db.commit()?;
+                return Ok(Ok((StatusCode::OK, json!({"ok":true}))));
+            }
             Change::Delete { id, recent } => {
                 let kind = if recent { "recentRecipient" } else { "contact" };
                 if get(&self.cipher, &db, kind, &id)?.is_none() {
@@ -574,7 +648,7 @@ impl Store {
             .filter_map(|item| item["lastSentAt"].as_u64())
             .max()
             .unwrap_or(0);
-        for email in ["to", "cc", "bcc"]
+        for email in ["to", "cc"]
             .iter()
             .flat_map(|key| payload[key].as_array().into_iter().flatten())
             .filter_map(Value::as_str)
@@ -597,6 +671,7 @@ impl Store {
             let mut recipient = found.map(|index| recent.swap_remove(index)).unwrap_or_else(|| json!({
                 "kind":"recent","id":Uuid::new_v4().to_string(),"accountId":account,"email":email
             }));
+            recipient["toOrCc"] = true.into();
             recipient["lastSentAt"] = last.into();
             self.put_record(
                 &db,
@@ -1525,6 +1600,7 @@ impl Store {
             "attachment",
             "contact",
             "recentRecipient",
+            "hiddenSuggestion",
             "googleCalendarWindow",
             "calendarOffer",
             "calendarOperation",
@@ -3630,11 +3706,313 @@ fn authenticate(cipher: &Aes256Gcm, raw: &str) -> Result<Zeroizing<Vec<u8>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use laravel::{config::Env, testing::MakesHttpRequests};
     use rusqlite::ffi;
     use std::{
         ffi::{CStr, c_int, c_uint, c_void},
         ptr,
     };
+
+    fn recipient_fixture() -> (tempfile::TempDir, [u8; 32], Arc<Store>) {
+        let profile = tempfile::tempdir().unwrap();
+        let key = [31u8; 32];
+        let store = Arc::new(Store::open_test(profile.path(), &key).unwrap());
+        let db = store.open_writer().unwrap();
+        for (id, email) in [("one", "owner@example.test"), ("two", "other@example.test")] {
+            store
+                .put_record(
+                    &db,
+                    "account",
+                    id,
+                    &json!({"id":id,"provider":"synthetic","email":email}),
+                )
+                .unwrap();
+            store
+                .put_record(
+                    &db,
+                    "contact",
+                    &format!("saved-{id}"),
+                    &json!({
+                        "kind":"saved","id":format!("saved-{id}"),"accountId":id,
+                        "name":"Mixed Case","email":"Mixed@Example.test","updatedAt":1
+                    }),
+                )
+                .unwrap();
+        }
+        drop(db);
+        (profile, key, store)
+    }
+
+    fn contacts_app(store: Arc<Store>) -> laravel::Application {
+        laravel::Application::configure()
+            .replace_env(Env::default())
+            .with_services(move |services| {
+                services.instance_as::<Store>(store);
+                services.instance(crate::outbox::Dispatch::default());
+            })
+            .with_routing(|routing, _| {
+                routing.routes(crate::contacts::routes);
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn recent_suggestions_require_to_or_cc() {
+        let (_profile, _key, store) = recipient_fixture();
+        let db = store.open_writer().unwrap();
+        store
+            .put_record(
+                &db,
+                "recentRecipient",
+                "old",
+                &json!({
+                    "kind":"recent","id":"old","accountId":"one",
+                    "email":"old@example.test","lastSentAt":1
+                }),
+            )
+            .unwrap();
+        drop(db);
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"one","to":["direct@example.test"],"cc":["copy@example.test"],
+                "bcc":["blind@example.test","old@example.test"]
+            }))
+            .unwrap();
+        let app = contacts_app(store.clone());
+        let mut counts = Vec::new();
+        for query in ["direct", "copy", "blind", "old", "mixed"] {
+            let response = app
+                .get(format!("/api/contacts/suggestions?accountId=two&query={query}"))
+                .await;
+            response.assert_ok();
+            let body = response.json();
+            let suggestions = body.as_array().unwrap();
+            assert!(suggestions.iter().all(|row| row.get("toOrCc").is_none()));
+            counts.push((query, suggestions.len()));
+        }
+        assert_eq!(
+            counts,
+            [
+                ("direct", 1),
+                ("copy", 1),
+                ("blind", 0),
+                ("old", 0),
+                ("mixed", 1),
+            ]
+        );
+        let list = app.get("/api/contacts").await;
+        list.assert_ok();
+        let list = list.json();
+        let recent = list["recent"].as_array().unwrap();
+        assert_eq!(recent.len(), 3);
+        assert!(
+            recent
+                .iter()
+                .all(|row| row.get("toOrCc").is_none() && row["email"] != "blind@example.test")
+        );
+        assert!(
+            recent
+                .iter()
+                .any(|row| row["id"] == "old" && row["lastSentAt"] == 1)
+        );
+        store
+            .record_recent_recipients(&json!({"accountId":"one","cc":["OLD@example.test"]}))
+            .unwrap();
+        let response = app
+            .get("/api/contacts/suggestions?accountId=two&query=old")
+            .await;
+        response.assert_ok();
+        assert_eq!(response.json()[0]["id"], "old");
+    }
+
+    #[tokio::test]
+    async fn hidden_suggestions_are_global_opaque_and_restorable() {
+        let (profile, _key, store) = recipient_fixture();
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"one","to":["mixed@example.test"],"cc":[],"bcc":[]
+            }))
+            .unwrap();
+        let app = contacts_app(store.clone());
+        let before = app
+            .get("/api/contacts/suggestions?accountId=one&query=mixed")
+            .await;
+        before.assert_ok();
+        assert_eq!(before.json().as_array().unwrap().len(), 1);
+
+        let hidden = app
+            .post("/api/contacts/hidden")
+            .json(json!({"accountId":"one","email":" mixed@example.test "}))
+            .await;
+        hidden.assert_ok();
+        let hidden = hidden.json();
+        let id = hidden["id"].as_str().unwrap().to_owned();
+        assert!(Uuid::parse_str(&id).is_ok());
+        assert_eq!(hidden["accountId"], "one");
+        assert_eq!(hidden["email"], "mixed@example.test");
+
+        let duplicate = app
+            .post("/api/contacts/hidden")
+            .json(json!({"accountId":"two","email":"MIXED@EXAMPLE.TEST"}))
+            .await;
+        duplicate.assert_ok();
+        assert_eq!(duplicate.json()["id"], id);
+        assert_eq!(store.contacts().unwrap().hidden.len(), 1);
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"two","to":["MIXED@example.test"]
+            }))
+            .unwrap();
+
+        let list = app.get("/api/contacts").await;
+        list.assert_ok();
+        let list = list.json();
+        assert_eq!(list["hidden"].as_array().unwrap().len(), 1);
+        assert!(
+            list["saved"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["email"] == "Mixed@Example.test")
+        );
+        assert!(
+            list["recent"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["email"] == "mixed@example.test")
+        );
+
+        let after = app
+            .get("/api/contacts/suggestions?accountId=two&query=mixed")
+            .await;
+        after.assert_ok();
+        assert_eq!(after.json().as_array().unwrap().len(), 0);
+
+        let raw = Connection::open(profile.path().join("mail.sqlite")).unwrap();
+        let (key, ciphertext): (String, String) = raw
+            .query_row(
+                "SELECT id,value FROM records WHERE kind='hiddenSuggestion'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(Uuid::parse_str(&key).is_ok());
+        assert_eq!(key, id);
+        assert!(
+            !ciphertext
+                .to_ascii_lowercase()
+                .contains("mixed@example.test")
+        );
+
+        let restored = app.delete(format!("/api/contacts/hidden/{id}")).await;
+        restored.assert_ok();
+        assert_eq!(restored.json()["ok"], true);
+        let again = app
+            .get("/api/contacts/suggestions?accountId=two&query=mixed")
+            .await;
+        assert_eq!(again.json().as_array().unwrap().len(), 1);
+        let stale = app.delete(format!("/api/contacts/hidden/{id}")).await;
+        stale.assert_status(404);
+        assert_eq!(stale.json()["error"], "Contact not found.");
+    }
+
+    #[test]
+    fn hidden_suggestions_survive_source_changes_eviction_reopen_and_unrelated_disconnect() {
+        let (profile, key, store) = recipient_fixture();
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"one","to":["mixed@example.test"],"cc":[],"bcc":[]
+            }))
+            .unwrap();
+        let hidden = store
+            .change_contact(crate::contacts::Change::Hide {
+                account: "one".into(),
+                email: "mixed@example.test".into(),
+            })
+            .unwrap()
+            .unwrap()
+            .1;
+        let id = hidden["id"].as_str().unwrap().to_owned();
+
+        store
+            .change_contact(crate::contacts::Change::Delete {
+                id: "saved-one".into(),
+                recent: false,
+            })
+            .unwrap()
+            .unwrap();
+        store
+            .change_contact(crate::contacts::Change::Update {
+                id: "saved-two".into(),
+                fields: json!({"name":"Changed","email":"changed@example.test"}),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.contacts().unwrap().hidden.len(), 1);
+
+        let recipients: Vec<String> = (0..201)
+            .map(|index| format!("evict{index}@example.test"))
+            .collect();
+        store
+            .record_recent_recipients(&json!({
+                "accountId":"one","to":recipients,"cc":[],"bcc":[]
+            }))
+            .unwrap();
+        let contacts = store.contacts().unwrap();
+        assert_eq!(contacts.hidden.len(), 1);
+        assert!(
+            !contacts
+                .recent
+                .iter()
+                .any(|item| item["email"] == "mixed@example.test")
+        );
+
+        drop(store);
+        let reopened = Store::open_test(profile.path(), &key).unwrap();
+        assert_eq!(reopened.contacts().unwrap().hidden.len(), 1);
+        reopened.remove_account("two").unwrap().unwrap();
+        assert_eq!(reopened.contacts().unwrap().hidden.len(), 1);
+        reopened.remove_account("one").unwrap().unwrap();
+        assert_eq!(reopened.contacts().unwrap().hidden.len(), 0);
+        assert!(
+            get(
+                &reopened.cipher,
+                &reopened.open_writer().unwrap(),
+                "hiddenSuggestion",
+                &id
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_suggestion_requests_use_fixed_errors() {
+        let (_profile, _key, store) = recipient_fixture();
+        let app = contacts_app(store);
+        for body in [
+            json!({"accountId":"one"}),
+            json!({"accountId":"one","email":"mixed@example.test","extra":true}),
+            json!({"accountId":"one","email":"not-an-email"}),
+            json!({"accountId":"one","email":"mixéd@example.test"}),
+        ] {
+            let response = app.post("/api/contacts/hidden").json(body).await;
+            response.assert_status(400);
+            assert_eq!(
+                response.json()["error"],
+                "Enter a valid address and a single-line name."
+            );
+        }
+        for body in [
+            json!({"accountId":"missing","email":"mixed@example.test"}),
+            json!({"accountId":"one","email":"unknown@example.test"}),
+        ] {
+            let response = app.post("/api/contacts/hidden").json(body).await;
+            response.assert_status(404);
+            assert_eq!(response.json()["error"], "Contact not found.");
+        }
+    }
 
     #[test]
     fn removing_an_account_prunes_its_arrivals_without_reusing_sequences() {
@@ -4210,9 +4588,9 @@ mod tests {
         drop(store);
         let store = Store::open(profile.path(), &key).unwrap();
         store.hold_outbox(true).unwrap();
-        let (_, recent) = store.contacts().unwrap();
-        assert_eq!(recent.len(), 1);
-        assert_eq!(recent[0]["email"], "warned@example.test");
+        let contacts = store.contacts().unwrap();
+        assert_eq!(contacts.recent.len(), 1);
+        assert_eq!(contacts.recent[0]["email"], "warned@example.test");
         for (entry, state) in [
             ("warned", "sent"),
             ("interrupted", "unknown"),

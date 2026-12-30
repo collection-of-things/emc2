@@ -124,6 +124,7 @@ struct Inbox {
     setup_pending: bool,
     view: MailView,
     action_pending: bool,
+    suggestion_change_pending: bool,
     undo: Option<Undo>,
     confirm_trash: Option<(String, String)>,
     composer: Option<composer::Composer>,
@@ -395,12 +396,17 @@ impl Inbox {
             let input = cx.new(|_| compose_input::ComposeInput::new(owner, field.clone(), index));
             compose_subscriptions.push(cx.on_focus(&field, window, move |inbox, _, cx| {
                 inbox.compose_field_focused(index);
+                inbox.recipient_focus_changed(index, true, cx);
                 cx.notify();
             }));
             compose_subscriptions.push(cx.on_blur(&field, window, move |inbox, window, cx| {
                 inbox.compose_inputs[index].update(cx, |input, cx| input.blur(window, cx));
+                inbox.recipient_focus_changed(index, false, cx);
             }));
-            compose_subscriptions.push(cx.observe(&input, |_, _, cx| cx.notify()));
+            compose_subscriptions.push(cx.observe(&input, move |inbox, _, cx| {
+                inbox.refresh_recipient_picker(index, cx);
+                cx.notify();
+            }));
             input
         });
         let search_focus = cx.focus_handle().tab_stop(true);
@@ -474,6 +480,9 @@ impl Inbox {
         }
         compose_subscriptions.push(cx.observe_window_activation(window, |inbox, window, _| {
             inbox.window_active = window.is_window_active();
+            if !inbox.window_active {
+                inbox.release_recipient_hide_key(None);
+            }
             // The system setting can change while the app is in the background.
             theme::refresh_reduced_motion();
         }));
@@ -574,6 +583,7 @@ impl Inbox {
             setup_pending: false,
             view: initial_view,
             action_pending: false,
+            suggestion_change_pending: false,
             undo: None,
             confirm_trash: None,
             composer: None,
@@ -653,11 +663,29 @@ impl Inbox {
         {
             self.attention_scan_error = None;
         }
+        let removed_accounts: HashSet<String> = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                let next_ids: HashSet<_> = next
+                    .accounts
+                    .iter()
+                    .map(|account| account.id.as_str())
+                    .collect();
+                snapshot
+                    .accounts
+                    .iter()
+                    .map(|account| account.id.clone())
+                    .filter(|id| !next_ids.contains(id.as_str()))
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(snapshot) = &mut self.snapshot {
             snapshot.merge(next);
         } else {
             self.snapshot = Some(next);
         }
+        self.prune_disconnected_suggestions(&removed_accounts, cx);
         self.rebuild_rows(selected, opened, prev_open_key, cx);
         if let Some((origin_page, id)) = self.pending_source_mail.take()
             && self.work_page == origin_page
@@ -2748,6 +2776,9 @@ impl Render for Inbox {
                 if theme::set_keyboard_focus(true) {
                     cx.refresh_windows();
                 }
+            }))
+            .capture_key_up(cx.listener(|inbox, event: &gpui::KeyUpEvent, _, _| {
+                inbox.release_recipient_hide_key(Some(&event.keystroke.key));
             }))
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(

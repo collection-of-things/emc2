@@ -5,6 +5,8 @@ use emc2_gpui_prototype::compose::{
 };
 use emc2_gpui_prototype::compose_format::{Format, Styles};
 
+mod recipient_picker;
+
 #[derive(Default)]
 pub struct Composer {
     account: String,
@@ -39,6 +41,7 @@ pub struct Composer {
     reply_to: Option<(String, String)>,
     expanded: bool,
     pending_send: bool,
+    picker: recipient_picker::RecipientPicker,
 }
 
 fn body_is(
@@ -55,7 +58,7 @@ pub(super) fn compose_button(id: &'static str, label: &'static str) -> gpui::Sta
 }
 
 fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
-    control_base(id, label)
+    crate::ui::keep_pointer_focus(control_base(id, label))
         .text_color(rgb(theme::palette().nav_ink))
         .tab_index(0)
         .border_1()
@@ -63,6 +66,12 @@ fn compose_button_base(id: &'static str, label: &'static str) -> gpui::Stateful<
 }
 
 impl Composer {
+    /// Stops retrying after an uncertain save or queue outcome and drops active suggestion state.
+    fn block_after_failure(&mut self) {
+        self.blocked = true;
+        self.picker.clear_all();
+    }
+
     fn set_draft(&mut self, draft: Option<Draft>) {
         if self.draft.as_ref().map(|draft| &draft.id) != draft.as_ref().map(|draft| &draft.id) {
             self.discard = false;
@@ -230,6 +239,7 @@ impl Inbox {
                     Ok(files) => form.attachments.extend(files),
                     Err(error) => form.status = error,
                 }
+                inbox.resume_recipient_picker(cx);
                 cx.notify();
             }).ok();
         }).detach();
@@ -263,6 +273,7 @@ impl Inbox {
                 } else {
                     form.status = "Undo delay could not be saved.".into();
                 }
+                inbox.resume_recipient_picker(cx);
                 // Replaces a read from before the change.
                 inbox.refresh_composer(cx);
                 cx.notify();
@@ -318,6 +329,7 @@ impl Inbox {
                     form.discard = false;
                     form.status =
                         "Draft discard not confirmed. Refresh before trying again.".into();
+                    inbox.resume_recipient_picker(cx);
                 }
                 cx.notify();
             })
@@ -331,6 +343,7 @@ impl Inbox {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
+        let composing = self.compose_is_composing(window, cx);
         let form = self.composer.as_mut().unwrap();
         if form.busy {
             return;
@@ -347,7 +360,7 @@ impl Inbox {
         };
         let account_id = entry.account_id.clone();
         let draft_id = entry.source_draft_id.clone();
-        let reopen = !form.dirty(&self.compose_inputs, cx);
+        let reopen = !composing && !form.dirty(&self.compose_inputs, cx);
         form.busy = true;
         let api = self.api.clone();
         let csrf = snapshot.csrf.clone();
@@ -379,10 +392,7 @@ impl Inbox {
                         form.reply_to = None;
                         form.schedule = false;
                         inbox.load_compose_text(&content, body, cx);
-                        let focus = inbox.compose_inputs[0].read(cx).focus.clone();
-                        cx.defer(move |cx| {
-                            let _ = window.update(cx, |_, window, _| focus.focus(window));
-                        });
+                        Self::defer_focus_compose_to(window, cx);
                         if inbox.drafts_page {
                             inbox.refresh_drafts_page(cx);
                         }
@@ -396,11 +406,13 @@ impl Inbox {
                             "Send cancelled before submission. The draft is in Drafts."
                         }
                         .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                     Ok(None) => {
                         form.status =
                             "This draft uses fields unsupported in the preview. It was not changed."
                                 .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                     Err(_) => {
                         form.status = if review {
@@ -409,6 +421,7 @@ impl Inbox {
                             "Undo not confirmed. Check Outbox before trying again."
                         }
                         .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                 }
                 inbox.refresh_composer(cx);
@@ -516,10 +529,7 @@ impl Inbox {
                             form.set_draft(Some(draft));
                             inbox.load_compose_text(&content, body, cx);
                             inbox.open_with_closing("", None, cx);
-                            let focus = inbox.compose_inputs[0].read(cx).focus.clone();
-                            cx.defer(move |cx| {
-                                let _ = handle.update(cx, |_, window, _| focus.focus(window));
-                            });
+                            Self::defer_focus_compose_to(handle, cx);
                         }
                         _ => {
                             form.status = "Forward could not be prepared. No mail was sent.".into()
@@ -773,6 +783,26 @@ impl Inbox {
             .is_some_and(|form| !form.busy && !form.blocked)
     }
 
+    /// A new draft can reuse the focused To field without another GPUI focus event.
+    fn focus_compose_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.compose_inputs[0].read(cx).focus.clone();
+        if focus.is_focused(window) {
+            self.recipient_focus_changed(0, true, cx);
+        } else {
+            focus.focus(window);
+        }
+    }
+
+    /// Restored drafts may reuse a To field that already has keyboard focus.
+    fn defer_focus_compose_to(window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        let owner = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = owner.update(cx, |inbox, cx| inbox.focus_compose_to(window, cx));
+            });
+        });
+    }
+
     pub fn show_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.preview || self.setup.is_some() {
             return;
@@ -802,7 +832,7 @@ impl Inbox {
         });
         self.set_compose_text(Default::default(), cx);
         self.open_with_closing("", None, cx);
-        self.compose_inputs[0].read(cx).focus.focus(window);
+        self.focus_compose_to(window, cx);
         self.refresh_composer(cx);
     }
 
@@ -877,10 +907,7 @@ impl Inbox {
         form.set_draft(Some(draft));
         self.composer = Some(form);
         self.load_compose_text(&content, body, cx);
-        let focus = self.compose_inputs[0].read(cx).focus.clone();
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, _| focus.focus(window));
-        });
+        Self::defer_focus_compose_to(window, cx);
     }
 
     fn refresh_composer(&mut self, cx: &mut Context<Self>) {
@@ -905,6 +932,7 @@ impl Inbox {
                     .map(|value| value["undoSendSeconds"].as_u64().unwrap_or(10));
                 match outbox {
                     Ok(outbox) => form.outbox = outbox,
+                    Err(_) if form.blocked => {}
                     Err(error) => form.status = format!("Outbox unavailable: {error}"),
                 }
                 let should_send = std::mem::take(&mut form.pending_send);
@@ -1026,7 +1054,7 @@ impl Inbox {
                                 "Queued. Check Outbox for delivery.".into()
                             }
                             Some(Err(error)) => {
-                                form.blocked = true;
+                                form.block_after_failure();
                                 format!("Queue not confirmed: {error}. Review Outbox before another send.")
                             }
                         };
@@ -1035,10 +1063,12 @@ impl Inbox {
                             form.load_extras(&Content::default());
                             inbox.set_compose_text(Default::default(), cx);
                             inbox.open_with_closing("", None, cx);
+                        } else if !queue {
+                            inbox.resume_recipient_picker(cx);
                         }
                     }
                     Err(error) => {
-                        form.blocked = true;
+                        form.block_after_failure();
                         form.status = format!("Save not confirmed: {error}. Copy your text before closing and review Drafts.");
                     }
                 }
@@ -1069,6 +1099,7 @@ impl Inbox {
 
     /// Closes the composer. Its last state is kept only to draw the exit.
     fn dismiss_composer(&mut self) {
+        self.clear_recipient_picker();
         self.closing_composer = self.composer.take();
     }
 
@@ -1157,6 +1188,10 @@ impl Inbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.recipient_picker_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.compose_inputs[2].read(cx).focus.is_focused(window)
             && event.keystroke.modifiers.secondary()
             && !event.keystroke.modifiers.alt
@@ -1608,18 +1643,22 @@ impl Inbox {
                             (*index != 3 || form.show_cc) && (*index != 4 || form.show_bcc)
                         })
                         .map(|(index, label)| {
+                            let mut field = div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(self.compose_inputs[index].clone());
+                            if let Some(picker) = self.recipient_picker_view(index, cx) {
+                                field = field.child(picker);
+                            }
                             div()
                                 .mt_2()
                                 .flex()
                                 .gap(px(theme::COMPOSE_FIELD_GAP))
                                 .items_start()
                                 .child(compose_label(label).pt_2())
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(self.compose_inputs[index].clone()),
-                                )
+                                .child(field)
                         }),
                     )
                     .child(self.compose_tools(form, composing, cx).mt_2())
@@ -1665,8 +1704,9 @@ impl Inbox {
                                         attachment.filename.clone()
                                     })
                                     .child(
-                                        div()
-                                            .id(("remove-compose-attachment", index))
+                                        crate::ui::keep_pointer_focus(
+                                            div().id(("remove-compose-attachment", index)),
+                                        )
                                             .tab_index(0)
                                             .border_1()
                                             .focus(theme::focus_ring)
@@ -1773,12 +1813,16 @@ impl Inbox {
                                 )
                             })
                             .when(
-                                !form.busy
+                                !composing
+                                    && !form.busy
                                     && !form.dirty(&self.compose_inputs, cx)
                                     && form.draft.is_some(),
                                 |row| {
                                     row.child(compose_button("new-draft", "New draft").on_click(
                                         cx.listener(|inbox, _, window, cx| {
+                                            if inbox.compose_is_composing(window, cx) {
+                                                return;
+                                            }
                                             let form = inbox.composer.as_mut().unwrap();
                                             if form.busy || form.dirty(&inbox.compose_inputs, cx) {
                                                 return;
@@ -1792,7 +1836,7 @@ impl Inbox {
                                             form.status.clear();
                                             inbox.set_compose_text(Default::default(), cx);
                                             inbox.open_with_closing("", None, cx);
-                                            inbox.compose_inputs[0].read(cx).focus.focus(window);
+                                            inbox.focus_compose_to(window, cx);
                                             cx.notify();
                                         }),
                                     ))

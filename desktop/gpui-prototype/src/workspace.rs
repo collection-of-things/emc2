@@ -371,11 +371,22 @@ pub struct RecentRecipient {
     pub last_sent_at: u64,
 }
 
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecipientSuggestion {
+    pub id: String,
+    pub account_id: String,
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct ContactList {
     pub saved: Vec<SavedContact>,
     pub recent: Vec<RecentRecipient>,
+    pub hidden: Vec<RecipientSuggestion>,
 }
 
 /// What the Calendar draws on one day, in Electron's order: events, deadlines, follow-ups, snoozes.
