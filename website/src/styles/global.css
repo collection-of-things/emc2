@@ -935,6 +935,11 @@ html:not(.no-js) .art-i[loading="lazy"]:not(.ok) {
   }
 }
 
+/* Only invite visitors to use the keyboard once it has mounted. */
+.feat:not(:has(.kbd)) .feat-try {
+  display: none;
+}
+
 .feat-try {
   margin-top: 12px;
   font-size: var(--fs-small);

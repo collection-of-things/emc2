@@ -8,6 +8,7 @@ type Command = {
   id: string;
   group: "Download" | "Go to" | "Project" | "Page";
   label: string;
+  alias?: string;
   detail?: string;
   icon: IconName;
   run: () => void;
@@ -29,6 +30,7 @@ const installer = (key: Installer, label: string): Command => ({
 const section = (hash: string, label: string, icon: IconName): Command => ({
   id: `go-${hash}`,
   group: "Go to",
+  alias: hash,
   label,
   icon,
   run: () => window.location.assign(`#${hash}`),
@@ -71,7 +73,7 @@ const buildCommands = (): Command[] => {
 
 /* every query word must appear, in any order */
 const matches = (command: Command, query: string) => {
-  const text = `${command.label} ${command.group}`.toLowerCase();
+  const text = `${command.label} ${command.group} ${command.alias ?? ""}`.toLowerCase();
   return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
 };
 
