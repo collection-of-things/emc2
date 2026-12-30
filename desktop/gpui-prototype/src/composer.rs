@@ -239,6 +239,7 @@ impl Inbox {
                     Ok(files) => form.attachments.extend(files),
                     Err(error) => form.status = error,
                 }
+                inbox.resume_recipient_picker(cx);
                 cx.notify();
             }).ok();
         }).detach();
@@ -272,6 +273,7 @@ impl Inbox {
                 } else {
                     form.status = "Undo delay could not be saved.".into();
                 }
+                inbox.resume_recipient_picker(cx);
                 // Replaces a read from before the change.
                 inbox.refresh_composer(cx);
                 cx.notify();
@@ -327,6 +329,7 @@ impl Inbox {
                     form.discard = false;
                     form.status =
                         "Draft discard not confirmed. Refresh before trying again.".into();
+                    inbox.resume_recipient_picker(cx);
                 }
                 cx.notify();
             })
@@ -403,11 +406,13 @@ impl Inbox {
                             "Send cancelled before submission. The draft is in Drafts."
                         }
                         .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                     Ok(None) => {
                         form.status =
                             "This draft uses fields unsupported in the preview. It was not changed."
                                 .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                     Err(_) => {
                         form.status = if review {
@@ -416,6 +421,7 @@ impl Inbox {
                             "Undo not confirmed. Check Outbox before trying again."
                         }
                         .into();
+                        inbox.resume_recipient_picker(cx);
                     }
                 }
                 inbox.refresh_composer(cx);
@@ -1058,8 +1064,7 @@ impl Inbox {
                             inbox.set_compose_text(Default::default(), cx);
                             inbox.open_with_closing("", None, cx);
                         } else if !queue {
-                            let index = form.last_field;
-                            inbox.refresh_recipient_picker(index, cx);
+                            inbox.resume_recipient_picker(cx);
                         }
                     }
                     Err(error) => {

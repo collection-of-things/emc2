@@ -541,6 +541,13 @@ impl Inbox {
         })
     }
 
+    /// Rechecks the current token after the editor was busy without invalidating cached results.
+    pub(super) fn resume_recipient_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some(field) = self.composer.as_ref().and_then(|form| form.picker.focused) {
+            self.refresh_recipient_picker(field, cx);
+        }
+    }
+
     /// Reloads suggestions for whichever recipient field is currently active.
     pub(crate) fn refresh_active_recipient_picker(&mut self, cx: &mut Context<Self>) {
         let focused = self.composer.as_ref().and_then(|form| form.picker.focused);
